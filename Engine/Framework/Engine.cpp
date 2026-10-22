@@ -284,8 +284,9 @@ int Engine::Run(const char* projPath)
         glfwSwapBuffers(window_);
         glfwPollEvents();
 
-        if (glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
-            glfwGetKey(window_, GLFW_KEY_Q)      == GLFW_PRESS)
+        if (role_ == Role::Game &&
+            (glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
+             glfwGetKey(window_, GLFW_KEY_Q)      == GLFW_PRESS))
             glfwSetWindowShouldClose(window_, GL_TRUE);
     }
 

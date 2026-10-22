@@ -300,6 +300,7 @@ void EditorEngine::DeleteSelected()
 
 void EditorEngine::ImportAsset(const std::string& path)
 {
+    if (playing_) return;
     namespace fs = std::filesystem;
     std::string ext = fs::path(path).extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
@@ -949,7 +950,7 @@ void EditorEngine::DrawContentBrowser()
             if (cat == "World"    && ImGui::MenuItem("Open"))          LoadWorld(full);
             if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene"))  ImportAsset(full);
             if (cat == "Material" && ImGui::MenuItem("Edit Material")) { matEditPath_ = full; showMatEditor_ = true; }
-            if (cat == "Material" && ImGui::MenuItem("Apply to Selected")) ApplyMaterialToSelected(full);
+            if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_)) ApplyMaterialToSelected(full);
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
             if (ImGui::MenuItem("Rename")) { cbRename_ = i; std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", e.relativePath.filename().string().c_str()); }
@@ -1044,6 +1045,7 @@ std::string EditorEngine::SaveMaterialAsset(const std::string& path, const Mater
 
 void EditorEngine::ApplyMaterialToSelected(const std::string& path)
 {
+    if (playing_) return;
     auto& actors = ActiveWorld().GetScene().Actors;
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     UMeshComponent* mc = actors[selected_]->mesh;
@@ -1653,13 +1655,17 @@ void EditorEngine::DrawDetails()
         { ImGui::DragFloat3("Half Extents (size)", &static_cast<UBoxComponent*>(phys)->halfExtents.x, 0.05f, 0.01f, 1000.0f); snap(); }
 
         ImGui::SeparatorText("Rigid Body");
-        if (ImGui::Checkbox("Simulate Physics", &phys->bSimulate)) PushUndo();
+        bool simulate = phys->bSimulate;
+        if (ImGui::Checkbox("Simulate Physics", &simulate))
+        { PushUndo(); phys->bSimulate = simulate; }
         ImGui::SameLine(); ImGui::TextDisabled(phys->IsStatic() ? "(static)" : "(dynamic)");
         ImGui::BeginDisabled(!phys->bSimulate);
         ImGui::DragFloat("Mass",        &phys->mass,        0.1f,  0.0f, 100.0f); snap();
         ImGui::DragFloat("Restitution", &phys->restitution, 0.01f, 0.0f, 1.0f);  snap();
         ImGui::DragFloat("Friction",    &phys->friction,    0.01f, 0.0f, 1.0f);  snap();
-        if (ImGui::Checkbox("Affected by Gravity", &phys->bAffectedByGravity)) PushUndo();
+        bool affectedByGravity = phys->bAffectedByGravity;
+        if (ImGui::Checkbox("Affected by Gravity", &affectedByGravity))
+        { PushUndo(); phys->bAffectedByGravity = affectedByGravity; }
         ImGui::EndDisabled();
     }
     // ---- Light component ----
@@ -1698,9 +1704,10 @@ void EditorEngine::DrawDetails()
             // (sky gradient + light color/intensity) via applyTimeOfDay.
             ImGui::SeparatorText("Time of Day (sun position)");
             float tod = el->timeOfDay;
-            if (ImGui::SliderFloat("Hour (0=night 12=noon 24=night)", &tod, 0.0f, 24.0f, "%.1f h"))
-            { el->timeOfDay = tod; EnvironmentLightComponent::applyTimeOfDay(*el, tod); }
+            const bool timeOfDayChanged = ImGui::SliderFloat("Hour (0=night 12=noon 24=night)", &tod, 0.0f, 24.0f, "%.1f h");
             snap();
+            if (timeOfDayChanged)
+            { el->timeOfDay = tod; EnvironmentLightComponent::applyTimeOfDay(*el, tod); }
             auto preset = [&](const char* label, float h)
             {
                 if (ImGui::SmallButton(label))

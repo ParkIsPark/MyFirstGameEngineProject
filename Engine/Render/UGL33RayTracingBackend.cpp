@@ -327,8 +327,16 @@ bool UGL33RayTracingBackend::Init(std::uint64_t contextGeneration,
         "uMaterials", "uMaterialAtlas"};
     for (int unit = 0; unit < UsedTextureUnits; ++unit)
         glUniform1i(glGetUniformLocation(program_, names[unit]), unit);
+    if (!CollectError("GL33 ray-effects sampler setup", diagnostic))
+    {
+        if (fullscreenVAO_) { glDeleteVertexArrays(1, &fullscreenVAO_); ++stats.releasedResources; }
+        if (program_) { glDeleteProgram(program_); ++stats.releasedResources; }
+        program_ = fullscreenVAO_ = 0;
+        contextGeneration_ = 0;
+        return false;
+    }
     if (diagnostic) diagnostic->clear();
-    return CollectError("GL33 ray-effects sampler setup", diagnostic);
+    return true;
 }
 
 std::size_t UGL33RayTracingBackend::OwnedOutputTextureCount() const
