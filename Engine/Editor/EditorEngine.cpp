@@ -1485,15 +1485,15 @@ void EditorEngine::DrawDetails()
 
     // ---- Component selector: click a component to inspect it ----
     ImGui::TextDisabled("Components");
-    if (ImGui::Selectable("Actor (Root)", detailComp_ == 0)) detailComp_ = 0;
-    if (mc    && ImGui::Selectable("Mesh Component", detailComp_ == 1)) detailComp_ = 1;
+    if (ImGui::Selectable("Actor (Root)", detailComp_ == DetailActor)) detailComp_ = DetailActor;
+    if (mc    && ImGui::Selectable("Mesh Component", detailComp_ == DetailMesh)) detailComp_ = DetailMesh;
     if (phys)
     {
         const char* cs = phys->GetShape() == EShape::Sphere ? "Collision (Sphere)"
                        : phys->GetShape() == EShape::Box    ? "Collision (Box)" : "Collision";
-        if (ImGui::Selectable(cs, detailComp_ == 2)) detailComp_ = 2;
+        if (ImGui::Selectable(cs, detailComp_ == DetailCollision)) detailComp_ = DetailCollision;
     }
-    if (light && light->lightComp && ImGui::Selectable("Light Component", detailComp_ == 3)) detailComp_ = 3;
+    if (light && light->lightComp && ImGui::Selectable("Light Component", detailComp_ == DetailLight)) detailComp_ = DetailLight;
     for (size_t componentIndex = 0; componentIndex < a->Components().size(); ++componentIndex)
     {
         auto* script = dynamic_cast<UScriptComponent*>(a->Components()[componentIndex].get());
@@ -1501,342 +1501,358 @@ void EditorEngine::DrawDetails()
         const std::string path = script->ScriptPath().empty() ? "Unassigned" : script->ScriptPath().generic_string();
         const std::string label = "Script [" + std::to_string(componentIndex) + "] -- " + path;
         ImGui::PushID(static_cast<int>(componentIndex));
-        if (ImGui::Selectable(label.c_str(), detailComp_ == static_cast<int>(4 + componentIndex)))
+        if (ImGui::Selectable(label.c_str(), detailComp_ == static_cast<int>(DetailScriptBase + componentIndex)))
         {
-            detailComp_ = static_cast<int>(4 + componentIndex);
+            detailComp_ = static_cast<int>(DetailScriptBase + componentIndex);
             scriptValidation_.clear();
         }
         ImGui::PopID();
     }
-    UScriptComponent* selectedScript = detailComp_ >= 4
-        ? ScriptComponentAt(*a, static_cast<size_t>(detailComp_ - 4)) : nullptr;
+    UScriptComponent* selectedScript = detailComp_ >= DetailScriptBase
+        ? ScriptComponentAt(*a, static_cast<size_t>(detailComp_ - DetailScriptBase)) : nullptr;
     // fall back to Root if the selected component does not exist on this actor
-    if ((detailComp_ == 1 && !mc) || (detailComp_ == 2 && !phys) ||
-        (detailComp_ == 3 && !(light && light->lightComp)) || (detailComp_ >= 4 && !selectedScript))
-        detailComp_ = 0;
+    if ((detailComp_ == DetailMesh && !mc) || (detailComp_ == DetailCollision && !phys) ||
+        (detailComp_ == DetailLight && !(light && light->lightComp)) || (detailComp_ >= DetailScriptBase && !selectedScript))
+        detailComp_ = DetailActor;
     ImGui::Separator();
 
-    // Snapshot on edit-start (value unchanged that frame -> correct "before" undo).
-    auto snap = [&] { if (ImGui::IsItemActivated()) PushUndo(); };
     ImGui::BeginDisabled(playing_);
+    if (detailComp_ == DetailActor)
+        DrawActorTransformDetails(*a);
+    else if (detailComp_ == DetailMesh && mc)
+        DrawMeshDetails(*mc);
+    else if (detailComp_ == DetailCollision && phys)
+        DrawCollisionDetails(*phys);
+    else if (detailComp_ == DetailLight && light && light->lightComp)
+        DrawLightDetails(*light);
+    else if (selectedScript)
+        DrawScriptDetails(*a, *selectedScript);
 
-    // ---- Actor (root) transform ----
-    if (detailComp_ == 0)
-    {
-        ImGui::SeparatorText(a->rootComponent.attachParent ? "Transform (Actor, local)" : "Transform (Actor)");
-        glm::vec3 loc = a->rootComponent.relLocation;   // relative to parent (== world if unparented)
-        if (ImGui::DragFloat3("Position", &loc.x, 0.05f))               a->SetActorLocation(loc);
-        snap();
-        glm::vec3 rot = a->GetActorRotation();
-        if (ImGui::DragFloat3("Rotation", &rot.x, 1.0f))                a->SetActorRotation(rot);
-        snap();
-        glm::vec3 scl = a->GetActorScale();
-        if (ImGui::DragFloat3("Scale",    &scl.x, 0.05f, 0.01f, 100.0f)) a->SetActorScale(scl);
-        snap();
-    }
-    // ---- Mesh component ----
-    else if (detailComp_ == 1 && mc)
-    {
-        ImGui::SeparatorText("Mesh Component");
-        const std::string ref = mc->meshRef.empty()
-            ? (mc->mesh ? "(in-memory mesh)" : "(none)") : mc->meshRef;
-        ImGui::Text("Mesh: %s", ref.c_str());
-        if (mc->mesh) ImGui::Text("Triangles: %d", mc->mesh->triangleCount());
+    DrawAddComponentDetails(*a);
+    ImGui::EndDisabled();
+}
 
-        // Procedural primitive tessellation: a sphere's polygon count is its
-        // segment counts. Editing regenerates the (cached) mesh via the descriptor.
+void EditorEngine::SnapshotDetailsEditStart()
+{
+    // Snapshot at the same widget activation boundary as the inspector edits.
+    if (ImGui::IsItemActivated()) PushUndo();
+}
+
+void EditorEngine::DrawActorTransformDetails(AActor& actor)
+{
+    ImGui::SeparatorText(actor.rootComponent.attachParent ? "Transform (Actor, local)" : "Transform (Actor)");
+    glm::vec3 loc = actor.rootComponent.relLocation;   // relative to parent (== world if unparented)
+    if (ImGui::DragFloat3("Position", &loc.x, 0.05f))               actor.SetActorLocation(loc);
+    SnapshotDetailsEditStart();
+    glm::vec3 rot = actor.GetActorRotation();
+    if (ImGui::DragFloat3("Rotation", &rot.x, 1.0f))                actor.SetActorRotation(rot);
+    SnapshotDetailsEditStart();
+    glm::vec3 scl = actor.GetActorScale();
+    if (ImGui::DragFloat3("Scale",    &scl.x, 0.05f, 0.01f, 100.0f)) actor.SetActorScale(scl);
+    SnapshotDetailsEditStart();
+}
+
+void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
+{
+    ImGui::SeparatorText("Mesh Component");
+    const std::string ref = mc.meshRef.empty()
+        ? (mc.mesh ? "(in-memory mesh)" : "(none)") : mc.meshRef;
+    ImGui::Text("Mesh: %s", ref.c_str());
+    if (mc.mesh) ImGui::Text("Triangles: %d", mc.mesh->triangleCount());
+
+    // Procedural primitive tessellation: a sphere's polygon count is its
+    // segment counts. Editing regenerates the (cached) mesh via the descriptor.
+    {
+        std::istringstream iss(mc.meshRef);
+        std::string kind; iss >> kind;
+        float r = 1.0f; int sw = 32, sh = 16;
+        if (kind == "Sphere" && (iss >> r >> sw >> sh))
         {
-            std::istringstream iss(mc->meshRef);
-            std::string kind; iss >> kind;
-            float r = 1.0f; int sw = 32, sh = 16;
-            if (kind == "Sphere" && (iss >> r >> sw >> sh))
+            ImGui::SeparatorText("Tessellation (Sphere)");
+            bool ch = false;
+            ch |= ImGui::SliderInt("Segments W", &sw, 3, 128);  if (ImGui::IsItemActivated()) PushUndo();
+            ch |= ImGui::SliderInt("Segments H", &sh, 2, 128);  if (ImGui::IsItemActivated()) PushUndo();
+            ch |= ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f); if (ImGui::IsItemActivated()) PushUndo();
+            if (ch)
             {
-                ImGui::SeparatorText("Tessellation (Sphere)");
-                bool ch = false;
-                ch |= ImGui::SliderInt("Segments W", &sw, 3, 128);  if (ImGui::IsItemActivated()) PushUndo();
-                ch |= ImGui::SliderInt("Segments H", &sh, 2, 128);  if (ImGui::IsItemActivated()) PushUndo();
-                ch |= ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f); if (ImGui::IsItemActivated()) PushUndo();
-                if (ch)
-                {
-                    char buf[64];
-                    std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
-                    mc->meshRef = buf;
-                    mc->mesh = UMesh::Resolve(buf);            // cached generate/share
-                }
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
+                mc.meshRef = buf;
+                mc.mesh = UMesh::Resolve(buf);            // cached generate/share
             }
-            else if (kind == "Cube")
-                ImGui::TextDisabled("Cube: 12 triangles (fixed)");
         }
+        else if (kind == "Cube")
+            ImGui::TextDisabled("Cube: 12 triangles (fixed)");
+    }
 
-        glm::vec3 mloc = mc->relLocation;
-        if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc->relLocation = mloc; mc->MarkDirty(); }
-        snap();
-        glm::vec3 mrot = mc->relRotation;
-        if (ImGui::DragFloat3("Rotation", &mrot.x, 1.0f))  { mc->relRotation = mrot; mc->MarkDirty(); }
-        snap();
-        glm::vec3 mscl = mc->relScale;
-        if (ImGui::DragFloat3("Scale",    &mscl.x, 0.05f, 0.01f, 100.0f)) { mc->relScale = mscl; mc->MarkDirty(); }
-        snap();
+    glm::vec3 mloc = mc.relLocation;
+    if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc.relLocation = mloc; mc.MarkDirty(); }
+    SnapshotDetailsEditStart();
+    glm::vec3 mrot = mc.relRotation;
+    if (ImGui::DragFloat3("Rotation", &mrot.x, 1.0f))  { mc.relRotation = mrot; mc.MarkDirty(); }
+    SnapshotDetailsEditStart();
+    glm::vec3 mscl = mc.relScale;
+    if (ImGui::DragFloat3("Scale",    &mscl.x, 0.05f, 0.01f, 100.0f)) { mc.relScale = mscl; mc.MarkDirty(); }
+    SnapshotDetailsEditStart();
 
-        ImGui::Button(mc->mesh ? "Replace Mesh  (drop asset / click)"
-                               : "Assign Mesh  (drop asset / click)", ImVec2(-1, 0));
+    ImGui::Button(mc.mesh ? "Replace Mesh  (drop asset / click)"
+                           : "Assign Mesh  (drop asset / click)", ImVec2(-1, 0));
+    if (ImGui::BeginDragDropTarget())
+    {
+        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH"))
+        {
+            std::string p = CopyToContent(std::string((const char*)pl->Data));
+            if (UMesh* nm = LoadMeshFile(p))
+            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (ImGui::IsItemClicked())
+    {
+        std::string p = FFileDialog::OpenAsset();
+        if (!p.empty())
+        {
+            p = CopyToContent(p);
+            if (UMesh* nm = LoadMeshFile(p))
+            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
+        }
+    }
+    if (mc.mesh)
+    {
+        // ---- Shared Material ASSET slot (Content/*.material) ----
+        ImGui::SeparatorText("Material");
+        ImGui::Text("Asset: %s", mc.materialRef.empty() ? "(none -- using override/mesh)" : mc.materialRef.c_str());
+        ImGui::Button(mc.materialRef.empty() ? "Assign Material  (drop / pick)"
+                                              : "Change Material  (drop / pick)", ImVec2(-1, 0));
         if (ImGui::BeginDragDropTarget())
         {
-            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH"))
-            {
-                std::string p = CopyToContent(std::string((const char*)pl->Data));
-                if (UMesh* nm = LoadMeshFile(p))
-                { PushUndo(); mc->mesh = nm; mc->meshRef = p; content_.clear(); ScanContent(); }
-            }
+            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
+            { PushUndo(); mc.materialRef = std::string((const char*)pl->Data);
+              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
+            ImGui::EndDragDropTarget();
+        }
+        if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickMat");
+        if (ImGui::BeginPopup("PickMat"))
+        {
+            bool any = false;
+            for (const FEditorContentAsset& e : content_)
+                if (e.category == "Material")
+                { const std::string label = e.relativePath.generic_string();
+                  any = true; if (ImGui::MenuItem(label.c_str()))
+                    { PushUndo(); mc.materialRef = ResolveEditorContentPath(contentDir_, e).string();
+                      mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); } }
+            if (!any) ImGui::TextDisabled("(no .material in Content/)");
+            ImGui::EndPopup();
+        }
+        if (!mc.materialRef.empty())
+        {
+            ImGui::SameLine(); if (ImGui::SmallButton("Edit")) { matEditPath_ = mc.materialRef; showMatEditor_ = true; }
+            ImGui::SameLine(); if (ImGui::SmallButton("Clear"))
+            { PushUndo(); mc.materialRef.clear(); mc.sharedMaterial = nullptr; }
+        }
+
+        // Per-instance texture repeat (this object only, not the shared material).
+        glm::vec2 tiling = mc.uvTiling;
+        if (ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f))
+        { mc.uvTiling = tiling; }
+        SnapshotDetailsEditStart();
+        ImGui::Separator();
+
+        if (mc.sharedMaterial)   // editing the shared asset -> affects every user
+        {
+            ImGui::TextColored(ImVec4(0.7f, 0.8f, 0.9f, 1), "Shared asset -- edits affect all users.");
+            DrawMaterialFields(*mc.sharedMaterial);
+            if (ImGui::Button("Save to .material"))
+            { mc.materialRef = SaveMaterialAsset(mc.materialRef, *mc.sharedMaterial);
+              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
+        }
+        else                      // per-instance override (or the mesh's own default)
+        {
+            Material& displayed = mc.hasMaterialOverride ? mc.materialOverride : mc.mesh->material;
+            DrawMaterialFields(displayed, &mc);
+        }
+    }
+}
+
+void EditorEngine::DrawCollisionDetails(UPrimitiveComponent& phys)
+{
+    ImGui::SeparatorText("Collision Transform");
+    glm::vec3 off = phys.localOffset;
+    if (ImGui::DragFloat3("Position", &off.x, 0.05f)) phys.localOffset = off;
+    SnapshotDetailsEditStart();
+    if (phys.GetShape() == EShape::Sphere)
+    { ImGui::DragFloat ("Radius (size)", &static_cast<USphereComponent*>(&phys)->radius, 0.05f, 0.01f, 1000.0f); SnapshotDetailsEditStart(); }
+    else if (phys.GetShape() == EShape::Box)
+    { ImGui::DragFloat3("Half Extents (size)", &static_cast<UBoxComponent*>(&phys)->halfExtents.x, 0.05f, 0.01f, 1000.0f); SnapshotDetailsEditStart(); }
+
+    ImGui::SeparatorText("Rigid Body");
+    bool simulate = phys.bSimulate;
+    if (ImGui::Checkbox("Simulate Physics", &simulate))
+    { PushUndo(); phys.bSimulate = simulate; }
+    ImGui::SameLine(); ImGui::TextDisabled(phys.IsStatic() ? "(static)" : "(dynamic)");
+    ImGui::BeginDisabled(!phys.bSimulate);
+    ImGui::DragFloat("Mass",        &phys.mass,        0.1f,  0.0f, 100.0f); SnapshotDetailsEditStart();
+    ImGui::DragFloat("Restitution", &phys.restitution, 0.01f, 0.0f, 1.0f);  SnapshotDetailsEditStart();
+    ImGui::DragFloat("Friction",    &phys.friction,    0.01f, 0.0f, 1.0f);  SnapshotDetailsEditStart();
+    bool affectedByGravity = phys.bAffectedByGravity;
+    if (ImGui::Checkbox("Affected by Gravity", &affectedByGravity))
+    { PushUndo(); phys.bAffectedByGravity = affectedByGravity; }
+    ImGui::EndDisabled();
+}
+
+void EditorEngine::DrawLightDetails(ALight& light)
+{
+    LightComponent* lc = light.lightComp;
+    if (dynamic_cast<EnvironmentLightComponent*>(lc)) ImGui::SeparatorText("Environment Light (GI)");
+    else                                              ImGui::SeparatorText("Point Light");
+    ImGui::ColorEdit3("Light Color", &lc->LightColor.x);                       SnapshotDetailsEditStart();
+    ImGui::DragFloat3("Intensity",   &lc->LightIntensity.x, 0.05f, 0.0f, 50.0f); SnapshotDetailsEditStart();
+
+    if (auto* el = dynamic_cast<EnvironmentLightComponent*>(lc))
+    {
+        // Sky image (HDRI / image): an actor-placed sky texture. Dropping or
+        // picking copies it into Content/ so it serializes with the world and
+        // is restored on reload. When set, it overrides the gradient + the
+        // global sky in every render mode.
+        ImGui::SeparatorText("Sky Image (HDRI)");
+        ImGui::Text("Image: %s", el->skyTexPath.empty() ? "(none -- gradient)" : el->skyTexPath.c_str());
+        ImGui::Button("Set Sky Image  (drop image / click)", ImVec2(-1, 0));
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_TEX"))
+            { PushUndo(); el->skyTexPath = CopyToContent(std::string((const char*)pl->Data)); content_.clear(); ScanContent(); }
             ImGui::EndDragDropTarget();
         }
         if (ImGui::IsItemClicked())
         {
             std::string p = FFileDialog::OpenAsset();
-            if (!p.empty())
-            {
-                p = CopyToContent(p);
-                if (UMesh* nm = LoadMeshFile(p))
-                { PushUndo(); mc->mesh = nm; mc->meshRef = p; content_.clear(); ScanContent(); }
-            }
+            if (!p.empty()) { PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
         }
-        if (mc->mesh)
+        if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { PushUndo(); el->skyTexPath.clear(); }
+        ImGui::Separator();
+
+        // Time of day (sun position): one slider drives the whole day look
+        // (sky gradient + light color/intensity) via applyTimeOfDay.
+        ImGui::SeparatorText("Time of Day (sun position)");
+        float tod = el->timeOfDay;
+        const bool timeOfDayChanged = ImGui::SliderFloat("Hour (0=night 12=noon 24=night)", &tod, 0.0f, 24.0f, "%.1f h");
+        SnapshotDetailsEditStart();
+        if (timeOfDayChanged)
+        { el->timeOfDay = tod; EnvironmentLightComponent::applyTimeOfDay(*el, tod); }
+        auto preset = [&](const char* label, float h)
         {
-            // ---- Shared Material ASSET slot (Content/*.material) ----
-            ImGui::SeparatorText("Material");
-            ImGui::Text("Asset: %s", mc->materialRef.empty() ? "(none -- using override/mesh)" : mc->materialRef.c_str());
-            ImGui::Button(mc->materialRef.empty() ? "Assign Material  (drop / pick)"
-                                                  : "Change Material  (drop / pick)", ImVec2(-1, 0));
-            if (ImGui::BeginDragDropTarget())
-            {
-                if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-                { PushUndo(); mc->materialRef = std::string((const char*)pl->Data);
-                  mc->sharedMaterial = UMaterial::Resolve(mc->materialRef); }
-                ImGui::EndDragDropTarget();
-            }
-            if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickMat");
-            if (ImGui::BeginPopup("PickMat"))
-            {
-                bool any = false;
-                for (const FEditorContentAsset& e : content_)
-                    if (e.category == "Material")
-                    { const std::string label = e.relativePath.generic_string();
-                      any = true; if (ImGui::MenuItem(label.c_str()))
-                        { PushUndo(); mc->materialRef = ResolveEditorContentPath(contentDir_, e).string();
-                          mc->sharedMaterial = UMaterial::Resolve(mc->materialRef); } }
-                if (!any) ImGui::TextDisabled("(no .material in Content/)");
-                ImGui::EndPopup();
-            }
-            if (!mc->materialRef.empty())
-            {
-                ImGui::SameLine(); if (ImGui::SmallButton("Edit")) { matEditPath_ = mc->materialRef; showMatEditor_ = true; }
-                ImGui::SameLine(); if (ImGui::SmallButton("Clear"))
-                { PushUndo(); mc->materialRef.clear(); mc->sharedMaterial = nullptr; }
-            }
-
-            // Per-instance texture repeat (this object only, not the shared material).
-            glm::vec2 tiling = mc->uvTiling;
-            if (ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f))
-            { mc->uvTiling = tiling; }
-            snap();
-            ImGui::Separator();
-
-            if (mc->sharedMaterial)   // editing the shared asset -> affects every user
-            {
-                ImGui::TextColored(ImVec4(0.7f, 0.8f, 0.9f, 1), "Shared asset -- edits affect all users.");
-                DrawMaterialFields(*mc->sharedMaterial);
-                if (ImGui::Button("Save to .material"))
-                { mc->materialRef = SaveMaterialAsset(mc->materialRef, *mc->sharedMaterial);
-                  mc->sharedMaterial = UMaterial::Resolve(mc->materialRef); }
-            }
-            else                      // per-instance override (or the mesh's own default)
-            {
-                Material& displayed = mc->hasMaterialOverride ? mc->materialOverride : mc->mesh->material;
-                DrawMaterialFields(displayed, mc);
-            }
-        }
-    }
-    // ---- Collision component: its own transform (offset + size) + rigid body ----
-    else if (detailComp_ == 2 && phys)
-    {
-        ImGui::SeparatorText("Collision Transform");
-        glm::vec3 off = phys->localOffset;
-        if (ImGui::DragFloat3("Position", &off.x, 0.05f)) phys->localOffset = off;
-        snap();
-        if (phys->GetShape() == EShape::Sphere)
-        { ImGui::DragFloat ("Radius (size)", &static_cast<USphereComponent*>(phys)->radius, 0.05f, 0.01f, 1000.0f); snap(); }
-        else if (phys->GetShape() == EShape::Box)
-        { ImGui::DragFloat3("Half Extents (size)", &static_cast<UBoxComponent*>(phys)->halfExtents.x, 0.05f, 0.01f, 1000.0f); snap(); }
-
-        ImGui::SeparatorText("Rigid Body");
-        bool simulate = phys->bSimulate;
-        if (ImGui::Checkbox("Simulate Physics", &simulate))
-        { PushUndo(); phys->bSimulate = simulate; }
-        ImGui::SameLine(); ImGui::TextDisabled(phys->IsStatic() ? "(static)" : "(dynamic)");
-        ImGui::BeginDisabled(!phys->bSimulate);
-        ImGui::DragFloat("Mass",        &phys->mass,        0.1f,  0.0f, 100.0f); snap();
-        ImGui::DragFloat("Restitution", &phys->restitution, 0.01f, 0.0f, 1.0f);  snap();
-        ImGui::DragFloat("Friction",    &phys->friction,    0.01f, 0.0f, 1.0f);  snap();
-        bool affectedByGravity = phys->bAffectedByGravity;
-        if (ImGui::Checkbox("Affected by Gravity", &affectedByGravity))
-        { PushUndo(); phys->bAffectedByGravity = affectedByGravity; }
-        ImGui::EndDisabled();
-    }
-    // ---- Light component ----
-    else if (detailComp_ == 3 && light && light->lightComp)
-    {
-        LightComponent* lc = light->lightComp;
-        if (dynamic_cast<EnvironmentLightComponent*>(lc)) ImGui::SeparatorText("Environment Light (GI)");
-        else                                              ImGui::SeparatorText("Point Light");
-        ImGui::ColorEdit3("Light Color", &lc->LightColor.x);                       snap();
-        ImGui::DragFloat3("Intensity",   &lc->LightIntensity.x, 0.05f, 0.0f, 50.0f); snap();
-
-        if (auto* el = dynamic_cast<EnvironmentLightComponent*>(lc))
-        {
-            // Sky image (HDRI / image): an actor-placed sky texture. Dropping or
-            // picking copies it into Content/ so it serializes with the world and
-            // is restored on reload. When set, it overrides the gradient + the
-            // global sky in every render mode.
-            ImGui::SeparatorText("Sky Image (HDRI)");
-            ImGui::Text("Image: %s", el->skyTexPath.empty() ? "(none -- gradient)" : el->skyTexPath.c_str());
-            ImGui::Button("Set Sky Image  (drop image / click)", ImVec2(-1, 0));
-            if (ImGui::BeginDragDropTarget())
-            {
-                if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_TEX"))
-                { PushUndo(); el->skyTexPath = CopyToContent(std::string((const char*)pl->Data)); content_.clear(); ScanContent(); }
-                ImGui::EndDragDropTarget();
-            }
-            if (ImGui::IsItemClicked())
-            {
-                std::string p = FFileDialog::OpenAsset();
-                if (!p.empty()) { PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
-            }
-            if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { PushUndo(); el->skyTexPath.clear(); }
-            ImGui::Separator();
-
-            // Time of day (sun position): one slider drives the whole day look
-            // (sky gradient + light color/intensity) via applyTimeOfDay.
-            ImGui::SeparatorText("Time of Day (sun position)");
-            float tod = el->timeOfDay;
-            const bool timeOfDayChanged = ImGui::SliderFloat("Hour (0=night 12=noon 24=night)", &tod, 0.0f, 24.0f, "%.1f h");
-            snap();
-            if (timeOfDayChanged)
-            { el->timeOfDay = tod; EnvironmentLightComponent::applyTimeOfDay(*el, tod); }
-            auto preset = [&](const char* label, float h)
-            {
-                if (ImGui::SmallButton(label))
-                { PushUndo(); el->timeOfDay = h; EnvironmentLightComponent::applyTimeOfDay(*el, h); }
-            };
-            preset("Sunrise", 7.0f);  ImGui::SameLine();
-            preset("Noon",   12.0f);  ImGui::SameLine();
-            preset("Sunset", 17.0f);  ImGui::SameLine();
-            preset("Night",   0.0f);
-            ImGui::Separator();
-
-            ImGui::ColorEdit3("Sky Horizon", &el->horizonColor.x);  snap();
-            ImGui::ColorEdit3("Sky Zenith",  &el->zenithColor.x);   snap();
-            ImGui::DragFloat ("Sky Exponent", &el->skyExp, 0.02f, 0.05f, 8.0f); snap();
-            ImGui::TextDisabled("Drives hemisphere GI + sky (all render modes)");
-        }
-        else
-            ImGui::TextDisabled("Position = actor transform (Root)");
-    }
-    // ---- Script component ----
-    else if (selectedScript)
-    {
-        ImGui::SeparatorText("Script Component");
-        bool enabled = selectedScript->IsEnabled();
-        if (ImGui::Checkbox("Enabled", &enabled))
-        { PushUndo(); selectedScript->SetEnabled(enabled); }
-
-        const std::string current = selectedScript->ScriptPath().empty()
-            ? "Unassigned" : selectedScript->ScriptPath().generic_string();
-        ImGui::TextWrapped("Script: %s", current.c_str());
-        if (!scriptValidation_.empty())
-            ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.30f, 1.0f), "%s", scriptValidation_.c_str());
-        else if (selectedScript->ScriptPath().empty())
-            ImGui::TextDisabled("Validation: unassigned (valid; it will not execute)");
-        else
-            ImGui::TextDisabled("Validation: assigned for the next Play session");
-
-        auto assign = [&](const std::filesystem::path& selected)
-        {
-            const auto result = AssignEditorLuaScript(*selectedScript, selected, contentDir_, [&] { PushUndo(); });
-            scriptValidation_ = result.validationMessage;
-            if (result.succeeded) { content_.clear(); ScanContent(); }
+            if (ImGui::SmallButton(label))
+            { PushUndo(); el->timeOfDay = h; EnvironmentLightComponent::applyTimeOfDay(*el, h); }
         };
+        preset("Sunrise", 7.0f);  ImGui::SameLine();
+        preset("Noon",   12.0f);  ImGui::SameLine();
+        preset("Sunset", 17.0f);  ImGui::SameLine();
+        preset("Night",   0.0f);
+        ImGui::Separator();
 
-        ImGui::Button(selectedScript->ScriptPath().empty()
-            ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));
-        if (ImGui::BeginDragDropTarget())
-        {
-            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA"))
-                assign(std::string(static_cast<const char*>(payload->Data)));
-            ImGui::EndDragDropTarget();
-        }
-        if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickScriptAsset");
-        std::filesystem::path pickedScript;
-        if (ImGui::BeginPopup("PickScriptAsset"))
-        {
-            bool any = false;
-            for (size_t assetIndex = 0; assetIndex < content_.size(); ++assetIndex)
-            {
-                const FEditorContentAsset& entry = content_[assetIndex];
-                if (entry.category == "Script")
-                {
-                    any = true;
-                    const std::string label = entry.relativePath.generic_string();
-                    if (ImGui::MenuItem(label.c_str()))
-                        pickedScript = SelectEditorScriptAsset(contentDir_, content_, assetIndex);
-                }
-            }
-            if (!any) ImGui::TextDisabled("(no .lua files beneath Content/Scripts)");
-            ImGui::EndPopup();
-        }
-        // Assignment refreshes content_; do it only after iteration has ended so
-        // the popup never retains an invalidated vector reference/iterator.
-        if (!pickedScript.empty()) assign(pickedScript);
-
-        if (ImGui::Button("Import External .lua..."))
-        {
-            const std::string selected = FFileDialog::OpenLuaScript();
-            if (!selected.empty()) assign(selected);
-        }
-        if (!selectedScript->ScriptPath().empty())
-        {
-            ImGui::SameLine();
-            if (ImGui::Button("Clear"))
-            { PushUndo(); selectedScript->ClearScriptPath(); scriptValidation_.clear(); }
-        }
-        if (ImGui::Button("Remove Component"))
-        {
-            PushUndo();
-            if (a->RemoveNonSpatialComponent(selectedScript))
-            { detailComp_ = 0; scriptValidation_.clear(); }
-        }
+        ImGui::ColorEdit3("Sky Horizon", &el->horizonColor.x);  SnapshotDetailsEditStart();
+        ImGui::ColorEdit3("Sky Zenith",  &el->zenithColor.x);   SnapshotDetailsEditStart();
+        ImGui::DragFloat ("Sky Exponent", &el->skyExp, 0.02f, 0.05f, 8.0f); SnapshotDetailsEditStart();
+        ImGui::TextDisabled("Drives hemisphere GI + sky (all render modes)");
     }
+    else
+        ImGui::TextDisabled("Position = actor transform (Root)");
+}
 
-    // ---- Add Component (available from any view) ----
+void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
+{
+    ImGui::SeparatorText("Script Component");
+    bool enabled = script.IsEnabled();
+    if (ImGui::Checkbox("Enabled", &enabled))
+    { PushUndo(); script.SetEnabled(enabled); }
+
+    const std::string current = script.ScriptPath().empty()
+        ? "Unassigned" : script.ScriptPath().generic_string();
+    ImGui::TextWrapped("Script: %s", current.c_str());
+    if (!scriptValidation_.empty())
+        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.30f, 1.0f), "%s", scriptValidation_.c_str());
+    else if (script.ScriptPath().empty())
+        ImGui::TextDisabled("Validation: unassigned (valid; it will not execute)");
+    else
+        ImGui::TextDisabled("Validation: assigned for the next Play session");
+
+    auto assign = [&](const std::filesystem::path& selected)
+    {
+        const auto result = AssignEditorLuaScript(script, selected, contentDir_, [&] { PushUndo(); });
+        scriptValidation_ = result.validationMessage;
+        if (result.succeeded) { content_.clear(); ScanContent(); }
+    };
+
+    ImGui::Button(script.ScriptPath().empty()
+        ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));
+    if (ImGui::BeginDragDropTarget())
+    {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA"))
+            assign(std::string(static_cast<const char*>(payload->Data)));
+        ImGui::EndDragDropTarget();
+    }
+    if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickScriptAsset");
+    std::filesystem::path pickedScript;
+    if (ImGui::BeginPopup("PickScriptAsset"))
+    {
+        bool any = false;
+        for (size_t assetIndex = 0; assetIndex < content_.size(); ++assetIndex)
+        {
+            const FEditorContentAsset& entry = content_[assetIndex];
+            if (entry.category == "Script")
+            {
+                any = true;
+                const std::string label = entry.relativePath.generic_string();
+                if (ImGui::MenuItem(label.c_str()))
+                    pickedScript = SelectEditorScriptAsset(contentDir_, content_, assetIndex);
+            }
+        }
+        if (!any) ImGui::TextDisabled("(no .lua files beneath Content/Scripts)");
+        ImGui::EndPopup();
+    }
+    // Assignment refreshes content_; do it only after iteration has ended so
+    // the popup never retains an invalidated vector reference/iterator.
+    if (!pickedScript.empty()) assign(pickedScript);
+
+    if (ImGui::Button("Import External .lua..."))
+    {
+        const std::string selected = FFileDialog::OpenLuaScript();
+        if (!selected.empty()) assign(selected);
+    }
+    if (!script.ScriptPath().empty())
+    {
+        ImGui::SameLine();
+        if (ImGui::Button("Clear"))
+        { PushUndo(); script.ClearScriptPath(); scriptValidation_.clear(); }
+    }
+    if (ImGui::Button("Remove Component"))
+    {
+        PushUndo();
+        if (actor.RemoveNonSpatialComponent(&script))
+        { detailComp_ = DetailActor; scriptValidation_.clear(); }
+    }
+}
+
+void EditorEngine::DrawAddComponentDetails(AActor& actor)
+{
     ImGui::Spacing();
     if (ImGui::Button("+ Add Component")) ImGui::OpenPopup("AddComponent");
     if (ImGui::BeginPopup("AddComponent"))
     {
-        if (!a->physics && ImGui::MenuItem("Sphere Collision"))
-        { PushUndo(); auto* s = new USphereComponent(a); s->radius = 1.0f; a->SetPhysics(s); detailComp_ = 2; }
-        if (!a->physics && ImGui::MenuItem("Box Collision"))
-        { PushUndo(); auto* b = new UBoxComponent(a); b->halfExtents = glm::vec3(1.0f); a->SetPhysics(b); detailComp_ = 2; }
-        if (a->physics) ImGui::TextDisabled("(already has a collider)");
+        if (!actor.physics && ImGui::MenuItem("Sphere Collision"))
+        { PushUndo(); auto* s = new USphereComponent(&actor); s->radius = 1.0f; actor.SetPhysics(s); detailComp_ = DetailCollision; }
+        if (!actor.physics && ImGui::MenuItem("Box Collision"))
+        { PushUndo(); auto* b = new UBoxComponent(&actor); b->halfExtents = glm::vec3(1.0f); actor.SetPhysics(b); detailComp_ = DetailCollision; }
+        if (actor.physics) ImGui::TextDisabled("(already has a collider)");
         if (ImGui::MenuItem("Script Component"))
         {
             PushUndo();
-            a->AddComponent<UScriptComponent>();
-            detailComp_ = static_cast<int>(4 + a->Components().size() - 1);
+            actor.AddComponent<UScriptComponent>();
+            detailComp_ = static_cast<int>(DetailScriptBase + actor.Components().size() - 1);
             scriptValidation_.clear();
         }
         ImGui::EndPopup();
     }
-
-    ImGui::EndDisabled();
 }
 
 void EditorEngine::DrawViewport()
@@ -2034,7 +2050,7 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     // Only the SELECTED actor's collider, and only while its Collision component
     // is the one selected in Details (Unreal-style: collision shown on select).
     auto& actors = ActiveWorld().GetScene().Actors;
-    if (detailComp_ != 2 || selected_ < 0 || selected_ >= (int)actors.size()) return;
+    if (detailComp_ != DetailCollision || selected_ < 0 || selected_ >= (int)actors.size()) return;
     UPrimitiveComponent* sel = actors[selected_]->physics;
     if (!sel) return;
 

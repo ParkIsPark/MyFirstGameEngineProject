@@ -12,6 +12,7 @@
 
 class UMesh;
 class AActor;
+class ALight;
 
 // ---------------------------------------------------------------------------
 // EditorEngine (page 7) — an Engine variant that overlays a Dear ImGui editor
@@ -75,6 +76,13 @@ private:
     void DrawToolbar();
     void DrawOutliner();
     void DrawDetails();
+    void DrawActorTransformDetails(AActor& actor);
+    void DrawMeshDetails(UMeshComponent& mc);
+    void DrawCollisionDetails(UPrimitiveComponent& phys);
+    void DrawLightDetails(ALight& light);
+    void DrawScriptDetails(AActor& actor, UScriptComponent& script);
+    void DrawAddComponentDetails(AActor& actor);
+    void SnapshotDetailsEditStart();
     void DrawViewport();
     void DrawContentBrowser();
     void DrawBuildLog();                  // background-build output panel
@@ -125,7 +133,12 @@ private:
     bool gizmoLocal_ = false;    // gizmo space: false=World, true=Local
     bool playing_    = false;    // Editor vs PIE (Stage 5)
     int  selected_   = -1;       // index into editorWorld_ actors
-    int  detailComp_ = 0;        // selected component in Details: 0 Actor 1 Mesh 2 Collision 3 Light
+    static constexpr int DetailActor = 0;
+    static constexpr int DetailMesh = 1;
+    static constexpr int DetailCollision = 2;
+    static constexpr int DetailLight = 3;
+    static constexpr int DetailScriptBase = 4;
+    int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
     std::vector<UWorld*> undoStack_, redoStack_;   // in-memory world snapshots (clones)
