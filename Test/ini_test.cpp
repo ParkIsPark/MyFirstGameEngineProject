@@ -80,6 +80,39 @@ int main()
         ck("T10", "missing ini -> false + defaults", !missing && d.width == 1280 && d.windowTitle == "Engine");
     }
 
+    // Catches Project Settings rebuilding known sections and dropping other keys.
+    {
+        const char* path = "ini_test.settings.tmp";
+        writeFile(path,
+            "# Keep project-owned settings\n[Display]\nTitle = Custom Game\nWidth = 960\nHeight = 540\nVSync = 0\n"
+            "[rEnDeR]\nGISamples = 7\nShadowSamples = 5\nCustomRender = keep\nRayTracing = 0\n"
+            "[Startup]\nDefaultWorld = OldWorld\nCustomStartup = keep too\n"
+            "[Physics]\nGravity = 0 -3 0\n");
+        FRenderFeatures features;
+        features.rayTracing = true;
+        features.rayTracedGI = false;
+        features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+        const bool saved = FProjectDescriptor::SaveProjectSettings(path, "NewWorld", features);
+        FIniFile reloaded;
+        FProjectDescriptor descriptor;
+        const bool loaded = reloaded.LoadFromFile(path) && descriptor.LoadSettings(path);
+        // An existing file cannot be used as a parent directory: saving must fail.
+        const bool rejected = !FProjectDescriptor::SaveProjectSettings(
+            "ini_test.settings.tmp/blocked.ini", "Ignored", features);
+        ck("T11", "Project Settings updates selected fields and preserves other keys",
+            saved && loaded && rejected && descriptor.startupWorld == "NewWorld" &&
+            descriptor.windowTitle == "Custom Game" && descriptor.width == 960 && descriptor.height == 540 &&
+            descriptor.defaultRenderFeatures.hardwareRaster && descriptor.defaultRenderFeatures.rayTracing &&
+            !descriptor.defaultRenderFeatures.rayTracedGI &&
+            descriptor.defaultRenderFeatures.rayTracingBackend == ERayTracingBackend::CompatibleGL33 &&
+            reloaded.GetInt("Display", "VSync", -1) == 0 &&
+            reloaded.GetInt("Render", "GISamples") == 7 && reloaded.GetInt("Render", "ShadowSamples") == 5 &&
+            reloaded.GetString("Render", "CustomRender") == "keep" &&
+            reloaded.GetString("Startup", "CustomStartup") == "keep too" &&
+            reloaded.GetVec3("Physics", "Gravity") == glm::vec3(0, -3, 0));
+        std::remove(path);
+    }
+
     std::printf("=== ini: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

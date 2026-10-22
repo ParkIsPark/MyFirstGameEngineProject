@@ -39,5 +39,11 @@ struct FProjectDescriptor
     bool LoadProject(const char* projPath);
     bool LoadSettings(const char* iniPath);
 
+    // Update only the Project Settings fields; preserve unrelated INI keys.
+    // Returns false on read/write failure. Does not change this descriptor.
+    static bool SaveProjectSettings(const char* iniPath,
+                                    const std::string& defaultWorld,
+                                    const FRenderFeatures& features);
+
     static const char* RayTracingBackendName(ERayTracingBackend backend);
 };

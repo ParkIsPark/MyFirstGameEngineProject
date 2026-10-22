@@ -888,8 +888,6 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
         ImGui::EndMenu();
     }
-    if (ImGui::BeginMenu("Window")) { ImGui::MenuItem("Reset Layout"); ImGui::EndMenu(); }
-    if (ImGui::BeginMenu("Help"))   { ImGui::MenuItem("About"); ImGui::EndMenu(); }
 
     const char* title = "MyEngine Editor -- DefaultWorld.world";
     ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(title).x - 16);
@@ -1150,17 +1148,19 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
 
 // Project Settings: choose the DefaultWorld loaded on editor startup (and by a
 // packaged game). Persisted to Setting/DefaultEngine.ini [Startup] DefaultWorld,
-// preserving the [Display]/[Render] sections FProjectDescriptor reads.
+// preserving all unrelated settings in the existing INI file.
 void EditorEngine::DrawProjectSettings()
 {
     namespace fs = std::filesystem;
     static char buf[128];
     static FRenderFeatures projectFeatures;
+    static bool saveFailed = false;
     ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Project Settings", &showProjectSettings_))
     {
         if (ImGui::IsWindowAppearing())
         {
+            saveFailed = false;
             FIniFile ini; std::string def;
             if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", "");
             FProjectDescriptor descriptor;
@@ -1203,27 +1203,18 @@ void EditorEngine::DrawProjectSettings()
         ImGui::Separator();
         if (ImGui::Button("Save"))
         {
-            FIniFile ini; ini.LoadFromFile("Setting/DefaultEngine.ini");   // preserve existing keys
-            const std::string title = ini.GetString("Display", "Title", "MyEngine Editor");
-            const int dw = ini.GetInt("Display", "Width", 1280), dh = ini.GetInt("Display", "Height", 800);
-            const FRenderQuality quality = ReadRenderQuality(ini, "Render", FRenderQuality{});
-            std::error_code ec; fs::create_directories("Setting", ec);
-            std::ofstream f("Setting/DefaultEngine.ini");
-            if (f) f << "# Engine boot settings (edited via Project Settings).\n"
-                     << "[Display]\nTitle = " << title << "\nWidth = " << dw << "\nHeight = " << dh << "\n\n";
-            if (f) WriteRenderQuality(f, "Render", quality);
-            if (f) f << "HardwareRaster = 1\n"
-                     << "RayTracing = " << (projectFeatures.rayTracing ? 1 : 0) << "\n"
-                     << "RayTracedShadows = " << (projectFeatures.rayTracedShadows ? 1 : 0) << "\n"
-                     << "RayTracedGI = " << (projectFeatures.rayTracedGI ? 1 : 0) << "\n"
-                     << "RayTracedReflections = " << (projectFeatures.rayTracedReflections ? 1 : 0) << "\n"
-                     << "RayTracedTranslucency = " << (projectFeatures.rayTracedTranslucency ? 1 : 0) << "\n"
-                     << "RayTracingBackend = " << FProjectDescriptor::RayTracingBackendName(projectFeatures.rayTracingBackend) << "\n\n"
-                     << "[Startup]\nDefaultWorld = " << buf << "\n";
-            proj_.defaultRenderFeatures = projectFeatures;
-            std::printf("[Editor] DefaultWorld = %s\n", buf);
+            saveFailed = !FProjectDescriptor::SaveProjectSettings(
+                "Setting/DefaultEngine.ini", buf, projectFeatures);
+            if (!saveFailed)
+            {
+                proj_.defaultRenderFeatures = projectFeatures;
+                proj_.startupWorld = buf;
+                std::printf("[Editor] DefaultWorld = %s\n", buf);
+            }
+            else std::fprintf(stderr, "[Editor] Could not save Setting/DefaultEngine.ini\n");
         }
         ImGui::SameLine(); ImGui::TextDisabled("-> Setting/DefaultEngine.ini");
+        if (saveFailed) ImGui::TextWrapped("Could not save project settings. Check the file and folder permissions.");
     }
     ImGui::End();
 }
@@ -1275,7 +1266,7 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", worldRenderer_.Stats().backendReason.c_str());
         }
         ImGui::SameLine(ImGui::GetWindowWidth() - 150);
-        ImGui::TextDisabled("Alt+P Play  *  %.0f FPS", ImGui::GetIO().Framerate);
+        ImGui::TextDisabled("%.0f FPS", ImGui::GetIO().Framerate);
     }
     ImGui::End();
 }

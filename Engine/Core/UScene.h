@@ -15,7 +15,6 @@ public:
     std::vector<float> outputImage;
 
     std::vector<AActor*> Actors;
-    std::vector<ALight*> Lights;
 
     // World render option (EShadingModel order: 0 Flat, 1 Gouraud, 2 Phong).
     // Stored as int to avoid a Core->Rasterizer dependency; serialized in [World].

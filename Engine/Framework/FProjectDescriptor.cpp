@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cctype>
 #include <iostream>
+#include <filesystem>
+#include <vector>
 
 namespace
 {
@@ -160,4 +162,92 @@ bool FProjectDescriptor::LoadSettings(const char* iniPath)
     applyNamedFeatures(ini, "Render", defaultRenderFeatures); // named fields win over Mode
     if (ini.Has("Startup", "DefaultWorld")) startupWorld = ini.GetString("Startup", "DefaultWorld");
     return true;
+}
+
+bool FProjectDescriptor::SaveProjectSettings(const char* iniPath,
+                                            const std::string& defaultWorld,
+                                            const FRenderFeatures& features)
+{
+    if (!iniPath || !*iniPath) return false;
+    std::vector<std::string> lines;
+    std::ifstream input(iniPath);
+    std::error_code ec;
+    if (!input.is_open())
+    {
+        // A missing file may be created; an unreadable existing file must not
+        // be overwritten with just the edited fields.
+        const bool exists = std::filesystem::exists(iniPath, ec);
+        if (exists || ec) return false;
+    }
+    else
+    {
+        std::string line;
+        while (std::getline(input, line)) lines.push_back(line);
+        if (input.bad()) return false;
+        input.close();
+    }
+
+    struct FSetting { const char* key; std::string value; bool found = false; };
+    auto updateSection = [&](const char* name, std::vector<FSetting> settings)
+    {
+        const std::string target = lower(name);
+        std::string section;
+        bool foundSection = false;
+        std::size_t insertAt = lines.size();
+        for (std::size_t i = 0; i < lines.size(); ++i)
+        {
+            const std::size_t hash = lines[i].find('#');
+            const std::string text = trim(lines[i].substr(0, hash));
+            if (text.empty()) continue;
+            if (text.front() == '[' && text.back() == ']')
+            {
+                if (section == target) insertAt = i;
+                section = lower(trim(text.substr(1, text.size() - 2)));
+                if (section == target) { foundSection = true; insertAt = lines.size(); }
+                continue;
+            }
+            if (section != target) continue;
+            const std::size_t eq = text.find('=');
+            if (eq == std::string::npos) continue;
+            const std::string key = lower(trim(text.substr(0, eq)));
+            for (FSetting& setting : settings)
+                if (key == lower(setting.key))
+                {
+                    // Update every duplicate so the parser's last-key-wins
+                    // behavior cannot restore an older value.
+                    lines[i] = lines[i].substr(0, lines[i].find('=') + 1) +
+                        " " + setting.value +
+                        (hash == std::string::npos ? "" : " " + lines[i].substr(hash));
+                    setting.found = true;
+                    break;
+                }
+        }
+        if (!foundSection)
+        {
+            lines.push_back(std::string("[") + name + "]");
+            insertAt = lines.size();
+        }
+        std::vector<std::string> missing;
+        for (const FSetting& setting : settings)
+            if (!setting.found) missing.push_back(std::string(setting.key) + " = " + setting.value);
+        lines.insert(lines.begin() + insertAt, missing.begin(), missing.end());
+    };
+    updateSection("Render", {
+        {"HardwareRaster", "1"},
+        {"RayTracing", features.rayTracing ? "1" : "0"},
+        {"RayTracedShadows", features.rayTracedShadows ? "1" : "0"},
+        {"RayTracedGI", features.rayTracedGI ? "1" : "0"},
+        {"RayTracedReflections", features.rayTracedReflections ? "1" : "0"},
+        {"RayTracedTranslucency", features.rayTracedTranslucency ? "1" : "0"},
+        {"RayTracingBackend", RayTracingBackendName(features.rayTracingBackend)},
+    });
+    updateSection("Startup", {{"DefaultWorld", defaultWorld}});
+
+    const auto parent = std::filesystem::path(iniPath).parent_path();
+    if (!parent.empty()) std::filesystem::create_directories(parent, ec);
+    if (ec) return false;
+    std::ofstream output(iniPath);
+    for (const std::string& line : lines) output << line << '\n';
+    output.close();
+    return static_cast<bool>(output);
 }
