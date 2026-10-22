@@ -6036,6 +6036,29 @@ public:
     {
         glfwHideWindow(window_);
         proj_.defaultRenderFeatures.rayTracing = rayTracing;
+        // The editor intentionally starts empty without a DefaultWorld. Supply
+        // a serialized fixture through the real startup route in the gate's
+        // temporary project, including this case's RT setting.
+        {
+            UWorld fixture;
+            fixture.GetScene().renderFeatures = proj_.defaultRenderFeatures;
+            auto* actor = new AActor();
+            auto* component = new UMeshComponent();
+            component->meshRef = "Cube 0.5 0.5 0.5";
+            actor->SetMesh(component);
+            actor->SetActorLocation(glm::vec3(0, 0, -5));
+            fixture.Spawn(actor);
+            std::filesystem::create_directories("Setting");
+            std::ofstream startup("Setting/DefaultEngine.ini");
+            startup << "[Startup]\nDefaultWorld = RenderPerformanceFixture\n";
+            startup.close();
+            if (!startup || !FWorldSerializer::SaveToFile(
+                    fixture, "Content/RenderPerformanceFixture.world"))
+            {
+                std::printf("[FAIL] prepare production Editor startup world\n");
+                return 1;
+            }
+        }
         OnStartup();
         for (int frame = 0; frame != 3; ++frame) { glfwPollEvents(); Render(); }
         const auto stats = RendererStats();
