@@ -21,6 +21,7 @@
 #include <iostream>
 #include <chrono>
 #include <sstream>
+#include <cmath>
 
 template<class T> struct BootAdapter : T {
     using T::BootWorld;
@@ -31,6 +32,60 @@ template<class T> struct BootAdapter : T {
 struct EditorAdapter : BootAdapter<EditorEngine> {
     using EditorEngine::CloneActor;
     using EditorEngine::CopyWorld;
+};
+
+// Exercise the production deletion and snapshot path without an ImGui/GL boot.
+struct FEditorDeletionTestAccess {
+    template<class Check> static void CheckParentDeletion(Check check) {
+        EditorEngine editor;
+        editor.editorWorld_ = new UWorld;
+        auto* parent = new AActor; parent->name = "Parent";
+        auto* child = new AActor; child->name = "Child";
+        auto* grandchild = new AActor; grandchild->name = "Grandchild";
+        parent->SetActorLocation({9, 2, -3});
+        parent->SetActorRotation({15, 25, 35});
+        parent->SetActorScale(glm::vec3(2));
+        child->SetActorLocation({1, 3, 2});
+        child->SetActorRotation({5, 10, 20});
+        child->SetActorScale(glm::vec3(0.5f));
+        child->rootComponent.AttachTo(&parent->rootComponent);
+        grandchild->SetActorLocation({2, -1, 4});
+        grandchild->rootComponent.AttachTo(&child->rootComponent);
+        // Deleting the last actor also exercises the existing selection clamp.
+        editor.editorWorld_->Spawn(child);
+        editor.editorWorld_->Spawn(grandchild);
+        editor.editorWorld_->Spawn(parent);
+        editor.RebuildActorNames();
+        editor.selected_ = 2;
+        const glm::mat4 childWorld = child->rootComponent.GetWorldMatrix();
+        const glm::mat4 grandchildWorld = grandchild->rootComponent.GetWorldMatrix();
+        const std::string before = FWorldSerializer::Save(*editor.editorWorld_);
+        auto sameMatrix = [](const glm::mat4& a, const glm::mat4& b) {
+            for (int c = 0; c != 4; ++c)
+                for (int r = 0; r != 4; ++r)
+                    if (std::abs(a[c][r] - b[c][r]) > 0.0001f) return false;
+            return true;
+        };
+        editor.DeleteSelected();
+        check(!child->rootComponent.attachParent &&
+              grandchild->rootComponent.attachParent == &child->rootComponent &&
+              sameMatrix(childWorld, child->rootComponent.GetWorldMatrix()) &&
+              sameMatrix(grandchildWorld, grandchild->rootComponent.GetWorldMatrix()),
+              "editor parent deletion preserves child and descendant world transforms");
+        check(editor.editorWorld_->GetScene().Actors == std::vector<AActor*>{child, grandchild} &&
+              editor.actorNames_ == std::vector<std::string>{"Child", "Grandchild"} &&
+              editor.selected_ == 1 && editor.undoStack_.size() == 1,
+              "editor deletion synchronizes actor names selection and one undo snapshot");
+        const std::string after = FWorldSerializer::Save(*editor.editorWorld_);
+        editor.Undo();
+        check(FWorldSerializer::Save(*editor.editorWorld_) == before &&
+              editor.undoStack_.empty() && editor.redoStack_.size() == 1,
+              "one production Undo restores deleted parent and original hierarchy");
+        editor.Redo();
+        check(FWorldSerializer::Save(*editor.editorWorld_) == after &&
+              editor.actorNames_ == std::vector<std::string>{"Child", "Grandchild"},
+              "production Redo restores parent deletion");
+    }
 };
 int main() {
     namespace fs = std::filesystem;
@@ -50,6 +105,7 @@ int main() {
     FWorldSerializer::SaveToFile(source, (root / "Content/Startup.world").string().c_str());
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
+    FEditorDeletionTestAccess::CheckParentDeletion(check);
     {
         EditorAdapter editor; editor.StartupName("Startup");
         std::ostringstream output; auto* prior = std::cout.rdbuf(output.rdbuf());

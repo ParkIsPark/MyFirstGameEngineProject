@@ -35,6 +35,7 @@ protected:
     void Render()    override;
 
 private:
+    friend struct FEditorDeletionTestAccess;
     void SaveWorld();                    // editor world -> Content/<name>.world
     void NewWorld();                     // replace editor world with an empty one
     void NewMaterial();                  // write a fresh Content/Material_N.material
@@ -55,6 +56,7 @@ private:
     void CopySelected();                  // Ctrl+C -> clone selected into clipboard
     void PasteClipboard();                // Ctrl+V -> spawn a clone of the clipboard
     void DeleteSelected();                // Delete -> remove the selected actor
+    void DeleteActorAt(int index);        // shared editor deletion; preserves child world TRS
     void ImportAsset(const std::string& path);  // .obj/.fbx -> mesh actor; .world -> load
     UMesh* LoadMeshFile(const std::string& path);  // .obj/.fbx/.mesh/descriptor -> UMesh*
     void RebuildActorNames();            // resync actorNames_ from scene actors

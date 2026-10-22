@@ -289,12 +289,41 @@ void EditorEngine::PasteClipboard()
 
 void EditorEngine::DeleteSelected()
 {
+    DeleteActorAt(selected_);
+}
+
+void EditorEngine::DeleteActorAt(int index)
+{
+    if (playing_ || !editorWorld_) return;
     auto& actors = editorWorld_->GetScene().Actors;
-    if (selected_ < 0 || selected_ >= (int)actors.size()) return;
+    if (index < 0 || index >= (int)actors.size()) return;
     PushUndo();
-    delete actors[selected_];
-    actors.erase(actors.begin() + selected_);
-    actorNames_.erase(actorNames_.begin() + selected_);
+
+    AActor* removed = actors[index];
+    // Capture every surviving actor attached to a scene node owned by the
+    // removed actor before changing any links. Descendants keep their parents.
+    std::vector<std::pair<AActor*, glm::mat4>> children;
+    for (AActor* actor : actors)
+    {
+        USceneComponent* parent = actor->rootComponent.attachParent;
+        if (actor != removed && parent && parent->GetOwner() == removed)
+            children.emplace_back(actor, actor->rootComponent.GetWorldMatrix());
+    }
+    for (const auto& child : children)
+    {
+        glm::vec3 location, rotation, scale;
+        // Match the gizmo's TRS convention. Shear and reflected scales share
+        // its decomposition limits; no general affine transform is stored.
+        ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(child.second),
+                                              &location.x, &rotation.x, &scale.x);
+        child.first->rootComponent.Detach();
+        child.first->SetActorLocation(location);
+        child.first->SetActorRotation(rotation);
+        child.first->SetActorScale(scale);
+    }
+
+    editorWorld_->Destroy(removed);
+    actorNames_.erase(actorNames_.begin() + index);
     if (selected_ >= (int)actors.size()) selected_ = (int)actors.size() - 1;
 }
 
@@ -1436,13 +1465,7 @@ void EditorEngine::DrawOutliner()
         SetActorParent(reparentChild, reparentParent);
 
     if (toDelete >= 0)                              // deferred: never mutate mid-iteration
-    {
-        PushUndo();                                 // capture pre-delete state
-        delete actors[toDelete];
-        actors.erase(actors.begin() + toDelete);
-        actorNames_.erase(actorNames_.begin() + toDelete);
-        if (selected_ >= (int)actors.size()) selected_ = (int)actors.size() - 1;
-    }
+        DeleteActorAt(toDelete);
 }
 
 void EditorEngine::DrawDetails()
