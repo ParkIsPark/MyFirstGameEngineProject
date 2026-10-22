@@ -29,7 +29,6 @@ namespace
 {
 constexpr GLuint GeometryDrawBufferCount = 8;
 constexpr GLuint GeometryTextureUnitCount = 2;
-constexpr int ShaderPointLightCapacity = 16;
 
 struct FGeometryState
 {
@@ -245,36 +244,6 @@ const FResolvedRenderMaterial& MaterialFor(const FRenderMeshInstance& instance,
     return instance.materialSlots[resolvedSlot];
 }
 
-void UploadMaterial(GLuint program, const FRenderMeshInstance& instance,
-                    const FResolvedRenderMaterial& material,
-                    std::uint32_t materialIdentity, unsigned texture)
-{
-    glUniform3fv(glGetUniformLocation(program, "uAlbedo"), 1,
-                 glm::value_ptr(material.albedo));
-    glUniform3fv(glGetUniformLocation(program, "uAmbient"), 1,
-                 glm::value_ptr(material.ambient));
-    glUniform3fv(glGetUniformLocation(program, "uSpecular"), 1,
-                 glm::value_ptr(material.specularColor));
-    glUniform3fv(glGetUniformLocation(program, "uEmissive"), 1,
-                 glm::value_ptr(material.emissive));
-    glUniform1f(glGetUniformLocation(program, "uShininess"), material.shininess);
-    glUniform1f(glGetUniformLocation(program, "uMirrorFactor"), material.mirrorFactor);
-    glUniform1ui(glGetUniformLocation(program, "uMaterialIdentity"), materialIdentity);
-
-    glm::vec2 tiling = instance.uvTiling;
-    bool repeat = true;
-    if (material.source)
-    {
-        tiling *= material.source->uvTiling;
-        repeat = material.source->wrapMode == EWrapMode::Repeat;
-    }
-    glUniform2fv(glGetUniformLocation(program, "uUVTiling"), 1, glm::value_ptr(tiling));
-    glUniform1i(glGetUniformLocation(program, "uRepeatDiffuseTexture"), repeat ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program, "uHasDiffuseTexture"), texture ? 1 : 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, texture);
-}
-
 std::uint64_t TextureSignature(const Material& material)
 {
     std::uint64_t hash = 1469598103934665603ull;
@@ -438,6 +407,32 @@ UHardwareRasterizer::~UHardwareRasterizer() noexcept
     Shutdown();
 }
 
+void UHardwareRasterizer::UploadMaterial(const FRenderMeshInstance& instance,
+                                        const FResolvedRenderMaterial& material,
+                                        std::uint32_t materialIdentity, unsigned texture) const
+{
+    glUniform3fv(uniforms_.albedo, 1, glm::value_ptr(material.albedo));
+    glUniform3fv(uniforms_.ambient, 1, glm::value_ptr(material.ambient));
+    glUniform3fv(uniforms_.specular, 1, glm::value_ptr(material.specularColor));
+    glUniform3fv(uniforms_.emissive, 1, glm::value_ptr(material.emissive));
+    glUniform1f(uniforms_.shininess, material.shininess);
+    glUniform1f(uniforms_.mirrorFactor, material.mirrorFactor);
+    glUniform1ui(uniforms_.materialIdentity, materialIdentity);
+
+    glm::vec2 tiling = instance.uvTiling;
+    bool repeat = true;
+    if (material.source)
+    {
+        tiling *= material.source->uvTiling;
+        repeat = material.source->wrapMode == EWrapMode::Repeat;
+    }
+    glUniform2fv(uniforms_.uvTiling, 1, glm::value_ptr(tiling));
+    glUniform1i(uniforms_.repeatDiffuseTexture, repeat ? 1 : 0);
+    glUniform1i(uniforms_.hasDiffuseTexture, texture ? 1 : 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+}
+
 bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
                                std::string* diagnostic)
 {
@@ -449,6 +444,7 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
         return false;
     }
     if (program_ && contextGeneration_ == contextGeneration) return true;
+    uniforms_ = {};
     if (program_ && contextGeneration_ != contextGeneration)
     {
         materialTextures_.clear(); // names belonged to the destroyed context
@@ -516,8 +512,36 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
     }
     pointLightLimit_ = std::min(ShaderPointLightCapacity,
         std::max(1, (geometryUniformComponents - 64) / 6));
+    // Locations belong to this linked program, including optimized-out (-1)
+    // uniforms. Rebuild them after every program/context replacement.
+    uniforms_.eye = glGetUniformLocation(program_, "uEye");
+    uniforms_.view = glGetUniformLocation(program_, "uView");
+    uniforms_.projection = glGetUniformLocation(program_, "uProjection");
+    uniforms_.pointLightCount = glGetUniformLocation(program_, "uPointLightCount");
+    uniforms_.model = glGetUniformLocation(program_, "uModel");
+    uniforms_.normalTransform = glGetUniformLocation(program_, "uNormalTransform");
+    uniforms_.shadingModel = glGetUniformLocation(program_, "uShadingModel");
+    uniforms_.objectIdentity = glGetUniformLocation(program_, "uObjectIdentity");
+    uniforms_.albedo = glGetUniformLocation(program_, "uAlbedo");
+    uniforms_.ambient = glGetUniformLocation(program_, "uAmbient");
+    uniforms_.specular = glGetUniformLocation(program_, "uSpecular");
+    uniforms_.emissive = glGetUniformLocation(program_, "uEmissive");
+    uniforms_.shininess = glGetUniformLocation(program_, "uShininess");
+    uniforms_.mirrorFactor = glGetUniformLocation(program_, "uMirrorFactor");
+    uniforms_.materialIdentity = glGetUniformLocation(program_, "uMaterialIdentity");
+    uniforms_.uvTiling = glGetUniformLocation(program_, "uUVTiling");
+    uniforms_.repeatDiffuseTexture = glGetUniformLocation(program_, "uRepeatDiffuseTexture");
+    uniforms_.hasDiffuseTexture = glGetUniformLocation(program_, "uHasDiffuseTexture");
+    uniforms_.diffuseTexture = glGetUniformLocation(program_, "uDiffuseTexture");
+    for (int i = 0; i < pointLightLimit_; ++i)
+    {
+        const std::string positionName = "uPointLightPositions[" + std::to_string(i) + "]";
+        const std::string sourceName = "uPointLightSources[" + std::to_string(i) + "]";
+        uniforms_.pointLights[i].position = glGetUniformLocation(program_, positionName.c_str());
+        uniforms_.pointLights[i].source = glGetUniformLocation(program_, sourceName.c_str());
+    }
     glUseProgram(program_);
-    glUniform1i(glGetUniformLocation(program_, "uDiffuseTexture"), 0);
+    glUniform1i(uniforms_.diffuseTexture, 0);
     glUseProgram(static_cast<unsigned>(previousProgram));
     if (diagnostic) diagnostic->clear();
     return true;
@@ -533,6 +557,7 @@ void UHardwareRasterizer::Shutdown() noexcept
         ++releasedResources_;
     }
     program_ = 0;
+    uniforms_ = {};
     contextGeneration_ = 0;
     pointLightLimit_ = 0;
 }
@@ -759,18 +784,16 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
         materialTextureFrame_ = 1;
     }
 
-    glUniform3fv(glGetUniformLocation(program_, "uEye"), 1,
+    glUniform3fv(uniforms_.eye, 1,
                  glm::value_ptr(scene.camera.eye));
     const int lightCount = std::min<int>(pointLightLimit_,
         static_cast<int>(scene.pointLights.size()));
-    glUniform1i(glGetUniformLocation(program_, "uPointLightCount"), lightCount);
+    glUniform1i(uniforms_.pointLightCount, lightCount);
     for (int i = 0; i < lightCount; ++i)
     {
-        const std::string positionName = "uPointLightPositions[" + std::to_string(i) + "]";
-        const std::string sourceName = "uPointLightSources[" + std::to_string(i) + "]";
-        glUniform3fv(glGetUniformLocation(program_, positionName.c_str()), 1,
+        glUniform3fv(uniforms_.pointLights[i].position, 1,
                      glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].worldPosition));
-        glUniform3fv(glGetUniformLocation(program_, sourceName.c_str()), 1,
+        glUniform3fv(uniforms_.pointLights[i].source, 1,
                      glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity));
     }
 
@@ -787,9 +810,9 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
     const glm::mat4 view = FTransform::MakeView(camera);
     const glm::mat4 projection = FTransform::MakeProjFCG(
         camera.l, camera.r, camera.b, camera.t, -camera.d, -1000.0f);
-    glUniformMatrix4fv(glGetUniformLocation(program_, "uView"), 1, GL_FALSE,
+    glUniformMatrix4fv(uniforms_.view, 1, GL_FALSE,
                        glm::value_ptr(view));
-    glUniformMatrix4fv(glGetUniformLocation(program_, "uProjection"), 1, GL_FALSE,
+    glUniformMatrix4fv(uniforms_.projection, 1, GL_FALSE,
                        glm::value_ptr(projection));
 
     try
@@ -802,13 +825,13 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
             if (!resource.vao || resource.indexCount == 0) continue;
 
             glBindVertexArray(resource.vao);
-            glUniformMatrix4fv(glGetUniformLocation(program_, "uModel"), 1, GL_FALSE,
+            glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE,
                                glm::value_ptr(instance.modelTransform));
-            glUniformMatrix3fv(glGetUniformLocation(program_, "uNormalTransform"), 1,
+            glUniformMatrix3fv(uniforms_.normalTransform, 1,
                                GL_FALSE, glm::value_ptr(instance.normalTransform));
-            glUniform1i(glGetUniformLocation(program_, "uShadingModel"),
+            glUniform1i(uniforms_.shadingModel,
                         static_cast<int>(instance.shadingModel));
-            glUniform1ui(glGetUniformLocation(program_, "uObjectIdentity"),
+            glUniform1ui(uniforms_.objectIdentity,
                          instance.objectIdentity);
 
             const std::size_t triangleCount = resource.indexCount / 3;
@@ -840,7 +863,7 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
                     if (diagnostic) *diagnostic = textureDiagnostic;
                     return false;
                 }
-                UploadMaterial(program_, instance, material, materialIdentity, texture);
+                UploadMaterial(instance, material, materialIdentity, texture);
                 const std::size_t firstIndex = firstTriangle * 3;
                 const std::size_t indexCount = (endTriangle - firstTriangle) * 3;
                 glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indexCount),
