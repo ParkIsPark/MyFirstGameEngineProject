@@ -35,7 +35,6 @@ protected:
     void Render()    override;
 
 private:
-    void BuildEditorWorld();
     void SaveWorld();                    // editor world -> Content/<name>.world
     void NewWorld();                     // replace editor world with an empty one
     void NewMaterial();                  // write a fresh Content/Material_N.material

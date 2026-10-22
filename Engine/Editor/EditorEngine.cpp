@@ -106,69 +106,6 @@ EditorEngine::~EditorEngine()
 }
 
 // ---------------------------------------------------------------------------
-void EditorEngine::BuildEditorWorld()
-{
-    UMesh* sphere = UMesh::GenerateSphere(1.6f, 28, 14);
-    UMesh* cube   = UMesh::GenerateCube(glm::vec3(1.4f));
-    meshAssets_.push_back(sphere);
-    meshAssets_.push_back(cube);
-
-    auto spawnMesh = [&](const char* name, UMesh* mesh, const char* meshRef, glm::vec3 pos, glm::vec3 kd)
-    {
-        AActor* a = new AActor();
-        a->name = name;                    // identity for serialization / clone / undo
-        a->SetActorLocation(pos);
-        UMeshComponent* mc = new UMeshComponent();
-        mc->mesh = mesh;
-        mc->meshRef = meshRef;             // descriptor so .world save/load round-trips
-        mc->hasMaterialOverride = true;
-        mc->materialOverride.kd        = kd;
-        mc->materialOverride.ks        = glm::vec3(0.4f);
-        mc->materialOverride.shininess = 32.0f;
-        a->SetMesh(mc);
-        editorWorld_->Spawn(a);
-        actorNames_.push_back(name);
-    };
-    auto spawnEmpty = [&](const char* name, glm::vec3 pos)
-    {
-        AActor* a = new AActor();
-        a->name = name;
-        a->SetActorLocation(pos);
-        editorWorld_->Spawn(a);
-        actorNames_.push_back(name);
-    };
-
-    spawnMesh("Sphere_Ball", sphere, "Sphere 1.6 28 14", glm::vec3(-2.6f, 2.5f, -9.0f), glm::vec3(0.45f, 0.55f, 0.90f));
-    spawnMesh("Cube_Box",    cube,   "Cube 1.4 1.4 1.4", glm::vec3( 2.6f, 0.0f, -9.0f), glm::vec3(0.90f, 0.55f, 0.28f));
-
-    // A real light actor (ALight owns a LightComponent) -- inspectable in Details.
-    {
-        ALight* light = new ALight(new PointLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
-        light->name = "PointLight";
-        light->SetActorLocation(glm::vec3(5.0f, 5.0f, -3.0f));
-        editorWorld_->Spawn(light);
-        actorNames_.push_back("PointLight");
-    }
-    spawnEmpty("PlayerStart", glm::vec3(0.0f, -1.0f, -6.0f));
-
-    // Ball: dynamic sphere collider (falls under gravity in PIE).
-    {
-        AActor* ball = editorWorld_->GetScene().Actors[0];
-        USphereComponent* sc = new USphereComponent(ball);
-        sc->radius = 1.6f; sc->mass = 1.0f; sc->restitution = 0.4f;
-        ball->SetPhysics(sc);
-    }
-    // Cube: static box collider (mass 0) -- inspectable, doesn't move.
-    {
-        AActor* box = editorWorld_->GetScene().Actors[1];
-        UBoxComponent* bc = new UBoxComponent(box);
-        bc->halfExtents = glm::vec3(1.4f); bc->mass = 0.0f;
-        box->SetPhysics(bc);
-    }
-
-    selected_ = 0;
-}
-
 void EditorEngine::SaveWorld()
 {
     const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
@@ -599,12 +536,11 @@ void EditorEngine::OnStartup()
     ScanContent();
 
     // Boot into the configured DefaultWorld (Project Settings) if it exists,
-    // otherwise the built-in demo scene.
+    // otherwise keep the newly created world empty.
     std::string def;
     { FIniFile ini; if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", ""); }
     const std::string defPath = def.empty() ? std::string() : contentDir_ + "/" + def + ".world";
     if (!def.empty() && std::filesystem::exists(defPath)) LoadWorld(defPath);
-    else                                                  BuildEditorWorld();
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);
@@ -725,7 +661,7 @@ void EditorEngine::Render()
     if (playing_ && pieWorld_)
         pieWorld_->Tick(ImGui::GetIO().DeltaTime);     // PIE: physics + actor ticks
     DrawUI();
-    ImGui::Render();
+    ImGui::Render(); // Rendering UI + Rendering World
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 
