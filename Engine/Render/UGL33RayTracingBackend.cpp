@@ -2,16 +2,15 @@
 
 #include "FRenderScene.h"
 #include "FRenderTarget.h"
+#include "FRayEffectsBackendCommon.h"
 #include "FPixelUnpackGuard.h"
 #include "FTextureSamplingPolicy.h"
 #include "Shaders/RayEffectsFragmentShaders.h"
-#include "FRenderHistory.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include "UHardwareGBuffer.h"
 #include "UGL43RayTracingBackend.h"
 
 #include <GL/glew.h>
-#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -21,9 +20,9 @@
 
 namespace
 {
-constexpr unsigned ShadowBit = 1u;
-constexpr unsigned GIBit = 2u;
-constexpr unsigned ReflectionBit = 4u;
+using RayEffectsBackendCommon::ShadowBit;
+using RayEffectsBackendCommon::GIBit;
+using RayEffectsBackendCommon::ReflectionBit;
 constexpr int UsedTextureUnits = 16;
 constexpr int CapturedDrawBuffers = 8;
 constexpr int MaxShaderLights = 16;
@@ -509,31 +508,7 @@ bool UGL33RayTracingBackend::UploadScene(const FPackedRayScene& packed,
                                 packed.primaryOpticsTexels.end());
         okay = UploadTBO(GL_RGBA32F, opticalMaterials, mb, mt, stats);
         if (okay)
-        {
-            const unsigned char white[4] = {255, 255, 255, 255};
-            const int width = std::max(1, packed.textureWidth);
-            const int height = std::max(1, packed.textureHeight);
-            const int layers = std::max(1, packed.textureLayerCount);
-            glGenTextures(1, &atlas);
-            stats.resourceAllocations += atlas ? 1u : 0u;
-            glBindTexture(GL_TEXTURE_2D_ARRAY, atlas);
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-            glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, width, height, layers,
-                0, GL_RGBA, GL_UNSIGNED_BYTE,
-                packed.textureArrayRGBA.empty() ? white : packed.textureArrayRGBA.data());
-            ++stats.textureUploadCalls;
-            glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER,
-                            GL_LINEAR_MIPMAP_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            if (sampling.anisotropySupported)
-                glTexParameterf(GL_TEXTURE_2D_ARRAY,
-                    GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                    sampling.EffectiveAnisotropy());
-            okay = atlas != 0;
-        }
+            okay = RayEffectsBackendCommon::CreateMaterialAtlas(packed, sampling, atlas, stats);
     }
     glBindBuffer(GL_TEXTURE_BUFFER, 0);
     if (failNextUploadForTesting_)
@@ -596,19 +571,10 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
                                            std::string* diagnostic)
 {
     outputs = {};
-    const unsigned mask = (inputs.features.rayTracedShadows ? ShadowBit : 0u) |
-        (inputs.features.rayTracedGI && inputs.quality.giSamples > 0 ? GIBit : 0u) |
-        ((inputs.features.rayTracedReflections && inputs.quality.reflStrength > 0.0f) ||
-         inputs.features.rayTracedTranslucency
-            ? ReflectionBit : 0u);
+    const unsigned mask = RayEffectsBackendCommon::BuildEffectMask(inputs);
     if (!inputs.features.rayTracing || !mask) return true;
-    if (!inputs.gbuffer || !inputs.scene || !inputs.rasterLighting ||
-        !inputs.gbuffer->IsComplete() || !inputs.rasterLighting->valid ||
-        inputs.gbuffer->ContextGeneration() != inputs.contextGeneration)
-    {
-        if (diagnostic) *diagnostic = "GL33 ray effects rejected invalid immutable inputs";
+    if (!RayEffectsBackendCommon::ValidateInputs(inputs, "GL33", diagnostic))
         return false;
-    }
     if (!Init(inputs.contextGeneration, diagnostic)) return false;
     FStateGuard restore;
     FPixelUnpackGuard unpack;
@@ -679,52 +645,7 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     glActiveTexture(GL_TEXTURE15);
     glBindTexture(GL_TEXTURE_2D_ARRAY, materialAtlasTexture_);
     glBindSampler(15, 0);
-    glUniform1i(glGetUniformLocation(program_, "uDoShadows"), mask & ShadowBit ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program_, "uDoGI"), mask & GIBit ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program_, "uDoReflections"),
-        inputs.features.rayTracedReflections && inputs.quality.reflStrength > 0.0f ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program_, "uDoTranslucency"),
-        inputs.features.rayTracedTranslucency ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program_, "uPrimaryOpticsBase"),
-        static_cast<int>(packed.materialTexels.size()));
-    glUniform1i(glGetUniformLocation(program_, "uPrimaryMaterialCount"),
-        static_cast<int>(packed.primaryOpticsTexels.size() / 2u));
-    glUniform1i(glGetUniformLocation(program_, "uHasSky"), inputs.environmentTexture ? 1 : 0);
-    glUniform1i(glGetUniformLocation(program_, "uInstanceCount"), packed.instanceCount);
-    glUniform3fv(glGetUniformLocation(program_, "uEye"), 1,
-        glm::value_ptr(inputs.scene->camera.eye));
-    glUniform3fv(glGetUniformLocation(program_, "uEnvironmentTint"), 1,
-        glm::value_ptr(inputs.scene->environment.tint));
-    glUniform3fv(glGetUniformLocation(program_, "uSkyHorizon"), 1,
-        glm::value_ptr(inputs.scene->environment.horizon));
-    glUniform3fv(glGetUniformLocation(program_, "uSkyZenith"), 1,
-        glm::value_ptr(inputs.scene->environment.zenith));
-    glUniform1f(glGetUniformLocation(program_, "uSkyExponent"),
-        inputs.scene->environment.exponent);
-    glUniform1i(glGetUniformLocation(program_, "uGISamples"),
-        std::clamp(inputs.quality.giSamples, 0, 32));
-    glUniform1i(glGetUniformLocation(program_, "uGIBounces"),
-        std::clamp(inputs.quality.giBounces, 0, 4));
-    glUniform1i(glGetUniformLocation(program_, "uFrameIndex"),
-        TemporalShaderFrameIndex({inputs.historySignature, inputs.frameIndex,
-                                  false, 1}));
-    glUniform1f(glGetUniformLocation(program_, "uGIStrength"), inputs.quality.giStrength);
-    glUniform1f(glGetUniformLocation(program_, "uReflectionStrength"), inputs.quality.reflStrength);
-    glUniform1i(glGetUniformLocation(program_, "uShadowSamples"),
-        std::clamp(inputs.quality.shadowSamples, 1, 16));
-    glUniform1f(glGetUniformLocation(program_, "uShadowSoftness"),
-        std::max(inputs.quality.shadowSoftness, 0.0f));
-    const int lightCount = std::min<int>(maxLights_, inputs.scene->pointLights.size());
-    glUniform1i(glGetUniformLocation(program_, "uLightCount"), lightCount);
-    for (int i = 0; i < lightCount; ++i)
-    {
-        const std::string name = "uLightPositions[" + std::to_string(i) + "]";
-        glUniform3fv(glGetUniformLocation(program_, name.c_str()), 1,
-            glm::value_ptr(inputs.scene->pointLights[static_cast<std::size_t>(i)].worldPosition));
-        const std::string sourceName = "uLightSources[" + std::to_string(i) + "]";
-        glUniform3fv(glGetUniformLocation(program_, sourceName.c_str()), 1,
-            glm::value_ptr(inputs.scene->pointLights[static_cast<std::size_t>(i)].sourceIntensity));
-    }
+    RayEffectsBackendCommon::UploadEffectUniforms(program_, inputs, packed, mask, maxLights_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     ++stats_.rayDraws;
     if (!CollectError("GL33 ray-effects draw", diagnostic)) return false;

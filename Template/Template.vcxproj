@@ -237,6 +237,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\URasterLightingPass.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FRayEffectsBackendCommon.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FGL43ComputeApi.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UGL33RayTracingBackend.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UGL43RayTracingBackend.h" />

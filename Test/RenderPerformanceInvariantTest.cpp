@@ -125,9 +125,10 @@ static void CheckFinalRendererSourceInvariants()
     const std::string presentationCpp = ReadSource("Engine/Render/UHybridPresentationPass.cpp");
     const std::string gl33Cpp = ReadSource("Engine/Render/UGL33RayTracingBackend.cpp");
     const std::string gl43Cpp = ReadSource("Engine/Render/UGL43RayTracingBackend.cpp");
+    const std::string rayCommon = ReadSource("Engine/Render/FRayEffectsBackendCommon.h");
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
-        gl33Cpp + gl43Cpp + reconstructionCpp;
+        gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
     const std::string rasterDraw = FunctionBody(rasterizerCpp,
         "bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,\n                                         const FRenderQuality& quality");
     const std::string lightingDraw = FunctionBody(lightingCpp,
@@ -161,8 +162,8 @@ static void CheckFinalRendererSourceInvariants()
         restoresSRGBBothWays(presentationRestore) &&
         restoresSRGBBothWays(gl33Restore) &&
         restoresSRGBBothWays(reconstructionRestore) &&
-        gl43Cpp.find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
-        gl43Cpp.find("glDisable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
+        (gl43Cpp + rayCommon).find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
+        (gl43Cpp + rayCommon).find("glDisable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
         renderSources.find("glMatrixMode") == std::string::npos &&
         renderSources.find("glOrtho") == std::string::npos &&
         renderSources.find("glBegin(") == std::string::npos &&

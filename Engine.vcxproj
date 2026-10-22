@@ -223,6 +223,7 @@
     <ClInclude Include="Engine\Render\URasterLightingPass.h" />
     <ClInclude Include="Engine\Render\UHybridPresentationPass.h" />
     <ClInclude Include="Engine\Render\IRayTracingBackend.h" />
+    <ClInclude Include="Engine\Render\FRayEffectsBackendCommon.h" />
     <ClInclude Include="Engine\Render\FGL43ComputeApi.h" />
     <ClInclude Include="Engine\Render\UGL33RayTracingBackend.h" />
     <ClInclude Include="Engine\Render\UGL43RayTracingBackend.h" />

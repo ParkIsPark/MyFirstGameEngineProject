@@ -238,6 +238,7 @@
     <ClInclude Include="Engine\Render\URasterLightingPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHybridPresentationPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\IRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FRayEffectsBackendCommon.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FGL43ComputeApi.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UGL33RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UGL43RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
