@@ -24,9 +24,10 @@ void evaluatePointLight(vec3 position, vec3 normal, vec3 viewDirection,
         ? toLight * inversesqrt(rawDistanceSquared) : vec3(0.0, 1.0, 0.0);
     vec3 H = normalize(L + viewDirection);
     vec3 incident = lightSource / distanceSquared;
-    diffuse = albedo * incident * max(dot(normal, L), 0.0);
-    specular = specularColor * incident *
-        pow(max(dot(normal, H), 0.0), max(shininess, 1.0));
+    float NdotL = max(dot(normal, L), 0.0);
+    diffuse = albedo * incident * NdotL;
+    specular = NdotL > 0.0 ? specularColor * incident *
+        pow(max(dot(normal, H), 0.0), max(shininess, 1.0)) : vec3(0.0);
 }
 )GLSL";
 }

@@ -97,7 +97,7 @@ namespace
         }
     }
 
-    void ComputeMissingNormals(UMesh& m)
+    void ComputeMissingNormals(UMesh& m, const std::vector<bool>& normalProvided)
     {
         std::vector<glm::vec3> accum(m.vertices.size(), glm::vec3(0.0f));
         for (size_t i = 0; i + 2 < m.indices.size(); i += 3)
@@ -109,8 +109,9 @@ namespace
             accum[a] += fn; accum[b] += fn; accum[c] += fn;
         }
         for (size_t i = 0; i < m.vertices.size(); ++i)
-            m.vertices[i].normal = (glm::length(accum[i]) > 1e-8f)
-                ? glm::normalize(accum[i]) : glm::vec3(0, 1, 0);
+            if (!normalProvided[i])
+                m.vertices[i].normal = (glm::length(accum[i]) > 1e-8f)
+                    ? glm::normalize(accum[i]) : glm::vec3(0, 1, 0);
     }
 }
 
@@ -126,7 +127,7 @@ UMesh* UObjImporter::Load(const char* path)
 
     UMesh* mesh = new UMesh();
     std::unordered_map<IndexTriple, uint32_t, TripleHash, TripleEq> cache;
-    bool anyNormalProvided = false;
+    std::vector<bool> normalProvided;
 
     std::string line;
     while (std::getline(f, line))
@@ -176,9 +177,9 @@ UMesh* UObjImporter::Load(const char* path)
                     v.position = positions[it.p];
                     v.uv       = (it.t >= 0 && it.t < (int)uvs.size())     ? uvs[it.t]     : glm::vec2(0.0f);
                     v.normal   = (it.n >= 0 && it.n < (int)normals.size()) ? normals[it.n] : glm::vec3(0.0f);
-                    if (it.n >= 0) anyNormalProvided = true;
                     vidx = static_cast<uint32_t>(mesh->vertices.size());
                     mesh->vertices.push_back(v);
+                    normalProvided.push_back(it.n >= 0 && it.n < (int)normals.size());
                     cache[it] = vidx;
                 }
                 faceIdx.push_back(vidx);
@@ -194,8 +195,7 @@ UMesh* UObjImporter::Load(const char* path)
         // mtllib / usemtl / o / g / s : ignored in this phase
     }
 
-    if (!anyNormalProvided)
-        ComputeMissingNormals(*mesh);
+    ComputeMissingNormals(*mesh, normalProvided);
 
     if (!mesh->vertices.empty() || !mesh->indices.empty())
         mesh->FinalizeGeometry();
@@ -223,14 +223,14 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         std::string mat;
         UMesh*      mesh;
         std::unordered_map<IndexTriple, uint32_t, TripleHash, TripleEq> cache;
-        bool        anyNormal;
+        std::vector<bool> normalProvided;
     };
     std::vector<Group> groups;
 
     auto getGroup = [&](const std::string& mat) -> Group&
     {
         for (Group& g : groups) if (g.mat == mat) return g;
-        groups.push_back(Group{ mat, new UMesh(), {}, false });
+        groups.push_back(Group{ mat, new UMesh(), {}, {} });
         return groups.back();
     };
 
@@ -268,9 +268,9 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
                     v.position = positions[it.p];
                     v.uv       = (it.t >= 0 && it.t < (int)uvs.size())     ? uvs[it.t]     : glm::vec2(0.0f);
                     v.normal   = (it.n >= 0 && it.n < (int)normals.size()) ? normals[it.n] : glm::vec3(0.0f);
-                    if (it.n >= 0) g.anyNormal = true;
                     vidx = (uint32_t)g.mesh->vertices.size();
                     g.mesh->vertices.push_back(v);
+                    g.normalProvided.push_back(it.n >= 0 && it.n < (int)normals.size());
                     g.cache[it] = vidx;
                 }
                 faceIdx.push_back(vidx);
@@ -290,7 +290,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
     {
         auto it = matMap.find(g.mat);
         if (it != matMap.end()) g.mesh->material = it->second;
-        if (!g.anyNormal) ComputeMissingNormals(*g.mesh);
+        ComputeMissingNormals(*g.mesh, g.normalProvided);
         if (!g.mesh->vertices.empty() || !g.mesh->indices.empty())
             g.mesh->FinalizeGeometry();
         out.push_back(g.mesh);

@@ -186,10 +186,14 @@ void CheckBuiltInCompletionHooks()
         obj << "v 0 0 0\n"
                "v 1 0 0\n"
                "v 0 1 0\n"
+               "v 0 0 0\n"
+               "v 1 0 0\n"
+               "v 0 1 0\n"
+               "vn 0 2 0\n"
                "usemtl first\n"
-               "f 1 2 3\n"
+               "f 1//1 2 3//9\n"
                "usemtl second\n"
-               "f 1 3 2\n";
+               "f 4//1 6 5\n";
     }
     UMesh* objSingle = UObjImporter::Load(objPath);
     std::vector<UMesh*> objParts = UObjImporter::LoadMulti(objPath);
@@ -197,6 +201,16 @@ void CheckBuiltInCompletionHooks()
     assert(objParts.size() == 2);
     for (UMesh* part : objParts)
         assert(part && part->GeometryRevision() == initialRevision + 1);
+    assert(objSingle->vertices[0].normal == glm::vec3(0, 2, 0));
+    assert(objSingle->vertices[1].normal == glm::vec3(0, 0, 1));
+    assert(objSingle->vertices[2].normal == glm::vec3(0, 0, 1));
+    for (UMesh* part : objParts)
+    {
+        assert(part->vertices[0].normal == glm::vec3(0, 2, 0));
+        const float expectedZ = part == objParts[0] ? 1.0f : -1.0f;
+        assert(part->vertices[1].normal == glm::vec3(0, 0, expectedZ));
+        assert(part->vertices[2].normal == glm::vec3(0, 0, expectedZ));
+    }
 
     const char* emptyObjPath = "GPUMeshCacheTest.empty.tmp.obj";
     { std::ofstream emptyObj(emptyObjPath); }

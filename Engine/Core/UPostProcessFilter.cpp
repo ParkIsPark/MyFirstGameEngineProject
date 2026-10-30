@@ -49,7 +49,7 @@ void UPostProcessFilter::Apply(std::vector<float>& image, int width, int height)
         }
 
         // 5. Vignette  (radial darkening)
-        if (vignette > 0.0f)
+        if (vignette > 0.0f && vignetteRadius < 1.0f)
         {
             // Pixel UV in [0,1], center = (0.5, 0.5)
             float u = (static_cast<float>(p % width)  + 0.5f) / static_cast<float>(width);
