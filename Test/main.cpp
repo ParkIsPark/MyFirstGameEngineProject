@@ -1051,8 +1051,34 @@ public:
         glEnablei(GL_BLEND, 1);
         glColorMaski(1, GL_TRUE, GL_FALSE, GL_TRUE, GL_FALSE);
 
+        // A previous frame has geometry at the center. An empty depth prepass
+        // must clear it even when the caller left rasterizer discard enabled.
+        GLint priorReadFramebuffer = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &priorReadFramebuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        float beforeHostileClear[4] = {};
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, beforeHostileClear);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(priorReadFramebuffer));
+        FRenderScene emptyScene;
+        const bool hostilePrepassOK = rasterizer.RenderDepthPrePass(
+            emptyScene, cache, gbuffer, ContextGeneration(), &diagnostic);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        float afterHostileClear[4] = {};
+        float afterHostileDepth = 0.0f;
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, afterHostileClear);
+        glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &afterHostileDepth);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(priorReadFramebuffer));
+        check("depth prepass clears stale G-buffer under hostile rasterizer discard",
+              beforeHostileClear[3] > 0.5f && hostilePrepassOK &&
+              afterHostileClear[3] == 0.0f && afterHostileDepth == 1.0f &&
+              glIsEnabled(GL_RASTERIZER_DISCARD));
+        const bool restoredHostileGeometry = rasterizer.RenderGeometry(
+            scene, quality, cache, gbuffer, ContextGeneration(), &diagnostic);
+
         FRasterLightingOutput hostileLit;
-        const bool hostileLightingOK = lighting.Render(
+        const bool hostileLightingOK = restoredHostileGeometry && lighting.Render(
             scene, quality, gbuffer, ContextGeneration(), hostileLit, &diagnostic);
         float hostileLightingPixel[4] = {};
         glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());

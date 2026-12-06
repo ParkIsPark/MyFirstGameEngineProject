@@ -129,20 +129,15 @@ static void CheckFinalRendererSourceInvariants()
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
         gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
-    const std::string rasterDepth = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::RenderDepthPrePass(");
-    const std::string rasterBase = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::RenderBasePass(");
-    const std::string lightingDraw = FunctionBody(lightingCpp,
-        "void ConfigureFullscreenState()");
-    const std::string presentationDraw = FunctionBody(presentationCpp,
-        "void ConfigureFullscreenState()");
+    const std::string rhiCommandCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.cpp");
+    const std::string rhiStateCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLStateScope.cpp");
+    const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
+    const std::string rhiRestore = FunctionBody(rhiStateCpp, "void RestoreState(");
+    const std::string presentationDraw = FunctionBody(presentationCpp, "void ConfigureFullscreenState()");
     const std::string gl33Draw = FunctionBody(gl33Cpp,
         "bool UGL33RayTracingBackend::RenderEffects(");
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
         "bool URayEffectsReconstruction::Reconstruct(");
-    const std::string rasterRestore = FunctionBody(rasterizerCpp, "void RestoreGeometryState(");
-    const std::string lightingRestore = FunctionBody(lightingCpp, "void RestoreState(");
     const std::string presentationRestore = FunctionBody(presentationCpp, "void RestoreState(");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
     const std::string reconstructionRestore = FunctionBody(reconstructionCpp, "~FState()");
@@ -154,14 +149,15 @@ static void CheckFinalRendererSourceInvariants()
         return CountText(function, "glEnable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1;
     };
-    Require(operationalDisablesSRGB(rasterDepth) &&
-        operationalDisablesSRGB(rasterBase) &&
-        operationalDisablesSRGB(lightingDraw) &&
+    Require(operationalDisablesSRGB(rhiDraw) &&
+        rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
+        rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
+        lightingCpp.find("commands.SetPipeline(*pipeline)") != std::string::npos &&
+        presentationCpp.find("commands.SetPipeline(*pipeline)") != std::string::npos &&
         operationalDisablesSRGB(presentationDraw) &&
         operationalDisablesSRGB(gl33Draw) &&
         operationalDisablesSRGB(reconstructionDraw) &&
-        restoresSRGBBothWays(rasterRestore) &&
-        restoresSRGBBothWays(lightingRestore) &&
+        restoresSRGBBothWays(rhiRestore) &&
         restoresSRGBBothWays(presentationRestore) &&
         restoresSRGBBothWays(gl33Restore) &&
         restoresSRGBBothWays(reconstructionRestore) &&
@@ -175,9 +171,9 @@ static void CheckFinalRendererSourceInvariants()
         "each draw function disables framebuffer sRGB independently of restoration and no fixed-function path returns");
 
     const std::string hardwareInit = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::Init(");
+        "bool UHardwareRasterizer::Init(FRHIDevice&");
     const std::string lightingInit = FunctionBody(lightingCpp,
-        "bool URasterLightingPass::Init(");
+        "bool URasterLightingPass::Init(std::uint64_t contextGeneration,\n                               FRHIDevice&");
     const std::string gl33Program = FunctionBody(gl33Cpp, "bool BuildProgram(");
     const std::string gl43Program = FunctionBody(gl43Cpp, "bool CompileComputeProgram(");
     Require(CountText(hardwareInit,
@@ -189,7 +185,7 @@ static void CheckFinalRendererSourceInvariants()
         CountText(gl43Program,
                 "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
         CountText(rasterizerCpp, "BuildHardwareGeometryShader()") == 1 &&
-        CountText(lightingCpp, "BuildRasterLightingFragmentShader()") == 1 &&
+        CountText(lightingCpp, "BuildRasterLightingFragmentShader()") == 2 &&
         CountText(gl33Cpp, "BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Cpp, "BuildRayEffectsComputeShader()") == 1,
         "each production shader initialization calls its one intended shared-lighting builder");

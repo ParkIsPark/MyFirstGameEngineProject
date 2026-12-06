@@ -1,6 +1,7 @@
 #include "UHardwareGBuffer.h"
 #include "FRenderTarget.h"
 #include "FPixelUnpackGuard.h"
+#include "FOpenGLDevice.h"
 
 #include <GL/glew.h>
 
@@ -19,26 +20,13 @@ constexpr GLenum ColorAttachments[] = {
     GL_COLOR_ATTACHMENT7,
 };
 
-constexpr GLint InternalFormats[] = {
-    GL_RGBA32F, // world position + coverage
-    GL_RGBA32F, // geometric normal
-    GL_RGBA32F, // shading normal + shading model
-    GL_RGBA32F, // resolved albedo + shininess
-    GL_RGBA32F, // specular color + mirror factor
-    GL_RG32UI,  // object + material identity
-    GL_RGBA16F, // flat/Gouraud precomputed lighting
-    GL_RGBA16F, // emissive color
+constexpr ERHIPixelFormat ColorFormats[] = {
+    ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RGBA32F,
+    ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RGBA32F,
+    ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RG32UI,
+    ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F,
 };
 
-constexpr GLenum ExternalFormats[] = {
-    GL_RGBA, GL_RGBA, GL_RGBA, GL_RGBA, GL_RGBA, GL_RG_INTEGER,
-    GL_RGBA, GL_RGBA,
-};
-
-constexpr GLenum ExternalTypes[] = {
-    GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_UNSIGNED_INT,
-    GL_FLOAT, GL_FLOAT,
-};
 }
 
 UHardwareGBuffer::~UHardwareGBuffer() noexcept
@@ -85,31 +73,21 @@ bool UHardwareGBuffer::Resize(int width, int height,
 
     glGenFramebuffers(1, &framebuffer_);
     glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-    glGenTextures(static_cast<GLsizei>(ColorTextureCount), colorTextures_);
+    FOpenGLDevice device(contextGeneration);
     for (std::size_t i = 0; i < ColorTextureCount; ++i)
     {
-        glBindTexture(GL_TEXTURE_2D, colorTextures_[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, InternalFormats[i], width, height, 0,
-                     ExternalFormats[i], ExternalTypes[i], nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        FRHITextureDesc desc; desc.width = width; desc.height = height;
+        desc.format = ColorFormats[i]; desc.renderTarget = true;
+        colorResources_[i] = device.CreateTexture(desc);
+        colorTextures_[i] = colorResources_[i] ? colorResources_[i]->NativeHandle() : 0;
         glFramebufferTexture2D(GL_FRAMEBUFFER, ColorAttachments[i], GL_TEXTURE_2D,
                                colorTextures_[i], 0);
     }
-
-    glGenTextures(1, &depthTexture_);
-    glBindTexture(GL_TEXTURE_2D, depthTexture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0,
-                 GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           depthTexture_, 0);
+    FRHITextureDesc depthDesc; depthDesc.width = width; depthDesc.height = height;
+    depthDesc.format = ERHIPixelFormat::Depth24; depthDesc.depthStencil = true;
+    depthResource_ = device.CreateTexture(depthDesc);
+    depthTexture_ = depthResource_ ? depthResource_->NativeHandle() : 0;
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthTexture_, 0);
     glDrawBuffers(static_cast<GLsizei>(ColorTextureCount), ColorAttachments);
 
     complete_ = framebuffer_ != 0 &&
@@ -241,8 +219,6 @@ std::uint64_t UHardwareGBuffer::ResourceIdentity() const
 void UHardwareGBuffer::DeleteCurrentResources() noexcept
 {
     releasedResources_ += (framebuffer_ ? 1u : 0u) + OwnedTextureCount();
-    if (depthTexture_) glDeleteTextures(1, &depthTexture_);
-    glDeleteTextures(static_cast<GLsizei>(ColorTextureCount), colorTextures_);
     if (framebuffer_) glDeleteFramebuffers(1, &framebuffer_);
     ForgetCurrentResources();
 }
@@ -250,6 +226,8 @@ void UHardwareGBuffer::DeleteCurrentResources() noexcept
 void UHardwareGBuffer::ForgetCurrentResources() noexcept
 {
     framebuffer_ = 0;
+    depthResource_.reset();
+    for (auto& resource : colorResources_) resource.reset();
     std::fill(std::begin(colorTextures_), std::end(colorTextures_), 0u);
     depthTexture_ = 0;
     width_ = 0;

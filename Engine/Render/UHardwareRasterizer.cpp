@@ -3,7 +3,8 @@
 #include "FRenderScene.h"
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
-#include "FPixelUnpackGuard.h"
+#include "FOpenGLDevice.h"
+#include "FOpenGLCommandList.h"
 #include "FTransform.h"
 #include "FTextureSamplingPolicy.h"
 #include "Material.h"
@@ -30,159 +31,6 @@
 
 namespace
 {
-constexpr GLuint GeometryDrawBufferCount = 8;
-constexpr GLuint GeometryTextureUnitCount = 2;
-
-struct FGeometryState
-{
-    GLint program = 0;
-    GLint vertexArray = 0;
-    GLint arrayBuffer = 0;
-    GLint activeTexture = 0;
-    GLint textures2D[GeometryTextureUnitCount] = {};
-    GLint samplers[GeometryTextureUnitCount] = {};
-    GLint depthFunction = GL_LESS;
-    GLint frontFace = GL_CCW;
-    GLint scissorBox[4] = {};
-    GLint polygonMode[2] = {GL_FILL, GL_FILL};
-    GLdouble depthRange[2] = {0.0, 1.0};
-    GLboolean colorMasks[GeometryDrawBufferCount][4] = {};
-    GLboolean blend[GeometryDrawBufferCount] = {};
-    GLboolean depthMask = GL_TRUE;
-    GLboolean depthTest = GL_FALSE;
-    GLboolean cullFace = GL_FALSE;
-    GLboolean scissorTest = GL_FALSE;
-    GLboolean rasterizerDiscard = GL_FALSE;
-    GLboolean stencilTest = GL_FALSE;
-    GLboolean sampleAlphaToCoverage = GL_FALSE;
-    GLboolean sampleCoverage = GL_FALSE;
-    GLboolean framebufferSRGB = GL_FALSE;
-    GLboolean dither = GL_FALSE;
-    GLboolean primitiveRestart = GL_FALSE;
-    GLboolean depthClamp = GL_FALSE;
-    GLboolean polygonOffsetFill = GL_FALSE;
-};
-
-FGeometryState CaptureGeometryState()
-{
-    FGeometryState state;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &state.program);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &state.vertexArray);
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &state.arrayBuffer);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &state.activeTexture);
-    for (GLuint unit = 0; unit < GeometryTextureUnitCount; ++unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &state.textures2D[unit]);
-        glGetIntegeri_v(GL_SAMPLER_BINDING, unit, &state.samplers[unit]);
-    }
-    glActiveTexture(static_cast<GLenum>(state.activeTexture));
-    glGetIntegerv(GL_DEPTH_FUNC, &state.depthFunction);
-    glGetIntegerv(GL_FRONT_FACE, &state.frontFace);
-    glGetIntegerv(GL_SCISSOR_BOX, state.scissorBox);
-    glGetIntegerv(GL_POLYGON_MODE, state.polygonMode);
-    glGetDoublev(GL_DEPTH_RANGE, state.depthRange);
-    for (GLuint drawBuffer = 0; drawBuffer < GeometryDrawBufferCount; ++drawBuffer)
-    {
-        glGetBooleani_v(GL_COLOR_WRITEMASK, drawBuffer,
-                        state.colorMasks[drawBuffer]);
-        state.blend[drawBuffer] = glIsEnabledi(GL_BLEND, drawBuffer);
-    }
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &state.depthMask);
-    state.depthTest = glIsEnabled(GL_DEPTH_TEST);
-    state.cullFace = glIsEnabled(GL_CULL_FACE);
-    state.scissorTest = glIsEnabled(GL_SCISSOR_TEST);
-    state.rasterizerDiscard = glIsEnabled(GL_RASTERIZER_DISCARD);
-    state.stencilTest = glIsEnabled(GL_STENCIL_TEST);
-    state.sampleAlphaToCoverage = glIsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    state.sampleCoverage = glIsEnabled(GL_SAMPLE_COVERAGE);
-    state.framebufferSRGB = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-    state.dither = glIsEnabled(GL_DITHER);
-    state.primitiveRestart = glIsEnabled(GL_PRIMITIVE_RESTART);
-    state.depthClamp = glIsEnabled(GL_DEPTH_CLAMP);
-    state.polygonOffsetFill = glIsEnabled(GL_POLYGON_OFFSET_FILL);
-    return state;
-}
-
-void RestoreGeometryState(const FGeometryState& state)
-{
-    if (state.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
-    if (state.cullFace) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
-    for (GLuint drawBuffer = 0; drawBuffer < GeometryDrawBufferCount; ++drawBuffer)
-    {
-        if (state.blend[drawBuffer]) glEnablei(GL_BLEND, drawBuffer);
-        else glDisablei(GL_BLEND, drawBuffer);
-        glColorMaski(drawBuffer,
-                     state.colorMasks[drawBuffer][0],
-                     state.colorMasks[drawBuffer][1],
-                     state.colorMasks[drawBuffer][2],
-                     state.colorMasks[drawBuffer][3]);
-    }
-    if (state.scissorTest) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
-    if (state.rasterizerDiscard) glEnable(GL_RASTERIZER_DISCARD); else glDisable(GL_RASTERIZER_DISCARD);
-    if (state.stencilTest) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
-    if (state.sampleAlphaToCoverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE); else glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    if (state.sampleCoverage) glEnable(GL_SAMPLE_COVERAGE); else glDisable(GL_SAMPLE_COVERAGE);
-    if (state.framebufferSRGB) glEnable(GL_FRAMEBUFFER_SRGB); else glDisable(GL_FRAMEBUFFER_SRGB);
-    if (state.dither) glEnable(GL_DITHER); else glDisable(GL_DITHER);
-    if (state.primitiveRestart) glEnable(GL_PRIMITIVE_RESTART); else glDisable(GL_PRIMITIVE_RESTART);
-    if (state.depthClamp) glEnable(GL_DEPTH_CLAMP); else glDisable(GL_DEPTH_CLAMP);
-    if (state.polygonOffsetFill) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthFunc(static_cast<GLenum>(state.depthFunction));
-    glDepthMask(state.depthMask);
-    glDepthRange(state.depthRange[0], state.depthRange[1]);
-    glScissor(state.scissorBox[0], state.scissorBox[1],
-              state.scissorBox[2], state.scissorBox[3]);
-    glPolygonMode(GL_FRONT, static_cast<GLenum>(state.polygonMode[0]));
-    glPolygonMode(GL_BACK, static_cast<GLenum>(state.polygonMode[1]));
-    glFrontFace(static_cast<GLenum>(state.frontFace));
-    glUseProgram(static_cast<unsigned>(state.program));
-    glBindVertexArray(static_cast<unsigned>(state.vertexArray));
-    glBindBuffer(GL_ARRAY_BUFFER, static_cast<unsigned>(state.arrayBuffer));
-    for (GLuint unit = 0; unit < GeometryTextureUnitCount; ++unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glBindTexture(GL_TEXTURE_2D, static_cast<unsigned>(state.textures2D[unit]));
-        glBindSampler(unit, static_cast<unsigned>(state.samplers[unit]));
-    }
-    glActiveTexture(static_cast<GLenum>(state.activeTexture));
-}
-
-class FGeometryStateGuard
-{
-public:
-    FGeometryStateGuard(UHardwareGBuffer& gbuffer, const FGeometryState& state)
-        : gbuffer_(gbuffer), state_(state) {}
-    ~FGeometryStateGuard()
-    {
-        RestoreGeometryState(state_);
-        gbuffer_.EndGeometry();
-    }
-private:
-    UHardwareGBuffer& gbuffer_;
-    FGeometryState state_;
-};
-
-bool CompileStage(GLenum stage, const char* source, const char* label,
-                  GLuint& shader, std::string& diagnostic)
-{
-    shader = glCreateShader(stage);
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    GLint compiled = GL_FALSE;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (compiled == GL_TRUE) return true;
-
-    GLint length = 0;
-    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
-    std::string log(static_cast<std::size_t>(length > 1 ? length : 1), '\0');
-    GLsizei written = 0;
-    glGetShaderInfoLog(shader, static_cast<GLsizei>(log.size()), &written, log.data());
-    log.resize(static_cast<std::size_t>(written));
-    diagnostic = std::string("Hardware raster ") + label + " shader compile failed: " + log;
-    return false;
-}
-
 constexpr int OpenGLErrorDrainLimit = 16;
 
 bool DrainOpenGLErrors(std::string& diagnostic)
@@ -223,7 +71,7 @@ bool ValidMesh(const UMesh& mesh)
         return false;
     for (std::uint32_t index : mesh.indices)
         if (index >= mesh.vertices.size()) return false;
-    return mesh.indices.size() <= static_cast<std::size_t>(std::numeric_limits<GLsizei>::max());
+    return mesh.indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max());
 }
 
 const FResolvedRenderMaterial& MaterialFor(const FRenderMeshInstance& instance,
@@ -435,320 +283,149 @@ UHardwareRasterizer::~UHardwareRasterizer() noexcept
 
 void UHardwareRasterizer::UploadMaterial(const FRenderMeshInstance& instance,
                                         const FResolvedRenderMaterial& material,
-                                        std::uint32_t materialIdentity, unsigned texture) const
+                                        std::uint32_t materialIdentity, const FRHITexture* texture,
+                                        FRHICommandList& commands) const
 {
-    glUniform3fv(uniforms_.albedo, 1, glm::value_ptr(material.albedo));
-    glUniform3fv(uniforms_.ambient, 1, glm::value_ptr(material.ambient));
-    glUniform3fv(uniforms_.specular, 1, glm::value_ptr(material.specularColor));
-    glUniform3fv(uniforms_.emissive, 1, glm::value_ptr(material.emissive));
-    glUniform1f(uniforms_.shininess, material.shininess);
-    glUniform1f(uniforms_.mirrorFactor, material.mirrorFactor);
-    glUniform1ui(uniforms_.materialIdentity, materialIdentity);
-
+    commands.SetUniform(uniforms_.albedo, material.albedo);
+    commands.SetUniform(uniforms_.ambient, material.ambient);
+    commands.SetUniform(uniforms_.specular, material.specularColor);
+    commands.SetUniform(uniforms_.emissive, material.emissive);
+    commands.SetUniform(uniforms_.shininess, material.shininess);
+    commands.SetUniform(uniforms_.mirrorFactor, material.mirrorFactor);
+    commands.SetUniform(uniforms_.materialIdentity, materialIdentity);
     glm::vec2 tiling = instance.uvTiling;
     bool repeat = true;
-    if (material.source)
-    {
-        tiling *= material.source->uvTiling;
-        repeat = material.source->wrapMode == EWrapMode::Repeat;
-    }
-    glUniform2fv(uniforms_.uvTiling, 1, glm::value_ptr(tiling));
-    glUniform1i(uniforms_.repeatDiffuseTexture, repeat ? 1 : 0);
-    glUniform1i(uniforms_.hasDiffuseTexture, texture ? 1 : 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, texture);
+    if (material.source) { tiling *= material.source->uvTiling; repeat = material.source->wrapMode == EWrapMode::Repeat; }
+    commands.SetUniform(uniforms_.uvTiling, tiling);
+    commands.SetUniform(uniforms_.repeatDiffuseTexture, repeat ? 1 : 0);
+    commands.SetUniform(uniforms_.hasDiffuseTexture, texture ? 1 : 0);
+    FRHITextureDesc emptyDesc;
+    FOpenGLExternalTexture empty(emptyDesc, 0);
+    commands.SetTexture(0, texture ? *texture : static_cast<const FRHITexture&>(empty));
 }
 
-bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
-                               std::string* diagnostic)
+bool UHardwareRasterizer::Init(std::uint64_t generation, std::string* diagnostic)
 {
-    if (contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-    {
-        if (diagnostic)
-            *diagnostic = "Hardware raster initialization context generation does not match the active context";
+    if (generation == 0 || generation != ActiveRenderTargetContextGeneration()) {
+        if (diagnostic) *diagnostic = "Hardware raster initialization context generation does not match the active context";
         return false;
     }
-    if (program_ && contextGeneration_ == contextGeneration) return true;
-    uniforms_ = {};
-    if (program_ && contextGeneration_ != contextGeneration)
-    {
-        materialTextures_.clear(); // names belonged to the destroyed context
-        program_ = 0;
-        depthProgram_ = 0;
-        contextGeneration_ = 0;
-    }
-    GLint previousProgram = 0;
-    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
-    std::string error;
-    GLuint vertex = 0;
-    GLuint geometry = 0;
-    GLuint fragment = 0;
-    const std::string geometrySource =
-        SharedLightingShaderSource::BuildHardwareGeometryShader();
-    if (!CompileStage(GL_VERTEX_SHADER, HardwareRasterShaders::Vertex, "vertex", vertex, error) ||
-        !CompileStage(GL_GEOMETRY_SHADER, geometrySource.c_str(), "geometry", geometry, error) ||
-        !CompileStage(GL_FRAGMENT_SHADER, HardwareRasterShaders::Fragment, "fragment", fragment, error))
-    {
-        if (vertex) glDeleteShader(vertex);
-        if (geometry) glDeleteShader(geometry);
-        if (fragment) glDeleteShader(fragment);
-        if (diagnostic) *diagnostic = error;
-        return false;
-    }
+    if (!ownedDevice_ || ownedDevice_->ContextGeneration() != generation)
+        ownedDevice_ = std::make_unique<FOpenGLDevice>(generation);
+    return Init(*ownedDevice_, generation, diagnostic);
+}
 
-    const GLuint createdProgram = glCreateProgram();
-    glAttachShader(createdProgram, vertex);
-    glAttachShader(createdProgram, geometry);
-    glAttachShader(createdProgram, fragment);
-    glLinkProgram(createdProgram);
-    const GLuint depthProgram = glCreateProgram();
-    glAttachShader(depthProgram, vertex);
-    glLinkProgram(depthProgram);
-    glDeleteShader(vertex);
-    glDeleteShader(geometry);
-    glDeleteShader(fragment);
-    GLint linked = GL_FALSE;
-    glGetProgramiv(createdProgram, GL_LINK_STATUS, &linked);
-    if (linked != GL_TRUE)
-    {
-        GLint length = 0;
-        glGetProgramiv(createdProgram, GL_INFO_LOG_LENGTH, &length);
-        std::string log(static_cast<std::size_t>(length > 1 ? length : 1), '\0');
-        GLsizei written = 0;
-        glGetProgramInfoLog(createdProgram, static_cast<GLsizei>(log.size()), &written, log.data());
-        log.resize(static_cast<std::size_t>(written));
-        error = "Hardware raster program link failed: " + log;
-        glDeleteProgram(createdProgram);
-        glDeleteProgram(depthProgram);
-        if (diagnostic) *diagnostic = error;
+bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std::string* diagnostic)
+{
+    if (!generation || generation != ActiveRenderTargetContextGeneration() || device.ContextGeneration() != generation) {
+        if (diagnostic) *diagnostic = "Hardware raster initialization context generation does not match the active context";
         return false;
     }
-    GLint depthLinked = GL_FALSE;
-    glGetProgramiv(depthProgram, GL_LINK_STATUS, &depthLinked);
-    if (depthLinked != GL_TRUE) {
-        GLint length = 0; glGetProgramiv(depthProgram, GL_INFO_LOG_LENGTH, &length);
-        std::string log(static_cast<std::size_t>(length > 1 ? length : 1), '\0');
-        GLsizei written = 0; glGetProgramInfoLog(depthProgram, static_cast<GLsizei>(log.size()), &written, log.data());
-        log.resize(static_cast<std::size_t>(written));
-        glDeleteProgram(createdProgram); glDeleteProgram(depthProgram);
-        if (diagnostic) *diagnostic = "Hardware depth program link failed: " + log;
-        return false;
+    if (program_ && contextGeneration_ == generation && device_ == &device) return true;
+    if (program_) { ClearMaterialTextures(); program_ = depthProgram_ = 0; }
+    device_ = &device; contextGeneration_ = generation; uniforms_ = {};
+    int components=0, textureUnits=0; device.GeometryLimits(components,textureUnits);
+    if (textureUnits < 2 || components < 160) {
+        if (diagnostic) *diagnostic = "Hardware raster Gouraud/Flat lighting exceeds geometry-stage GL3.3 limits";
+        contextGeneration_=0; device_=nullptr; return false;
     }
-    program_ = createdProgram;
-    depthProgram_ = depthProgram;
-    resourceAllocations_ += 2;
-    depthModel_ = glGetUniformLocation(depthProgram_, "uModel");
-    depthView_ = glGetUniformLocation(depthProgram_, "uView");
-    depthProjection_ = glGetUniformLocation(depthProgram_, "uProjection");
-    contextGeneration_ = contextGeneration;
-    GLint geometryUniformComponents = 0;
-    GLint geometryTextureUnits = 0;
-    glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS, &geometryUniformComponents);
-    glGetIntegerv(GL_MAX_GEOMETRY_TEXTURE_IMAGE_UNITS, &geometryTextureUnits);
-    if (geometryTextureUnits < 2 || geometryUniformComponents < 160)
-    {
-        glDeleteProgram(program_);
-        glDeleteProgram(depthProgram_);
-        releasedResources_ += 2;
-        program_ = 0;
-        depthProgram_ = 0;
-        contextGeneration_ = 0;
-        if (diagnostic)
-            *diagnostic = "Hardware raster Gouraud/Flat lighting exceeds geometry-stage GL3.3 limits";
-        return false;
+    pointLightLimit_ = std::min(ShaderPointLightCapacity, std::max(1, (components-64)/6));
+    std::string error;
+    FRHIGraphicsPipelineDesc depth; depth.vertexSource=HardwareRasterShaders::Vertex;
+    depth.depthTest=true; depth.depthWrite=true; depth.depthCompare=ERHIDepthCompare::Less;
+    depth.colorWriteMask.fill(0);
+    depthPipeline_=device.GetOrCreatePipeline(depth,error);
+    const std::string geometrySource=SharedLightingShaderSource::BuildHardwareGeometryShader();
+    FRHIGraphicsPipelineDesc base; base.vertexSource=HardwareRasterShaders::Vertex;
+    base.geometrySource=geometrySource.c_str(); base.fragmentSource=HardwareRasterShaders::Fragment;
+    base.depthTest=true; base.depthWrite=false; base.depthCompare=ERHIDepthCompare::Equal;
+    opaquePipeline_=device.GetOrCreatePipeline(base,error);
+    base.depthWrite=true; base.depthCompare=ERHIDepthCompare::Less;
+    translucentPipeline_=device.GetOrCreatePipeline(base,error);
+    if (!depthPipeline_ || !opaquePipeline_ || !translucentPipeline_) {
+        if (diagnostic) *diagnostic=error; depthPipeline_=opaquePipeline_=translucentPipeline_=nullptr; contextGeneration_=0; device_=nullptr; return false;
     }
-    pointLightLimit_ = std::min(ShaderPointLightCapacity,
-        std::max(1, (geometryUniformComponents - 64) / 6));
-    // Locations belong to this linked program, including optimized-out (-1)
-    // uniforms. Rebuild them after every program/context replacement.
-    uniforms_.eye = glGetUniformLocation(program_, "uEye");
-    uniforms_.view = glGetUniformLocation(program_, "uView");
-    uniforms_.projection = glGetUniformLocation(program_, "uProjection");
-    uniforms_.pointLightCount = glGetUniformLocation(program_, "uPointLightCount");
-    uniforms_.model = glGetUniformLocation(program_, "uModel");
-    uniforms_.normalTransform = glGetUniformLocation(program_, "uNormalTransform");
-    uniforms_.shadingModel = glGetUniformLocation(program_, "uShadingModel");
-    uniforms_.objectIdentity = glGetUniformLocation(program_, "uObjectIdentity");
-    uniforms_.albedo = glGetUniformLocation(program_, "uAlbedo");
-    uniforms_.ambient = glGetUniformLocation(program_, "uAmbient");
-    uniforms_.specular = glGetUniformLocation(program_, "uSpecular");
-    uniforms_.emissive = glGetUniformLocation(program_, "uEmissive");
-    uniforms_.shininess = glGetUniformLocation(program_, "uShininess");
-    uniforms_.mirrorFactor = glGetUniformLocation(program_, "uMirrorFactor");
-    uniforms_.materialIdentity = glGetUniformLocation(program_, "uMaterialIdentity");
-    uniforms_.uvTiling = glGetUniformLocation(program_, "uUVTiling");
-    uniforms_.repeatDiffuseTexture = glGetUniformLocation(program_, "uRepeatDiffuseTexture");
-    uniforms_.hasDiffuseTexture = glGetUniformLocation(program_, "uHasDiffuseTexture");
-    uniforms_.diffuseTexture = glGetUniformLocation(program_, "uDiffuseTexture");
-    for (int i = 0; i < pointLightLimit_; ++i)
-    {
-        const std::string positionName = "uPointLightPositions[" + std::to_string(i) + "]";
-        const std::string sourceName = "uPointLightSources[" + std::to_string(i) + "]";
-        uniforms_.pointLights[i].position = glGetUniformLocation(program_, positionName.c_str());
-        uniforms_.pointLights[i].source = glGetUniformLocation(program_, sourceName.c_str());
+    program_=opaquePipeline_->NativeHandle(); depthProgram_=depthPipeline_->NativeHandle();
+    auto location=[&](const char* n){ return opaquePipeline_->UniformLocation(n); };
+    depthModel_=depthPipeline_->UniformLocation("uModel"); depthView_=depthPipeline_->UniformLocation("uView"); depthProjection_=depthPipeline_->UniformLocation("uProjection");
+    uniforms_.eye=location("uEye"); uniforms_.view=location("uView"); uniforms_.projection=location("uProjection");
+    uniforms_.pointLightCount=location("uPointLightCount"); uniforms_.model=location("uModel"); uniforms_.normalTransform=location("uNormalTransform");
+    uniforms_.shadingModel=location("uShadingModel"); uniforms_.objectIdentity=location("uObjectIdentity");
+    uniforms_.albedo=location("uAlbedo"); uniforms_.ambient=location("uAmbient"); uniforms_.specular=location("uSpecular"); uniforms_.emissive=location("uEmissive");
+    uniforms_.shininess=location("uShininess"); uniforms_.mirrorFactor=location("uMirrorFactor"); uniforms_.materialIdentity=location("uMaterialIdentity");
+    uniforms_.uvTiling=location("uUVTiling"); uniforms_.repeatDiffuseTexture=location("uRepeatDiffuseTexture"); uniforms_.hasDiffuseTexture=location("uHasDiffuseTexture"); uniforms_.diffuseTexture=location("uDiffuseTexture");
+    for(int i=0;i<pointLightLimit_;++i) {
+        auto p="uPointLightPositions["+std::to_string(i)+"]"; auto q="uPointLightSources["+std::to_string(i)+"]";
+        uniforms_.pointLights[i].position=location(p.c_str()); uniforms_.pointLights[i].source=location(q.c_str());
     }
-    glUseProgram(program_);
-    glUniform1i(uniforms_.diffuseTexture, 0);
-    glUseProgram(static_cast<unsigned>(previousProgram));
-    if (diagnostic) diagnostic->clear();
-    return true;
+    if (diagnostic) diagnostic->clear(); return true;
 }
 
 void UHardwareRasterizer::Shutdown() noexcept
 {
     ClearMaterialTextures();
-    if (program_ && contextGeneration_ != 0 &&
-        contextGeneration_ == ActiveRenderTargetContextGeneration())
-    {
-        glDeleteProgram(program_);
-        glDeleteProgram(depthProgram_);
-        releasedResources_ += 2;
-    }
-    program_ = 0;
-    depthProgram_ = 0;
-    depthModel_ = depthView_ = depthProjection_ = -1;
-    uniforms_ = {};
-    contextGeneration_ = 0;
-    pointLightLimit_ = 0;
+    program_=depthProgram_=0; depthPipeline_=opaquePipeline_=translucentPipeline_=nullptr;
+    depthModel_=depthView_=depthProjection_=-1; uniforms_={}; contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
 
 bool UHardwareRasterizer::ResolveMaterialTexture(
-    const Material* material, std::uint64_t contextGeneration,
-    float requestedAnisotropy,
-    unsigned& texture, std::string& diagnostic)
+    const Material* material, std::uint64_t contextGeneration, float requestedAnisotropy,
+    FRHITexture*& texture, FRHIDevice& device, FRHICommandList& commands, std::string& diagnostic)
 {
-    texture = 0;
-    if (!material) return true;
-    // Legacy externally-owned handles have no reliable color-space or mip
-    // contract. Never sample them after removing manual gamma decode; use CPU
-    // source bytes below when available, otherwise the scalar albedo fallback.
-    const int channels = material->texChannels > 0 ? material->texChannels : 3;
-    const std::size_t required = material->texWidth > 0 && material->texHeight > 0
-        ? static_cast<std::size_t>(material->texWidth) * material->texHeight * channels : 0;
-    if (required == 0 || material->texData.size() < required || channels > 4)
-        return true;
-
-    auto signatureIt = materialSignaturesThisFrame_.find(material);
-    if (signatureIt == materialSignaturesThisFrame_.end())
-    {
-        signatureIt = materialSignaturesThisFrame_.emplace(
-            material, TextureSignature(*material)).first;
-        ++materialTextureHashComputations_;
-    }
-    const std::uint64_t signature = signatureIt->second;
-    auto resourceIt = materialTextures_.find(material);
-    if (resourceIt != materialTextures_.end())
-    {
-        resourceIt->second.lastUsedFrame = materialTextureFrame_;
-        texture = resourceIt->second.texture;
-        if (texture && resourceIt->second.signature == signature)
-        {
-            // A committed texture implies this context's capability probe has
-            // already completed. Cache hits may therefore update only the
-            // sampler parameter without entering the upload error boundary.
-            const FTextureSamplingPolicy sampling = TextureSamplingPolicyForContext(
-                contextGeneration, requestedAnisotropy);
-            const float effectiveAnisotropy = sampling.EffectiveAnisotropy();
-            if (sampling.anisotropySupported &&
-                resourceIt->second.effectiveAnisotropy != effectiveAnisotropy)
-            {
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, texture);
-                glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                                effectiveAnisotropy);
-                if (!CollectOpenGLErrors("Material texture anisotropy update",
-                                         diagnostic))
-                    return false;
-                resourceIt->second.effectiveAnisotropy = effectiveAnisotropy;
+    texture=nullptr; if (!material) return true;
+    const int channels=material->texChannels>0 ? material->texChannels : 3;
+    const std::size_t required=material->texWidth>0 && material->texHeight>0 ? static_cast<std::size_t>(material->texWidth)*material->texHeight*channels : 0;
+    if (!required || material->texData.size()<required || channels>4) return true;
+    auto signatureIt=materialSignaturesThisFrame_.find(material);
+    if(signatureIt==materialSignaturesThisFrame_.end()) { signatureIt=materialSignaturesThisFrame_.emplace(material,TextureSignature(*material)).first; ++materialTextureHashComputations_; }
+    const auto signature=signatureIt->second;
+    auto it=materialTextures_.find(material);
+    if(it!=materialTextures_.end()) {
+        it->second.lastUsedFrame=materialTextureFrame_;
+        texture=it->second.texture.get();
+        if(texture && it->second.signature==signature) {
+            const auto sampling=TextureSamplingPolicyForContext(contextGeneration,requestedAnisotropy);
+            const float effective=sampling.EffectiveAnisotropy();
+            if(sampling.anisotropySupported && it->second.effectiveAnisotropy!=effective) {
+                if (!device.UpdateTextureAnisotropy(*texture,effective) || !commands.CheckError("Material texture anisotropy update",diagnostic)) return false;
+                it->second.effectiveAnisotropy=effective;
             }
             return true;
         }
     }
-
-    if (!DrainOpenGLErrors(diagnostic))
-    {
-        ++materialTextureUploadFailures_;
-        return false;
+    if(!device.DrainErrors()) { diagnostic="Material texture upload could not drain the pre-existing error queue"; ++materialTextureUploadFailures_; return false; }
+    const auto sampling=TextureSamplingPolicyForContext(contextGeneration,requestedAnisotropy);
+    const auto canonical=ResampleRGBA8ToLayer(*material,material->texWidth,material->texHeight);
+    FRHITextureDesc desc; desc.width=material->texWidth; desc.height=material->texHeight; desc.format=ERHIPixelFormat::SRGBA8;
+    desc.initialData=canonical.data(); desc.generateMipmaps=true; desc.minFilter=ERHITextureFilter::LinearMipmapLinear;
+    desc.magFilter=ERHITextureFilter::Linear; desc.anisotropy=sampling.EffectiveAnisotropy();
+    auto candidate=device.CreateTexture(desc); if(candidate) ++resourceAllocations_;
+    const bool injected=failNextMaterialTextureUploadForTesting_; failNextMaterialTextureUploadForTesting_=false;
+    if(injected || !candidate || !commands.CheckError("Material texture upload",diagnostic)) {
+        if(candidate) { candidate.reset(); ++releasedResources_; }
+        if(injected) diagnostic="Injected material texture upload failure";
+        ++materialTextureUploadFailures_; return false;
     }
-
-    // Drain caller errors before the first-context capability query. The query
-    // validates only its own glGetFloatv error and cannot consume or cache a
-    // fallback because of unrelated state left by the caller.
-    const FTextureSamplingPolicy sampling = TextureSamplingPolicyForContext(
-        contextGeneration, requestedAnisotropy);
-    const float effectiveAnisotropy = sampling.EffectiveAnisotropy();
-
-    FPixelUnpackGuard unpack;
-    glActiveTexture(GL_TEXTURE0);
-    unsigned candidate = 0;
-    glGenTextures(1, &candidate);
-    resourceAllocations_ += candidate ? 1u : 0u;
-    glBindTexture(GL_TEXTURE_2D, candidate);
-    const std::vector<unsigned char> canonical = ResampleRGBA8ToLayer(
-        *material, material->texWidth, material->texHeight);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8,
-                 material->texWidth, material->texHeight, 0, GL_RGBA,
-                 GL_UNSIGNED_BYTE, canonical.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                    GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (sampling.anisotropySupported)
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT,
-                        sampling.EffectiveAnisotropy());
-
-    const bool injectedFailure = failNextMaterialTextureUploadForTesting_;
-    failNextMaterialTextureUploadForTesting_ = false;
-    if (injectedFailure || !candidate ||
-        !CollectOpenGLErrors("Material texture upload", diagnostic))
-    {
-        if (candidate) { glDeleteTextures(1, &candidate); ++releasedResources_; }
-        if (injectedFailure) diagnostic = "Injected material texture upload failure";
-        ++materialTextureUploadFailures_;
-        return false;
-    }
-
-    const unsigned previous = resourceIt == materialTextures_.end()
-        ? 0u : resourceIt->second.texture;
-    FMaterialTextureResource committed;
-    committed.texture = candidate;
-    committed.signature = signature;
-    committed.lastUsedFrame = materialTextureFrame_;
-    committed.effectiveAnisotropy = effectiveAnisotropy;
-    materialTextures_[material] = committed;
-    if (previous) { glDeleteTextures(1, &previous); ++releasedResources_; }
-    texture = candidate;
-    ++materialTextureUploads_;
-    (void)contextGeneration;
-    diagnostic.clear();
-    return true;
+    if(it!=materialTextures_.end() && it->second.texture) ++releasedResources_;
+    FMaterialTextureResource committed; committed.texture=std::move(candidate); committed.signature=signature;
+    committed.lastUsedFrame=materialTextureFrame_; committed.effectiveAnisotropy=desc.anisotropy;
+    materialTextures_[material]=std::move(committed); texture=materialTextures_[material].texture.get();
+    ++materialTextureUploads_; diagnostic.clear(); return true;
 }
 
 void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
 {
-    for (auto it = materialTextures_.begin(); it != materialTextures_.end();)
-    {
-        if (it->second.lastUsedFrame == materialTextureFrame_)
-        {
-            ++it;
-            continue;
-        }
-        if (it->second.texture) { glDeleteTextures(1, &it->second.texture); ++releasedResources_; }
-        it = materialTextures_.erase(it);
+    for(auto it=materialTextures_.begin();it!=materialTextures_.end();) {
+        if(it->second.lastUsedFrame==materialTextureFrame_) { ++it; continue; }
+        if(it->second.texture && contextGeneration_==ActiveRenderTargetContextGeneration()) ++releasedResources_;
+        it=materialTextures_.erase(it);
     }
 }
-
 void UHardwareRasterizer::ClearMaterialTextures() noexcept
 {
-    if (contextGeneration_ != 0 &&
-        contextGeneration_ == ActiveRenderTargetContextGeneration())
-        for (auto& pair : materialTextures_)
-            if (pair.second.texture) { glDeleteTextures(1, &pair.second.texture); ++releasedResources_; }
-    materialTextures_.clear();
-    materialSignaturesThisFrame_.clear();
+    if(contextGeneration_ && contextGeneration_==ActiveRenderTargetContextGeneration())
+        for(auto& p:materialTextures_) if(p.second.texture) ++releasedResources_;
+    materialTextures_.clear(); materialSignaturesThisFrame_.clear();
 }
 
 std::uint64_t UHardwareRasterizer::ResourceIdentity() const
@@ -757,263 +434,158 @@ std::uint64_t UHardwareRasterizer::ResourceIdentity() const
     value = (value ^ depthProgram_) * 1099511628211ull;
     for (const auto& entry : materialTextures_)
     {
-        value = (value ^ entry.second.texture) * 1099511628211ull;
+        value = (value ^ (entry.second.texture ? entry.second.texture->NativeHandle() : 0)) * 1099511628211ull;
         value = (value ^ entry.second.signature) * 1099511628211ull;
     }
     return value;
 }
 
-bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
-                                         UGPUMeshCache& meshCache,
-                                         UHardwareGBuffer& gbuffer,
-                                         std::uint64_t contextGeneration,
-                                         std::string* diagnostic)
+namespace
 {
-    const FRenderQuality quality;
-    return RenderGeometry(scene, quality, meshCache, gbuffer, contextGeneration,
-                          diagnostic);
+FRHIVertexLayout GeometryLayout()
+{
+    FRHIVertexLayout layout; layout.stride=sizeof(Vertex);
+    layout.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
+                       {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
+                       {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}};
+    return layout;
+}
+void BindMesh(FRHICommandList& commands, const FGPUMeshResource& resource)
+{
+    FOpenGLExternalBuffer vertices(resource.vertexBuffer,0), indices(resource.indexBuffer,0);
+    commands.SetVertexInput(vertices,GeometryLayout(),&indices);
+}
+FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
+{
+    FRHIRenderPassDesc pass; pass.framebuffer=gbuffer.Framebuffer(); pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
+    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,2},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
+    for(unsigned i=0;i<8;++i) {
+        FRHIColorAttachment color; color.texture=gbuffer.TextureResource(static_cast<EHardwareGBufferSemantic>(i));
+        color.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
+        for(unsigned j=0;j<4;++j) color.clear[j]=values[i][j]; pass.colors.push_back(color);
+    }
+    pass.depth.texture=gbuffer.DepthResource(); pass.depth.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
+    return pass;
+}
+struct FEndPass { FRHICommandList& commands; ~FEndPass() { commands.EndRenderPass(); } };
 }
 
-bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
-                                         const FRenderQuality& quality,
-                                         UGPUMeshCache& meshCache,
-                                         UHardwareGBuffer& gbuffer,
-                                         std::uint64_t contextGeneration,
-                                         std::string* diagnostic)
+bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene, UGPUMeshCache& meshCache,
+                                         UHardwareGBuffer& gbuffer, std::uint64_t generation, std::string* diagnostic)
 {
-    return RenderDepthPrePass(scene, meshCache, gbuffer, contextGeneration, diagnostic) &&
-        RenderBasePass(scene, quality, meshCache, gbuffer, contextGeneration, diagnostic);
+    return RenderGeometry(scene,FRenderQuality{},meshCache,gbuffer,generation,diagnostic);
 }
-
-bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene,
-                                              UGPUMeshCache& meshCache,
-                                              UHardwareGBuffer& gbuffer,
-                                              std::uint64_t contextGeneration,
-                                              std::string* diagnostic)
+bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene, const FRenderQuality& quality,
+                                         UGPUMeshCache& meshCache, UHardwareGBuffer& gbuffer,
+                                         std::uint64_t generation, std::string* diagnostic)
 {
-    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration()) {
-        if (diagnostic) *diagnostic = "Hardware depth context generation does not match the active context";
-        return false;
+    if (!Init(generation,diagnostic)) return false;
+    FOpenGLCommandList commands(generation);
+    return RenderDepthPrePass(scene,meshCache,gbuffer,generation,*device_,commands,diagnostic)
+        && RenderBasePass(scene,quality,meshCache,gbuffer,generation,*device_,commands,diagnostic);
+}
+bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& cache,
+                                              UHardwareGBuffer& gbuffer, std::uint64_t generation, std::string* diagnostic)
+{
+    if (!Init(generation,diagnostic)) return false;
+    FOpenGLCommandList commands(generation);
+    return RenderDepthPrePass(scene,cache,gbuffer,generation,*device_,commands,diagnostic);
+}
+bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
+                                         UGPUMeshCache& cache, UHardwareGBuffer& gbuffer,
+                                         std::uint64_t generation, std::string* diagnostic)
+{
+    if (!Init(generation,diagnostic)) return false;
+    FOpenGLCommandList commands(generation);
+    return RenderBasePass(scene,quality,cache,gbuffer,generation,*device_,commands,diagnostic);
+}
+bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& cache,
+                                              UHardwareGBuffer& gbuffer, std::uint64_t generation,
+                                              FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+{
+    if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
+    if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
+        if(diagnostic) *diagnostic="Hardware depth G-buffer or context is invalid"; return false;
     }
-    if ((!program_ || contextGeneration_ != contextGeneration) && !Init(contextGeneration, diagnostic)) return false;
-    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration) {
-        if (diagnostic) *diagnostic = "Hardware depth G-buffer is invalid for this context";
-        return false;
-    }
-    const FGeometryState state = CaptureGeometryState();
-    if (!gbuffer.BindForGeometry()) { if (diagnostic) *diagnostic = "Hardware depth G-buffer binding failed"; return false; }
-    FGeometryStateGuard restore(gbuffer, state);
-    for (GLuint i = 0; i < GeometryDrawBufferCount; ++i) {
-        glDisablei(GL_BLEND, i); glColorMaski(i, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    }
-    glDisable(GL_SCISSOR_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_STENCIL_TEST);
-    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE); glDisable(GL_FRAMEBUFFER_SRGB);
-    glDisable(GL_DITHER); glDisable(GL_PRIMITIVE_RESTART); glDisable(GL_DEPTH_CLAMP); glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthRange(0.0, 1.0); glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE); gbuffer.Clear();
-    for (GLuint i = 0; i < GeometryDrawBufferCount; ++i) glColorMaski(i, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    glUseProgram(depthProgram_);
-    glm::mat4 view, projection; SceneMatrices(scene, view, projection);
-    glUniformMatrix4fv(depthView_, 1, GL_FALSE, glm::value_ptr(view));
-    glUniformMatrix4fv(depthProjection_, 1, GL_FALSE, glm::value_ptr(projection));
+    commands.BeginRenderPass(GeometryPass(gbuffer,true)); FEndPass end{commands}; commands.SetPipeline(*depthPipeline_);
+    glm::mat4 view,projection; SceneMatrices(scene,view,projection);
+    commands.SetUniform(depthView_,view); commands.SetUniform(depthProjection_,projection);
     try {
-        for (const auto* instance : FrontToBack(scene)) {
-            if (!instance->mesh || !ValidMesh(*instance->mesh)) continue;
-            const auto& resource = meshCache.Acquire(*instance->mesh, contextGeneration);
-            if (!resource.vao || !resource.indexCount) continue;
-            glBindVertexArray(resource.vao);
-            glUniformMatrix4fv(depthModel_, 1, GL_FALSE, glm::value_ptr(instance->modelTransform));
-            const std::size_t count = resource.indexCount / 3;
-            const bool mapped = instance->triangleMaterialSlots && instance->triangleMaterialSlotCount >= count;
-            for (std::size_t first = 0; first < count;) {
-                const auto slot = mapped ? (*instance->triangleMaterialSlots)[first] : 0u;
-                std::size_t end = first + 1;
-                if (mapped) while (end < count && (*instance->triangleMaterialSlots)[end] == slot) ++end;
-                else end = count;
-                std::uint32_t identity = 0;
-                if (MaterialFor(*instance, slot, identity).blendMode == EMaterialBlendMode::Opaque)
-                    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>((end-first)*3), GL_UNSIGNED_INT,
-                                   reinterpret_cast<const void*>(first*3*sizeof(std::uint32_t)));
-                first = end;
+        for(const auto* instance:FrontToBack(scene)) {
+            if(!instance->mesh || !ValidMesh(*instance->mesh)) continue;
+            const auto& resource=cache.Acquire(*instance->mesh,generation);
+            if(!resource.vao || !resource.indexCount) continue;
+            BindMesh(commands,resource); commands.SetUniform(depthModel_,instance->modelTransform);
+            const std::size_t count=resource.indexCount/3;
+            const bool mapped=instance->triangleMaterialSlots && instance->triangleMaterialSlotCount>=count;
+            for(std::size_t first=0;first<count;) {
+                const auto slot=mapped ? (*instance->triangleMaterialSlots)[first] : 0u;
+                std::size_t endTriangle=first+1;
+                if(mapped) while(endTriangle<count && (*instance->triangleMaterialSlots)[endTriangle]==slot) ++endTriangle;
+                else endTriangle=count;
+                std::uint32_t identity=0;
+                if(MaterialFor(*instance,slot,identity).blendMode==EMaterialBlendMode::Opaque)
+                    commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
+                first=endTriangle;
             }
         }
-    } catch (const std::exception& error) {
-        if (diagnostic) *diagnostic = std::string("Hardware depth geometry failed: ") + error.what();
-        return false;
-    }
-    // Keep the geometry error boundary in BasePass: texture upload may drain a
-    // pre-existing GL error before its capability probe, as it did before the split.
-    if (diagnostic) diagnostic->clear();
-    return true;
+    } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware depth geometry failed: ")+error.what(); return false; }
+    if(diagnostic) diagnostic->clear(); return true;
 }
-
-bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene,
-                                         const FRenderQuality& quality,
-                                         UGPUMeshCache& meshCache,
-                                         UHardwareGBuffer& gbuffer,
-                                         std::uint64_t contextGeneration,
-                                         std::string* diagnostic)
+bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
+                                         UGPUMeshCache& cache, UHardwareGBuffer& gbuffer, std::uint64_t generation,
+                                         FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
-    if (contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-    {
-        if (diagnostic)
-            *diagnostic = "Hardware raster geometry context generation does not match the active context";
-        return false;
+    if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
+    if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
+        if(diagnostic) *diagnostic="Hardware raster G-buffer or context is invalid"; return false;
     }
-    if (!program_ || contextGeneration_ != contextGeneration)
-    {
-        if (!Init(contextGeneration, diagnostic)) return false;
+    commands.BeginRenderPass(GeometryPass(gbuffer,false)); FEndPass end{commands}; commands.SetPipeline(*opaquePipeline_);
+    ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
+    if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
+    commands.SetUniform(uniforms_.diffuseTexture,0);
+    commands.SetUniform(uniforms_.eye,scene.camera.eye);
+    const int lights=std::min<int>(pointLightLimit_,static_cast<int>(scene.pointLights.size()));
+    commands.SetUniform(uniforms_.pointLightCount,lights);
+    for(int i=0;i<lights;++i) {
+        commands.SetUniform(uniforms_.pointLights[i].position,scene.pointLights[static_cast<std::size_t>(i)].worldPosition);
+        commands.SetUniform(uniforms_.pointLights[i].source,scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity);
     }
-    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration)
-    {
-        if (diagnostic) *diagnostic = "Hardware raster G-buffer is invalid for this context";
-        return false;
-    }
-
-    const FGeometryState state = CaptureGeometryState();
-    if (!gbuffer.BindForGeometry())
-    {
-        if (diagnostic) *diagnostic = "Hardware raster G-buffer binding failed";
-        return false;
-    }
-    FGeometryStateGuard restore(gbuffer, state);
-    for (GLuint drawBuffer = 0; drawBuffer < GeometryDrawBufferCount; ++drawBuffer)
-    {
-        glDisablei(GL_BLEND, drawBuffer);
-        glColorMaski(drawBuffer, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    }
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_RASTERIZER_DISCARD);
-    glDisable(GL_STENCIL_TEST);
-    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    glDisable(GL_SAMPLE_COVERAGE);
-    glDisable(GL_FRAMEBUFFER_SRGB);
-    glDisable(GL_DITHER);
-    glDisable(GL_PRIMITIVE_RESTART);
-    glDisable(GL_DEPTH_CLAMP);
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthRange(0.0, 1.0);
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_EQUAL);
-    glDepthMask(GL_FALSE);
-    glDisable(GL_CULL_FACE); // mirrored meshes remain visible; winding may vary in imported assets.
-    glUseProgram(program_);
-    ++materialTextureFrame_;
-    materialSignaturesThisFrame_.clear();
-    if (materialTextureFrame_ == 0)
-    {
-        ClearMaterialTextures();
-        materialTextureFrame_ = 1;
-    }
-
-    glUniform3fv(uniforms_.eye, 1,
-                 glm::value_ptr(scene.camera.eye));
-    const int lightCount = std::min<int>(pointLightLimit_,
-        static_cast<int>(scene.pointLights.size()));
-    glUniform1i(uniforms_.pointLightCount, lightCount);
-    for (int i = 0; i < lightCount; ++i)
-    {
-        glUniform3fv(uniforms_.pointLights[i].position, 1,
-                     glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].worldPosition));
-        glUniform3fv(uniforms_.pointLights[i].source, 1,
-                     glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity));
-    }
-
-    glm::mat4 view, projection;
-    SceneMatrices(scene, view, projection);
-    glUniformMatrix4fv(uniforms_.view, 1, GL_FALSE,
-                       glm::value_ptr(view));
-    glUniformMatrix4fv(uniforms_.projection, 1, GL_FALSE,
-                       glm::value_ptr(projection));
-
-    try
-    {
-        const auto sorted = FrontToBack(scene);
-        bool hasTranslucent = false;
-        for (int phase = 0; phase < 2 && (phase == 0 || hasTranslucent); ++phase)
-        for (std::size_t index = 0; index < scene.meshes.size(); ++index)
-        {
-            const FRenderMeshInstance& instance = phase == 0 ? *sorted[index] : scene.meshes[index];
-            if (!instance.mesh || !ValidMesh(*instance.mesh)) continue;
-            const FGPUMeshResource& resource = meshCache.Acquire(
-                *instance.mesh, contextGeneration);
-            if (!resource.vao || resource.indexCount == 0) continue;
-
-            glBindVertexArray(resource.vao);
-            glUniformMatrix4fv(uniforms_.model, 1, GL_FALSE,
-                               glm::value_ptr(instance.modelTransform));
-            glUniformMatrix3fv(uniforms_.normalTransform, 1,
-                               GL_FALSE, glm::value_ptr(instance.normalTransform));
-            glUniform1i(uniforms_.shadingModel,
-                        static_cast<int>(instance.shadingModel));
-            glUniform1ui(uniforms_.objectIdentity,
-                         instance.objectIdentity);
-
-            const std::size_t triangleCount = resource.indexCount / 3;
-            std::size_t firstTriangle = 0;
-            while (firstTriangle < triangleCount)
-            {
-                const bool hasMapping = instance.triangleMaterialSlots &&
-                    instance.triangleMaterialSlotCount >= triangleCount;
-                const std::uint32_t slot = hasMapping
-                    ? (*instance.triangleMaterialSlots)[firstTriangle] : 0u;
-                std::size_t endTriangle = firstTriangle + 1;
-                if (hasMapping)
-                    while (endTriangle < triangleCount &&
-                           (*instance.triangleMaterialSlots)[endTriangle] == slot)
-                        ++endTriangle;
-                else
-                    endTriangle = triangleCount;
-
-                std::uint32_t materialIdentity = 0;
-                const FResolvedRenderMaterial& material =
-                    MaterialFor(instance, slot, materialIdentity);
-                const bool opaque = material.blendMode == EMaterialBlendMode::Opaque;
-                if (phase == 0 && !opaque) hasTranslucent = true;
-                if (opaque != (phase == 0)) { firstTriangle = endTriangle; continue; }
-                glDepthFunc(opaque ? GL_EQUAL : GL_LESS);
-                glDepthMask(opaque ? GL_FALSE : GL_TRUE);
-                unsigned texture = 0;
-                std::string textureDiagnostic;
-                if (!ResolveMaterialTexture(material.source, contextGeneration,
-                                            quality.anisotropy,
-                                            texture, textureDiagnostic))
-                {
-                    ReleaseUnusedMaterialTextures();
-                    if (diagnostic) *diagnostic = textureDiagnostic;
-                    return false;
+    glm::mat4 view,projection; SceneMatrices(scene,view,projection);
+    commands.SetUniform(uniforms_.view,view); commands.SetUniform(uniforms_.projection,projection);
+    try {
+        const auto sorted=FrontToBack(scene); bool hasTranslucent=false;
+        for(int phase=0;phase<2 && (phase==0 || hasTranslucent);++phase)
+        for(std::size_t index=0;index<scene.meshes.size();++index) {
+            const auto& instance=phase==0 ? *sorted[index] : scene.meshes[index];
+            if(!instance.mesh || !ValidMesh(*instance.mesh)) continue;
+            const auto& resource=cache.Acquire(*instance.mesh,generation); if(!resource.vao || !resource.indexCount) continue;
+            BindMesh(commands,resource);
+            commands.SetUniform(uniforms_.model,instance.modelTransform); commands.SetUniform(uniforms_.normalTransform,instance.normalTransform);
+            commands.SetUniform(uniforms_.shadingModel,static_cast<int>(instance.shadingModel)); commands.SetUniform(uniforms_.objectIdentity,instance.objectIdentity);
+            const std::size_t count=resource.indexCount/3;
+            for(std::size_t first=0;first<count;) {
+                const bool mapped=instance.triangleMaterialSlots && instance.triangleMaterialSlotCount>=count;
+                const auto slot=mapped ? (*instance.triangleMaterialSlots)[first] : 0u;
+                std::size_t endTriangle=first+1;
+                if(mapped) while(endTriangle<count && (*instance.triangleMaterialSlots)[endTriangle]==slot) ++endTriangle;
+                else endTriangle=count;
+                std::uint32_t identity=0; const auto& material=MaterialFor(instance,slot,identity);
+                const bool opaque=material.blendMode==EMaterialBlendMode::Opaque;
+                if(phase==0 && !opaque) hasTranslucent=true;
+                if(opaque!=(phase==0)) { first=endTriangle; continue; }
+                commands.SetPipeline(opaque ? *opaquePipeline_ : *translucentPipeline_);
+                FRHITexture* texture=nullptr; std::string error;
+                if(!ResolveMaterialTexture(material.source,generation,quality.anisotropy,texture,device,commands,error)) {
+                    ReleaseUnusedMaterialTextures(); if(diagnostic) *diagnostic=error; return false;
                 }
-                UploadMaterial(instance, material, materialIdentity, texture);
-                const std::size_t firstIndex = firstTriangle * 3;
-                const std::size_t indexCount = (endTriangle - firstTriangle) * 3;
-                glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indexCount),
-                               GL_UNSIGNED_INT,
-                               reinterpret_cast<const void*>(firstIndex * sizeof(std::uint32_t)));
-                ++indexedDrawCalls_;
-                firstTriangle = endTriangle;
+                UploadMaterial(instance,material,identity,texture,commands);
+                commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
+                ++indexedDrawCalls_; first=endTriangle;
             }
         }
-    }
-    catch (const std::exception& error)
-    {
-        if (diagnostic) *diagnostic = std::string("Hardware raster geometry failed: ") + error.what();
-        return false;
-    }
-    ReleaseUnusedMaterialTextures();
-
-    const GLenum glError = glGetError();
-    if (glError != GL_NO_ERROR)
-    {
-        if (diagnostic)
-        {
-            std::ostringstream stream;
-            stream << "Hardware raster geometry produced OpenGL error 0x" << std::hex << glError;
-            *diagnostic = stream.str();
-        }
-        return false;
-    }
-    if (diagnostic) diagnostic->clear();
-    return true;
+    } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware raster geometry failed: ")+error.what(); return false; }
+    ReleaseUnusedMaterialTextures(); std::string error;
+    if(!commands.CheckError("Hardware raster geometry",error)) { if(diagnostic) *diagnostic=error; return false; }
+    if(diagnostic) diagnostic->clear(); return true;
 }

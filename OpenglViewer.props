@@ -28,6 +28,8 @@
         $(EngineRootDir)Engine\Math;
         $(EngineRootDir)Engine\RayTracing;
         $(EngineRootDir)Engine\Render;
+        $(EngineRootDir)Engine\RHI;
+        $(EngineRootDir)Engine\RHI\OpenGL;
         $(EngineRootDir)Engine\Import;
         $(EngineRootDir)Engine\Acceleration;
         $(EngineRootDir)Engine\Threading;

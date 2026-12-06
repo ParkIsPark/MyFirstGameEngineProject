@@ -141,6 +141,8 @@ public:
     virtual bool Execute(const FWorldRenderRequest& request) = 0;
 };
 
+class FOpenGLDevice;
+
 class FSceneRenderer
 {
 public:
@@ -165,6 +167,7 @@ public:
 
 private:
     std::unique_ptr<IWorldRenderExecutor> executor_;
+    std::unique_ptr<FOpenGLDevice> renderDevice_;
     // Shared hardware path resources. The injected-executor constructor leaves
     // these empty so GL-free routing tests retain their narrow seam.
     std::unique_ptr<FOpenGLMeshUploadAdapter> hardwareUploadAdapter_;

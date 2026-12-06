@@ -1,5 +1,5 @@
 #include "FRenderTarget.h"
-#include "FPixelUnpackGuard.h"
+#include "FOpenGLDevice.h"
 
 #include <GL/glew.h>
 
@@ -23,64 +23,43 @@ public:
     bool AllocateTextureViewport(int width, int height,
                                  FRenderTargetAttachments& out) override
     {
-        FPixelUnpackGuard unpack;
         GLint previousFramebuffer = 0, previousReadFramebuffer = 0;
-        GLint previousTexture = 0;
-        GLint previousRenderbuffer = 0;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previousFramebuffer);
+        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFramebuffer);
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
-        glGetIntegerv(GL_RENDERBUFFER_BINDING, &previousRenderbuffer);
-
+        FOpenGLDevice device(activeGeneration_);
+        FRHITextureDesc color; color.width = width; color.height = height;
+        color.format = ERHIPixelFormat::RGB8; color.renderTarget = true;
+        color.minFilter = ERHITextureFilter::Linear; color.magFilter = ERHITextureFilter::Linear;
+        FRHITextureDesc depth; depth.width = width; depth.height = height;
+        depth.format = ERHIPixelFormat::Depth24; depth.depthStencil = true;
         FRenderTargetAttachments created;
+        created.colorResource = device.CreateTexture(color);
+        created.depthResource = device.CreateTexture(depth);
+        created.colorTexture = created.colorResource ? created.colorResource->NativeHandle() : 0;
+        created.depthAttachment = created.depthResource ? created.depthResource->NativeHandle() : 0;
         glGenFramebuffers(1, &created.framebuffer);
-        glGenTextures(1, &created.colorTexture);
-        glGenRenderbuffers(1, &created.depthAttachment);
         if (created.framebuffer && created.colorTexture && created.depthAttachment)
         {
-            glBindTexture(GL_TEXTURE_2D, created.colorTexture);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0,
-                         GL_RGB, GL_UNSIGNED_BYTE, nullptr);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-            glBindRenderbuffer(GL_RENDERBUFFER, created.depthAttachment);
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
-
             glBindFramebuffer(GL_FRAMEBUFFER, created.framebuffer);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                                   GL_TEXTURE_2D, created.colorTexture, 0);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
-                                      GL_RENDERBUFFER, created.depthAttachment);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, created.colorTexture, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, created.depthAttachment, 0);
         }
-        const bool complete = created.framebuffer && created.colorTexture
-            && created.depthAttachment
+        const bool complete = created.framebuffer && created.colorTexture && created.depthAttachment
             && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<unsigned>(previousFramebuffer));
         glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned>(previousReadFramebuffer));
-        glBindTexture(GL_TEXTURE_2D, static_cast<unsigned>(previousTexture));
-        glBindRenderbuffer(GL_RENDERBUFFER, static_cast<unsigned>(previousRenderbuffer));
         if (!complete)
         {
             DeleteTextureViewport(created);
             return false;
         }
-        out = created;
+        out = std::move(created);
         return true;
     }
 
-    void DeleteTextureViewport(
-        const FRenderTargetAttachments& attachments) noexcept override
+    void DeleteTextureViewport(const FRenderTargetAttachments& attachments) noexcept override
     {
-        if (attachments.depthAttachment)
-            glDeleteRenderbuffers(1, &attachments.depthAttachment);
-        if (attachments.colorTexture)
-            glDeleteTextures(1, &attachments.colorTexture);
-        if (attachments.framebuffer)
-            glDeleteFramebuffers(1, &attachments.framebuffer);
+        if (attachments.framebuffer) glDeleteFramebuffers(1, &attachments.framebuffer);
     }
 
     FRenderTargetBindingState CaptureBindingState() override

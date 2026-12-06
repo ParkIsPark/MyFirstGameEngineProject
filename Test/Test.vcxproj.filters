@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Source Files">
@@ -53,6 +53,8 @@
     <Filter Include="Engine\RayTracing">
       <UniqueIdentifier>{f977c93a-4aa8-9f10-d395-ee0f27287a50}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\RHI"><UniqueIdentifier>{E3B5943D-31A0-4B60-92C0-CC28E4888150}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI\OpenGL"><UniqueIdentifier>{A4C573F0-88F5-4A08-B9E2-23EFD7B2C341}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Render">
       <UniqueIdentifier>{626481ee-70b5-c0ad-0327-166d6d3e258d}</UniqueIdentifier>
     </Filter>
@@ -105,6 +107,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -238,6 +243,14 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLPipeline.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneView.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.h"><Filter>Engine\Render</Filter></ClInclude>

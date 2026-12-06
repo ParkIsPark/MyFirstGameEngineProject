@@ -1,0 +1,18 @@
+#pragma once
+#include "RHIResources.h"
+#include <memory>
+#include <string>
+
+class FRHIDevice
+{
+public:
+    virtual ~FRHIDevice() = default;
+    virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;
+    virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
+    virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;
+    virtual FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) = 0;
+    virtual bool UpdateTextureAnisotropy(FRHITexture&, float) = 0;
+    virtual bool DrainErrors() = 0;
+    virtual void GeometryLimits(int& uniformComponents, int& textureUnits) const = 0;
+    virtual std::uint64_t ContextGeneration() const = 0;
+};

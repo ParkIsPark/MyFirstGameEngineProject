@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include "RHIResources.h"
 
 enum class EHardwareGBufferSemantic : unsigned
 {
@@ -46,6 +48,12 @@ public:
     unsigned Framebuffer() const { return framebuffer_; }
     unsigned Texture(EHardwareGBufferSemantic semantic) const;
     unsigned DepthTexture() const { return depthTexture_; }
+    FRHITexture* TextureResource(EHardwareGBufferSemantic semantic) const
+    {
+        const auto index = static_cast<std::size_t>(semantic);
+        return index < ColorTextureCount ? colorResources_[index].get() : nullptr;
+    }
+    FRHITexture* DepthResource() const { return depthResource_.get(); }
     unsigned ColorAttachment(EHardwareGBufferSemantic semantic) const;
 
 private:
@@ -58,6 +66,8 @@ private:
     unsigned framebuffer_ = 0;
     unsigned colorTextures_[ColorTextureCount] = {};
     unsigned depthTexture_ = 0;
+    std::unique_ptr<FRHITexture> colorResources_[ColorTextureCount];
+    std::unique_ptr<FRHITexture> depthResource_;
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;

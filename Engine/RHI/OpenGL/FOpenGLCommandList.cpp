@@ -1,0 +1,91 @@
+#include "FOpenGLCommandList.h"
+#include "FOpenGLPipeline.h"
+#include "FRenderTarget.h"
+#include <GL/glew.h>
+#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <sstream>
+#include <vector>
+
+FOpenGLCommandList::FOpenGLCommandList(std::uint64_t generation) : generation_(generation)
+{
+    glGenVertexArrays(1, &vao_);
+}
+FOpenGLCommandList::~FOpenGLCommandList()
+{
+    if (generation_ && generation_ == ActiveRenderTargetContextGeneration()) {
+        if (vao_) glDeleteVertexArrays(1, &vao_);
+        if (framebuffer_) glDeleteFramebuffers(1, &framebuffer_);
+    }
+}
+void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
+{
+    bool attached=!pass.colors.empty() || pass.depth.texture;
+    if (attached && !pass.framebuffer && !framebuffer_) glGenFramebuffers(1, &framebuffer_);
+    glBindFramebuffer(GL_FRAMEBUFFER, attached && !pass.framebuffer ? framebuffer_ : pass.framebuffer);
+    if (attached) {
+        if (pass.colors.size()>8) { error_="too many color attachments"; return; }
+        GLenum buffers[8] = {};
+        for (unsigned i=0;i<8;++i) {
+            auto* tex=i<pass.colors.size() ? pass.colors[i].texture : nullptr;
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
+            buffers[i]=tex ? GL_COLOR_ATTACHMENT0+i : GL_NONE;
+        }
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,pass.depth.texture ? pass.depth.texture->NativeHandle() : 0,0);
+        if (pass.colors.empty()) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
+        else glDrawBuffers(static_cast<GLsizei>(pass.colors.size()),buffers);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) error_="incomplete render pass framebuffer";
+    }
+    glViewport(pass.x,pass.y,pass.width,pass.height);
+    glDisable(GL_SCISSOR_TEST);
+    glDisable(GL_RASTERIZER_DISCARD);
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DITHER);
+    for (unsigned i=0;i<pass.colors.size();++i) {
+        const auto& c=pass.colors[i]; if (c.load != ERHILoadOp::Clear || !c.texture) continue;
+        glColorMaski(i,GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+        if (c.texture->Desc().format == ERHIPixelFormat::RG32UI) glClearBufferuiv(GL_COLOR,i,c.clearUnsigned.data());
+        else glClearBufferfv(GL_COLOR,i,c.clear.data());
+    }
+    if (pass.depth.texture && pass.depth.load==ERHILoadOp::Clear) { glDepthMask(GL_TRUE); glClearBufferfv(GL_DEPTH,0,&pass.depth.clearDepth); }
+}
+void FOpenGLCommandList::EndRenderPass() {}
+void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
+{
+    auto* p=dynamic_cast<FOpenGLPipeline*>(&pipeline); if (!p || p->generation!=generation_) { error_="invalid pipeline"; return; }
+    const auto& d=p->desc; glUseProgram(p->program);
+    if(d.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
+    glDepthFunc(d.depthCompare==ERHIDepthCompare::Equal ? GL_EQUAL : d.depthCompare==ERHIDepthCompare::Always ? GL_ALWAYS : GL_LESS);
+    glDepthMask(d.depthWrite ? GL_TRUE : GL_FALSE); glDepthRange(0.0,1.0);
+    glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_STENCIL_TEST);
+    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE); glDisable(GL_FRAMEBUFFER_SRGB); glDisable(GL_DITHER);
+    glDisable(GL_PRIMITIVE_RESTART); glDisable(GL_DEPTH_CLAMP); glDisable(GL_POLYGON_OFFSET_FILL);
+    glPolygonMode(GL_FRONT_AND_BACK,d.polygonMode==ERHIPolygonMode::Line ? GL_LINE : GL_FILL);
+    for(unsigned i=0;i<8;++i) { if(d.blend) glEnablei(GL_BLEND,i); else glDisablei(GL_BLEND,i); auto mask=d.colorWriteMask[i]; glColorMaski(i,mask&1 ? GL_TRUE:GL_FALSE,mask&2 ? GL_TRUE:GL_FALSE,mask&4 ? GL_TRUE:GL_FALSE,mask&8 ? GL_TRUE:GL_FALSE); }
+    glBindVertexArray(vao_);
+}
+void FOpenGLCommandList::SetVertexInput(const FRHIBuffer& vertices, const FRHIVertexLayout& layout, const FRHIBuffer* indices)
+{
+    glBindVertexArray(vao_); glBindBuffer(GL_ARRAY_BUFFER,vertices.NativeHandle()); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indices ? indices->NativeHandle() : 0);
+    GLint max=0; glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&max); for(GLint i=0;i<max;++i) glDisableVertexAttribArray(i);
+    for(const auto& a:layout.attributes) { GLenum type=a.type==ERHIAttributeType::UnsignedInt ? GL_UNSIGNED_INT : a.type==ERHIAttributeType::UnsignedByte ? GL_UNSIGNED_BYTE : GL_FLOAT;
+        glEnableVertexAttribArray(a.location); glVertexAttribPointer(a.location,a.components,type,a.normalized?GL_TRUE:GL_FALSE,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(a.offset)); }
+}
+void FOpenGLCommandList::SetTexture(unsigned slot, const FRHITexture& texture) { glActiveTexture(GL_TEXTURE0+slot); glBindTexture(GL_TEXTURE_2D,texture.NativeHandle()); glBindSampler(slot,0); }
+void FOpenGLCommandList::SetUniform(int l,int v) { glUniform1i(l,v); }
+void FOpenGLCommandList::SetUniform(int l,unsigned v) { glUniform1ui(l,v); }
+void FOpenGLCommandList::SetUniform(int l,float v) { glUniform1f(l,v); }
+void FOpenGLCommandList::SetUniform(int l,const glm::vec2& v) { glUniform2fv(l,1,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniform(int l,const glm::vec3& v) { glUniform3fv(l,1,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniform(int l,const glm::vec4& v) { glUniform4fv(l,1,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniform(int l,const glm::mat3& v) { glUniformMatrix3fv(l,1,GL_FALSE,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniform(int l,const glm::mat4& v) { glUniformMatrix4fv(l,1,GL_FALSE,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniformArray(int l,const glm::vec3* v,std::uint32_t n) { if (n && v) { std::vector<float> packed; packed.reserve(n*3); for(std::uint32_t i=0;i<n;++i) { packed.push_back(v[i].x); packed.push_back(v[i].y); packed.push_back(v[i].z); } glUniform3fv(l,n,packed.data()); } }
+void FOpenGLCommandList::DrawIndexed(std::uint32_t n,std::uint32_t first) { glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t))); }
+void FOpenGLCommandList::Draw(std::uint32_t n) { glBindVertexArray(vao_); glDrawArrays(GL_TRIANGLES,0,n); }
+bool FOpenGLCommandList::CheckError(const char* scope,std::string& diagnostic)
+{
+    GLenum e=glGetError(); if(e==GL_NO_ERROR && error_.empty()) { diagnostic.clear(); return true; }
+    std::ostringstream out; out << (scope?scope:"RHI") << ": " << error_; if(e!=GL_NO_ERROR) out << " GL error 0x" << std::hex << e; diagnostic=out.str(); error_.clear();
+    for(int i=0;i<15 && glGetError()!=GL_NO_ERROR;++i) {} return false;
+}

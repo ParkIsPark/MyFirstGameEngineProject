@@ -1,0 +1,33 @@
+#pragma once
+#include "FRHICommandList.h"
+#include "FOpenGLStateScope.h"
+#include <cstdint>
+
+class FOpenGLCommandList final : public FRHICommandList
+{
+public:
+    explicit FOpenGLCommandList(std::uint64_t generation);
+    ~FOpenGLCommandList() override;
+    void BeginRenderPass(const FRHIRenderPassDesc&) override;
+    void EndRenderPass() override;
+    void SetPipeline(FRHIGraphicsPipeline&) override;
+    void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) override;
+    void SetTexture(unsigned, const FRHITexture&) override;
+    void SetUniform(int, int) override;
+    void SetUniform(int, unsigned) override;
+    void SetUniform(int, float) override;
+    void SetUniform(int, const glm::vec2&) override;
+    void SetUniform(int, const glm::vec3&) override;
+    void SetUniform(int, const glm::vec4&) override;
+    void SetUniform(int, const glm::mat3&) override;
+    void SetUniform(int, const glm::mat4&) override;
+    void SetUniformArray(int, const glm::vec3*, std::uint32_t) override;
+    void DrawIndexed(std::uint32_t, std::uint32_t) override;
+    void Draw(std::uint32_t) override;
+    bool CheckError(const char*, std::string&) override;
+private:
+    FOpenGLStateScope state_;
+    std::uint64_t generation_;
+    unsigned framebuffer_ = 0, vao_ = 0;
+    std::string error_;
+};

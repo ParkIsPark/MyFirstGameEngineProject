@@ -1,8 +1,11 @@
 #pragma once
 
 #include "FGPUMeshResource.h"
+#include "FRHIDevice.h"
+#include "FRHICommandList.h"
 
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -37,6 +40,8 @@ public:
 
     bool Init(std::uint64_t contextGeneration,
               std::string* diagnostic = nullptr);
+    bool Init(FRHIDevice& device, std::uint64_t contextGeneration,
+              std::string* diagnostic = nullptr);
     void Shutdown() noexcept;
     bool RenderGeometry(const FRenderScene& scene,
                         UGPUMeshCache& meshCache,
@@ -56,9 +61,17 @@ public:
     bool RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& meshCache,
                             UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
                             std::string* diagnostic = nullptr);
+    bool RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& meshCache,
+                            UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
+                            FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic = nullptr);
     bool RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
                         UGPUMeshCache& meshCache, UHardwareGBuffer& gbuffer,
                         std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
+
+    bool RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
+                        UGPUMeshCache& meshCache, UHardwareGBuffer& gbuffer,
+                        std::uint64_t contextGeneration, FRHIDevice& device,
+                        FRHICommandList& commands, std::string* diagnostic = nullptr);
 
     bool IsReady() const { return program_ != 0; }
     unsigned Program() const { return program_; }
@@ -75,7 +88,7 @@ public:
     unsigned MaterialTextureForTesting(const Material* material) const
     {
         const auto found = materialTextures_.find(material);
-        return found == materialTextures_.end() ? 0u : found->second.texture;
+        return found == materialTextures_.end() ? 0u : found->second.texture ? found->second.texture->NativeHandle() : 0u;
     }
     void InjectNextMaterialTextureUploadFailureForTesting() {
         failNextMaterialTextureUploadForTesting_ = true;
@@ -84,14 +97,19 @@ public:
 private:
     void UploadMaterial(const FRenderMeshInstance& instance,
                         const FResolvedRenderMaterial& material,
-                        std::uint32_t materialIdentity, unsigned texture) const;
+                        std::uint32_t materialIdentity, const FRHITexture* texture, FRHICommandList& commands) const;
     bool ResolveMaterialTexture(const Material* material,
                                 std::uint64_t contextGeneration,
                                 float requestedAnisotropy,
-                                unsigned& texture,
+                                FRHITexture*& texture, FRHIDevice& device, FRHICommandList& commands,
                                 std::string& diagnostic);
     void ReleaseUnusedMaterialTextures() noexcept;
     void ClearMaterialTextures() noexcept;
+    std::unique_ptr<FRHIDevice> ownedDevice_;
+    FRHIDevice* device_ = nullptr;
+    FRHIGraphicsPipeline* depthPipeline_ = nullptr;
+    FRHIGraphicsPipeline* opaquePipeline_ = nullptr;
+    FRHIGraphicsPipeline* translucentPipeline_ = nullptr;
     unsigned program_ = 0;
     unsigned depthProgram_ = 0;
     int depthModel_ = -1, depthView_ = -1, depthProjection_ = -1;
@@ -114,7 +132,7 @@ private:
     std::uint64_t contextGeneration_ = 0;
     struct FMaterialTextureResource
     {
-        unsigned texture = 0;
+        std::unique_ptr<FRHITexture> texture;
         std::uint64_t signature = 0;
         std::uint64_t lastUsedFrame = 0;
         float effectiveAnisotropy = 1.0f;

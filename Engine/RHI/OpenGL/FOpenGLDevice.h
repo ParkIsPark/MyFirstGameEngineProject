@@ -1,0 +1,42 @@
+#pragma once
+#include "FRHIDevice.h"
+#include <vector>
+
+// Existing mesh buffers remain owned by the upload adapter until Task 4.
+class FOpenGLExternalBuffer final : public FRHIBuffer
+{
+public:
+    FOpenGLExternalBuffer(unsigned name, std::size_t bytes) : FRHIBuffer(bytes), name_(name) {}
+    unsigned NativeHandle() const override { return name_; }
+private:
+    unsigned name_;
+};
+
+// Non-owning bridge for texture names supplied by existing GL ray/sky code.
+class FOpenGLExternalTexture final : public FRHITexture
+{
+public:
+    FOpenGLExternalTexture(const FRHITextureDesc& desc, unsigned name) : FRHITexture(desc), name_(name) {}
+    unsigned NativeHandle() const override { return name_; }
+private:
+    unsigned name_;
+};
+
+class FOpenGLDevice final : public FRHIDevice
+{
+public:
+    explicit FOpenGLDevice(std::uint64_t generation);
+    ~FOpenGLDevice() override;
+    std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
+    std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
+    bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
+    FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
+    bool UpdateTextureAnisotropy(FRHITexture&, float) override;
+    bool DrainErrors() override;
+    void GeometryLimits(int&, int&) const override;
+    std::uint64_t ContextGeneration() const override { return generation_; }
+private:
+    struct FPipelineEntry;
+    std::uint64_t generation_;
+    std::vector<std::unique_ptr<FPipelineEntry>> pipelines_;
+};

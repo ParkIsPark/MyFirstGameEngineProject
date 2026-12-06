@@ -7,9 +7,13 @@
 #include "Shaders/RasterLightingShaders.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include "UHardwareGBuffer.h"
+#include "FRHIDevice.h"
+#include "FRHICommandList.h"
+#include "FOpenGLDevice.h"
+#include "FOpenGLCommandList.h"
+#include "FOpenGLStateScope.h"
 
 #include <GL/glew.h>
-#include <glm/gtc/type_ptr.hpp>
 
 #include "stb_image.h"
 
@@ -17,233 +21,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <sstream>
-#include <vector>
 
 namespace
 {
 constexpr int TextureUnitCount = 10;
-constexpr int DrawBufferCount = 8;
 constexpr int ShaderPointLightCapacity = 16;
 constexpr int OpenGLErrorDrainLimit = 16;
-
-bool CompileStage(GLenum stage, const char* source, const char* label,
-                  GLuint& shader, std::string& diagnostic)
-{
-    shader = glCreateShader(stage);
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    GLint compiled = GL_FALSE;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (compiled == GL_TRUE) return true;
-    GLint length = 0;
-    glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
-    std::string log(static_cast<std::size_t>(std::max(length, 1)), '\0');
-    GLsizei written = 0;
-    glGetShaderInfoLog(shader, static_cast<GLsizei>(log.size()), &written, log.data());
-    log.resize(static_cast<std::size_t>(written));
-    diagnostic = std::string("Raster lighting ") + label + " shader compile failed: " + log;
-    return false;
-}
-
-bool LinkProgram(const char* fragmentSource, const char* label,
-                 GLuint& program, std::string& diagnostic)
-{
-    GLuint vertex = 0, fragment = 0;
-    if (!CompileStage(GL_VERTEX_SHADER, RasterLightingShaders::FullscreenVertex,
-                      "fullscreen vertex", vertex, diagnostic) ||
-        !CompileStage(GL_FRAGMENT_SHADER, fragmentSource, label, fragment, diagnostic))
-    {
-        if (vertex) glDeleteShader(vertex);
-        if (fragment) glDeleteShader(fragment);
-        return false;
-    }
-    program = glCreateProgram();
-    glAttachShader(program, vertex);
-    glAttachShader(program, fragment);
-    glLinkProgram(program);
-    glDeleteShader(vertex);
-    glDeleteShader(fragment);
-    GLint linked = GL_FALSE;
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (linked == GL_TRUE) return true;
-    GLint length = 0;
-    glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
-    std::string log(static_cast<std::size_t>(std::max(length, 1)), '\0');
-    GLsizei written = 0;
-    glGetProgramInfoLog(program, static_cast<GLsizei>(log.size()), &written, log.data());
-    log.resize(static_cast<std::size_t>(written));
-    diagnostic = std::string("Raster lighting ") + label + " program link failed: " + log;
-    glDeleteProgram(program);
-    program = 0;
-    return false;
-}
-
-struct FFullscreenState
-{
-    GLint drawFramebuffer = 0;
-    GLint readFramebuffer = 0;
-    GLint viewport[4] = {};
-    GLint program = 0;
-    GLint vao = 0;
-    GLint activeTexture = GL_TEXTURE0;
-    GLint textures[TextureUnitCount] = {};
-    GLint samplers[TextureUnitCount] = {};
-    GLint drawBuffers[DrawBufferCount] = {};
-    GLint depthFunction = GL_LESS;
-    GLint frontFace = GL_CCW;
-    GLint scissorBox[4] = {};
-    GLint polygonMode[2] = {GL_FILL, GL_FILL};
-    GLdouble depthRange[2] = {0.0, 1.0};
-    GLboolean colorMasks[DrawBufferCount][4] = {};
-    GLboolean blends[DrawBufferCount] = {};
-    GLboolean depthMask = GL_TRUE;
-    GLboolean depthTest = GL_FALSE;
-    GLboolean cull = GL_FALSE;
-    GLboolean scissor = GL_FALSE;
-    GLboolean framebufferSRGB = GL_FALSE;
-    GLboolean rasterizerDiscard = GL_FALSE;
-    GLboolean stencil = GL_FALSE;
-    GLboolean sampleAlphaToCoverage = GL_FALSE;
-    GLboolean sampleCoverage = GL_FALSE;
-    GLboolean dither = GL_FALSE;
-    GLboolean primitiveRestart = GL_FALSE;
-    GLboolean depthClamp = GL_FALSE;
-    GLboolean polygonOffsetFill = GL_FALSE;
-};
-
-FFullscreenState CaptureState()
-{
-    FFullscreenState state;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &state.drawFramebuffer);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &state.readFramebuffer);
-    glGetIntegerv(GL_VIEWPORT, state.viewport);
-    glGetIntegerv(GL_CURRENT_PROGRAM, &state.program);
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &state.vao);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &state.activeTexture);
-    for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
-        glGetIntegerv(GL_DRAW_BUFFER0 + drawBuffer,
-                      &state.drawBuffers[drawBuffer]);
-    for (int unit = 0; unit < TextureUnitCount; ++unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &state.textures[unit]);
-        glGetIntegeri_v(GL_SAMPLER_BINDING, unit, &state.samplers[unit]);
-    }
-    glActiveTexture(static_cast<GLenum>(state.activeTexture));
-    glGetIntegerv(GL_DEPTH_FUNC, &state.depthFunction);
-    glGetIntegerv(GL_FRONT_FACE, &state.frontFace);
-    glGetIntegerv(GL_SCISSOR_BOX, state.scissorBox);
-    glGetIntegerv(GL_POLYGON_MODE, state.polygonMode);
-    glGetDoublev(GL_DEPTH_RANGE, state.depthRange);
-    for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
-    {
-        glGetBooleani_v(GL_COLOR_WRITEMASK, drawBuffer,
-                        state.colorMasks[drawBuffer]);
-        state.blends[drawBuffer] = glIsEnabledi(GL_BLEND, drawBuffer);
-    }
-    glGetBooleanv(GL_DEPTH_WRITEMASK, &state.depthMask);
-    state.depthTest = glIsEnabled(GL_DEPTH_TEST);
-    state.cull = glIsEnabled(GL_CULL_FACE);
-    state.scissor = glIsEnabled(GL_SCISSOR_TEST);
-    state.framebufferSRGB = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-    state.rasterizerDiscard = glIsEnabled(GL_RASTERIZER_DISCARD);
-    state.stencil = glIsEnabled(GL_STENCIL_TEST);
-    state.sampleAlphaToCoverage = glIsEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    state.sampleCoverage = glIsEnabled(GL_SAMPLE_COVERAGE);
-    state.dither = glIsEnabled(GL_DITHER);
-    state.primitiveRestart = glIsEnabled(GL_PRIMITIVE_RESTART);
-    state.depthClamp = glIsEnabled(GL_DEPTH_CLAMP);
-    state.polygonOffsetFill = glIsEnabled(GL_POLYGON_OFFSET_FILL);
-    return state;
-}
-
-void RestoreState(const FFullscreenState& state)
-{
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(state.drawFramebuffer));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(state.readFramebuffer));
-    if (state.drawFramebuffer == 0)
-        glDrawBuffer(static_cast<GLenum>(state.drawBuffers[0]));
-    else
-    {
-        GLenum drawBuffers[DrawBufferCount] = {};
-        for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
-            drawBuffers[drawBuffer] = static_cast<GLenum>(state.drawBuffers[drawBuffer]);
-        glDrawBuffers(DrawBufferCount, drawBuffers);
-    }
-    glViewport(state.viewport[0], state.viewport[1], state.viewport[2], state.viewport[3]);
-    glUseProgram(static_cast<GLuint>(state.program));
-    glBindVertexArray(static_cast<GLuint>(state.vao));
-    for (int unit = 0; unit < TextureUnitCount; ++unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(state.textures[unit]));
-        glBindSampler(unit, static_cast<GLuint>(state.samplers[unit]));
-    }
-    glActiveTexture(static_cast<GLenum>(state.activeTexture));
-    if (state.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
-    for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
-    {
-        if (state.blends[drawBuffer]) glEnablei(GL_BLEND, drawBuffer);
-        else glDisablei(GL_BLEND, drawBuffer);
-        glColorMaski(drawBuffer,
-                     state.colorMasks[drawBuffer][0],
-                     state.colorMasks[drawBuffer][1],
-                     state.colorMasks[drawBuffer][2],
-                     state.colorMasks[drawBuffer][3]);
-    }
-    if (state.cull) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
-    if (state.scissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
-    if (state.framebufferSRGB) glEnable(GL_FRAMEBUFFER_SRGB); else glDisable(GL_FRAMEBUFFER_SRGB);
-    if (state.rasterizerDiscard) glEnable(GL_RASTERIZER_DISCARD); else glDisable(GL_RASTERIZER_DISCARD);
-    if (state.stencil) glEnable(GL_STENCIL_TEST); else glDisable(GL_STENCIL_TEST);
-    if (state.sampleAlphaToCoverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE); else glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    if (state.sampleCoverage) glEnable(GL_SAMPLE_COVERAGE); else glDisable(GL_SAMPLE_COVERAGE);
-    if (state.dither) glEnable(GL_DITHER); else glDisable(GL_DITHER);
-    if (state.primitiveRestart) glEnable(GL_PRIMITIVE_RESTART); else glDisable(GL_PRIMITIVE_RESTART);
-    if (state.depthClamp) glEnable(GL_DEPTH_CLAMP); else glDisable(GL_DEPTH_CLAMP);
-    if (state.polygonOffsetFill) glEnable(GL_POLYGON_OFFSET_FILL); else glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthFunc(static_cast<GLenum>(state.depthFunction));
-    glDepthMask(state.depthMask);
-    glDepthRange(state.depthRange[0], state.depthRange[1]);
-    glScissor(state.scissorBox[0], state.scissorBox[1],
-              state.scissorBox[2], state.scissorBox[3]);
-    glPolygonMode(GL_FRONT, static_cast<GLenum>(state.polygonMode[0]));
-    glPolygonMode(GL_BACK, static_cast<GLenum>(state.polygonMode[1]));
-    glFrontFace(static_cast<GLenum>(state.frontFace));
-}
-
-class FStateGuard
-{
-public:
-    FStateGuard() : state_(CaptureState()) {}
-    ~FStateGuard() { RestoreState(state_); }
-private:
-    FFullscreenState state_;
-};
-
-void ConfigureFullscreenState()
-{
-    glDisable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE);
-    for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
-    {
-        glDisablei(GL_BLEND, drawBuffer);
-        glColorMaski(drawBuffer, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    }
-    glDisable(GL_CULL_FACE);
-    glDisable(GL_SCISSOR_TEST);
-    glDisable(GL_FRAMEBUFFER_SRGB);
-    glDisable(GL_RASTERIZER_DISCARD);
-    glDisable(GL_STENCIL_TEST);
-    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
-    glDisable(GL_SAMPLE_COVERAGE);
-    glDisable(GL_DITHER);
-    glDisable(GL_PRIMITIVE_RESTART);
-    glDisable(GL_DEPTH_CLAMP);
-    glDisable(GL_POLYGON_OFFSET_FILL);
-    glDepthRange(0.0, 1.0);
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-}
 
 std::uint64_t EnvironmentStamp(const std::string& path)
 {
@@ -332,62 +115,46 @@ URasterLightingPass::~URasterLightingPass() noexcept
 bool URasterLightingPass::Init(std::uint64_t contextGeneration,
                                std::string* diagnostic)
 {
-    if (contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-    {
+    if (IsReady() && contextGeneration_ == contextGeneration &&
+        contextGeneration == ActiveRenderTargetContextGeneration()) return true;
+    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration)
+        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration);
+    return Init(contextGeneration, *compatibilityDevice_, diagnostic);
+}
+
+bool URasterLightingPass::Init(std::uint64_t contextGeneration,
+                               FRHIDevice& device, std::string* diagnostic)
+{
+    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration() ||
+        device.ContextGeneration() != contextGeneration) {
         if (diagnostic) *diagnostic = "Raster lighting context generation does not match the active context";
         return false;
     }
     if (IsReady() && contextGeneration_ == contextGeneration) return true;
-    if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration)
-        ForgetCurrentResources();
-
-    FStateGuard restore;
-    std::string error;
-    const std::string lightingSource =
-        SharedLightingShaderSource::BuildRasterLightingFragmentShader();
-    if (!LinkProgram(lightingSource.c_str(), "lighting fragment",
-                     lightingProgram_, error))
-    {
-        if (lightingProgram_) glDeleteProgram(lightingProgram_);
-        lightingProgram_ = 0;
-        if (diagnostic) *diagnostic = error;
-        return false;
-    }
-    contextGeneration_ = contextGeneration;
-    glGenVertexArrays(1, &fullscreenVAO_);
-    if (!fullscreenVAO_)
-    {
-        if (diagnostic) *diagnostic = "Raster lighting failed to create fullscreen VAO";
-        Shutdown();
-        return false;
-    }
-    stats_.resourceAllocations += 2u;
-    GLint fragmentUniformComponents = 0;
-    GLint geometryUniformComponents = 0;
-    GLint fragmentTextureUnits = 0;
+    if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration) ForgetCurrentResources();
+    FOpenGLStateScope restore;
+    GLint fragmentUniformComponents = 0, geometryUniformComponents = 0, fragmentTextureUnits = 0;
     glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &fragmentUniformComponents);
     glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS, &geometryUniformComponents);
     glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &fragmentTextureUnits);
-    if (fragmentTextureUnits < TextureUnitCount || fragmentUniformComponents < 160 ||
-        geometryUniformComponents < 160)
-    {
+    if (fragmentTextureUnits < TextureUnitCount || fragmentUniformComponents < 160 || geometryUniformComponents < 160) {
         if (diagnostic) *diagnostic = "Raster lighting requires 10 fragment texture units and sufficient GL3.3 uniforms";
-        Shutdown();
         return false;
     }
+    static const std::string lightingSource = SharedLightingShaderSource::BuildRasterLightingFragmentShader();
+    FRHIGraphicsPipelineDesc desc;
+    desc.vertexSource = RasterLightingShaders::FullscreenVertex;
+    desc.fragmentSource = lightingSource.c_str();
+    desc.colorFormats = {ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F};
+    std::string error;
+    if (!device.GetOrCreatePipeline(desc,error)) { if (diagnostic) *diagnostic=error; return false; }
     pointLightLimit_ = std::min(ShaderPointLightCapacity,
-        std::max(1, (std::min(fragmentUniformComponents,
-                              geometryUniformComponents) - 64) / 6));
+        std::max(1, (std::min(fragmentUniformComponents, geometryUniformComponents) - 64) / 6));
     stats_.pointLightLimit = static_cast<std::size_t>(pointLightLimit_);
-    glUseProgram(lightingProgram_);
-    const char* samplers[] = {"uPositionCoverage", "uGeometricNormal",
-        "uShadingNormalModel", "uAlbedoShininess", "uSpecularMirror",
-        "uIdentity", "uPrecomputedLighting", "uEmissive", "uDepth", "uSky"};
-    for (int unit = 0; unit < TextureUnitCount; ++unit)
-        glUniform1i(glGetUniformLocation(lightingProgram_, samplers[unit]), unit);
+    contextGeneration_ = contextGeneration;
+    initialized_ = true;
     if (diagnostic) diagnostic->clear();
-    return CollectError("Raster lighting initialization", diagnostic);
+    return true;
 }
 
 bool URasterLightingPass::Resize(int width, int height,
@@ -405,7 +172,7 @@ bool URasterLightingPass::Resize(int width, int height,
         contextGeneration_ == contextGeneration)
         return true;
 
-    FStateGuard restore;
+    FOpenGLStateScope restore;
     GLint maxTextureSize = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
     if (width > maxTextureSize || height > maxTextureSize)
@@ -414,7 +181,7 @@ bool URasterLightingPass::Resize(int width, int height,
         return false;
     }
     FPixelUnpackGuard unpack;
-    glActiveTexture(GL_TEXTURE0); // Captured by FStateGuard; never touch caller unit 10+.
+    glActiveTexture(GL_TEXTURE0); // Captured by FOpenGLStateScope; never touch caller unit 10+.
     unsigned candidateFramebuffer = 0;
     unsigned candidateTextures[2] = {};
     glGenFramebuffers(1, &candidateFramebuffer);
@@ -561,7 +328,7 @@ bool URasterLightingPass::PrepareEnvironment(
     std::string* diagnostic)
 {
     if (!Init(contextGeneration, diagnostic)) return false;
-    FStateGuard restore;
+    FOpenGLStateScope restore;
     return LoadEnvironmentTexture(scene.environment.skyPath,
                                   contextGeneration, diagnostic);
 }
@@ -573,63 +340,72 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
                                  FRasterLightingOutput& output,
                                  std::string* diagnostic)
 {
-    output = {};
-    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration ||
-        !Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic))
+    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration()) {
+        output = {};
+        if (diagnostic) *diagnostic = "Raster lighting context generation does not match the active context";
         return false;
-
-    if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
-    FStateGuard restore;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-    glViewport(0, 0, width_, height_);
-    const GLenum lightingDrawBuffers[2] = {
-        GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, lightingDrawBuffers);
-    ConfigureFullscreenState();
-    glUseProgram(lightingProgram_);
-    glBindVertexArray(fullscreenVAO_);
-    for (unsigned semantic = 0; semantic < 8; ++semantic)
-    {
-        glActiveTexture(GL_TEXTURE0 + semantic);
-        glBindTexture(GL_TEXTURE_2D, gbuffer.Texture(
-            static_cast<EHardwareGBufferSemantic>(semantic)));
-        glBindSampler(semantic, 0);
     }
-    glActiveTexture(GL_TEXTURE8);
-    glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture());
-    glBindSampler(8, 0);
-    glActiveTexture(GL_TEXTURE9);
-    glBindTexture(GL_TEXTURE_2D, environmentTexture_);
-    glBindSampler(9, 0);
+    if (!Init(contextGeneration, diagnostic)) { output = {}; return false; }
+    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration)
+        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration);
+    FOpenGLCommandList commands(contextGeneration);
+    return Render(scene, quality, gbuffer, contextGeneration, output, *compatibilityDevice_, commands, diagnostic);
+}
 
-    glUniform1i(glGetUniformLocation(lightingProgram_, "uHasSky"),
-                environmentTexture_ ? 1 : 0);
-    glUniform1i(glGetUniformLocation(lightingProgram_, "uDepthView"),
-                quality.depthView ? 1 : 0);
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uEye"), 1,
-                 glm::value_ptr(scene.camera.eye));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uCameraRight"), 1,
-                 glm::value_ptr(scene.camera.right));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uCameraUp"), 1,
-                 glm::value_ptr(scene.camera.up));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uCameraBackward"), 1,
-                 glm::value_ptr(scene.camera.backward));
-    glUniform4f(glGetUniformLocation(lightingProgram_, "uFrustum"),
-                scene.camera.left, scene.camera.rightPlane,
-                scene.camera.bottom, scene.camera.top);
-    glUniform1f(glGetUniformLocation(lightingProgram_, "uNearDistance"),
-                std::max(scene.camera.nearDistance, 0.0001f));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uEnvironmentTint"), 1,
-                 glm::value_ptr(scene.environment.tint));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uSkyHorizon"), 1,
-                 glm::value_ptr(scene.environment.horizon));
-    glUniform3fv(glGetUniformLocation(lightingProgram_, "uSkyZenith"), 1,
-                 glm::value_ptr(scene.environment.zenith));
-    glUniform1f(glGetUniformLocation(lightingProgram_, "uSkyExponent"),
-                scene.environment.exponent);
-    glUniform1f(glGetUniformLocation(lightingProgram_, "uAmbientStrength"),
-                quality.ambientStrength);
+bool URasterLightingPass::Render(const FRenderScene& scene,
+                                 const FRenderQuality& quality,
+                                 const UHardwareGBuffer& gbuffer,
+                                 std::uint64_t contextGeneration,
+                                 FRasterLightingOutput& output,
+                                 FRHIDevice& device,
+                                 FRHICommandList& commands,
+                                 std::string* diagnostic)
+{
+    output = {};
+    if (device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
+        gbuffer.ContextGeneration() != contextGeneration ||
+        !Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
+    if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
 
+    static const std::string lightingSource = SharedLightingShaderSource::BuildRasterLightingFragmentShader();
+    FRHIGraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.vertexSource = RasterLightingShaders::FullscreenVertex;
+    pipelineDesc.fragmentSource = lightingSource.c_str();
+    pipelineDesc.colorFormats = { ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F };
+    std::string error;
+    FRHIGraphicsPipeline* pipeline = device.GetOrCreatePipeline(pipelineDesc, error);
+    if (!pipeline) { if (diagnostic) *diagnostic = error; return false; }
+    FRHIRenderPassDesc pass;
+    pass.framebuffer = framebuffer_;
+    pass.width = width_; pass.height = height_;
+    commands.BeginRenderPass(pass);
+    commands.SetPipeline(*pipeline);
+    const char* samplers[] = {"uPositionCoverage", "uGeometricNormal", "uShadingNormalModel", "uAlbedoShininess",
+        "uSpecularMirror", "uIdentity", "uPrecomputedLighting", "uEmissive", "uDepth", "uSky"};
+    for (unsigned i=0; i<8; ++i) {
+        FRHITexture* texture=gbuffer.TextureResource(static_cast<EHardwareGBufferSemantic>(i));
+        if (!texture) { commands.EndRenderPass(); if (diagnostic) *diagnostic = "Raster lighting missing G-buffer texture"; return false; }
+        commands.SetTexture(i,*texture);
+    }
+    if (!gbuffer.DepthResource()) { commands.EndRenderPass(); if (diagnostic) *diagnostic = "Raster lighting missing depth texture"; return false; }
+    commands.SetTexture(8,*gbuffer.DepthResource());
+    FOpenGLExternalTexture sky(FRHITextureDesc{}, environmentTexture_);
+    commands.SetTexture(9,sky);
+    for (int i=0; i<TextureUnitCount; ++i) commands.SetUniform(pipeline->UniformLocation(samplers[i]),i);
+    auto set = [&](const char* name, const auto& value) { commands.SetUniform(pipeline->UniformLocation(name),value); };
+    set("uHasSky",environmentTexture_ ? 1 : 0);
+    set("uDepthView",quality.depthView ? 1 : 0);
+    set("uEye",scene.camera.eye);
+    set("uCameraRight",scene.camera.right);
+    set("uCameraUp",scene.camera.up);
+    set("uCameraBackward",scene.camera.backward);
+    set("uFrustum",glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top));
+    set("uNearDistance",std::max(scene.camera.nearDistance,0.0001f));
+    set("uEnvironmentTint",scene.environment.tint);
+    set("uSkyHorizon",scene.environment.horizon);
+    set("uSkyZenith",scene.environment.zenith);
+    set("uSkyExponent",scene.environment.exponent);
+    set("uAmbientStrength",quality.ambientStrength);
     const int lightCount = std::min<int>(pointLightLimit_,
         static_cast<int>(scene.pointLights.size()));
     stats_.uploadedPointLights = static_cast<std::size_t>(lightCount);
@@ -647,28 +423,21 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
             ++stats_.overflowWarnings;
         }
     }
-    glUniform1i(glGetUniformLocation(lightingProgram_, "uPointLightCount"), lightCount);
-    for (int i = 0; i < lightCount; ++i)
-    {
-        const std::string positionName = "uPointLightPositions[" + std::to_string(i) + "]";
-        const std::string sourceName = "uPointLightSources[" + std::to_string(i) + "]";
-        glUniform3fv(glGetUniformLocation(lightingProgram_, positionName.c_str()), 1,
-                     glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].worldPosition));
-        glUniform3fv(glGetUniformLocation(lightingProgram_, sourceName.c_str()), 1,
-                     glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity));
+    set("uPointLightCount",lightCount);
+    for (int i=0; i<lightCount; ++i) {
+        const std::string positionName="uPointLightPositions["+std::to_string(i)+"]";
+        const std::string sourceName="uPointLightSources["+std::to_string(i)+"]";
+        set(positionName.c_str(),scene.pointLights[static_cast<std::size_t>(i)].worldPosition);
+        set(sourceName.c_str(),scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity);
     }
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (!CollectError("Raster lighting pass", diagnostic)) return false;
+    commands.Draw(3);
+    commands.EndRenderPass();
+    if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }
     ++stats_.lightingPasses;
-    output.valid = true;
-    output.environmentAmbientTarget = {
-        static_cast<std::uint64_t>(environmentAmbientTexture_), width_, height_, true};
-    output.unshadowedDirectTarget = {
-        static_cast<std::uint64_t>(unshadowedDirectTexture_), width_, height_, true};
-    output.emissiveTarget = {static_cast<std::uint64_t>(
-        gbuffer.Texture(EHardwareGBufferSemantic::Emissive)), width_, height_, true};
-    // A missing/invalid HDRI is a recoverable warning: the frame completed with
-    // the procedural sky, so callers must not mistake the warning for failure.
+    output.valid=true;
+    output.environmentAmbientTarget={static_cast<std::uint64_t>(environmentAmbientTexture_),width_,height_,true};
+    output.unshadowedDirectTarget={static_cast<std::uint64_t>(unshadowedDirectTexture_),width_,height_,true};
+    output.emissiveTarget={static_cast<std::uint64_t>(gbuffer.Texture(EHardwareGBufferSemantic::Emissive)),width_,height_,true};
     if (diagnostic) diagnostic->clear();
     return true;
 }
@@ -680,6 +449,7 @@ void URasterLightingPass::Shutdown() noexcept
         DeleteCurrentResources();
     else
         ForgetCurrentResources();
+    compatibilityDevice_.reset();
 }
 
 void URasterLightingPass::DeleteCurrentResources() noexcept
@@ -688,15 +458,13 @@ void URasterLightingPass::DeleteCurrentResources() noexcept
     if (environmentAmbientTexture_) { glDeleteTextures(1, &environmentAmbientTexture_); ++stats_.releasedResources; }
     if (unshadowedDirectTexture_) { glDeleteTextures(1, &unshadowedDirectTexture_); ++stats_.releasedResources; }
     if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++stats_.releasedResources; }
-    if (fullscreenVAO_) { glDeleteVertexArrays(1, &fullscreenVAO_); ++stats_.releasedResources; }
-    if (lightingProgram_) { glDeleteProgram(lightingProgram_); ++stats_.releasedResources; }
     ForgetCurrentResources();
 }
 
 std::uint64_t URasterLightingPass::ResourceIdentity() const
 {
     std::uint64_t value = 1469598103934665603ull;
-    for (unsigned name : {lightingProgram_, fullscreenVAO_, framebuffer_,
+    for (unsigned name : {framebuffer_,
                           environmentAmbientTexture_, unshadowedDirectTexture_,
                           environmentTexture_})
         value = (value ^ name) * 1099511628211ull;
@@ -705,8 +473,7 @@ std::uint64_t URasterLightingPass::ResourceIdentity() const
 
 void URasterLightingPass::ForgetCurrentResources() noexcept
 {
-    lightingProgram_ = 0;
-    fullscreenVAO_ = 0;
+    initialized_ = false;
     framebuffer_ = 0;
     environmentAmbientTexture_ = 0;
     unshadowedDirectTexture_ = 0;

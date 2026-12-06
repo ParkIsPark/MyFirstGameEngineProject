@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
@@ -11,6 +12,8 @@ struct FRenderQuality;
 struct FRenderScene;
 class FRenderTarget;
 class UHardwareGBuffer;
+class FRHIDevice;
+class FRHICommandList;
 
 struct FRasterLightingPassStats
 {
@@ -35,6 +38,8 @@ public:
     URasterLightingPass& operator=(const URasterLightingPass&) = delete;
 
     bool Init(std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
+    bool Init(std::uint64_t contextGeneration, FRHIDevice& device,
+              std::string* diagnostic = nullptr);
     bool Resize(int width, int height, std::uint64_t contextGeneration,
                 std::string* diagnostic = nullptr);
     bool PrepareEnvironment(const FRenderScene& scene,
@@ -45,9 +50,13 @@ public:
                 std::uint64_t contextGeneration,
                 FRasterLightingOutput& output,
                 std::string* diagnostic = nullptr);
+    bool Render(const FRenderScene& scene, const FRenderQuality& quality,
+                const UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
+                FRasterLightingOutput& output, FRHIDevice& device,
+                FRHICommandList& commands, std::string* diagnostic = nullptr);
     void Shutdown() noexcept;
 
-    bool IsReady() const { return lightingProgram_ != 0; }
+    bool IsReady() const { return initialized_; }
     unsigned EnvironmentAmbientTexture() const { return environmentAmbientTexture_; }
     unsigned UnshadowedDirectTexture() const { return unshadowedDirectTexture_; }
     unsigned Framebuffer() const { return framebuffer_; }
@@ -74,8 +83,8 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    unsigned lightingProgram_ = 0;
-    unsigned fullscreenVAO_ = 0;
+    bool initialized_ = false;
+    std::shared_ptr<FRHIDevice> compatibilityDevice_;
     unsigned framebuffer_ = 0;
     unsigned environmentAmbientTexture_ = 0;
     unsigned unshadowedDirectTexture_ = 0;

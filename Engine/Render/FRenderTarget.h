@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+
+class FRHITexture;
 
 enum class ERenderTargetKind
 {
@@ -13,6 +16,8 @@ struct FRenderTargetAttachments
     unsigned framebuffer = 0;
     unsigned colorTexture = 0;
     unsigned depthAttachment = 0;
+    std::shared_ptr<FRHITexture> colorResource;
+    std::shared_ptr<FRHITexture> depthResource;
 };
 
 struct FRenderTargetBindingState
@@ -71,6 +76,8 @@ public:
     ERenderTargetKind Kind() const { return kind_; }
     unsigned Identity() const { return attachments_.framebuffer; }
     unsigned ColorTexture() const { return attachments_.colorTexture; }
+    FRHITexture* ColorResource() const { return attachments_.colorResource.get(); }
+    FRHITexture* DepthResource() const { return attachments_.depthResource.get(); }
     unsigned OwnedAttachmentCount() const
     {
         return (attachments_.framebuffer ? 1u : 0u) +

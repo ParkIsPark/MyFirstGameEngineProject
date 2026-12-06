@@ -4,6 +4,8 @@
 #include "IRayTracingBackend.h"
 #include "FRenderHistory.h"
 #include "FRenderMath.h"
+#include "FOpenGLDevice.h"
+#include "FOpenGLCommandList.h"
 #include "UHardwareGBuffer.h"
 #include "UHardwareRasterizer.h"
 #include "UHybridPresentationPass.h"
@@ -26,7 +28,7 @@ namespace
 class FHardwareWorldRenderExecutor final : public IWorldRenderExecutor
 {
 public:
-    FHardwareWorldRenderExecutor(UGPUMeshCache& meshCache,
+    FHardwareWorldRenderExecutor(std::unique_ptr<FOpenGLDevice>& device, UGPUMeshCache& meshCache,
                                  UHardwareGBuffer& gbuffer,
                                  UHardwareRasterizer& rasterizer,
                                  URasterLightingPass& lighting,
@@ -35,7 +37,7 @@ public:
                                  URayEffectsReconstruction& reconstruction,
                                  FTemporalSequence& temporalSequence,
                                  FWorldRendererStats& stats)
-        : meshCache_(meshCache), gbuffer_(gbuffer), rasterizer_(rasterizer),
+        : device_(device), meshCache_(meshCache), gbuffer_(gbuffer), rasterizer_(rasterizer),
           lighting_(lighting), presentation_(presentation), rayEffects_(rayEffects),
           reconstruction_(reconstruction), temporalSequence_(temporalSequence),
           stats_(stats)
@@ -46,9 +48,10 @@ public:
     {
         std::string diagnostic;
         const std::uint64_t generation = ActiveRenderTargetContextGeneration();
-        if (!rasterizer_.Init(generation, &diagnostic) ||
-            !lighting_.Init(generation, &diagnostic) ||
-            !presentation_.Init(generation, &diagnostic))
+        if (!device_ || device_->ContextGeneration() != generation) device_ = std::make_unique<FOpenGLDevice>(generation);
+        if (!rasterizer_.Init(*device_, generation, &diagnostic) ||
+            !lighting_.Init(generation, *device_, &diagnostic) ||
+            !presentation_.Init(generation, *device_, &diagnostic))
             throw std::runtime_error(diagnostic.empty()
                 ? "Hardware renderer initialization failed" : diagnostic);
     }
@@ -57,14 +60,30 @@ public:
 
     bool Execute(const FWorldRenderRequest& request) override
     {
-        FPassContext frame{request, request.target.ContextGeneration()};
+        const auto generation=request.target.ContextGeneration();
+        if (!device_ || device_->ContextGeneration()!=generation) {
+            rasterizer_.Shutdown(); device_=std::make_unique<FOpenGLDevice>(generation);
+            std::string diagnostic;
+            if (!rasterizer_.Init(*device_, generation, &diagnostic) ||
+                !lighting_.Init(generation, *device_, &diagnostic) ||
+                !presentation_.Init(generation, *device_, &diagnostic)) {
+                LogFailure(diagnostic);
+                presentation_.Shutdown();
+                lighting_.Shutdown();
+                rasterizer_.Shutdown();
+                device_.reset();
+                return false;
+            }
+        }
+        FPassContext frame{request, generation};
+        frame.commands = std::make_unique<FOpenGLCommandList>(generation);
         for (ERenderPass pass : request.passPlan) {
             bool ok = false;
             switch (pass) {
             case ERenderPass::DepthPrePass: ok = RunDepthPrePass(frame); break;
             case ERenderPass::HardwareGBuffer: ok = RunBasePass(frame); break;
             case ERenderPass::RasterLighting: ok = RunLighting(frame); break;
-            case ERenderPass::RayTracedEffects: ok = RunRayEffects(frame); break;
+            case ERenderPass::RayTracedEffects: frame.commands.reset(); ok = RunRayEffects(frame); break;
             case ERenderPass::Composite: ok = RunComposite(frame); break;
             }
             if (!ok) return false;
@@ -77,6 +96,7 @@ private:
         const FWorldRenderRequest& request;
         std::uint64_t generation;
         std::string diagnostic;
+        std::unique_ptr<FOpenGLCommandList> commands;
         FRasterLightingOutput rasterOutput;
         FRayEffectOutputs rayOutputs;
     };
@@ -88,14 +108,14 @@ private:
         meshCache_.BeginFrame();
         if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic) ||
             !gbuffer_.Resize(request.internalWidth, request.internalHeight, frame.generation) ||
-            !rasterizer_.RenderDepthPrePass(request.scene, meshCache_, gbuffer_, frame.generation, &frame.diagnostic)) {
+            !rasterizer_.RenderDepthPrePass(request.scene, meshCache_, gbuffer_, frame.generation, *device_, *frame.commands, &frame.diagnostic)) {
             meshCache_.ReleaseUnused(); LogFailure(frame.diagnostic); return false;
         }
         return true;
     }
     bool RunBasePass(FPassContext& frame) {
         const auto& request = frame.request;
-        const bool ok = rasterizer_.RenderBasePass(request.scene, request.quality, meshCache_, gbuffer_, frame.generation, &frame.diagnostic);
+        const bool ok = rasterizer_.RenderBasePass(request.scene, request.quality, meshCache_, gbuffer_, frame.generation, *device_, *frame.commands, &frame.diagnostic);
         meshCache_.ReleaseUnused();
         if (!ok) { LogFailure(frame.diagnostic); return false; }
         ++stats_.hardwareGBufferPasses;
@@ -103,7 +123,7 @@ private:
     }
     bool RunLighting(FPassContext& frame) {
         const auto& request = frame.request;
-        if (!lighting_.Render(request.scene, request.quality, gbuffer_, frame.generation, frame.rasterOutput, &frame.diagnostic)) {
+        if (!lighting_.Render(request.scene, request.quality, gbuffer_, frame.generation, frame.rasterOutput, *device_, *frame.commands, &frame.diagnostic)) {
             LogFailure(frame.diagnostic); return false;
         }
         ++stats_.rasterLightingPasses;
@@ -150,10 +170,14 @@ private:
         if (!presentation_.Resize(request.internalWidth, request.internalHeight, frame.generation, &frame.diagnostic)) {
             LogFailure(frame.diagnostic); return false;
         }
+        frame.commands.reset();
         FRenderOutputView presentationInput;
         if (request.quality.depthView) presentationInput = frame.rasterOutput.environmentAmbientTarget;
-        else if (!presentation_.CompositeHDR(gbuffer_, frame.rasterOutput, frame.rayOutputs, request.quality, presentationInput, &frame.diagnostic)) {
-            LogFailure(frame.diagnostic); return false;
+        else {
+            FOpenGLCommandList commands(frame.generation);
+            if (!presentation_.CompositeHDR(gbuffer_, frame.rasterOutput, frame.rayOutputs, request.quality, presentationInput, *device_, commands, &frame.diagnostic)) {
+                LogFailure(frame.diagnostic); return false;
+            }
         }
         if (!presentation_.Present(presentationInput, request.target, request.quality, &frame.diagnostic)) {
             LogFailure(frame.diagnostic); return false;
@@ -162,6 +186,7 @@ private:
         return true;
     }
 
+    std::unique_ptr<FOpenGLDevice>& device_;
     UGPUMeshCache& meshCache_;
     UHardwareGBuffer& gbuffer_;
     UHardwareRasterizer& rasterizer_;
@@ -198,7 +223,7 @@ FSceneRenderer::FSceneRenderer()
       temporalSequence_(std::make_unique<FTemporalSequence>())
 {
     executor_ = std::make_unique<FHardwareWorldRenderExecutor>(
-        *hardwareMeshCache_, *hardwareGBuffer_, *hardwareRasterizer_,
+        renderDevice_, *hardwareMeshCache_, *hardwareGBuffer_, *hardwareRasterizer_,
         *rasterLightingPass_, *hybridPresentationPass_, *rayEffectsScheduler_,
         *rayEffectsReconstruction_, *temporalSequence_, stats_);
 }
@@ -231,6 +256,7 @@ void FSceneRenderer::Shutdown() noexcept
     if (rasterLightingPass_) rasterLightingPass_->Shutdown();
     if (hybridPresentationPass_) hybridPresentationPass_->Shutdown();
     if (hardwareRasterizer_) hardwareRasterizer_->Shutdown();
+    renderDevice_.reset();
     executor_->Shutdown();
     initialized_ = false;
     stats_.activeRayBackend = ERayTracingBackend::Auto;

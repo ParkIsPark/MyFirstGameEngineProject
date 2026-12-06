@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Editor|Win32">
@@ -121,6 +121,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPass.cpp" />
@@ -279,6 +282,14 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\URenderer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHICommandList.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLPipeline.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\USkyHDRI.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderShowFlag.h" />

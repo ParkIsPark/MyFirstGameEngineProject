@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -105,6 +105,9 @@
     <ClCompile Include="Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="Engine\Render\URenderer.cpp" />
     <ClCompile Include="Engine\Render\FSceneRenderer.cpp" />
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLCommandList.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLStateScope.cpp"></ClCompile>
     <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp" />
     <ClCompile Include="Engine\Render\USkyHDRI.cpp" />
     <ClCompile Include="Engine\Render\UHybridPass.cpp" />
@@ -265,6 +268,14 @@
     <ClInclude Include="Engine\Render\UGPUMeshCache.h" />
     <ClInclude Include="Engine\Render\URenderer.h" />
     <ClInclude Include="Engine\Render\FSceneRenderer.h" />
+    <ClInclude Include="Engine\RHI\RHIDefinitions.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIResources.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHIDevice.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHICommandList.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLDevice.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLCommandList.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLStateScope.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLPipeline.h"></ClInclude>
     <ClInclude Include="Engine\Render\FDeprecatedWorldRenderExecutor.h" />
     <ClInclude Include="Engine\Render\USkyHDRI.h" />
     <ClInclude Include="Engine\Render\FRenderShowFlag.h" />

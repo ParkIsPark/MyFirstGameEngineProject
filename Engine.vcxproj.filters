@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="Engine">
@@ -22,6 +22,8 @@
     <Filter Include="Engine\Rasterizer">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000005}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\RHI"><UniqueIdentifier>{E3B5943D-31A0-4B60-92C0-CC28E4888150}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI\OpenGL"><UniqueIdentifier>{A4C573F0-88F5-4A08-B9E2-23EFD7B2C341}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Render">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000006}</UniqueIdentifier>
     </Filter>
@@ -135,6 +137,9 @@
     <ClCompile Include="Engine\Render\UGPUMeshCache.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\URenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FSceneRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\USkyHDRI.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHybridPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -290,6 +295,14 @@
     <ClInclude Include="Engine\Render\UGPUMeshCache.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\URenderer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FSceneRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLDevice.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLCommandList.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLStateScope.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLPipeline.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FDeprecatedWorldRenderExecutor.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\USkyHDRI.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderShowFlag.h"><Filter>Engine\Render</Filter></ClInclude>

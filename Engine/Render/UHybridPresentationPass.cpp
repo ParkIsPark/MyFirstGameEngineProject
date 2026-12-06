@@ -4,6 +4,11 @@
 #include "FRenderTarget.h"
 #include "Shaders/HybridPresentationShaders.h"
 #include "UHardwareGBuffer.h"
+#include "FRHIDevice.h"
+#include "FRHICommandList.h"
+#include "FOpenGLDevice.h"
+#include "FOpenGLCommandList.h"
+#include "FOpenGLStateScope.h"
 
 #include <GL/glew.h>
 
@@ -272,55 +277,51 @@ UHybridPresentationPass::~UHybridPresentationPass() noexcept
 bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
                                    std::string* diagnostic)
 {
-    if (contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-    {
+    if (IsReady() && contextGeneration_ == contextGeneration &&
+        contextGeneration == ActiveRenderTargetContextGeneration()) return true;
+    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration)
+        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration);
+    return Init(contextGeneration, *compatibilityDevice_, diagnostic);
+}
+
+bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
+                                   FRHIDevice& device, std::string* diagnostic)
+{
+    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration() ||
+        device.ContextGeneration() != contextGeneration) {
         if (diagnostic) *diagnostic = "Hybrid presentation context generation does not match the active context";
         return false;
     }
     if (IsReady() && contextGeneration_ == contextGeneration) return true;
-    if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration)
-        ForgetCurrentResources();
-
+    if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration) ForgetCurrentResources();
     FStateGuard restore;
     std::string error;
-    GLuint candidateComposite = 0;
+    FRHIGraphicsPipelineDesc desc;
+    desc.vertexSource = HybridPresentationShaders::FullscreenVertex;
+    desc.fragmentSource = HybridPresentationShaders::CompositeFragment;
+    desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    if (!device.GetOrCreatePipeline(desc,error)) { if (diagnostic) *diagnostic=error; return false; }
     GLuint candidatePresentation = 0;
-    if (!LinkProgram(HybridPresentationShaders::CompositeFragment, "HDR composite fragment",
-                     candidateComposite, error) ||
-        !LinkProgram(HybridPresentationShaders::PresentationFragment, "presentation fragment",
-                     candidatePresentation, error))
-    {
-        if (candidateComposite) glDeleteProgram(candidateComposite);
+    if (!LinkProgram(HybridPresentationShaders::PresentationFragment, "presentation fragment", candidatePresentation, error)) {
         if (candidatePresentation) glDeleteProgram(candidatePresentation);
-        if (diagnostic) *diagnostic = error;
+        if (diagnostic) *diagnostic=error;
         return false;
     }
     GLuint candidateVAO = 0;
     glGenVertexArrays(1, &candidateVAO);
-    if (!candidateVAO || !CollectError("Hybrid presentation initialization", &error))
-    {
+    if (!candidateVAO || !CollectError("Hybrid presentation initialization", &error)) {
         if (candidateVAO) glDeleteVertexArrays(1, &candidateVAO);
-        glDeleteProgram(candidateComposite);
         glDeleteProgram(candidatePresentation);
-        if (diagnostic) *diagnostic = error.empty()
-            ? "Hybrid presentation failed to create fullscreen VAO" : error;
+        if (diagnostic) *diagnostic=error.empty() ? "Hybrid presentation failed to create fullscreen VAO" : error;
         return false;
     }
-    compositeProgram_ = candidateComposite;
     presentationProgram_ = candidatePresentation;
     fullscreenVAO_ = candidateVAO;
-    resourceAllocations_ += 3u;
+    resourceAllocations_ += 2u;
     contextGeneration_ = contextGeneration;
-    glUseProgram(compositeProgram_);
-    const char* compositeSamplers[] = {"uPositionCoverage", "uEnvironmentAmbient",
-        "uSelectedDirect", "uGIRadiance", "uOpticalContribution", "uEmissive"};
-    for (int unit = 0; unit < TextureUnitCount; ++unit)
-        glUniform1i(glGetUniformLocation(compositeProgram_, compositeSamplers[unit]), unit);
     glUseProgram(presentationProgram_);
     glUniform1i(glGetUniformLocation(presentationProgram_, "uHDRInput"), 0);
-    if (!CollectError("Hybrid presentation uniforms", diagnostic))
-    {
+    if (!CollectError("Hybrid presentation uniforms", diagnostic)) {
         DeleteCurrentResources();
         return false;
     }
@@ -393,8 +394,29 @@ bool UHybridPresentationPass::CompositeHDR(
     FRenderOutputView& hdrOutput,
     std::string* diagnostic)
 {
+    if (contextGeneration_ == 0 || contextGeneration_ != ActiveRenderTargetContextGeneration()) {
+        hdrOutput = {};
+        if (diagnostic) *diagnostic = "Hybrid HDR composite rejected invalid context";
+        return false;
+    }
+    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration_)
+        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration_);
+    FOpenGLCommandList commands(contextGeneration_);
+    return CompositeHDR(gbuffer, raster, rayEffects, quality, hdrOutput, *compatibilityDevice_, commands, diagnostic);
+}
+
+bool UHybridPresentationPass::CompositeHDR(
+    const UHardwareGBuffer& gbuffer,
+    const FRasterLightingOutput& raster,
+    const FRayEffectOutputs& rayEffects,
+    const FRenderQuality& quality,
+    FRenderOutputView& hdrOutput,
+    FRHIDevice& device, FRHICommandList& commands,
+    std::string* diagnostic)
+{
     hdrOutput = {};
     if (!IsReady() || !framebuffer_ || !gbuffer.IsComplete() ||
+        device.ContextGeneration() != contextGeneration_ ||
         gbuffer.ContextGeneration() != contextGeneration_ ||
         gbuffer.Width() != width_ || gbuffer.Height() != height_ || !raster.valid ||
         !MatchesSize(raster.environmentAmbientTarget, width_, height_) ||
@@ -404,41 +426,45 @@ bool UHybridPresentationPass::CompositeHDR(
         if (diagnostic) *diagnostic = "Hybrid HDR composite rejected invalid inputs/context";
         return false;
     }
-    auto validEffect = [&](const std::optional<FRenderOutputView>& view)
-    {
+    auto validEffect = [&](const std::optional<FRenderOutputView>& view) {
         return view.has_value() && MatchesSize(*view, width_, height_);
     };
     const bool hasShadowedDirect = validEffect(rayEffects.shadowedDirectTarget);
     const bool hasGI = validEffect(rayEffects.globalIlluminationTarget);
     const bool hasOptical = validEffect(rayEffects.opticalContributionTarget);
-    const GLuint textures[TextureUnitCount] = {
-        gbuffer.Texture(EHardwareGBufferSemantic::PositionCoverage),
-        static_cast<GLuint>(raster.environmentAmbientTarget.identity),
-        hasShadowedDirect ? static_cast<GLuint>(rayEffects.shadowedDirectTarget->identity)
-                          : static_cast<GLuint>(raster.unshadowedDirectTarget.identity),
-        hasGI ? static_cast<GLuint>(rayEffects.globalIlluminationTarget->identity) : 0u,
-        hasOptical ? static_cast<GLuint>(rayEffects.opticalContributionTarget->identity) : 0u,
-        static_cast<GLuint>(raster.emissiveTarget.identity),
-    };
-    FStateGuard restore;
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-    glViewport(0, 0, width_, height_);
-    glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    ConfigureFullscreenState();
-    glUseProgram(compositeProgram_);
-    glBindVertexArray(fullscreenVAO_);
-    for (int unit = 0; unit < TextureUnitCount; ++unit)
-    {
-        glActiveTexture(GL_TEXTURE0 + unit);
-        glBindTexture(GL_TEXTURE_2D, textures[unit]);
-        glBindSampler(unit, 0);
+    FRHIGraphicsPipelineDesc pipelineDesc;
+    pipelineDesc.vertexSource = HybridPresentationShaders::FullscreenVertex;
+    pipelineDesc.fragmentSource = HybridPresentationShaders::CompositeFragment;
+    pipelineDesc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    std::string error;
+    FRHIGraphicsPipeline* pipeline = device.GetOrCreatePipeline(pipelineDesc, error);
+    if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
+    FRHITexture* position = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
+    if (!position) { if (diagnostic) *diagnostic="Hybrid HDR composite missing position texture"; return false; }
+    const FRHITextureDesc textureDesc;
+    FOpenGLExternalTexture ambient(textureDesc,static_cast<unsigned>(raster.environmentAmbientTarget.identity));
+    FOpenGLExternalTexture direct(textureDesc,static_cast<unsigned>(hasShadowedDirect ? rayEffects.shadowedDirectTarget->identity : raster.unshadowedDirectTarget.identity));
+    FOpenGLExternalTexture gi(textureDesc,static_cast<unsigned>(hasGI ? rayEffects.globalIlluminationTarget->identity : 0));
+    FOpenGLExternalTexture optical(textureDesc,static_cast<unsigned>(hasOptical ? rayEffects.opticalContributionTarget->identity : 0));
+    FOpenGLExternalTexture emissive(textureDesc,static_cast<unsigned>(raster.emissiveTarget.identity));
+    const FRHITexture* textures[] = {position,&ambient,&direct,&gi,&optical,&emissive};
+    const char* samplers[] = {"uPositionCoverage", "uEnvironmentAmbient", "uSelectedDirect", "uGIRadiance", "uOpticalContribution", "uEmissive"};
+    // Present is a legacy GL caller and expects its previously bound target.
+    FOpenGLStateScope restoreTarget;
+    FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
+    commands.BeginRenderPass(pass);
+    commands.SetPipeline(*pipeline);
+    for (unsigned i=0;i<TextureUnitCount;++i) {
+        commands.SetTexture(i,*textures[i]);
+        commands.SetUniform(pipeline->UniformLocation(samplers[i]),static_cast<int>(i));
     }
-    glUniform1i(glGetUniformLocation(compositeProgram_, "uHasGIRadiance"), hasGI ? 1 : 0);
-    glUniform1i(glGetUniformLocation(compositeProgram_, "uHasOpticalContribution"), hasOptical ? 1 : 0);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (!CollectError("Hybrid HDR composite", diagnostic)) return false;
+    commands.SetUniform(pipeline->UniformLocation("uHasGIRadiance"),hasGI ? 1 : 0);
+    commands.SetUniform(pipeline->UniformLocation("uHasOpticalContribution"),hasOptical ? 1 : 0);
+    commands.Draw(3);
+    commands.EndRenderPass();
+    if (!commands.CheckError("Hybrid HDR composite",error)) { if (diagnostic) *diagnostic=error; return false; }
     (void)quality;
-    hdrOutput = {static_cast<std::uint64_t>(hdrTexture_), width_, height_, true};
+    hdrOutput={static_cast<std::uint64_t>(hdrTexture_),width_,height_,true};
     if (diagnostic) diagnostic->clear();
     return true;
 }
@@ -480,6 +506,7 @@ void UHybridPresentationPass::Shutdown() noexcept
         DeleteCurrentResources();
     else
         ForgetCurrentResources();
+    compatibilityDevice_.reset();
 }
 
 void UHybridPresentationPass::DeleteCurrentResources() noexcept
@@ -487,7 +514,6 @@ void UHybridPresentationPass::DeleteCurrentResources() noexcept
     if (hdrTexture_) { glDeleteTextures(1, &hdrTexture_); ++releasedResources_; }
     if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++releasedResources_; }
     if (fullscreenVAO_) { glDeleteVertexArrays(1, &fullscreenVAO_); ++releasedResources_; }
-    if (compositeProgram_) { glDeleteProgram(compositeProgram_); ++releasedResources_; }
     if (presentationProgram_) { glDeleteProgram(presentationProgram_); ++releasedResources_; }
     ForgetCurrentResources();
 }
@@ -495,7 +521,7 @@ void UHybridPresentationPass::DeleteCurrentResources() noexcept
 std::uint64_t UHybridPresentationPass::ResourceIdentity() const
 {
     std::uint64_t value = 1469598103934665603ull;
-    for (unsigned name : {compositeProgram_, presentationProgram_, fullscreenVAO_,
+    for (unsigned name : {presentationProgram_, fullscreenVAO_,
                           framebuffer_, hdrTexture_})
         value = (value ^ name) * 1099511628211ull;
     return value;
@@ -503,7 +529,6 @@ std::uint64_t UHybridPresentationPass::ResourceIdentity() const
 
 void UHybridPresentationPass::ForgetCurrentResources() noexcept
 {
-    compositeProgram_ = 0;
     presentationProgram_ = 0;
     fullscreenVAO_ = 0;
     framebuffer_ = 0;

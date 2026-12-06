@@ -3,11 +3,14 @@
 #include "FRenderOutputs.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 
 struct FRenderQuality;
 class FRenderTarget;
 class UHardwareGBuffer;
+class FRHIDevice;
+class FRHICommandList;
 
 struct FInternalRenderSize
 {
@@ -27,6 +30,8 @@ public:
     UHybridPresentationPass& operator=(const UHybridPresentationPass&) = delete;
 
     bool Init(std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
+    bool Init(std::uint64_t contextGeneration, FRHIDevice& device,
+              std::string* diagnostic = nullptr);
     bool Resize(int internalWidth, int internalHeight,
                 std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
     bool CompositeHDR(const UHardwareGBuffer& gbuffer,
@@ -35,13 +40,20 @@ public:
                       const FRenderQuality& quality,
                       FRenderOutputView& hdrOutput,
                       std::string* diagnostic = nullptr);
+    bool CompositeHDR(const UHardwareGBuffer& gbuffer,
+                      const FRasterLightingOutput& raster,
+                      const FRayEffectOutputs& rayEffects,
+                      const FRenderQuality& quality,
+                      FRenderOutputView& hdrOutput,
+                      FRHIDevice& device, FRHICommandList& commands,
+                      std::string* diagnostic = nullptr);
     bool Present(const FRenderOutputView& hdrInput,
                  FRenderTarget& outputTarget,
                  const FRenderQuality& quality,
                  std::string* diagnostic = nullptr);
     void Shutdown() noexcept;
 
-    bool IsReady() const { return compositeProgram_ != 0 && presentationProgram_ != 0; }
+    bool IsReady() const { return presentationProgram_ != 0; }
     unsigned HDRTexture() const { return hdrTexture_; }
     unsigned Framebuffer() const { return framebuffer_; }
     int Width() const { return width_; }
@@ -55,7 +67,7 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    unsigned compositeProgram_ = 0;
+    std::shared_ptr<FRHIDevice> compatibilityDevice_;
     unsigned presentationProgram_ = 0;
     unsigned fullscreenVAO_ = 0;
     unsigned framebuffer_ = 0;
