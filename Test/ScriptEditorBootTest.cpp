@@ -48,17 +48,17 @@ struct FEditorDeletionTestAccess {
         child->SetActorLocation({1, 3, 2});
         child->SetActorRotation({5, 10, 20});
         child->SetActorScale(glm::vec3(0.5f));
-        child->rootComponent.AttachTo(&parent->rootComponent);
+        child->RootComponent->AttachTo(parent->RootComponent);
         grandchild->SetActorLocation({2, -1, 4});
-        grandchild->rootComponent.AttachTo(&child->rootComponent);
+        grandchild->RootComponent->AttachTo(child->RootComponent);
         // Deleting the last actor also exercises the existing selection clamp.
         editor.editorWorld_->Spawn(child);
         editor.editorWorld_->Spawn(grandchild);
         editor.editorWorld_->Spawn(parent);
         editor.RebuildActorNames();
         editor.selected_ = 2;
-        const glm::mat4 childWorld = child->rootComponent.GetWorldMatrix();
-        const glm::mat4 grandchildWorld = grandchild->rootComponent.GetWorldMatrix();
+        const glm::mat4 childWorld = child->RootComponent->GetWorldMatrix();
+        const glm::mat4 grandchildWorld = grandchild->RootComponent->GetWorldMatrix();
         const std::string before = FWorldSerializer::Save(*editor.editorWorld_);
         auto sameMatrix = [](const glm::mat4& a, const glm::mat4& b) {
             for (int c = 0; c != 4; ++c)
@@ -67,10 +67,10 @@ struct FEditorDeletionTestAccess {
             return true;
         };
         editor.DeleteSelected();
-        check(!child->rootComponent.attachParent &&
-              grandchild->rootComponent.attachParent == &child->rootComponent &&
-              sameMatrix(childWorld, child->rootComponent.GetWorldMatrix()) &&
-              sameMatrix(grandchildWorld, grandchild->rootComponent.GetWorldMatrix()),
+        check(!child->RootComponent->attachParent &&
+              grandchild->RootComponent->attachParent == child->RootComponent &&
+              sameMatrix(childWorld, child->RootComponent->GetWorldMatrix()) &&
+              sameMatrix(grandchildWorld, grandchild->RootComponent->GetWorldMatrix()),
               "editor parent deletion preserves child and descendant world transforms");
         check(editor.editorWorld_->GetScene().Actors == std::vector<AActor*>{child, grandchild} &&
               editor.actorNames_ == std::vector<std::string>{"Child", "Grandchild"} &&
@@ -121,6 +121,39 @@ int main() {
         for (size_t i = 0; ordered && i < actor->Components().size(); ++i) ordered = actor->Components()[i]->TypeName() == cloned->Components()[i]->TypeName();
         check(ordered && cloned->mesh && cloned->lightComp && cloned->physics && cloned->physics->velocity == glm::vec3(0), "production CopyWorld preserves mixed component order typed aliases and resets physics");
         check(ordered && dynamic_cast<UScriptComponent*>(cloned->Components()[2].get())->ScriptPath() == second.ScriptPath() && !cloned->Components()[2]->IsEnabled(), "multiple script clone configuration stays at original indices");
+        {
+            UWorld hierarchy;
+            auto* original = new AActor();
+            original->SetMesh(new UMeshComponent());
+            original->SetPhysics(new UBoxComponent());
+            original->AddComponent<UScriptComponent>();
+            original->SetPhysics(nullptr);
+            hierarchy.Spawn(original);
+            std::unique_ptr<UWorld> copied(editor.CopyWorld(hierarchy));
+            auto* result = copied->GetScene().Actors[0];
+            bool sameOrder = result->Components().size() == original->Components().size();
+            for (size_t i = 0; sameOrder && i < original->Components().size(); ++i)
+                sameOrder = result->Components()[i]->TypeName() == original->Components()[i]->TypeName();
+            const bool meshState = result->mesh && (result->mesh->GetRenderDirtyFlags() & RD_RenderState);
+            copied->SendAllEndOfFrameUpdates();
+            check(sameOrder && result->RootComponent == result->Components().back().get(),
+                "CopyWorld preserves mesh script and final scene root ordering");
+            check(meshState && copied->LastEndOfFrameStats().renderStateUpdates == 1,
+                "cloned mesh schedules render state update on its first frame");
+        }
+        {
+            UWorld hierarchy;
+            auto* parent = new AActor();
+            parent->SetMesh(new UMeshComponent());
+            auto* replacement = new USceneComponent(); replacement->name = "Replacement";
+            parent->SetRootComponent(replacement);
+            auto* child = new AActor(); child->RootComponent->AttachTo(parent->mesh);
+            hierarchy.Spawn(parent); hierarchy.Spawn(child);
+            std::unique_ptr<UWorld> clonedHierarchy(editor.CopyWorld(hierarchy));
+            const auto& actors = clonedHierarchy->GetScene().Actors;
+            check(actors[1]->RootComponent->attachParent == actors[0]->mesh,
+                "CopyWorld preserves attachment to non-root when source root follows other components");
+        }
         const std::string authoredBeforePIE = FWorldSerializer::Save(source);
         for (int cycle = 0; cycle != 2; ++cycle)
         {

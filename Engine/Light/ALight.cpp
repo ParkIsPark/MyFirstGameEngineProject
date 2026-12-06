@@ -21,12 +21,20 @@ ALight::ALight(LightComponent* comp)
 
 void ALight::SetLightComponent(LightComponent* comp)
 {
-    if (comp && comp->attachParent != &rootComponent)
-        rootComponent.ReserveChildAttachment();
+    CheckComponentMutationAllowed();
+    if (comp == lightComp) return;
+    if (comp && lightComp != RootComponent && comp != RootComponent && comp->attachParent != RootComponent)
+        RootComponent->ReserveChildAttachment();
     AdoptComponent(comp);
-    if (lightComp != comp) RemoveOwnedComponent(lightComp);
+    LightComponent* previous = lightComp;
+    if (previous && previous == RootComponent) {
+        USceneComponent* replacement = comp;
+        if (!replacement) { replacement = new USceneComponent(); replacement->name = "DefaultSceneRoot"; }
+        SetRootComponent(replacement);
+    }
+    if (previous) RemoveOwnedComponent(previous);
     lightComp = comp;
-    if (comp) comp->AttachTo(&rootComponent);
+    if (comp && comp != RootComponent) comp->AttachTo(RootComponent);
 }
 
 void ALight::Serialize(FArchive& ar)

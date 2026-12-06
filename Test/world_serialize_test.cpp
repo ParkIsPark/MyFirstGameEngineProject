@@ -28,6 +28,7 @@
 #include "UMesh.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
+#include "UBoxComponent.h"
 #include <cstdio>
 #include <cmath>
 #include <string>
@@ -100,7 +101,27 @@ int main()
     ck("T9", "light component type is PointLight", L && L->lightComp && std::string(L->lightComp->TypeName()) == "PointLight");
 
     ck("T10", "mesh component name + attached to root",
-       s && s->mesh && s->mesh->name == "Mesh0" && s->mesh->attachParent == &s->rootComponent);
+       s && s->mesh && s->mesh->name == "Mesh0" && s->mesh->attachParent == s->RootComponent);
+
+    {
+        UWorld hierarchy;
+        auto* parent = new AActor(); parent->name = "Parent";
+        auto* collider = new UBoxComponent(); parent->SetPhysics(collider);
+        auto* nested = new USceneComponent(); parent->AdoptComponent(nested);
+        nested->SetRelativeLocation({1, 2, 3}); nested->AttachTo(parent->RootComponent);
+        auto* child = new AActor(); child->name = "Child";
+        child->RootComponent->AttachTo(nested);
+        hierarchy.Spawn(parent); hierarchy.Spawn(child);
+        UWorld* loaded = FWorldSerializer::Load(FWorldSerializer::Save(hierarchy));
+        auto* restoredParent = loaded->GetScene().Actors[0];
+        auto* restoredChild = loaded->GetScene().Actors[1];
+        ck("T11", "root collider and cross-actor component attachment survive save/load",
+           restoredParent->physics == restoredParent->RootComponent &&
+           restoredChild->RootComponent->attachParent &&
+           restoredChild->RootComponent->attachParent != restoredParent->RootComponent &&
+           veq(restoredChild->GetActorLocation(), {1, 2, 3}));
+        delete loaded;
+    }
 
     // robustness: garbage text must not crash
     UWorld* bad = FWorldSerializer::Load("garbage\n[Actor]\nType = Nope\n###\n");

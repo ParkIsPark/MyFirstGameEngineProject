@@ -39,6 +39,7 @@ protected:
     void Render()    override;
     void TickEditorObjects(float dt) override;
     UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
+    UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
     IUIFrame* UIFrame() override { return imguiReady_ ? &uiFrame_ : nullptr; }
     void FilterWorldInput(FInputState& input) override;
 
@@ -86,7 +87,7 @@ private:
     void DrawDetails();
     void DrawActorTransformDetails(AActor& actor);
     void DrawMeshDetails(UMeshComponent& mc);
-    void DrawCollisionDetails(UPrimitiveComponent& phys);
+    void DrawCollisionDetails(UShapeComponent& phys);
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
     void DrawAddComponentDetails(AActor& actor);

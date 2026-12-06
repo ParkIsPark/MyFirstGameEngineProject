@@ -19,6 +19,7 @@
 #include <sstream>
 #include <fstream>
 #include <vector>
+#include <unordered_map>
 #include <utility>
 #include <iostream>
 #include <memory>
@@ -165,36 +166,38 @@ std::string FWorldSerializer::Save(UWorld& world)
             a.Field("Type", t); actor->Serialize(a);
             // Parent actor name (scene-graph hierarchy); empty = world root.
             std::string parentName;
-            if (actor->rootComponent.attachParent && actor->rootComponent.attachParent->GetOwner())
-                parentName = actor->rootComponent.attachParent->GetOwner()->name;
+            int parentComponent = -1;
+            if (actor->RootComponent->attachParent && actor->RootComponent->attachParent->GetOwner()) {
+                parentName = actor->RootComponent->attachParent->GetOwner()->name;
+                const auto& parentComponents = actor->RootComponent->attachParent->GetOwner()->Components();
+                for (size_t i = 0; i < parentComponents.size(); ++i)
+                    if (parentComponents[i].get() == actor->RootComponent->attachParent &&
+                        actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
+                        parentComponent = static_cast<int>(i);
+            }
             a.Field("Parent", parentName);
+            if (parentComponent >= 0) a.Field("ParentComponent", parentComponent);
             out += a.str();
         }
-        for (const auto& owned : actor->Components())
+        const auto& components = actor->Components();
+        for (const auto& owned : components)
         {
             UActorComponent* c = owned.get();
-            if (!c || c == actor->physics) continue;  // physics retains its legacy [Collision] block
             out += "  [Component]\n";
-            FSaveArchive a; std::string t(c->TypeName());
-            a.Field("Type", t); c->Serialize(a); out += a.str();
-        }
-        if (UPrimitiveComponent* p = actor->physics)   // collision shape + rigid body
-        {
-            out += "  [Collision]\n";
-            FSaveArchive a;
-            std::string shape = p->GetShape() == EShape::Box ? "Box" : "Sphere";
-            a.Field("Shape", shape);
-            if (p->GetShape() == EShape::Box)
-            { glm::vec3 he = static_cast<UBoxComponent*>(p)->halfExtents; a.Field("HalfExtents", he); }
-            else
-            { float r = static_cast<USphereComponent*>(p)->radius; a.Field("Radius", r); }
-            a.Field("Mass", p->mass);
-            a.Field("Restitution", p->restitution);
-            a.Field("Friction", p->friction);
-            int grav = p->bAffectedByGravity ? 1 : 0; a.Field("Gravity", grav);
-            int sim  = p->bSimulate ? 1 : 0;           a.Field("Simulate", sim);
-            glm::vec3 off = p->localOffset;            a.Field("Offset", off);
-            out += a.str();
+            FSaveArchive a; std::string t(c->TypeName()); a.Field("Type", t);
+            bool root = c == actor->RootComponent;
+            bool meshSlot = c == actor->mesh;
+            bool physicsSlot = c == actor->physics;
+            bool lightSlot = false;
+            if (auto* light = dynamic_cast<ALight*>(actor)) lightSlot = c == light->lightComp;
+            int parentIndex = -1;
+            if (auto* scene = dynamic_cast<USceneComponent*>(c)) {
+                for (size_t i = 0; i < components.size(); ++i)
+                    if (components[i].get() == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
+            }
+            a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
+            a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
+            c->Serialize(a); out += a.str();
         }
     }
     return out;
@@ -217,7 +220,11 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     UScene& sc = world->GetScene();
     sc.renderFeatures = defaults;
     AActor* curActor = nullptr;
-    std::vector<std::pair<AActor*, std::string>> pendingParents;   // (child, parent name)
+    struct ActorParent { AActor* Actor; std::string Name; int ComponentIndex; };
+    std::vector<ActorParent> pendingParents;
+    struct ComponentParent { AActor* Actor; USceneComponent* Component; int Index; };
+    std::vector<ComponentParent> pendingComponents;
+    std::unordered_map<AActor*, std::vector<UActorComponent*>> loadedComponents;
 
     int worldFormat = 1;
     const size_t firstSection = text.find('[');
@@ -295,7 +302,8 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             if (!act) act = new AActor();
             act->Serialize(a);
             std::string parentName; a.Field("Parent", parentName);
-            if (!parentName.empty()) pendingParents.push_back({ act, parentName });
+            int parentComponent = -1; a.Field("ParentComponent", parentComponent);
+            if (!parentName.empty()) pendingParents.push_back({ act, parentName, parentComponent });
             world->Spawn(act);
             curActor = act;
         }
@@ -303,72 +311,28 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         {
             if (!curActor) return;
             std::string type = "Scene"; a.Field("Type", type);
-            std::unique_ptr<UActorComponent> comp(FComponentFactory::Create(type));
-            if (!comp)
-            {
-                Warn("unknown component type '" + type + "' skipped");
-                return;
-            }
+            std::unique_ptr<UActorComponent> comp;
+            if (type == "Box") comp = std::make_unique<UBoxComponent>();
+            else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
+            else comp.reset(FComponentFactory::Create(type));
+            if (!comp) { Warn("unknown component type '" + type + "' skipped"); loadedComponents[curActor].push_back(nullptr); return; }
             try { comp->Serialize(a); }
-            catch (const std::exception& error)
-            {
-                Warn("component type '" + type + "' skipped: " + error.what());
-                return;
-            }
-            if (UMeshComponent* mc = dynamic_cast<UMeshComponent*>(comp.get()))
-            {
-                try { curActor->SetMesh(mc); }
-                catch (...)
-                {
-                    if (comp->GetOwner() == curActor) comp.release();
-                    throw;
-                }
-                comp.release();
-            }
-            else if (auto* lc = dynamic_cast<LightComponent*>(comp.get());
-                     lc && dynamic_cast<ALight*>(curActor))
-            {
-                try { static_cast<ALight*>(curActor)->SetLightComponent(lc); }
-                catch (...)
-                {
-                    if (comp->GetOwner() == curActor) comp.release();
-                    throw;
-                }
-                comp.release();
-            }
-            else
-            {
-                UActorComponent* raw = comp.get();
-                curActor->AdoptComponent(raw);
-                comp.release(); // Actor ownership now owns raw.
-                if (auto* scene = dynamic_cast<USceneComponent*>(raw))
-                    scene->AttachTo(&curActor->rootComponent); // only spatial attachments have a parent
-            }
-        }
-        else if (hdr == "Collision")
-        {
-            if (!curActor) return;
-            std::string shape = "Sphere"; a.Field("Shape", shape);
-            UPrimitiveComponent* p = nullptr;
-            if (shape == "Box")
-            {
-                auto* b = new UBoxComponent(curActor);
-                glm::vec3 he = b->halfExtents; a.Field("HalfExtents", he); b->halfExtents = he;
-                p = b;
-            }
-            else
-            {
-                auto* s = new USphereComponent(curActor);
-                float r = s->radius; a.Field("Radius", r); s->radius = r;
-                p = s;
-            }
-            a.Field("Mass", p->mass);
-            a.Field("Restitution", p->restitution);
-            a.Field("Friction", p->friction);
-            int grav = p->bAffectedByGravity ? 1 : 0; a.Field("Gravity", grav); p->bAffectedByGravity = (grav != 0);
-            int sim  = p->bSimulate ? 1 : 0;           a.Field("Simulate", sim); p->bSimulate = (sim != 0);
-            glm::vec3 off = p->localOffset;            a.Field("Offset", off); p->localOffset = off;
-            curActor->SetPhysics(p);
+            catch (const std::exception& error) { Warn("component type '" + type + "' skipped: " + error.what()); loadedComponents[curActor].push_back(nullptr); return; }
+            bool root = false, meshSlot = false, physicsSlot = false, lightSlot = false;
+            int parentIndex = -1;
+            a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
+            a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
+            UActorComponent* raw = comp.get();
+            auto* scene = dynamic_cast<USceneComponent*>(raw);
+            glm::vec3 loc, rot, scale;
+            if (scene) { loc = scene->relLocation; rot = scene->relRotation; scale = scene->relScale; }
+            curActor->AdoptComponent(raw); comp.release();
+            if (root && scene) { curActor->SetRootComponent(scene); scene->SetRelativeTransform(loc, rot, scale); }
+            if (meshSlot) curActor->mesh = dynamic_cast<UMeshComponent*>(raw);
+            if (physicsSlot) curActor->physics = dynamic_cast<UShapeComponent*>(raw);
+            if (lightSlot) if (auto* light = dynamic_cast<ALight*>(curActor)) light->lightComp = dynamic_cast<LightComponent*>(raw);
+            loadedComponents[curActor].push_back(raw);
+            if (scene) pendingComponents.push_back({curActor, scene, parentIndex});
         }
     };
 
@@ -390,6 +354,12 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     }
     flush(header, body);
 
+    for (const auto& entry : pendingComponents) {
+        auto& components = loadedComponents[entry.Actor];
+        if (entry.Index >= 0 && static_cast<size_t>(entry.Index) < components.size())
+            if (auto* parent = dynamic_cast<USceneComponent*>(components[entry.Index])) entry.Component->AttachTo(parent);
+    }
+
     if (migratedLegacy)
         Warn("legacy RenderMode migrated to named render features");
     // Wire scene-graph parents by name (relative transforms were saved as-is, so
@@ -397,12 +367,17 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     for (auto& pp : pendingParents)
     {
         AActor* parent = nullptr;
-        for (AActor* a : sc.Actors) if (a && a->name == pp.second) { parent = a; break; }
-        if (parent && parent != pp.first)
-            pp.first->rootComponent.AttachTo(&parent->rootComponent);
+        for (AActor* a : sc.Actors) if (a && a->name == pp.Name) { parent = a; break; }
+        if (parent && parent != pp.Actor) {
+            USceneComponent* attachment = parent->RootComponent;
+            const auto& components = loadedComponents[parent];
+            if (pp.ComponentIndex >= 0 && static_cast<size_t>(pp.ComponentIndex) < components.size())
+                if (auto* scene = dynamic_cast<USceneComponent*>(components[pp.ComponentIndex])) attachment = scene;
+            pp.Actor->RootComponent->AttachTo(attachment);
+        }
     }
 
-    for (AActor* a : sc.Actors) if (a) a->rootComponent.MarkDirty();
+    for (AActor* a : sc.Actors) if (a) a->RootComponent->UpdateComponentToWorld();
     return world;
 }
 

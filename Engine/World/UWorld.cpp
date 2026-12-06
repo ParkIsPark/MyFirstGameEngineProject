@@ -15,7 +15,82 @@ namespace
     };
 }
 
-UWorld::~UWorld() { EndPlay(); for (auto& subsystem : subsystems_) subsystem->Deinitialize(); }
+UWorld::~UWorld() {
+    EndPlay();
+    for (auto& subsystem : subsystems_) subsystem->Deinitialize();
+    for (AActor* actor : scene_.Actors) if (actor) actor->world_ = nullptr;
+    while (!endOfFrameUpdates_.empty()) ClearActorComponentEndOfFrameUpdate(endOfFrameUpdates_.back());
+}
+
+void UWorld::MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component)
+{
+    if (!component || component->bRegisteredForEndOfFrameUpdate_) return;
+    component->endOfFrameIndex_ = static_cast<int32_t>(endOfFrameUpdates_.size());
+    endOfFrameUpdates_.push_back(component);
+    component->registeredWorld_ = this;
+    component->bRegisteredForEndOfFrameUpdate_ = true;
+}
+
+void UWorld::ClearActorComponentEndOfFrameUpdate(UActorComponent* component)
+{
+    if (!component) return;
+    if (component->registeredWorld_ == this) {
+        const auto index = static_cast<size_t>(component->endOfFrameIndex_);
+        UActorComponent* moved = endOfFrameUpdates_.back();
+        endOfFrameUpdates_[index] = moved;
+        moved->endOfFrameIndex_ = static_cast<int32_t>(index);
+        endOfFrameUpdates_.pop_back();
+        component->registeredWorld_ = nullptr;
+        component->endOfFrameIndex_ = -1;
+        component->bRegisteredForEndOfFrameUpdate_ = false;
+    }
+    if (component->processingWorld_ == this) {
+        (*processingEndOfFrameUpdates_)[static_cast<size_t>(component->processingIndex_)] = nullptr;
+        component->processingWorld_ = nullptr;
+        component->processingIndex_ = -1;
+    }
+}
+
+void UWorld::SendAllEndOfFrameUpdates()
+{
+    endOfFrameStats_ = {};
+    auto processing = std::move(endOfFrameUpdates_);
+    processingEndOfFrameUpdates_ = &processing;
+    for (size_t i = 0; i < processing.size(); ++i) {
+        UActorComponent* component = processing[i];
+        component->registeredWorld_ = nullptr;
+        component->endOfFrameIndex_ = -1;
+        component->bRegisteredForEndOfFrameUpdate_ = false;
+        component->processingWorld_ = this;
+        component->processingIndex_ = static_cast<int32_t>(i);
+        component->redirtiedDuringProcessing_ = RD_None;
+        component->deferredUpdatePending_ = true;
+    }
+    const auto cleanup = [&] {
+        for (auto* component : processing) if (component && component->processingWorld_ == this) {
+            component->renderDirtyFlags_ |= component->redirtiedDuringProcessing_;
+            component->redirtiedDuringProcessing_ = RD_None;
+            component->deferredUpdatePending_ = false;
+            component->processingWorld_ = nullptr;
+            component->processingIndex_ = -1;
+        }
+        processingEndOfFrameUpdates_ = nullptr;
+    };
+    struct FProcessingGuard { const decltype(cleanup)& Cleanup; ~FProcessingGuard() { Cleanup(); } } guard{cleanup};
+    for (size_t i = 0; i < processing.size(); ++i) {
+        UActorComponent* component = processing[i];
+        if (!component) continue;
+        const uint8_t flags = component->GetRenderDirtyFlags();
+        if (flags & RD_RenderState) ++endOfFrameStats_.renderStateUpdates;
+        else if (flags & RD_Transform) ++endOfFrameStats_.transformUpdates;
+        component->DoDeferredRenderUpdates();
+        if (processing[i]) {
+            component->processingWorld_ = nullptr;
+            component->processingIndex_ = -1;
+            processing[i] = nullptr;
+        }
+    }
+}
 
 void UWorld::RequireMutationAllowed() const
 {
@@ -37,6 +112,9 @@ void UWorld::Spawn(AActor* a)
     if (!a || std::find(scene_.Actors.begin(), scene_.Actors.end(), a) != scene_.Actors.end()) return;
     scene_.Actors.push_back(a);
     a->world_ = this;
+    if (a->RootComponent->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(a->RootComponent);
+    for (const auto& component : a->Components())
+        if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
     if (playing_) { DispatchScope scope(dispatching_); BeginActor(a); }
 }
 

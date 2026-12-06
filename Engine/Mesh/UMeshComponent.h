@@ -1,6 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
-#include "USceneComponent.h"   // base: relative transform + scene-graph attachment
+#include "../Physics/UPrimitiveComponent.h"
 #include "Material.h"          // per-instance material override
 
 class UMesh;
@@ -14,9 +14,10 @@ struct URay;
 // parent (the owning actor's root component); the world transform comes from
 // USceneComponent::GetWorldMatrix() walking the attachment chain.
 // ---------------------------------------------------------------------------
-class UMeshComponent : public USceneComponent
+class UMeshComponent : public UPrimitiveComponent
 {
 public:
+    UMeshComponent() { bSimulate = false; }
     UMesh* mesh = nullptr;             // shared asset (resolved from meshRef on load)
     std::string meshRef;               // descriptor ("Sphere 2 32 16") or "Content/x.mesh"
 
@@ -41,6 +42,7 @@ public:
     { return sharedMaterial ? sharedMaterial : (hasMaterialOverride ? &materialOverride : nullptr); }
     // Convenience whole-mesh material (shared > override > mesh default).
     const Material& GetMaterial() const;
+    void GetWorldBounds(glm::vec3& outMin, glm::vec3& outMax) const override;
 
     // World-space ray -> mesh-local (via GetWorldMatrix) -> UMesh::intersect.
     bool intersect(const URay& worldRay,

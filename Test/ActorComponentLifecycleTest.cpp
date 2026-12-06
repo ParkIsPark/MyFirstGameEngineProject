@@ -104,7 +104,7 @@ static void CheckLifecycleMutationRejection()
 {
     for (int phase = 0; phase < 3; ++phase)
     {
-        for (int operation = 0; operation < 3; ++operation)
+        for (int operation = 0; operation < 4; ++operation)
         {
             Events events;
             int physicsDestroyed = 0, lightDestroyed = 0, incomingDestroyed = 0;
@@ -121,6 +121,7 @@ static void CheckLifecycleMutationRejection()
                 if (operation == 0) actor.AddComponent<Recorder>(events, "forbidden");
                 if (operation == 1) actor.SetPhysics(nullptr);
                 if (operation == 2) actor.SetLightComponent(incoming.get());
+                if (operation == 3) actor.SetPhysics(oldPhysics);
                 // Fail here before an unguarded implementation resumes with
                 // invalidated vector iterators (rather than relying on a crash).
                 assert(false && "structural mutation was accepted during lifecycle dispatch");
@@ -143,8 +144,8 @@ static void CheckLifecycleMutationRejection()
             assert(physicsDestroyed == 0 && lightDestroyed == 0 && incomingDestroyed == 0);
             assert(incoming->GetOwner() == nullptr && incoming->attachParent == &incomingParent);
             assert(incomingParent.children.size() == 1 && incomingParent.children[0] == incoming.get());
-            assert(actor.rootComponent.children.size() == 1 && actor.rootComponent.children[0] == oldLight);
-            assert(oldLight->attachParent == &actor.rootComponent);
+            assert(actor.RootComponent->children.size() == 1 && actor.RootComponent->children[0] == oldLight);
+            assert(oldLight->attachParent == actor.RootComponent);
 
             callback.callback = [] {};
             actor.AddComponent<Recorder>(events, "recovered"); // exception reset the guard
@@ -154,6 +155,14 @@ static void CheckLifecycleMutationRejection()
             actor.SetPhysics(nullptr); // successful dispatch also reset the guard
             assert(physicsDestroyed == 1 && actor.physics == nullptr);
         }
+    }
+    {
+        AActor actor;
+        auto& callback = actor.AddComponent<CallbackComponent>();
+        callback.callback = [&] { actor.SetPhysics(nullptr); };
+        bool rejected = false;
+        try { actor.DispatchBeginPlay(); } catch (const std::logic_error&) { rejected = true; }
+        assert(rejected && actor.physics == nullptr);
     }
 }
 
@@ -171,8 +180,8 @@ int main() {
     Events events;
     {
         RecordingActor actor(events);
-        assert(actor.rootComponent.GetOwner() == &actor);
-        assert(actor.Components().empty()); // value root is never heap-owned
+        assert(actor.RootComponent->GetOwner() == &actor);
+        assert(actor.Components().size() == 1 && actor.Components()[0].get() == actor.RootComponent);
         auto& first = actor.AddComponent<DerivedRecorder>(events, "first");
         auto& disabled = actor.AddComponent<Recorder>(events, "disabled");
         auto& last = actor.AddComponent<Recorder>(events, "last");
@@ -180,13 +189,13 @@ int main() {
         assert(first.IsEnabled());
         disabled.SetEnabled(false);
         assert(!disabled.IsEnabled());
-        assert(actor.Components().size() == 3);
-        assert(actor.Components()[0].get() == &first);
-        assert(actor.Components()[1].get() == &disabled);
-        assert(actor.Components()[2].get() == &last);
+        assert(actor.Components().size() == 4);
+        assert(actor.Components()[1].get() == &first);
+        assert(actor.Components()[2].get() == &disabled);
+        assert(actor.Components()[3].get() == &last);
         assert(actor.FindComponent<Recorder>() == &first);
         assert(actor.FindComponent<DerivedRecorder>() == &first);
-        assert(actor.FindComponent<USceneComponent>() == nullptr);
+        assert(actor.FindComponent<USceneComponent>() == actor.RootComponent);
         actor.DispatchBeginPlay();
         actor.DispatchTick(0.25f);
         actor.DispatchEndPlay();
@@ -210,7 +219,7 @@ int main() {
         bool rejected = false;
         try { foreign.SetPhysics(old); } catch (const std::invalid_argument&) { rejected = true; }
         assert(rejected && foreign.physics == nullptr && old->GetOwner() == &actor);
-        assert(oldDestroyed == 0 && actor.Components().size() == 1 && foreign.Components().empty());
+        assert(oldDestroyed == 0 && actor.Components().size() == 1 && foreign.Components().size() == 1);
         actor.SetPhysics(old); // repeated adoption cannot duplicate ownership
         assert(actor.Components().size() == 1 && oldDestroyed == 0);
         auto* replacement = new CountedBox(newDestroyed);
@@ -221,15 +230,15 @@ int main() {
         replacement->Integrate(0.5f);
         assert(actor.GetActorLocation().x == 3);
         actor.SetPhysics(nullptr);
-        assert(newDestroyed == 1 && actor.physics == nullptr && actor.Components().empty());
+        assert(newDestroyed == 1 && actor.physics == nullptr && actor.Components().size() == 1 && actor.GetRootComponent());
     }
     assert(oldDestroyed == 1 && newDestroyed == 1);
     int lightDestroyed = 0;
     {
         ALight actor(new CountedLight(lightDestroyed));
         assert(actor.lightComp->GetOwner() == &actor);
-        assert(actor.lightComp->attachParent == &actor.rootComponent);
-        assert(actor.Components().size() == 1);
+        assert(actor.lightComp->attachParent == actor.RootComponent);
+        assert(actor.Components().size() == 2);
         actor.SetActorLocation({5, 0, 0});
         assert(actor.lightComp->GetWorldLocation().x == 5);
         bool rejected = false;
@@ -252,10 +261,10 @@ int main() {
         assert(copy->GetOwner() == nullptr && copy->attachParent == nullptr && copy->children.empty());
         assert(!copy->IsEnabled() && copy->GetWorldLocation().x == 2);
         ALight clone(copy.release());
-        assert(clone.lightComp->GetOwner() == &clone && source.rootComponent.children.size() == 1);
+        assert(clone.lightComp->GetOwner() == &clone && source.RootComponent->children.size() == 1);
         assert(child.attachParent == source.lightComp);
         *clone.lightComp = *source.lightComp;
-        assert(clone.lightComp->GetOwner() == &clone && clone.lightComp->attachParent == &clone.rootComponent);
+        assert(clone.lightComp->GetOwner() == &clone && clone.lightComp->attachParent == clone.RootComponent);
         source.SetLightComponent(nullptr);
         assert(child.attachParent == nullptr);
         assert(child.GetWorldLocation().x == 0);

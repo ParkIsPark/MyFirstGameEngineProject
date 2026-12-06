@@ -28,8 +28,8 @@ int main()
         "[Component]\nType = ScriptComponent\nEnabled = 1\nScript = Content/Scripts/Static.lua\n");
     AActor* actor = world && !world->GetScene().Actors.empty()
         ? world->GetScene().Actors.front() : nullptr;
-    const bool ok = actor && actor->Components().size() == 1 &&
-        std::string(actor->Components().front()->TypeName()) == "ScriptComponent";
+    const bool ok = actor && actor->Components().size() == 2 &&
+        std::string(actor->Components()[1]->TypeName()) == "ScriptComponent";
     std::printf("static script component registration: %s\n", ok ? "PASS" : "FAIL");
     delete world;
     return ok ? 0 : 1;

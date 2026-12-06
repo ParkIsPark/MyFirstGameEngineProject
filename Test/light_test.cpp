@@ -43,7 +43,7 @@ int main()
     // T2: lightComp is attached under the actor's root
     {
         ALight l(new PointLightComponent(glm::vec3(1), glm::vec3(1)));
-        ck("T2", "lightComp attached to root", l.lightComp->attachParent == &l.rootComponent);
+        ck("T2", "lightComp attached to root", l.lightComp->attachParent == l.RootComponent);
     }
     // T3: PointLight serialize round-trip (color/intensity + transform)
     {

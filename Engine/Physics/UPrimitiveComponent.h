@@ -1,6 +1,6 @@
 #pragma once
 #include <glm/glm.hpp>
-#include "../World/UActorComponent.h"
+#include "../World/USceneComponent.h"
 
 class AActor;
 
@@ -18,7 +18,7 @@ enum class EShape { Sphere, Box, Capsule };
 //
 // Principle: collision shape != render mesh. One component = shape + body.
 // ---------------------------------------------------------------------------
-class UPrimitiveComponent : public UActorComponent
+class UPrimitiveComponent : public USceneComponent
 {
 public:
     // --- rigid-body dynamics (moved verbatim from PhysicalComponent) ---
@@ -38,30 +38,21 @@ public:
     bool      isGrounded = false;           // set by UPhysicsWorld on contact
 
 
-    // Collider's local position offset from the owning actor (its own transform;
-    // shape "size" is halfExtents / radius). World center = actor loc + localOffset.
-    glm::vec3 localOffset = glm::vec3(0.0f);
-
     UPrimitiveComponent() = default;
-    explicit UPrimitiveComponent(AActor* owner) : UActorComponent(owner) {}
+    explicit UPrimitiveComponent(AActor* owner) : USceneComponent(owner) {}
     virtual ~UPrimitiveComponent() = default;
     std::string_view TypeName() const override { return "Primitive"; }
+    void Serialize(FArchive& ar) override;
 
     // Static when physics simulation is off or mass is zero: collides but never moves.
-    bool IsStatic() const { return !bSimulate || mass <= 0.0f; }
+    bool IsStatic() const;
 
-    // World-space collider center (actor location + localOffset). In the .cpp
-    // where AActor is complete.
+    // World-space center of this component.
     glm::vec3 WorldCenter() const;
 
     void AddForce(const glm::vec3& f);
     void Integrate(float dt);
     void ClearForces();
 
-    // --- analytic collision interface (implemented by shape subclasses) ---
-    virtual EShape GetShape() const = 0;
-
-    // World-space axis-aligned bounding box for broadphase culling.
-    // Implemented in each shape's .cpp (needs the full AActor definition).
-    virtual void GetWorldAABB(glm::vec3& outMin, glm::vec3& outMax) const = 0;
+    virtual void GetWorldBounds(glm::vec3& outMin, glm::vec3& outMax) const;
 };

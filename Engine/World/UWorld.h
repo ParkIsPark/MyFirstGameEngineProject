@@ -12,7 +12,9 @@
 #include <vector>
 
 class AActor;
+class UActorComponent;
 class UScriptSubsystem;
+struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; };
 
 // ---------------------------------------------------------------------------
 // UWorld (E4) — runtime scene container (Unreal UWorld analogue).
@@ -45,6 +47,10 @@ public:
     UPhysicsWorld& GetPhysics() { return physics_; }
     FTickTaskManager& GetTickTaskManager() { return tickTaskManager_; }
     FTimerManager& GetTimerManager() { return timerManager_; }
+    void MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component);
+    void ClearActorComponentEndOfFrameUpdate(UActorComponent* component);
+    void SendAllEndOfFrameUpdates();
+    const FEndOfFrameStats& LastEndOfFrameStats() const { return endOfFrameStats_; }
     FStartPhysicsTickFunction StartPhysicsTickFunction;
     void SetupPhysicsTickFunctions(float DeltaSeconds);
     void SetPaused(bool paused) { paused_ = paused; }
@@ -86,4 +92,7 @@ private:
     std::vector<AActor*> deferredDestroy_;
     AActor* deletingActor_ = nullptr;
     std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
+    std::vector<UActorComponent*> endOfFrameUpdates_;
+    std::vector<UActorComponent*>* processingEndOfFrameUpdates_ = nullptr;
+    FEndOfFrameStats endOfFrameStats_;
 };

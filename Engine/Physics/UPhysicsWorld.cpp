@@ -1,5 +1,5 @@
 #include "UPhysicsWorld.h"
-#include "UPrimitiveComponent.h"
+#include "UShapeComponent.h"
 #include "USphereComponent.h"
 #include "UBoxComponent.h"
 #include "../Core/UScene.h"
@@ -15,14 +15,22 @@ static bool isDynamic(const AActor* a)
     return a->physics && !a->physics->IsStatic();
 }
 
-// Shape parameter accessors — only valid for the matching GetShape() kind.
-static float sphereRadius(const UPrimitiveComponent* p)
+static void moveWorld(AActor* actor, const glm::vec3& displacement)
 {
-    return static_cast<const USphereComponent*>(p)->radius;
+    USceneComponent* root = actor->RootComponent;
+    glm::vec3 relative = displacement;
+    if (root->attachParent) relative = glm::vec3(glm::inverse(root->attachParent->GetWorldMatrix()) * glm::vec4(displacement, 0.f));
+    root->SetRelativeLocation(root->relLocation + relative);
 }
-static glm::vec3 boxHalf(const UPrimitiveComponent* p)
+
+// Shape parameter accessors — only valid for the matching GetShape() kind.
+static float sphereRadius(const UShapeComponent* p)
 {
-    return static_cast<const UBoxComponent*>(p)->halfExtents;
+    glm::vec3 lo, hi; p->GetWorldBounds(lo, hi); return (hi.x - lo.x) * .5f;
+}
+static glm::vec3 boxHalf(const UShapeComponent* p)
+{
+    glm::vec3 lo, hi; p->GetWorldBounds(lo, hi); return (hi - lo) * .5f;
 }
 
 // ---------------------------------------------------------------------------
@@ -34,7 +42,7 @@ void UPhysicsWorld::Tick(float dt, UScene& scene)
     // ------------------------------------------------------------------
     for (AActor* actor : scene.Actors)
     {
-        UPrimitiveComponent* phys = actor->physics;
+        UShapeComponent* phys = actor->physics;
         if (!phys || phys->IsStatic()) continue;
 
         if (phys->bAffectedByGravity)
@@ -55,14 +63,14 @@ void UPhysicsWorld::Tick(float dt, UScene& scene)
     for (size_t i = 0; i < n; ++i)
     {
         AActor* a = scene.Actors[i];
-        UPrimitiveComponent* pa = a->physics;
+        UShapeComponent* pa = a->physics;
         if (!pa) continue;
         const EShape sa = pa->GetShape();
 
         for (size_t j = i + 1; j < n; ++j)
         {
             AActor* b = scene.Actors[j];
-            UPrimitiveComponent* pb = b->physics;
+            UShapeComponent* pb = b->physics;
             if (!pb) continue;
 
             // Both static: no collision response needed
@@ -91,7 +99,7 @@ void UPhysicsWorld::Tick(float dt, UScene& scene)
         for (AActor* actor : scene.Actors)
         {
             if (!isDynamic(actor)) continue;
-            UPrimitiveComponent* p = actor->physics;
+            UShapeComponent* p = actor->physics;
 
             if      (p->GetShape() == EShape::Sphere)
                 resolveSphereFloor(actor, sphereRadius(p), floorY);
@@ -118,8 +126,8 @@ void UPhysicsWorld::applyImpulse(AActor* a, AActor* b,
     if (total < 1e-6f) return;
 
     // Position correction (mass-weighted)
-    if (aD) a->SetActorLocation(a->GetActorLocation() + normal * depth * (bD ? massB / total : 1.0f));
-    if (bD) b->SetActorLocation(b->GetActorLocation() - normal * depth * (aD ? massA / total : 1.0f));
+    if (aD) moveWorld(a, normal * depth * (bD ? massB / total : 1.0f));
+    if (bD) moveWorld(b, -normal * depth * (aD ? massA / total : 1.0f));
 
     // isGrounded: if normal has significant upward component, the actor below is
     // being pushed down while the one above lands.  The actor pushed upward is landing.
@@ -256,9 +264,9 @@ void UPhysicsWorld::resolveSphereFloor(AActor* sphere, float radius, float floor
     float bottom = sphere->GetActorLocation().y - radius;
     if (bottom >= floorY) return;
 
-    { glm::vec3 p = sphere->GetActorLocation(); p.y = floorY + radius; sphere->SetActorLocation(p); }
+    moveWorld(sphere, glm::vec3(0.f, floorY - bottom, 0.f));
 
-    UPrimitiveComponent* phys = sphere->physics;
+    UShapeComponent* phys = sphere->physics;
     if (!phys) return;
 
     phys->isGrounded = true;
@@ -274,9 +282,9 @@ void UPhysicsWorld::resolveCubeFloor(AActor* cube, const glm::vec3& half, float 
     float bottom = cube->GetActorLocation().y - half.y;
     if (bottom >= floorY) return;
 
-    { glm::vec3 p = cube->GetActorLocation(); p.y = floorY + half.y; cube->SetActorLocation(p); }
+    moveWorld(cube, glm::vec3(0.f, floorY - bottom, 0.f));
 
-    UPrimitiveComponent* phys = cube->physics;
+    UShapeComponent* phys = cube->physics;
     if (!phys) return;
 
     phys->isGrounded = true;

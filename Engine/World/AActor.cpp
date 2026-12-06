@@ -1,6 +1,7 @@
 #include "AActor.h"
-#include "../Physics/UPrimitiveComponent.h"
+#include "../Physics/UShapeComponent.h"
 #include "../Mesh/UMeshComponent.h"
+#include "../Light/ALight.h"
 #include "FArchive.h"
 #include "UWorld.h"
 #include "../Script/UScriptComponent.h"
@@ -48,8 +49,32 @@ namespace
 AActor::AActor()
 {
     PrimaryActorTick.Target = this;
-    rootComponent.owner_ = this;
-    rootComponent.name  = "Root";
+    RootComponent = new USceneComponent();
+    RootComponent->name = "DefaultSceneRoot";
+    AdoptComponent(RootComponent);
+}
+
+void AActor::SetRootComponent(USceneComponent* component)
+{
+    RequireComponentMutationAllowed();
+    if (!component || component == RootComponent) return;
+    AdoptComponent(component);
+    USceneComponent* old = RootComponent;
+    if (old) {
+        const auto loc = old->relLocation, rot = old->relRotation, scale = old->relScale;
+        USceneComponent* parent = old->attachParent;
+        component->Detach();
+        const auto children = old->children;
+        for (USceneComponent* child : children) child->AttachTo(component);
+        old->Detach();
+        component->SetRelativeTransform(loc, rot, scale);
+        component->AttachTo(parent);
+    }
+    RootComponent = component;
+    const auto* light = dynamic_cast<ALight*>(this);
+    if (old && old->TypeName() == "Scene" && old->name == "DefaultSceneRoot" &&
+        old != mesh && old != physics && (!light || old != light->lightComp)) RemoveOwnedComponent(old);
+    else if (old) { old->SetRelativeTransform(glm::vec3(0.f), glm::vec3(0.f), glm::vec3(1.f)); old->AttachTo(component); }
 }
 
 void AActor::RegisterAllActorTickFunctions(bool bRegister, bool bIncludeComponents)
@@ -93,8 +118,6 @@ void AActor::AdoptComponent(UActorComponent* component)
     if (!component) return;
     if (component->GetOwner() && component->GetOwner() != this)
         throw std::invalid_argument("Component belongs to a different actor");
-    if (component == &rootComponent)
-        throw std::invalid_argument("The actor root is not a heap component");
     for (const auto& owned : components_)
         if (owned.get() == component) return;
     // Allocate the slot before taking ownership, so allocation failure leaves
@@ -102,6 +125,7 @@ void AActor::AdoptComponent(UActorComponent* component)
     components_.emplace_back();
     components_.back().reset(component);
     component->owner_ = this;
+    if (world_ && component->GetRenderDirtyFlags()) world_->MarkActorComponentForNeededEndOfFrameUpdate(component);
 }
 
 void AActor::RemoveOwnedComponent(UActorComponent* component)
@@ -129,25 +153,44 @@ bool AActor::RemoveNonSpatialComponent(UActorComponent* component)
 
 void AActor::SetMesh(UMeshComponent* m)
 {
+    RequireComponentMutationAllowed();
+    if (m == mesh) return;
     // Reserve before adoption: AttachTo then cannot allocate after the actor
     // becomes owner, so an allocation failure leaves the caller's component
     // untouched and avoids ambiguous ownership during unwinding.
-    if (m && m->attachParent != &rootComponent)
-        rootComponent.ReserveChildAttachment();
+    if (m && mesh != RootComponent && m != RootComponent && m->attachParent != RootComponent)
+        RootComponent->ReserveChildAttachment();
     AdoptComponent(m);
-    if (mesh != m) RemoveOwnedComponent(mesh);
+    UMeshComponent* previous = mesh;
+    if (previous && previous == RootComponent) {
+        USceneComponent* replacement = m;
+        if (!replacement) { replacement = new USceneComponent(); replacement->name = "DefaultSceneRoot"; }
+        SetRootComponent(replacement);
+    }
+    if (previous) RemoveOwnedComponent(previous);
     mesh = m;
-    if (m)
+    if (m) m->MarkRenderStateDirty();
+    if (m && m != RootComponent)
     {
-        m->AttachTo(&rootComponent);
+        m->AttachTo(RootComponent);
     }
 }
 
-void AActor::SetPhysics(UPrimitiveComponent* p)
+void AActor::SetPhysics(UShapeComponent* p)
 {
+    RequireComponentMutationAllowed();
+    if (p == physics) return;
     AdoptComponent(p);
-    if (physics != p) RemoveOwnedComponent(physics);
+    UShapeComponent* previous = physics;
+    if (previous == RootComponent) {
+        USceneComponent* replacement = p;
+        if (!replacement) { replacement = new USceneComponent(); replacement->name = "DefaultSceneRoot"; }
+        SetRootComponent(replacement);
+    }
+    if (previous) RemoveOwnedComponent(previous);
     physics = p;
+    if (p && RootComponent->name == "DefaultSceneRoot") SetRootComponent(p);
+    else if (p && p != RootComponent) p->AttachTo(RootComponent);
 }
 
 void AActor::DispatchBeginPlay(bool propagateFailure)
@@ -207,18 +250,18 @@ void AActor::Serialize(FArchive& ar)
     if (ar.IsLoading() && tickGroup >= 0 && tickGroup < TG_MAX) PrimaryActorTick.TickGroup = static_cast<ETickingGroup>(tickGroup);
     if (ar.IsLoading() || PrimaryActorTick.TickInterval != 0.f) ar.Field("TickInterval", PrimaryActorTick.TickInterval);
     if (ar.IsLoading() || CustomTimeDilation != 1.f) ar.Field("CustomTimeDilation", CustomTimeDilation);
-    glm::vec3 loc = rootComponent.relLocation;
-    glm::vec3 rot = rootComponent.relRotation;
-    glm::vec3 scl = rootComponent.relScale;
+    glm::vec3 loc = RootComponent->relLocation;
+    glm::vec3 rot = RootComponent->relRotation;
+    glm::vec3 scl = RootComponent->relScale;
     ar.Field("Loc",   loc);
     ar.Field("Rot",   rot);
     ar.Field("Scale", scl);
     if (ar.IsLoading())
     {
-        rootComponent.relLocation = loc;
-        rootComponent.relRotation = rot;
-        rootComponent.relScale    = scl;
-        rootComponent.MarkDirty();
+        RootComponent->relLocation = loc;
+        RootComponent->relRotation = rot;
+        RootComponent->relScale    = scl;
+        RootComponent->UpdateComponentToWorld();
     }
 }
 

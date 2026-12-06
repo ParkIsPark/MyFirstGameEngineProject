@@ -228,6 +228,7 @@ void Engine::Tick(float dt)
     TickEditorObjects(dt);
     subsystems_.TickAll(dt);
     if (UWorld* world = TickWorld()) world->Tick(dt);
+    if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
     Render();
 }
 

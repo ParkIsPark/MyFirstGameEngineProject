@@ -1,15 +1,23 @@
 #pragma once
 #include <string_view>
+#include <cstdint>
 #include "TickFunction.h"
 
 class AActor;
 class FArchive;
+class UWorld;
+enum ERenderDirty : uint8_t { RD_None = 0, RD_RenderState = 1, RD_Transform = 2, RD_DynamicData = 4 };
 
 // Non-spatial component state. Only actor adoption may change ownership.
 class UActorComponent
 {
 public:
-    virtual ~UActorComponent() = default;
+    virtual ~UActorComponent();
+    void MarkRenderStateDirty();
+    void MarkRenderTransformDirty();
+    void MarkRenderDynamicDataDirty();
+    uint8_t GetRenderDirtyFlags() const { return renderDirtyFlags_; }
+    virtual void DoDeferredRenderUpdates();
     virtual std::string_view TypeName() const = 0;
     virtual void Serialize(FArchive& ar);
     virtual void BeginPlay() {}
@@ -45,7 +53,17 @@ protected:
 
 private:
     friend class AActor;
+    friend class UWorld;
+    void MarkRenderDirty(uint8_t flags);
     AActor* owner_ = nullptr;
+    UWorld* registeredWorld_ = nullptr;
+    UWorld* processingWorld_ = nullptr;
+    int32_t endOfFrameIndex_ = -1;
+    int32_t processingIndex_ = -1;
+    bool bRegisteredForEndOfFrameUpdate_ = false;
+    bool deferredUpdatePending_ = false;
+    uint8_t redirtiedDuringProcessing_ = RD_None;
+    uint8_t renderDirtyFlags_ = RD_None;
     bool enabled_ = true;
     bool nativeTickFailed_ = false;
 };

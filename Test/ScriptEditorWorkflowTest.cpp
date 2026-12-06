@@ -325,7 +325,7 @@ int main()
     std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved));
     const std::string resaved = loaded ? FWorldSerializer::Save(*loaded) : "";
     AActor* loadedActor = loaded && !loaded->GetScene().Actors.empty() ? loaded->GetScene().Actors.front() : nullptr;
-    auto* loadedUnassigned = loadedActor ? ScriptComponentAt(*loadedActor, 1) : nullptr;
+    auto* loadedUnassigned = loadedActor ? ScriptComponentAt(*loadedActor, 2) : nullptr;
     Check(Count(saved, "Type = ScriptComponent") == 2 && Count(saved, "Script =") == 1 &&
           loadedUnassigned && loadedUnassigned->ScriptPath().empty() && !loadedUnassigned->IsEnabled() && saved == resaved,
         "clear keeps an unassigned component and omitted Script serialization is stable");

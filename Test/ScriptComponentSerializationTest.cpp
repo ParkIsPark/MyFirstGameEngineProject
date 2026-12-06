@@ -154,7 +154,7 @@ int main()
         first.SetEnabled(false);
         auto& mesh = actor->AddComponent<UMeshComponent>();
         mesh.name = "Spatial";
-        mesh.AttachTo(&actor->rootComponent);
+        mesh.AttachTo(actor->RootComponent);
         auto& second = actor->AddComponent<UScriptComponent>();
         second.SetScriptPath("Content/Scripts/Second.lua");
         world.Spawn(actor);
@@ -166,11 +166,11 @@ int main()
         const auto scripts = loaded ? ScriptComponents(*loaded) : std::vector<UScriptComponent*>{};
         Check("format 3 world preserves script component order, state, and spatial attachment",
             saved.find("WorldFormat = 3") != std::string::npos && loaded &&
-            loaded->Components().size() == 3 && scripts.size() == 2 &&
+            loaded->Components().size() == 4 && scripts.size() == 2 &&
             scripts[0]->ScriptPath() == std::filesystem::path("Content/Scripts/First.lua") && !scripts[0]->IsEnabled() &&
             scripts[1]->ScriptPath() == std::filesystem::path("Content/Scripts/Second.lua") && scripts[1]->IsEnabled() &&
-            dynamic_cast<UMeshComponent*>(loaded->Components()[1].get()) &&
-            dynamic_cast<UMeshComponent*>(loaded->Components()[1].get())->attachParent == &loaded->rootComponent);
+            dynamic_cast<UMeshComponent*>(loaded->Components()[2].get()) &&
+            dynamic_cast<UMeshComponent*>(loaded->Components()[2].get())->attachParent == loaded->RootComponent);
         delete loadedWorld;
     }
 
@@ -211,7 +211,7 @@ int main()
             loadedActor && loadedActor->mesh && loadedActor->physics &&
             ScriptComponents(*loadedActor).size() == 1 && loadedLight && loadedLight->lightComp &&
             ScriptComponents(*loadedLight).size() == 1 &&
-            CountOccurrences(saved, "[Collision]") == 1 &&
+            CountOccurrences(saved, "Type = Box") == 1 && loadedActor->RootComponent == loadedActor->physics &&
             saved.find("Type = Primitive") == std::string::npos);
         delete loaded;
     }
@@ -236,7 +236,7 @@ int main()
     {
         UWorld* old = FWorldSerializer::Load(
             "WorldFormat = 1\n\n[Actor]\nType = Actor\nName = Legacy\nLoc = 1 2 3\n\n"
-            "[Collision]\nShape = Box\n");
+            "[Component]\nType = Box\nRoot = 1\nPhysicsSlot = 1\n");
         UWorld* old2 = FWorldSerializer::Load(
             "WorldFormat = 2\n\n[Actor]\nType = Actor\nName = LegacyTwo\n\n"
             "[Component]\nType = ScriptComponent\nEnabled = 0\nScript = Content/Scripts/Old.lua\n");

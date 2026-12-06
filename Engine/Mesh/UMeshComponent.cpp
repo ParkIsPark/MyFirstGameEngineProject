@@ -6,6 +6,17 @@
 
 REGISTER_COMPONENT("Mesh", UMeshComponent)
 
+void UMeshComponent::GetWorldBounds(glm::vec3& outMin, glm::vec3& outMax) const
+{
+    if (!mesh || mesh->vertices.empty()) { outMin = outMax = GetWorldLocation(); return; }
+    outMin = glm::vec3(GetWorldMatrix() * glm::vec4(mesh->vertices.front().position, 1.f));
+    outMax = outMin;
+    for (const auto& vertex : mesh->vertices) {
+        const glm::vec3 point(GetWorldMatrix() * glm::vec4(vertex.position, 1.f));
+        outMin = glm::min(outMin, point); outMax = glm::max(outMax, point);
+    }
+}
+
 const Material& UMeshComponent::GetMaterial() const
 {
     if (const Material* o = EffectiveOverride()) return *o;
@@ -32,5 +43,6 @@ void UMeshComponent::Serialize(FArchive& ar)
     {
         if (!meshRef.empty() && !mesh)         mesh = UMesh::Resolve(meshRef);          // descriptor / .mesh
         if (!materialRef.empty())              sharedMaterial = UMaterial::Resolve(materialRef);
+        MarkRenderStateDirty();
     }
 }

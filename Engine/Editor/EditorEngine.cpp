@@ -321,9 +321,9 @@ void EditorEngine::DeleteActorAt(int index)
     std::vector<std::pair<AActor*, glm::mat4>> children;
     for (AActor* actor : actors)
     {
-        USceneComponent* parent = actor->rootComponent.attachParent;
+        USceneComponent* parent = actor->RootComponent->attachParent;
         if (actor != removed && parent && parent->GetOwner() == removed)
-            children.emplace_back(actor, actor->rootComponent.GetWorldMatrix());
+            children.emplace_back(actor, actor->RootComponent->GetWorldMatrix());
     }
     for (const auto& child : children)
     {
@@ -332,7 +332,7 @@ void EditorEngine::DeleteActorAt(int index)
         // its decomposition limits; no general affine transform is stored.
         ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(child.second),
                                               &location.x, &rotation.x, &scale.x);
-        child.first->rootComponent.Detach();
+        child.first->RootComponent->Detach();
         child.first->SetActorLocation(location);
         child.first->SetActorRotation(rotation);
         child.first->SetActorScale(scale);
@@ -417,13 +417,12 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
     // Copy the RELATIVE transform directly (not GetActorLocation, which is world):
     // parented actors must keep their local transform so re-attaching reproduces
     // the same world position. CopyWorld re-establishes the parent links below.
-    da->rootComponent.relLocation = sa->rootComponent.relLocation;
-    da->rootComponent.relRotation = sa->rootComponent.relRotation;
-    da->rootComponent.relScale    = sa->rootComponent.relScale;
-    da->rootComponent.MarkDirty();
+    da->RootComponent->relLocation = sa->RootComponent->relLocation;
+    da->RootComponent->relRotation = sa->RootComponent->relRotation;
+    da->RootComponent->relScale    = sa->RootComponent->relScale;
+    da->RootComponent->UpdateComponentToWorld();
 
     std::vector<std::pair<USceneComponent*, USceneComponent*>> sceneCopies;
-    sceneCopies.emplace_back(&sa->rootComponent, &da->rootComponent);
     for (const auto& source : sa->Components())
     {
         std::unique_ptr<UActorComponent> copy;
@@ -436,24 +435,27 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
         else if (auto* c = dynamic_cast<UBoxComponent*>(source.get())) copy = std::make_unique<UBoxComponent>(*c);
         else if (auto* c = dynamic_cast<USceneComponent*>(source.get())) copy = std::make_unique<USceneComponent>(*c);
         if (!copy) throw std::runtime_error("Cannot clone unsupported Actor component");
-        if (auto* physics = dynamic_cast<UPrimitiveComponent*>(copy.get()))
+        if (auto* physics = dynamic_cast<UShapeComponent*>(copy.get()))
         {
             if (resetPhysics) physics->velocity = glm::vec3(0.0f);
             physics->force = glm::vec3(0.0f);
             physics->isGrounded = false;
         }
         auto* raw = copy.get();
-        if (source.get() == sa->mesh) da->SetMesh(static_cast<UMeshComponent*>(raw));
-        else if (source.get() == sa->physics) da->SetPhysics(static_cast<UPrimitiveComponent*>(raw));
-        else if (sourceLight && source.get() == sourceLight->lightComp)
-            static_cast<ALight*>(da)->SetLightComponent(static_cast<LightComponent*>(raw));
-        else da->AdoptComponent(raw);
+        if (dynamic_cast<UMeshComponent*>(raw)) raw->MarkRenderStateDirty();
+        da->AdoptComponent(raw);
+        if (source.get() == sa->RootComponent) da->SetRootComponent(static_cast<USceneComponent*>(raw));
+        if (source.get() == sa->mesh) da->mesh = static_cast<UMeshComponent*>(raw);
+        if (source.get() == sa->physics) da->physics = static_cast<UShapeComponent*>(raw);
+        if (sourceLight && source.get() == sourceLight->lightComp)
+            static_cast<ALight*>(da)->lightComp = static_cast<LightComponent*>(raw);
         copy.release();
         if (auto* srcScene = dynamic_cast<USceneComponent*>(source.get()))
             sceneCopies.emplace_back(srcScene, static_cast<USceneComponent*>(raw));
     }
-    for (size_t i = 1; i < sceneCopies.size(); ++i)
+    for (size_t i = 0; i < sceneCopies.size(); ++i)
     {
+        if (sceneCopies[i].first == sa->RootComponent) continue;
         auto* parent = sceneCopies[i].first->attachParent;
         sceneCopies[i].second->Detach();
         for (const auto& entry : sceneCopies)
@@ -485,11 +487,19 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
     }
     for (size_t i = 0; i < srcActors.size(); ++i)       // re-link parents by position
     {
-        USceneComponent* sp = srcActors[i]->rootComponent.attachParent;
+        USceneComponent* sp = srcActors[i]->RootComponent->attachParent;
         if (!sp || !sp->GetOwner()) continue;
         for (size_t j = 0; j < srcActors.size(); ++j)
-            if (srcActors[j] == sp->GetOwner())
-            { dstActors[i]->rootComponent.AttachTo(&dstActors[j]->rootComponent); break; }
+            if (srcActors[j] == sp->GetOwner()) {
+                const auto& sourceComponents = srcActors[j]->Components();
+                const auto& destinationComponents = dstActors[j]->Components();
+                for (size_t k = 0; k < sourceComponents.size(); ++k)
+                    if (sourceComponents[k].get() == sp) {
+                        dstActors[i]->RootComponent->AttachTo(static_cast<USceneComponent*>(destinationComponents[k].get()));
+                        break;
+                    }
+                break;
+            }
     }
     return destination.release();
 }
@@ -671,22 +681,22 @@ std::string EditorEngine::CopyToContent(const std::string& src)
 void EditorEngine::SetActorParent(AActor* child, AActor* parent)
 {
     if (!child || child == parent) return;
-    USceneComponent* newParent = parent ? &parent->rootComponent : nullptr;
-    if (child->rootComponent.attachParent == newParent) return;   // no-op
+    USceneComponent* newParent = parent ? parent->RootComponent : nullptr;
+    if (child->RootComponent->attachParent == newParent) return;   // no-op
     // Reject cycles: the new parent must not be the child or one of its descendants.
     for (USceneComponent* p = newParent; p; p = p->attachParent)
-        if (p == &child->rootComponent) return;
+        if (p == child->RootComponent) return;
 
     PushUndo();
-    USceneComponent& rc = child->rootComponent;
+    USceneComponent& rc = *child->RootComponent;
     const glm::vec3 worldPos = rc.GetWorldLocation();      // keep world position
-    rc.AttachTo(parent ? &parent->rootComponent : nullptr);
+    rc.AttachTo(parent ? parent->RootComponent : nullptr);
     if (parent)
-        rc.relLocation = glm::vec3(glm::inverse(parent->rootComponent.GetWorldMatrix())
+        rc.relLocation = glm::vec3(glm::inverse(parent->RootComponent->GetWorldMatrix())
                                    * glm::vec4(worldPos, 1.0f));
     else
         rc.relLocation = worldPos;
-    rc.MarkDirty();
+    rc.UpdateComponentToWorld();
 }
 
 void EditorEngine::Render()
@@ -1107,6 +1117,7 @@ void EditorEngine::ApplyMaterialToSelected(const std::string& path)
     PushUndo();
     mc->materialRef = path;
     mc->sharedMaterial = UMaterial::Resolve(path);
+    mc->MarkRenderStateDirty();
 }
 
 // Shared kd/ks/shininess/mirror/texture widgets (Details + Material Editor).
@@ -1189,9 +1200,9 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
                 materialUndoCaptured_ = true;
             }
         };
-        if (componentTarget)
+        if (componentTarget) {
             CommitEditorComponentMaterialEdit(*componentTarget, edited, reloadTexture, captureUndo);
-        else
+        } else
             CommitEditorMaterialEdit(m, edited, reloadTexture, {});
     }
     if (componentTarget && !anyItemActive)
@@ -1432,7 +1443,7 @@ void EditorEngine::DrawOutliner()
         if (i < 0) return;
         std::vector<AActor*> kids;
         for (AActor* o : actors)
-            if (o != a && o->rootComponent.attachParent == &a->rootComponent) kids.push_back(o);
+            if (o != a && o->RootComponent->attachParent && o->RootComponent->attachParent->GetOwner() == a) kids.push_back(o);
 
         const char* icon = a->mesh ? "[M]" : (dynamic_cast<ALight*>(a) ? "[L]" : "[*]");
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth
@@ -1469,7 +1480,7 @@ void EditorEngine::DrawOutliner()
             if (ImGui::InputText("Name", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue))
             { PushUndo(); actorNames_[i] = cbBuf_; actors[i]->name = cbBuf_; ImGui::CloseCurrentPopup(); }
             ImGui::Separator();
-            if (a->rootComponent.attachParent && ImGui::MenuItem("Unparent"))
+            if (a->RootComponent->attachParent && ImGui::MenuItem("Unparent"))
             { reparentChild = a; reparentParent = nullptr; doReparent = true; }
             if (ImGui::MenuItem("Delete")) toDelete = i;
             ImGui::EndPopup();
@@ -1483,7 +1494,7 @@ void EditorEngine::DrawOutliner()
     };
 
     for (AActor* a : actors)
-        if (a && a->rootComponent.attachParent == nullptr) drawNode(a);
+        if (a && a->RootComponent->attachParent == nullptr) drawNode(a);
 
     // Empty area below the tree = drop target to unparent (detach to world root).
     ImGui::Dummy(ImVec2(-1.0f, std::max(20.0f, ImGui::GetContentRegionAvail().y)));
@@ -1509,7 +1520,7 @@ void EditorEngine::DrawDetails()
 
     AActor* a = actors[selected_];
     UMeshComponent*      mc    = a->mesh;
-    UPrimitiveComponent* phys  = a->physics;
+    UShapeComponent* phys  = a->physics;
     ALight*              light = dynamic_cast<ALight*>(a);
 
     ImGui::Text("%s", actorNames_[selected_].c_str());
@@ -1573,8 +1584,8 @@ void EditorEngine::SnapshotDetailsEditStart()
 
 void EditorEngine::DrawActorTransformDetails(AActor& actor)
 {
-    ImGui::SeparatorText(actor.rootComponent.attachParent ? "Transform (Actor, local)" : "Transform (Actor)");
-    glm::vec3 loc = actor.rootComponent.relLocation;   // relative to parent (== world if unparented)
+    ImGui::SeparatorText(actor.RootComponent->attachParent ? "Transform (Actor, local)" : "Transform (Actor)");
+    glm::vec3 loc = actor.RootComponent->relLocation;   // relative to parent (== world if unparented)
     if (ImGui::DragFloat3("Position", &loc.x, 0.05f))               actor.SetActorLocation(loc);
     SnapshotDetailsEditStart();
     glm::vec3 rot = actor.GetActorRotation();
@@ -1589,6 +1600,7 @@ void EditorEngine::FinalizeShapePreview()
 {
     if (!shapePreviewTarget_) return;
     shapePreviewTarget_->mesh = UMesh::Resolve(shapePreviewTarget_->meshRef);
+    shapePreviewTarget_->MarkRenderStateDirty();
     shapePreviewTarget_ = nullptr;
 }
 
@@ -1650,6 +1662,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
                 shapePreview_->FinalizeGeometry();
                 shapePreviewTarget_ = &mc;
                 mc.mesh = shapePreview_.get();
+                mc.MarkRenderStateDirty();
             }
             if (finished) FinalizeShapePreview();
         }
@@ -1658,13 +1671,13 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     ImGui::SeparatorText("Component transform");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes only this actor's placement.");
     glm::vec3 mloc = mc.relLocation;
-    if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc.relLocation = mloc; mc.MarkDirty(); }
+    if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc.SetRelativeLocation(mloc); }
     SnapshotDetailsEditStart();
     glm::vec3 mrot = mc.relRotation;
-    if (ImGui::DragFloat3("Rotation", &mrot.x, 1.0f))  { mc.relRotation = mrot; mc.MarkDirty(); }
+    if (ImGui::DragFloat3("Rotation", &mrot.x, 1.0f))  { mc.SetRelativeRotation(mrot); }
     SnapshotDetailsEditStart();
     glm::vec3 mscl = mc.relScale;
-    if (ImGui::DragFloat3("Scale",    &mscl.x, 0.05f, 0.01f, 100.0f)) { mc.relScale = mscl; mc.MarkDirty(); }
+    if (ImGui::DragFloat3("Scale",    &mscl.x, 0.05f, 0.01f, 100.0f)) { mc.SetRelativeScale(mscl); }
     SnapshotDetailsEditStart();
 
     ImGui::Button(mc.mesh ? "Replace Mesh  (drop asset / click)"
@@ -1675,7 +1688,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         {
             std::string p = CopyToContent(std::string((const char*)pl->Data));
             if (UMesh* nm = LoadMeshFile(p))
-            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
+            { PushUndo(); mc.mesh = nm; mc.meshRef = p; mc.MarkRenderStateDirty(); content_.clear(); ScanContent(); }
         }
         ImGui::EndDragDropTarget();
     }
@@ -1686,7 +1699,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         {
             p = CopyToContent(p);
             if (UMesh* nm = LoadMeshFile(p))
-            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
+            { PushUndo(); mc.mesh = nm; mc.meshRef = p; mc.MarkRenderStateDirty(); content_.clear(); ScanContent(); }
         }
     }
     if (mc.mesh)
@@ -1700,7 +1713,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         {
             if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
             { PushUndo(); mc.materialRef = std::string((const char*)pl->Data);
-              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
+              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); mc.MarkRenderStateDirty(); }
             ImGui::EndDragDropTarget();
         }
         if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickMat");
@@ -1712,7 +1725,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
                 { const std::string label = e.relativePath.generic_string();
                   any = true; if (ImGui::MenuItem(label.c_str()))
                     { PushUndo(); mc.materialRef = ResolveEditorContentPath(contentDir_, e).string();
-                      mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); } }
+                      mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); mc.MarkRenderStateDirty(); } }
             if (!any) ImGui::TextDisabled("(no .material in Content/)");
             ImGui::EndPopup();
         }
@@ -1720,13 +1733,13 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         {
             ImGui::SameLine(); if (ImGui::SmallButton("Edit")) { matEditPath_ = mc.materialRef; showMatEditor_ = true; }
             ImGui::SameLine(); if (ImGui::SmallButton("Clear"))
-            { PushUndo(); mc.materialRef.clear(); mc.sharedMaterial = nullptr; }
+            { PushUndo(); mc.materialRef.clear(); mc.sharedMaterial = nullptr; mc.MarkRenderStateDirty(); }
         }
 
         // Per-instance texture repeat (this object only, not the shared material).
         glm::vec2 tiling = mc.uvTiling;
         if (ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f))
-        { mc.uvTiling = tiling; }
+        { mc.uvTiling = tiling; mc.MarkRenderStateDirty(); }
         SnapshotDetailsEditStart();
         ImGui::Separator();
 
@@ -1736,7 +1749,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
             DrawMaterialFields(*mc.sharedMaterial);
             if (ImGui::Button("Save to .material"))
             { mc.materialRef = SaveMaterialAsset(mc.materialRef, *mc.sharedMaterial);
-              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
+              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); mc.MarkRenderStateDirty(); }
         }
         else                      // per-instance override (or the mesh's own default)
         {
@@ -1746,11 +1759,17 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     }
 }
 
-void EditorEngine::DrawCollisionDetails(UPrimitiveComponent& phys)
+void EditorEngine::DrawCollisionDetails(UShapeComponent& phys)
 {
     ImGui::SeparatorText("Collision Transform");
-    glm::vec3 off = phys.localOffset;
-    if (ImGui::DragFloat3("Position", &off.x, 0.05f)) phys.localOffset = off;
+    glm::vec3 off = phys.relLocation;
+    if (ImGui::DragFloat3("Position", &off.x, 0.05f)) phys.SetRelativeLocation(off);
+    SnapshotDetailsEditStart();
+    glm::vec3 rot = phys.relRotation;
+    if (ImGui::DragFloat3("Rotation", &rot.x, 1.f)) phys.SetRelativeRotation(rot);
+    SnapshotDetailsEditStart();
+    glm::vec3 scale = phys.relScale;
+    if (ImGui::DragFloat3("Scale", &scale.x, 0.05f, 0.01f, 1000.f)) phys.SetRelativeScale(scale);
     SnapshotDetailsEditStart();
     if (phys.GetShape() == EShape::Sphere)
     { ImGui::DragFloat ("Radius (size)", &static_cast<USphereComponent*>(&phys)->radius, 0.05f, 0.01f, 1000.0f); SnapshotDetailsEditStart(); }
@@ -2021,7 +2040,7 @@ void EditorEngine::DrawViewport()
             const ImGuizmo::MODE mode = gizmoLocal_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
 
             AActor* a = actors[selected_];
-            glm::mat4 model = a->rootComponent.GetWorldMatrix();
+            glm::mat4 model = a->RootComponent->GetWorldMatrix();
             const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
                                                       op, mode, glm::value_ptr(model));
 
@@ -2037,13 +2056,11 @@ void EditorEngine::DrawViewport()
                 // The gizmo edits the WORLD matrix; convert back to the parent's
                 // local space so a parented actor's relative TRS stays correct.
                 glm::mat4 local = model;
-                if (a->rootComponent.attachParent)
-                    local = glm::inverse(a->rootComponent.attachParent->GetWorldMatrix()) * model;
+                if (a->RootComponent->attachParent)
+                    local = glm::inverse(a->RootComponent->attachParent->GetWorldMatrix()) * model;
                 glm::vec3 t, r, s;
                 ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(local), &t.x, &r.x, &s.x);
-                a->SetActorLocation(t);
-                a->SetActorRotation(r);
-                a->SetActorScale(s);
+                a->RootComponent->SetRelativeTransform(t, r, s);
             }
             gizmoBusy = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         }
@@ -2129,7 +2146,7 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     // is the one selected in Details (Unreal-style: collision shown on select).
     auto& actors = ActiveWorld().GetScene().Actors;
     if (detailComp_ != DetailCollision || selected_ < 0 || selected_ >= (int)actors.size()) return;
-    UPrimitiveComponent* sel = actors[selected_]->physics;
+    UShapeComponent* sel = actors[selected_]->physics;
     if (!sel) return;
 
     const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
@@ -2154,17 +2171,17 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     };
 
     {
-        UPrimitiveComponent* p = sel;
-        const glm::vec3 c = p->WorldCenter();                // collider center (actor loc + offset)
+    UShapeComponent* p = sel;
+        const glm::mat4& transform = p->GetWorldMatrix();
 
         if (p->GetShape() == EShape::Box)
         {
             const glm::vec3 he = static_cast<UBoxComponent*>(p)->halfExtents;
             glm::vec3 v[8];
             for (int i = 0; i < 8; ++i)
-                v[i] = c + glm::vec3((i & 1) ? he.x : -he.x,
+                v[i] = glm::vec3(transform * glm::vec4(glm::vec3((i & 1) ? he.x : -he.x,
                                      (i & 2) ? he.y : -he.y,
-                                     (i & 4) ? he.z : -he.z);
+                                     (i & 4) ? he.z : -he.z), 1.f));
             const int edges[12][2] = {{0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4},
                                       {0,4},{1,5},{2,6},{3,7}};
             for (auto& e : edges) line(v[e[0]], v[e[1]]);
@@ -2182,7 +2199,7 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
                     if (ring == 0) { p0 = {std::cos(t0), std::sin(t0), 0}; p1 = {std::cos(t1), std::sin(t1), 0}; }
                     else if (ring == 1) { p0 = {std::cos(t0), 0, std::sin(t0)}; p1 = {std::cos(t1), 0, std::sin(t1)}; }
                     else { p0 = {0, std::cos(t0), std::sin(t0)}; p1 = {0, std::cos(t1), std::sin(t1)}; }
-                    line(c + p0 * r, c + p1 * r);
+                    line(glm::vec3(transform * glm::vec4(p0 * r, 1.f)), glm::vec3(transform * glm::vec4(p1 * r, 1.f)));
                 }
         }
     }

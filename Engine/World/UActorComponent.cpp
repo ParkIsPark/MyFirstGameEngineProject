@@ -1,6 +1,29 @@
 #include "UActorComponent.h"
 #include "FArchive.h"
 #include "AActor.h"
+#include "UWorld.h"
+
+UActorComponent::~UActorComponent()
+{
+    if (registeredWorld_) registeredWorld_->ClearActorComponentEndOfFrameUpdate(this);
+    if (processingWorld_) processingWorld_->ClearActorComponentEndOfFrameUpdate(this);
+}
+
+void UActorComponent::MarkRenderDirty(uint8_t flags)
+{
+    if (deferredUpdatePending_) redirtiedDuringProcessing_ |= flags;
+    else renderDirtyFlags_ |= flags;
+    if (owner_ && owner_->GetWorld()) owner_->GetWorld()->MarkActorComponentForNeededEndOfFrameUpdate(this);
+}
+void UActorComponent::MarkRenderStateDirty() { MarkRenderDirty(RD_RenderState); }
+void UActorComponent::MarkRenderTransformDirty() { MarkRenderDirty(RD_Transform); }
+void UActorComponent::MarkRenderDynamicDataDirty() { MarkRenderDirty(RD_DynamicData); }
+void UActorComponent::DoDeferredRenderUpdates()
+{
+    renderDirtyFlags_ = redirtiedDuringProcessing_;
+    redirtiedDuringProcessing_ = RD_None;
+    deferredUpdatePending_ = false;
+}
 
 UActorComponent::UActorComponent(const UActorComponent& other) : enabled_(other.enabled_)
 {

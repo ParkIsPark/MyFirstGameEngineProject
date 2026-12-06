@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <utility>
 
-class UPrimitiveComponent;
+class UShapeComponent;
 class UMeshComponent;
 
 class AActor
@@ -51,23 +51,25 @@ public:
 
     // The root scene component owns the actor's transform. Other components
     // attach under it (SetMesh / future attachments) to form the scene graph.
-    USceneComponent      rootComponent;
-    UMeshComponent*      mesh    = nullptr;   // non-owning alias, attached to rootComponent
-    UPrimitiveComponent* physics = nullptr;   // non-owning alias: shape + rigid body
+    USceneComponent*     RootComponent = nullptr;
+    void SetRootComponent(USceneComponent* component);
+    USceneComponent* GetRootComponent() const { return RootComponent; }
+    UMeshComponent*      mesh    = nullptr;   // non-owning alias; may itself be the root
+    UShapeComponent* physics = nullptr;
 
-    // ---- transform accessors (delegate to rootComponent; all writes MarkDirty) ----
-    glm::vec3 GetActorLocation() const { return rootComponent.GetWorldLocation(); }
-    void      SetActorLocation(const glm::vec3& v) { rootComponent.relLocation = v; rootComponent.MarkDirty(); }
-    glm::vec3 GetActorRotation() const { return rootComponent.relRotation; }
-    void      SetActorRotation(const glm::vec3& v) { rootComponent.relRotation = v; rootComponent.MarkDirty(); }
-    glm::vec3 GetActorScale()    const { return rootComponent.relScale; }
-    void      SetActorScale(const glm::vec3& v)    { rootComponent.relScale = v; rootComponent.MarkDirty(); }
+    // ---- transform accessors delegated to the root component ----
+    glm::vec3 GetActorLocation() const { return RootComponent->GetWorldLocation(); }
+    void      SetActorLocation(const glm::vec3& v) { RootComponent->SetRelativeLocation(v); }
+    glm::vec3 GetActorRotation() const { return RootComponent->relRotation; }
+    void      SetActorRotation(const glm::vec3& v) { RootComponent->SetRelativeRotation(v); }
+    glm::vec3 GetActorScale()    const { return RootComponent->relScale; }
+    void      SetActorScale(const glm::vec3& v)    { RootComponent->SetRelativeScale(v); }
     glm::vec3 GetPosition()      const { return GetActorLocation(); } // back-compat alias
 
     // Sets the mesh instance and attaches it under the root component.
     void SetMesh(UMeshComponent* m);
     // Sets the physics component and wires the owner back-pointer.
-    void SetPhysics(UPrimitiveComponent* p);
+    void SetPhysics(UShapeComponent* p);
 
     // ---- serialization contract (P2) ----
     virtual const char* TypeName() const { return "Actor"; }
@@ -83,6 +85,7 @@ public:
     void DispatchEndPlay(bool propagateFailure = true);
 
 protected:
+    void CheckComponentMutationAllowed() const { RequireComponentMutationAllowed(); }
     void RemoveOwnedComponent(UActorComponent* component);
     virtual void BeginPlay();
     virtual void EndPlay();
@@ -93,6 +96,6 @@ private:
     void RequireComponentMutationAllowed() const;
     bool dispatchingComponents_ = false;
     bool nativeTickFailed_ = false;
-    // Declared after rootComponent so heap scene nodes are destroyed before root.
+    // Owns the root and all other components.
     std::vector<std::unique_ptr<UActorComponent>> components_;
 };

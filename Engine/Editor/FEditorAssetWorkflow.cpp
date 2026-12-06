@@ -203,9 +203,11 @@ void CommitEditorComponentMaterialEdit(UMeshComponent& component,
         ApplyEditorMaterialDraft(localOverride, edited, reloadTexture);
         component.materialOverride = std::move(localOverride);
         component.hasMaterialOverride = true;
+        component.MarkRenderStateDirty();
         return;
     }
     ApplyEditorMaterialDraft(component.materialOverride, edited, reloadTexture);
+    component.MarkRenderStateDirty();
 }
 
 std::vector<FEditorContentAsset> DiscoverEditorContent(const fs::path& contentRoot)

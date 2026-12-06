@@ -43,7 +43,7 @@ Historical/educational implementations remain for regression: CPU `URasterizer`/
 
 ## World, geometry and scripting
 
-`UWorld` owns `UScene`, camera, physics and Actor lifecycle. Actors own ordered components; typed mesh/light/physics aliases point into that ownership. Root/component transforms use dirty cached parent * relative matrices; setters propagate dirtiness. Rotations are degrees in this bundled GLM. Keep `UMesh::GenerateSphere` ordering and course `FTransform` signed-negative near/far convention intact; do not casually replace the FCG projection with a different convention. CPU mesh intersection remains available for selection/picking.
+`UWorld` owns `UScene`, camera, physics and Actor lifecycle. Actors own ordered components; typed mesh/light/physics aliases point into that ownership. Root/component setters immediately compute parent * relative world matrices and propagate updates to descendants. Rotations are degrees in this bundled GLM. Keep `UMesh::GenerateSphere` ordering and course `FTransform` signed-negative near/far convention intact; do not casually replace the FCG projection with a different convention. CPU mesh intersection remains available for selection/picking.
 
 `FArchive`/factories preserve serialized type names such as PointLight, EnvLight and ScriptComponent. `FWorldSerializer` saves format 3, named `[RenderFeatures]`, camera, Actor/component hierarchy and scripts. Formats 1 and 2 migrate legacy numeric render settings; all new saves use format 3. Unknown/missing keys use defaults. Undo/PIE clones share meshes and preserve hierarchy, ordered components and script configuration.
 

@@ -1,10 +1,28 @@
 #include "UPrimitiveComponent.h"
 #include "../World/AActor.h"
+#include "FArchive.h"
+
+void UPrimitiveComponent::Serialize(FArchive& ar)
+{
+    USceneComponent::Serialize(ar);
+    ar.Field("Mass", mass); ar.Field("Restitution", restitution); ar.Field("Friction", friction);
+    ar.Field("Gravity", bAffectedByGravity); ar.Field("Simulate", bSimulate);
+}
 
 glm::vec3 UPrimitiveComponent::WorldCenter() const
 {
-    AActor* owner = GetOwner();
-    return owner ? owner->GetActorLocation() + localOffset : localOffset;
+    return GetWorldLocation();
+}
+
+bool UPrimitiveComponent::IsStatic() const
+{
+    const AActor* owner = GetOwner();
+    return !bSimulate || mass <= 0.f || !owner || owner->GetRootComponent() != this;
+}
+
+void UPrimitiveComponent::GetWorldBounds(glm::vec3& outMin, glm::vec3& outMax) const
+{
+    outMin = outMax = GetWorldLocation();
 }
 
 // Dynamics are identical to the old PhysicalComponent -- this is the promotion
@@ -22,7 +40,9 @@ void UPrimitiveComponent::Integrate(float dt)
 
     glm::vec3 acceleration = force / mass;
     velocity += acceleration * dt;
-    owner->SetActorLocation(owner->GetActorLocation() + velocity * dt);
+    glm::vec3 displacement = velocity * dt;
+    if (attachParent) displacement = glm::vec3(glm::inverse(attachParent->GetWorldMatrix()) * glm::vec4(displacement, 0.f));
+    SetRelativeLocation(relLocation + displacement);
 }
 
 void UPrimitiveComponent::ClearForces()
