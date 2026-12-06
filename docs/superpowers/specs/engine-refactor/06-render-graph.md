@@ -213,6 +213,7 @@ private:
 - `Render()` 앞단에서 디퍼드 그래프 대신 포워드 그래프 빌드 함수(`BuildForwardGraph`)를 탄다. 정점 단계에서 조명을 끝내야 해서 G-buffer 경로와 맞지 않기 때문이다.
 - 그림자·후처리 같은 공통 패스는 `AddShadowDepthPasses`, `AddPostProcessPasses`처럼 두 그래프가 같은 함수를 공유한다.
 - CLAUDE.md 계약 "Flat, Gouraud, Phong은 서로 다른 셰이딩 단계를 유지한다"를 이 구조로 지킨다.
+- 포워드 모드에서는 RT를 켤 수 없다(결정, 2026-12-07 사용자). 색이 VS·FS에서 이미 정해지고 RayEffects는 G-buffer를 읽으므로, 포워드 그래프는 RayEffects·PathTracing을 등록하지 않고 RT off 계약을 지킨다. RT 설정 UI는 포워드 모드에서 비활성으로 두고, 저장된 RT 값은 지우지 않되 실행 시 off로 취급한다(제 판단).
 
 ### 확인
 
