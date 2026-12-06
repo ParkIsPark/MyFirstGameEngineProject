@@ -1,10 +1,12 @@
 #include "Engine.h"
+#include "FEngineLoop.h"
 #include "UWorld.h"
 #include "FWorldSerializer.h"
 #include "../Script/UScriptSubsystem.h"
 #include "FRenderTarget.h"
 
 #include <iostream>
+#include <exception>
 #include <filesystem>
 #include <cstdint>
 #include <GL/glew.h>
@@ -221,11 +223,17 @@ void Engine::handleResize(int w, int h)
 
 void Engine::Tick(float dt)
 {
-    if (role_ == Role::Game && world_) world_->Tick(dt);
+    subsystems_.TickAll(dt);
+    if (UWorld* world = TickWorld()) world->Tick(dt);
     Render();
 }
 
 int Engine::Run(const char* projPath)
+{
+    return GuardedMain(*this, 0, nullptr, projPath);
+}
+
+void Engine::Start(const char* projPath)
 {
     // Two-stage data-driven boot (P7): the .proj manifest (ProjectName/Engine
     // Version) + the project's Setting/DefaultEngine.ini ([Display]/[Render]/
@@ -265,37 +273,29 @@ int Engine::Run(const char* projPath)
 
     resolveRayTracingBackend();
 
+    startupBegun_ = true;
     OnStartup();
     handleResize(width_, height_);          // initial viewport / ortho
 
     BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string()
                       : std::filesystem::current_path().string());
+}
 
-    lastTime_ = glfwGetTime();
-    while (!glfwWindowShouldClose(window_))
-    {
-        const double now = glfwGetTime();
-        float dt = static_cast<float>(now - lastTime_);
-        lastTime_ = now;
-
-        glClear(GL_COLOR_BUFFER_BIT);
-        subsystems_.TickAll(dt);
-        Tick(dt);
-        glfwSwapBuffers(window_);
-        glfwPollEvents();
-
-        if (role_ == Role::Game &&
-            (glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
-             glfwGetKey(window_, GLFW_KEY_Q)      == GLFW_PRESS))
-            glfwSetWindowShouldClose(window_, GL_TRUE);
-    }
-
+void Engine::Stop()
+{
     if (world_) world_->EndPlay();
-    OnShutdown();
-    subsystems_.ShutdownAll();
+    std::exception_ptr firstError;
+    if (startupBegun_)
+    {
+        startupBegun_ = false;
+        try { OnShutdown(); }
+        catch (...) { firstError = std::current_exception(); }
+    }
+    try { subsystems_.ShutdownAll(); }
+    catch (...) { if (!firstError) firstError = std::current_exception(); }
     delete world_;
     world_ = nullptr;
-    return 0;
+    if (firstError) std::rethrow_exception(firstError);
 }
 
 void Engine::BootWorld(const std::string& projectRoot)

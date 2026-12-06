@@ -7,6 +7,9 @@
 
 struct GLFWwindow;
 class  UWorld;
+class FEngineLoop;
+class IUIFrame;
+struct FInputState;
 
 // ---------------------------------------------------------------------------
 // Engine (E1–E4) — runtime that absorbs the GLFW window + GL context + main
@@ -50,6 +53,9 @@ protected:
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown
     virtual UWorld* WorldSetting() { return nullptr; } // build world + spawn (code hook)
     virtual void    Tick(float dt);             // world_->Tick(dt) then Render()
+    virtual UWorld* TickWorld() { return role_ == Role::Game ? world_ : nullptr; }
+    virtual IUIFrame* UIFrame() { return nullptr; }
+    virtual void FilterWorldInput(FInputState&) {}
     virtual void    Render() {}                 // draw the frame (every frame)
     virtual void    OnResize(int /*w*/, int /*h*/) {}
 
@@ -72,7 +78,10 @@ private:
     void handleResize(int w, int h);
     static void resizeTrampoline(GLFWwindow* win, int w, int h);
 
-    double lastTime_ = 0.0;
+    friend class FEngineLoop;
+    void Start(const char* projPath);
+    void Stop();
+    bool startupBegun_ = false;
     bool glfwInitialized_ = false;
     FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;

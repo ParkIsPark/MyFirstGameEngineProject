@@ -1,14 +1,17 @@
 #pragma once
 #include "Engine.h"
+#include "FUIApplication.h"
 #include "UWorld.h"
 #include "FRenderQuality.h"
 #include "UWorldRenderer.h"
 #include "BuildManager.h"
 #include "FEditorAssetWorkflow.h"
+#include "UMesh.h"
 #include "../Developer/FDeveloperWorldRenderRoute.h"
 
 #include <vector>
 #include <string>
+#include <memory>
 
 class UMesh;
 class AActor;
@@ -34,6 +37,9 @@ protected:
     void OnStartup() override;
     void OnShutdown() override;
     void Render()    override;
+    UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
+    IUIFrame* UIFrame() override { return imguiReady_ ? &uiFrame_ : nullptr; }
+    void FilterWorldInput(FInputState& input) override;
 
 private:
     friend struct FEditorDeletionTestAccess;
@@ -46,6 +52,7 @@ private:
     std::string SaveMaterialAsset(const std::string& path, const Material& m);
     void LoadWorld(const std::string& path);   // replace editor world from a .world
     void SetEditorWorld(UWorld* w, const std::string& name);  // swap + rebind UI state
+    void FinalizeShapePreview();
 
     // Undo/redo via whole-world snapshots (FWorldSerializer text). PushUndo()
     // captures the CURRENT state before a mutation; Undo/Redo swap states.
@@ -110,6 +117,7 @@ private:
     // OS file drag-drop -> ImportAsset (routes through the window user-pointer).
     static void dropTrampoline(struct GLFWwindow* win, int count, const char** paths);
 
+    FUIApplication uiFrame_;
     bool imguiReady_   = false;
     bool showDemo_     = false;
     bool showBuildLog_ = false;
@@ -133,6 +141,8 @@ private:
     bool gizmoLocal_ = false;    // gizmo space: false=World, true=Local
     bool playing_    = false;    // Editor vs PIE (Stage 5)
     int  selected_   = -1;       // index into editorWorld_ actors
+    std::unique_ptr<UMesh> shapePreview_;
+    UMeshComponent* shapePreviewTarget_ = nullptr;
     static constexpr int DetailActor = 0;
     static constexpr int DetailMesh = 1;
     static constexpr int DetailCollision = 2;
@@ -150,7 +160,6 @@ private:
     UWorldRenderer worldRenderer_;
     FRenderTarget viewportTarget_;
 
-    std::vector<UMesh*>      meshAssets_;   // owned shared mesh assets
     std::vector<std::string> actorNames_;   // parallel to scene.Actors
 
     std::vector<FEditorContentAsset> content_; // recursive scan, paths relative to Content/
@@ -167,4 +176,5 @@ private:
     float     camYaw_   = 0.0f;   // degrees; 0 looks into -Z
     float     camPitch_ = 0.0f;
     bool      flying_   = false;  // RMB held since pressed over the viewport
+    bool      viewportFocused_ = false;
 };

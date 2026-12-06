@@ -1,3 +1,5 @@
+#include "UMesh.h"
+#include "FEnginePaths.h"
 #include "FEditorAssetWorkflow.h"
 #include "Material.h"
 #include "UMaterial.h"
@@ -123,7 +125,7 @@ namespace
         const std::string ext = Lower(path.extension().string());
         category = "Other"; icon = "[?]";
         if      (ext == ".world")                         { category = "World";    icon = "[W]"; }
-        else if (ext == ".obj" || ext == ".fbx")          { category = "Mesh";     icon = "[M]"; }
+        else if (ext == ".obj" || ext == ".fbx" || ext == ".mesh")          { category = "Mesh";     icon = "[M]"; }
         else if (ext == ".material" || ext == ".mtl")     { category = "Material"; icon = "[Mat]"; }
         else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                                                                { category = "Texture";  icon = "[T]"; }
@@ -291,15 +293,20 @@ fs::path CopyEditorAssetToContent(
         return {};
     }
 
+    const std::string extension = Lower(source.extension().string());
+    const bool meshFile = extension == ".obj" || extension == ".fbx" || extension == ".mesh";
     if (IsStrictlyWithinPhysicalRoot(physicalSource, physicalRoot))
     {
-        const fs::path relative = source.lexically_relative(root);
+        const fs::path relative = FEnginePaths::RelativeOrAbsolute(source, root);
         if (!IsSafeRelative(relative) || ResolveSafeContentEntry(root, relative).empty())
         {
             error = "The selected Content asset has an unsafe identity.";
             return {};
         }
-        return source;
+        if (!meshFile) return source;
+        return contentRoot.is_relative()
+            ? (contentRoot / relative).lexically_normal()
+            : FEnginePaths::RelativeOrAbsolute(source, fs::current_path());
     }
 
     const fs::path destination = root / source.filename();
@@ -310,7 +317,12 @@ fs::path CopyEditorAssetToContent(
         return {};
     }
     copied = true;
-    return destination;
+    if (!meshFile) return destination;
+    const fs::path meshRef = contentRoot.is_relative()
+        ? (contentRoot / source.filename()).lexically_normal()
+        : FEnginePaths::RelativeOrAbsolute(destination, fs::current_path());
+    UMesh::InvalidateResolved(meshRef.generic_string());
+    return meshRef;
 }
 
 bool RenameEditorContentAsset(

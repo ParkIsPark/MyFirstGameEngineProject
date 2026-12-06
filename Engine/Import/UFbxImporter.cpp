@@ -77,7 +77,8 @@ std::vector<UMesh*> UFbxImporter::Load(const char* path, const LoadOptions& opt)
     unsigned flags = aiProcess_Triangulate
                    | aiProcess_GenSmoothNormals
                    | aiProcess_JoinIdenticalVertices
-                   | aiProcess_GlobalScale;
+                   | aiProcess_GlobalScale
+                   | aiProcess_PreTransformVertices;
     if (opt.flipUV) flags |= aiProcess_FlipUVs;
 
     const aiScene* sc = importer.ReadFile(path, flags);

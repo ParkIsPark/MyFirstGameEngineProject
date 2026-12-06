@@ -10,12 +10,14 @@ uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProjection;
 uniform mat3 uNormalTransform;
+uniform int uShadingModel;
 out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; } vsOut;
 void main()
 {
     vec4 world = uModel * vec4(aPosition, 1.0);
     vsOut.worldPosition = world.xyz;
-    vsOut.shadingNormal = uNormalTransform * aNormal;
+    vec3 worldNormal = uNormalTransform * aNormal;
+    vsOut.shadingNormal = uShadingModel == 2 ? normalize(worldNormal) : worldNormal;
     vsOut.uv = aUV;
     vec4 clip = -uProjection * uView * world;
     clip.z = -clip.z;

@@ -55,7 +55,7 @@ Failures remain component-local. Begin failure disables its instance; Tick failu
 
 ## Submission and troubleshooting boundaries
 
-Add / Cube calls `EditorEngine::AddActor`, builds a `UMesh::GenerateCube` component, places its Actor eight units along camera forward and calls `UWorld::Spawn`. The rendered Actor uses the shared path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click selection is not that rubric item. Cube rotation currently comes from C++ `AActor::Tick`; Lua cannot manipulate transforms.
+Add / Cube calls `EditorEngine::AddActor`, assigns the shared `/Engine/BasicShapes/Cube.mesh` asset, places its Actor eight units along camera forward and calls `UWorld::Spawn`. The rendered Actor uses the shared path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click selection is not that rubric item. `AActor::Tick` is empty, so placed cubes do not rotate on their own; Lua cannot manipulate transforms.
 
 For black frames or failed ray effects inspect startup GL capability diagnostics and renderer `backendReason`, verify DLLs beside the exe, confirm the active context generation and target size, then run hardware/raster/ray/performance gates. On a 3.3-only driver Auto should select Compatible; forced Compute should retain raster with an explicit disable reason.
 

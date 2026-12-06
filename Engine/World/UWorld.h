@@ -1,6 +1,8 @@
 #pragma once
 #include "UScene.h"
 #include "ACamera.h"
+#include "../Input/FInputState.h"
+#include "../Player/ASpectatorCamera.h"
 #include "../Physics/UPhysicsWorld.h"
 
 class AActor;
@@ -26,6 +28,7 @@ public:
     void SetScriptSubsystem(UScriptSubsystem* subsystem);
 
     void BeginPlay();          // dispatch BeginPlay() to every actor once
+    void SetInput(const FInputState& input) { input_ = input; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
 
@@ -44,5 +47,7 @@ private:
     bool dispatching_ = false;
     UScene        scene_;
     ACamera       camera_;
+    FInputState input_;
+    ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
 };

@@ -35,6 +35,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "Engine.h"
+#include "FEngineLoop.h"
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
@@ -2227,6 +2228,59 @@ public:
                   normalStats.cpuReadbacks == 0u &&
                   normalStats.cpuFramebufferUploads == 0u);
             worldRenderer.Shutdown();
+        }
+        {
+            UMesh unitMesh;
+            unitMesh.vertices = {
+                {glm::vec3(-2.0f, -2.0f, 0.0f), glm::normalize(glm::vec3(-0.6f, 0.0f, 0.8f)), glm::vec2(0.0f)},
+                {glm::vec3(2.0f, -2.0f, 0.0f), glm::normalize(glm::vec3(0.6f, 0.0f, 0.8f)), glm::vec2(0.0f)},
+                {glm::vec3(0.0f, 2.0f, 0.0f), glm::normalize(glm::vec3(0.0f, 0.6f, 0.8f)), glm::vec2(0.0f)},
+            };
+            unitMesh.indices = {0, 1, 2};
+            unitMesh.FinalizeGeometry();
+            UMesh nonunitMesh;
+            nonunitMesh.vertices = unitMesh.vertices;
+            nonunitMesh.vertices[0].normal *= 2.0f;
+            nonunitMesh.indices = unitMesh.indices;
+            nonunitMesh.FinalizeGeometry();
+
+            FRenderScene normalScene = scene;
+            normalScene.meshes.front().shadingModel = ERenderShadingModel::Phong;
+            normalScene.pointLights = {{glm::vec3(2.0f, 3.0f, -3.0f), glm::vec3(8.0f)}};
+            normalScene.meshes.front().mesh = &nonunitMesh;
+            const auto nonunit = renderFrame(normalScene, quality);
+            normalScene.meshes.front().mesh = &unitMesh;
+            const auto unit = renderFrame(normalScene, quality);
+
+            const std::size_t extension = outputPath.find_last_of('.');
+            const std::size_t separator = outputPath.find_last_of("/\\");
+            const std::string stem = extension != std::string::npos &&
+                (separator == std::string::npos || extension > separator)
+                ? outputPath.substr(0, extension) : outputPath;
+            auto writeNormalImage = [&](const std::string& path,
+                                        const std::vector<unsigned char>& image)
+            {
+                std::ofstream ppm(path, std::ios::binary);
+                ppm << "P6\n64 64\n255\n";
+                for (int y = 63; y >= 0; --y)
+                    ppm.write(reinterpret_cast<const char*>(image.data() + y * 64 * 3), 64 * 3);
+                return static_cast<bool>(ppm);
+            };
+            const bool imagesWritten =
+                writeNormalImage(stem + "_phong_nonunit.ppm", nonunit.second) &&
+                writeNormalImage(stem + "_phong_unit.ppm", unit.second);
+            bool interiorMatches = true;
+            for (int y = 27; y <= 35; ++y)
+                for (int x = 28; x <= 36; ++x)
+                    for (int channel = 0; channel < 3; ++channel)
+                    {
+                        const std::size_t index = (y * 64u + x) * 3u + channel;
+                        interiorMatches = interiorMatches && std::abs(
+                            static_cast<int>(nonunit.second[index]) -
+                            static_cast<int>(unit.second[index])) <= 1;
+                    }
+            check("Phong interpolated normals ignore input magnitude",
+                  nonunit.first && unit.first && imagesWritten && interiorMatches);
         }
         {
             std::ofstream ppm(outputPath, std::ios::binary);
@@ -6060,7 +6114,14 @@ public:
             }
         }
         OnStartup();
-        for (int frame = 0; frame != 3; ++frame) { glfwPollEvents(); Render(); }
+        for (int frame = 0; frame != 3; ++frame)
+        {
+            glfwPollEvents();
+            IUIFrame* ui = UIFrame();
+            ui->BeginFrame();
+            Tick(1.0f / 60.0f);
+            ui->EndFrame();
+        }
         const auto stats = RendererStats();
         OnShutdown();
         const bool ok = stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
@@ -6211,14 +6272,14 @@ int main(int argc, char** argv)
     {
         HW6Demo app;
         if (!app.Init(1024, 1024, "HW6:  1=Flat  2=Gouraud  3=Phong")) return -1;
-        return app.Run();
+        return GuardedMain(app, argc, argv);
     }
 
     if (arg == "--demo")          // mesh-mode demo (keys 1-6)
     {
         MeshDemo app;
         if (!app.Init(1024, 1024, "Mesh: 1=raster 2=RT 3=depth 4=hybrid 5=OBJ 6=FBX")) return -1;
-        return app.Run();
+        return GuardedMain(app, argc, argv);
     }
 
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
@@ -6226,11 +6287,11 @@ int main(int argc, char** argv)
         const std::string worldPath = (argc > 2) ? argv[2] : "Content/EditorWorld.world";
         GameEngine game(worldPath);
         if (!game.Init(1280, 800, "Game")) return -1;
-        return game.Run();
+        return GuardedMain(game, argc, argv);
     }
 
     // default: the ImGui editor (page 7)
     EditorEngine editor;
     if (!editor.Init(1280, 800, "MyEngine Editor")) return -1;
-    return editor.Run();
+    return GuardedMain(editor, argc, argv);
 }

@@ -87,27 +87,26 @@ namespace {
 
 EditorEngine::~EditorEngine()
 {
+    FinalizeShapePreview();
     OnStop();
     developerOverride_.Shutdown();
     worldRenderer_.Shutdown();
     viewportTarget_.Release();
     if (imguiReady_)
     {
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplGlfw_Shutdown();
-        ImGui::DestroyContext();
+        uiFrame_.Shutdown();
     }
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
     for (UWorld* w : undoStack_) delete w;
     for (UWorld* w : redoStack_) delete w;
     delete clipboard_;
     delete editorWorld_;
-    for (UMesh* m : meshAssets_) delete m;   // UScene dtor deletes the actors
 }
 
 // ---------------------------------------------------------------------------
 void EditorEngine::SaveWorld()
 {
+    FinalizeShapePreview();
     const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
     FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str());
     content_.clear();          // refresh so the new .world shows in the browser
@@ -129,6 +128,7 @@ void EditorEngine::RebuildActorNames()
 void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
 {
     if (!w) return;
+    FinalizeShapePreview();
     if (playing_) OnStop();                  // leave PIE before swapping worlds
     delete editorWorld_;
     editorWorld_ = w;
@@ -154,6 +154,7 @@ void EditorEngine::ClearHistory()
 
 void EditorEngine::PushUndo()
 {
+    FinalizeShapePreview();
     if (!editorWorld_) return;
     undoStack_.push_back(CopyWorld(*editorWorld_));     // lossless in-memory snapshot
     if (undoStack_.size() > 64) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); }
@@ -167,6 +168,7 @@ void EditorEngine::PushUndo()
 // and restore after.
 void EditorEngine::Undo()
 {
+    FinalizeShapePreview();
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
@@ -181,6 +183,7 @@ void EditorEngine::Undo()
 
 void EditorEngine::Redo()
 {
+    FinalizeShapePreview();
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
@@ -212,7 +215,7 @@ void EditorEngine::LoadWorld(const std::string& path)
     auto reload = [](Material& m) { if (!m.diffuseTexPath.empty() && m.texData.empty()) LoadMaterialTexture(m, m.diffuseTexPath); };
     for (AActor* act : editorWorld_->GetScene().Actors)
         if (UMeshComponent* mc = act->mesh)
-        { if (mc->hasMaterialOverride) reload(mc->materialOverride); if (mc->mesh) reload(mc->mesh->material); }
+        { if (mc->hasMaterialOverride) reload(mc->materialOverride); }
 
     ClearHistory();                          // a freshly opened world starts clean
     std::printf("[Editor] Loaded %s (%d actors)\n", path.c_str(),
@@ -240,11 +243,10 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
     }
     else if (t == "Cube" || t == "Sphere" || t == "Plane")
     {
-        UMesh* mesh; const char* ref;
-        if      (t == "Cube")  { mesh = UMesh::GenerateCube(glm::vec3(1.0f));        ref = "Cube 1 1 1"; }
-        else if (t == "Plane") { mesh = UMesh::GeneratePlane(glm::vec2(5.0f));       ref = "Plane 5 5"; }
-        else                   { mesh = UMesh::GenerateSphere(1.0f, 28, 14);         ref = "Sphere 1 28 14"; }
-        meshAssets_.push_back(mesh);
+        const char* ref = t == "Cube" ? "/Engine/BasicShapes/Cube.mesh" :
+                          t == "Plane" ? "/Engine/BasicShapes/Plane.mesh" :
+                                         "/Engine/BasicShapes/Sphere.mesh";
+        UMesh* mesh = UMesh::Resolve(ref);
         a = new AActor();
         UMeshComponent* mc = new UMeshComponent();
         mc->mesh = mesh;
@@ -269,6 +271,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
 
 void EditorEngine::CopySelected()
 {
+    FinalizeShapePreview();
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     delete clipboard_;
@@ -379,39 +382,10 @@ void EditorEngine::ImportAsset(const std::string& path)
                 path.c_str(), local.c_str(), mesh->triangleCount(), scale);
 }
 
-// Load a mesh asset by path/descriptor. Imported meshes (.obj/.fbx/.mesh) are
-// owned by meshAssets_; descriptors (Sphere/Cube/Plane) come from the shared
-// Resolve cache (not owned here). Returns nullptr on failure (never crashes).
+// Mesh assets and procedural descriptors share the Resolve cache.
 UMesh* EditorEngine::LoadMeshFile(const std::string& path)
 {
-    namespace fs = std::filesystem;
-    std::string ext = fs::path(path).extension().string();
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-
-    UMesh* mesh = nullptr;
-    if (ext == ".obj")
-    {
-        mesh = UObjImporter::Load(path.c_str());
-    }
-    else if (ext == ".fbx")
-    {
-        std::vector<UMesh*> parts = UFbxImporter::Load(path.c_str());
-        if (!parts.empty())
-        {
-            mesh = parts[0];
-            for (size_t i = 1; i < parts.size(); ++i) delete parts[i];  // keep first
-        }
-    }
-    else if (ext == ".mesh")
-    {
-        mesh = UMesh::LoadBinary(path.c_str());
-    }
-    else
-    {
-        return UMesh::Resolve(path);          // descriptor -> shared cache (not owned)
-    }
-    if (mesh) meshAssets_.push_back(mesh);    // own imported assets
-    return mesh;
+    return UMesh::Resolve(path);
 }
 
 AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
@@ -503,6 +477,7 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
 void EditorEngine::OnPlay()
 {
     if (playing_ || !editorWorld_) return;
+    FinalizeShapePreview();
     std::unique_ptr<UWorld> candidate(CopyWorld(*editorWorld_, /*resetPhysics=*/true));
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
@@ -528,6 +503,7 @@ void EditorEngine::OnStop()
 
 void EditorEngine::LaunchGameProcess()
 {
+    FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(contentDir_, ec);
@@ -542,12 +518,7 @@ void EditorEngine::LaunchGameProcess()
 
 void EditorEngine::OnStartup()
 {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
-    ImGui_ImplGlfw_InitForOpenGL(window_, true);
-    ImGui_ImplOpenGL3_Init("#version 330");
+    uiFrame_.Init(window_);
     imguiReady_ = true;
 
     worldRenderer_.Init();
@@ -615,7 +586,7 @@ std::string EditorEngine::CopyToContent(const std::string& src)
     if (localAsset.empty()) return src;
     // Existing nested Content assets retain their complete identity. In
     // particular, do not flatten Content/Textures/Foo.png onto Content/Foo.png.
-    if (!copied) return localAsset.string();
+    if (!copied) return localAsset.generic_string();
 
     auto copyOne = [&](const fs::path& from) -> bool {
         if (from.empty()) return false;
@@ -657,7 +628,7 @@ std::string EditorEngine::CopyToContent(const std::string& src)
             }
         }
     }
-    return localAsset.string();
+    return localAsset.generic_string();
 }
 
 void EditorEngine::SetActorParent(AActor* child, AActor* parent)
@@ -684,15 +655,16 @@ void EditorEngine::SetActorParent(AActor* child, AActor* parent)
 void EditorEngine::Render()
 {
     if (!imguiReady_) return;
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
-    ImGui::NewFrame();
-    ImGuizmo::BeginFrame();
-    if (playing_ && pieWorld_)
-        pieWorld_->Tick(ImGui::GetIO().DeltaTime);     // PIE: physics + actor ticks
     DrawUI();
-    ImGui::Render(); // Rendering UI + Rendering World
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void EditorEngine::FilterWorldInput(FInputState& input)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || (!viewportFocused_ && io.WantCaptureKeyboard))
+        input.ClearKeyboard();
+    if (!flying_)
+        input.ClearMouse();
 }
 
 // ---------------------------------------------------------------------------
@@ -735,7 +707,9 @@ void EditorEngine::DrawUI()
 
     ImGui::SetNextWindowPos(ImVec2(pos.x + leftW, by));
     ImGui::SetNextWindowSize(ImVec2(centerW, bh - cbH));
+    viewportFocused_ = false;
     if (ImGui::Begin("Viewport", nullptr, fixed)) DrawViewport();
+    else flying_ = false;
     ImGui::End();
 
     ImGui::SetNextWindowPos(ImVec2(pos.x + leftW, by + bh - cbH));
@@ -743,10 +717,18 @@ void EditorEngine::DrawUI()
     if (ImGui::Begin("Content Browser", nullptr, fixed)) DrawContentBrowser();
     ImGui::End();
 
+    if (shapePreviewTarget_)
+    {
+        const auto& actors = editorWorld_->GetScene().Actors;
+        if (selected_ < 0 || selected_ >= static_cast<int>(actors.size()) ||
+            actors[selected_]->mesh != shapePreviewTarget_ || detailComp_ != DetailMesh)
+            FinalizeShapePreview();
+    }
     ImGui::SetNextWindowPos(ImVec2(pos.x + sz.x - rightW, by));
     ImGui::SetNextWindowSize(ImVec2(rightW, bh));
     if (ImGui::Begin("Details", nullptr, fixed)) DrawDetails();
     ImGui::End();
+    if (shapePreviewTarget_ && !ImGui::IsAnyItemActive()) FinalizeShapePreview();
 
     DrawStatusBar(pos.x, by + bh, sz.x, statusH);
 
@@ -1552,6 +1534,13 @@ void EditorEngine::DrawActorTransformDetails(AActor& actor)
     SnapshotDetailsEditStart();
 }
 
+void EditorEngine::FinalizeShapePreview()
+{
+    if (!shapePreviewTarget_) return;
+    shapePreviewTarget_->mesh = UMesh::Resolve(shapePreviewTarget_->meshRef);
+    shapePreviewTarget_ = nullptr;
+}
+
 void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
 {
     ImGui::SeparatorText("Mesh Component");
@@ -1560,31 +1549,63 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     ImGui::Text("Mesh: %s", ref.c_str());
     if (mc.mesh) ImGui::Text("Triangles: %d", mc.mesh->triangleCount());
 
-    // Procedural primitive tessellation: a sphere's polygon count is its
-    // segment counts. Editing regenerates the (cached) mesh via the descriptor.
     {
         std::istringstream iss(mc.meshRef);
         std::string kind; iss >> kind;
-        float r = 1.0f; int sw = 32, sh = 16;
-        if (kind == "Sphere" && (iss >> r >> sw >> sh))
+        float r = 1.0f; int sw = 28, sh = 14;
+        glm::vec3 cube(1.0f); glm::vec2 plane(5.0f);
+        if (mc.meshRef == "/Engine/BasicShapes/Sphere.mesh") kind = "Sphere";
+        else if (mc.meshRef == "/Engine/BasicShapes/Cube.mesh") kind = "Cube";
+        else if (mc.meshRef == "/Engine/BasicShapes/Plane.mesh") kind = "Plane";
+        else if (kind == "Sphere") iss >> r >> sw >> sh;
+        else if (kind == "Cube") iss >> cube.x >> cube.y >> cube.z;
+        else if (kind == "Plane") iss >> plane.x >> plane.y;
+
+        if (kind == "Sphere" || kind == "Cube" || kind == "Plane")
         {
-            ImGui::SeparatorText("Tessellation (Sphere)");
-            bool ch = false;
-            ch |= ImGui::SliderInt("Segments W", &sw, 3, 128);  if (ImGui::IsItemActivated()) PushUndo();
-            ch |= ImGui::SliderInt("Segments H", &sh, 2, 128);  if (ImGui::IsItemActivated()) PushUndo();
-            ch |= ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f); if (ImGui::IsItemActivated()) PushUndo();
-            if (ch)
+            ImGui::SeparatorText("Shape parameters");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes the shared mesh for this shape value.");
+            bool changed = false, finished = false;
+            auto track = [&](bool value) {
+                changed |= value;
+                if (ImGui::IsItemActivated()) PushUndo();
+                finished |= ImGui::IsItemDeactivatedAfterEdit();
+            };
+            if (kind == "Sphere")
             {
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
-                mc.meshRef = buf;
-                mc.mesh = UMesh::Resolve(buf);            // cached generate/share
+                track(ImGui::SliderInt("Segments W", &sw, 3, 128));
+                track(ImGui::SliderInt("Segments H", &sh, 2, 128));
+                track(ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f));
             }
+            else if (kind == "Cube") track(ImGui::DragFloat3("Half extents", &cube.x, 0.02f, 0.05f, 100.0f));
+            else track(ImGui::DragFloat2("Mesh size", &plane.x, 0.02f, 0.05f, 100.0f));
+
+            if (changed)
+            {
+                char buf[128];
+                if (kind == "Sphere") std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
+                else if (kind == "Cube") std::snprintf(buf, sizeof(buf), "Cube %g %g %g", cube.x, cube.y, cube.z);
+                else std::snprintf(buf, sizeof(buf), "Plane %g %g", plane.x, plane.y);
+                mc.meshRef = buf;
+                if (kind == "Sphere" && r == 1.0f && sw == 28 && sh == 14) mc.meshRef = "/Engine/BasicShapes/Sphere.mesh";
+                else if (kind == "Cube" && cube == glm::vec3(1.0f)) mc.meshRef = "/Engine/BasicShapes/Cube.mesh";
+                else if (kind == "Plane" && plane == glm::vec2(5.0f)) mc.meshRef = "/Engine/BasicShapes/Plane.mesh";
+                if (shapePreviewTarget_ && shapePreviewTarget_ != &mc) FinalizeShapePreview();
+                if (!shapePreview_) shapePreview_ = std::make_unique<UMesh>();
+                std::unique_ptr<UMesh> generated(kind == "Sphere" ? UMesh::GenerateSphere(r, sw, sh) :
+                    kind == "Cube" ? UMesh::GenerateCube(cube) : UMesh::GeneratePlane(plane));
+                shapePreview_->vertices = std::move(generated->vertices);
+                shapePreview_->indices = std::move(generated->indices);
+                shapePreview_->FinalizeGeometry();
+                shapePreviewTarget_ = &mc;
+                mc.mesh = shapePreview_.get();
+            }
+            if (finished) FinalizeShapePreview();
         }
-        else if (kind == "Cube")
-            ImGui::TextDisabled("Cube: 12 triangles (fixed)");
     }
 
+    ImGui::SeparatorText("Component transform");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes only this actor's placement.");
     glm::vec3 mloc = mc.relLocation;
     if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc.relLocation = mloc; mc.MarkDirty(); }
     SnapshotDetailsEditStart();
@@ -1857,6 +1878,7 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
 
 void EditorEngine::DrawViewport()
 {
+    viewportFocused_ = ImGui::IsWindowFocused();
     const FRenderFeatures& viewportFeatures = ActiveWorld().GetScene().renderFeatures;
     DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_,
         viewportFeatures, worldRenderer_.Stats().activeRayBackend));
@@ -1873,13 +1895,16 @@ void EditorEngine::DrawViewport()
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const int w = (int)avail.x, h = (int)avail.y;
-    if (w < 16 || h < 16) return;
+    if (w < 16 || h < 16) { flying_ = false; return; }
 
     // Apply the editor fly-camera to the active world's camera for this render.
     UWorld& world = ActiveWorld();
     ACamera& cam = world.GetCamera();
-    cam.eye = camEye_;
-    cam.SetOrientation(camYaw_, camPitch_);
+    if (!playing_)
+    {
+        cam.eye = camEye_;
+        cam.SetOrientation(camYaw_, camPitch_);
+    }
     cam.SetFOV(60.0f, (float)w / (float)h);
 
     if (viewportTarget_.Kind() != ERenderTargetKind::TextureViewport ||
@@ -1903,6 +1928,8 @@ void EditorEngine::DrawViewport()
     if (shown)
         ImGui::Image((ImTextureID)(intptr_t)viewportTarget_.ColorTexture(),
                      avail, ImVec2(0, 1), ImVec2(1, 0));
+    else
+        flying_ = false;
 
     // Content Browser -> viewport drops: a mesh spawns a new actor; a material is
     // applied to the actor under the cursor (ray-picked at the drop point).
@@ -1980,14 +2007,14 @@ void EditorEngine::DrawViewport()
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
             flying_ = false;
 
-        if (flying_)
+        if (flying_ && !playing_)
             UpdateEditorCamera(w, h);
         else if (!playing_ && !gizmoBusy && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             PickActor(w, h);
 
         // Mouse wheel over the viewport: dolly the camera along its forward axis
         // (zoom in/out). Shift = faster. -w is forward (ACamera convention).
-        if (ImGui::IsItemHovered() && !flying_)
+        if (!playing_ && ImGui::IsItemHovered() && !flying_)
         {
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f)

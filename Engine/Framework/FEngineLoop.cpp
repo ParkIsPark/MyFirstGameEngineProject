@@ -1,0 +1,118 @@
+#include "FEngineLoop.h"
+#include "Engine.h"
+#include "UWorld.h"
+
+#include <algorithm>
+#include <exception>
+#include <iostream>
+#include <GL/glew.h>
+#define GLFW_DLL
+#include <GLFW/glfw3.h>
+
+namespace
+{
+class FNullUIFrame final : public IUIFrame
+{
+public:
+    void BeginFrame() override {}
+    void EndFrame() override {}
+};
+}
+
+int FEngineLoop::Init(Engine& engine)
+{
+    engine_ = &engine;
+    engine_->Start(projectPath_);
+    lastTime_ = glfwGetTime();
+    return 0;
+}
+
+void FEngineLoop::Tick()
+{
+    const double now = glfwGetTime();
+    const float dt = (std::min)(static_cast<float>(now - lastTime_), kMaxDeltaSeconds);
+    lastTime_ = now;
+    glfwPollEvents();
+    input_ = FInputState::Capture(engine_->window_, input_);
+    if (glfwWindowShouldClose(engine_->window_)) return;
+
+    if (engine_->role_ == Engine::Role::Game &&
+        (glfwGetKey(engine_->window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
+         glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
+    {
+        glfwSetWindowShouldClose(engine_->window_, GL_TRUE);
+        return;
+    }
+
+    glClear(GL_COLOR_BUFFER_BIT);
+    IUIFrame* ui = engine_->UIFrame();
+    FNullUIFrame noUI;
+    if (!ui) ui = &noUI;
+    ui->BeginFrame();
+    if (UWorld* world = engine_->TickWorld())
+    {
+        FInputState worldInput = input_;
+        engine_->FilterWorldInput(worldInput);
+        world->SetInput(worldInput);
+    }
+    engine_->Tick(dt);
+    ui->EndFrame();
+    glfwSwapBuffers(engine_->window_);
+}
+
+bool FEngineLoop::ShouldExit() const
+{
+    if (!engine_ || !engine_->window_) return true;
+    return glfwWindowShouldClose(engine_->window_) != 0;
+}
+
+void FEngineLoop::Exit()
+{
+    if (engine_)
+    {
+        Engine* engine = engine_;
+        engine_ = nullptr;
+        engine->Stop();
+    }
+}
+
+int GuardedMain(Engine& engine, int argc, char** argv)
+{
+    return GuardedMain(engine, argc, argv, nullptr);
+}
+
+int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* projectPath)
+{
+    FEngineLoop loop;
+    loop.projectPath_ = projectPath;
+    int result = 1;
+    try
+    {
+        result = loop.Init(engine);
+        if (result == 0)
+            while (!loop.ShouldExit()) loop.Tick();
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[Engine] Unhandled exception: " << error.what() << "\n";
+        result = 1;
+    }
+    catch (...)
+    {
+        std::cerr << "[Engine] Unhandled exception\n";
+        result = 1;
+    }
+
+    try { loop.Exit(); }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[Engine] Shutdown exception: " << error.what() << "\n";
+        result = 1;
+    }
+    catch (...)
+    {
+        std::cerr << "[Engine] Shutdown exception\n";
+        result = 1;
+    }
+    return result;
+}

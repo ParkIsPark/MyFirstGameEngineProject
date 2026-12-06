@@ -69,6 +69,7 @@
   <ItemGroup>
     <!-- Engine: Core -->
     <ClCompile Include="Engine\Core\FFeatureLifecycle.cpp" />
+    <ClCompile Include="Engine\Core\FEnginePaths.cpp" />
     <ClCompile Include="Engine\Core\UScene.cpp" />
     <ClCompile Include="Engine\Core\UPostProcessFilter.cpp" />
     <!-- Engine: Mesh -->
@@ -110,6 +111,7 @@
     <ClCompile Include="Engine\Import\UFbxImporter.cpp" />
     <!-- Engine: Editor + ImGui -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp" />
+    <ClCompile Include="Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp" />
     <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp" />
     <ClCompile Include="Engine\Editor\FFileDialog.cpp" />
@@ -128,6 +130,9 @@
     <ClCompile Include="Engine\Framework\BuildManager.cpp" />
     <ClCompile Include="Engine\Framework\FProjectDescriptor.cpp" />
     <ClCompile Include="Engine\Framework\USubsystemManager.cpp" />
+    <ClCompile Include="Engine\Framework\FEngineLoop.cpp" />
+    <ClCompile Include="Engine\Player\ASpectatorCamera.cpp" />
+    <ClCompile Include="Engine\Input\FInputState.cpp" />
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp" />
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp" />
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp" />
@@ -197,6 +202,9 @@
     <!-- Engine: Core headers -->
     <ClInclude Include="Engine\Core\EngineVersion.h" />
     <ClInclude Include="Engine\Core\FFeatureLifecycle.h" />
+    <ClInclude Include="Engine\Core\FEnginePaths.h" />
+    <ClInclude Include="Engine\Math\FMath.h" />
+    <ClInclude Include="Engine\Math\InterpCurve.h" />
     <ClInclude Include="Engine\Core\UScene.h" />
     <ClInclude Include="Engine\Core\UPostProcessFilter.h" />
     <!-- Engine: Mesh headers -->
@@ -257,6 +265,7 @@
     <ClInclude Include="Engine\Import\UFbxImporter.h" />
     <!-- Engine: Editor headers -->
     <ClInclude Include="Engine\Editor\EditorEngine.h" />
+    <ClInclude Include="Engine\Editor\FUIApplication.h" />
     <ClInclude Include="Engine\Editor\FEditorAssetWorkflow.h" />
     <ClInclude Include="Engine\Editor\FFileDialog.h" />
     <ClInclude Include="Engine\Editor\FProcess.h" />
@@ -268,6 +277,9 @@
     <ClInclude Include="Engine\Framework\FProjectDescriptor.h" />
     <ClInclude Include="Engine\Framework\USubsystem.h" />
     <ClInclude Include="Engine\Framework\USubsystemManager.h" />
+    <ClInclude Include="Engine\Framework\FEngineLoop.h" />
+    <ClInclude Include="Engine\Player\ASpectatorCamera.h" />
+    <ClInclude Include="Engine\Input\FInputState.h" />
     <!-- Engine: World headers -->
     <ClInclude Include="Engine\World\AActor.h" />
     <ClInclude Include="Engine\World\USceneComponent.h" />

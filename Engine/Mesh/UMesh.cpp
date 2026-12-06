@@ -3,6 +3,11 @@
 #include "BVH.h"
 #include "UObjImporter.h"
 #include "UFbxImporter.h"
+#include "FEnginePaths.h"
+#include "stb_image.h"
+#include <filesystem>
+#include <algorithm>
+#include <cstdio>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -285,17 +290,51 @@ const Material& UMesh::materialForTri(int tri) const
     return materials[idx];
 }
 
+namespace
+{
+std::unordered_map<std::string, UMesh*> resolvedMeshes;
+std::string MeshKey(const std::string& ref)
+{
+    std::string key = ref;
+    if (!FEnginePaths::IsEngineVirtualPath(ref))
+    {
+        const auto path = FEnginePaths::RelativeOrAbsolute(ref, std::filesystem::current_path());
+        key = path.generic_string();
+    }
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return key;
+}
+void LoadMeshTexture(Material& material)
+{
+    if (material.diffuseTexPath.empty() || !material.texData.empty()) return;
+    int w = 0, h = 0, channels = 0;
+    stbi_set_flip_vertically_on_load(0);
+    unsigned char* pixels = stbi_load(material.diffuseTexPath.c_str(), &w, &h, &channels, 0);
+    if (!pixels) { std::printf("[Mesh] texture load failed: %s\n", material.diffuseTexPath.c_str()); return; }
+    material.texData.assign(pixels, pixels + static_cast<size_t>(w) * h * channels);
+    material.texWidth = w; material.texHeight = h; material.texChannels = channels;
+    stbi_image_free(pixels);
+    material.MarkRuntimeDirty();
+}
+}
+
+void UMesh::InvalidateResolved(const std::string& ref)
+{
+    // Existing components may still reference the old asset.
+    resolvedMeshes.erase(MeshKey(ref));
+}
+
 UMesh* UMesh::Resolve(const std::string& ref)
 {
-    static std::unordered_map<std::string, UMesh*> cache;
     if (ref.empty()) return nullptr;
-    auto it = cache.find(ref);
-    if (it != cache.end()) return it->second;
+    std::istringstream is(ref);
+    std::string kind; is >> kind;
+    const bool descriptor = kind == "Sphere" || kind == "Cube" || kind == "Plane";
+    const std::string key = descriptor ? ref : MeshKey(ref);
+    auto it = resolvedMeshes.find(key);
+    if (it != resolvedMeshes.end()) return it->second;
 
     UMesh* m = nullptr;
-    std::istringstream is(ref);
-    std::string kind;
-    is >> kind;
     if (kind == "Sphere")
     {
         float r = 1.0f; int sw = 32, sh = 16;
@@ -309,33 +348,40 @@ UMesh* UMesh::Resolve(const std::string& ref)
     }
     else if (kind == "Plane")
     {
-        glm::vec2 s(1.0f); is >> s.x >> s.y;
-        m = GeneratePlane(s);
+        glm::vec2 size(1.0f); is >> size.x >> size.y;
+        m = GeneratePlane(size);
     }
     else
     {
-        // Treat the ref as a content file path; dispatch by extension so imported
-        // .obj/.fbx assets round-trip when a saved world is reopened.
-        std::string ext;
-        size_t dot = ref.find_last_of('.');
-        if (dot != std::string::npos) ext = ref.substr(dot);
-        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-
-        if (ext == ".obj")
-            m = UObjImporter::Load(ref.c_str());
-        else if (ext == ".fbx")
+        const bool enginePath = FEnginePaths::IsEngineVirtualPath(ref);
+        const std::string path = enginePath ? FEnginePaths::ResolveEngineContent(ref) : ref;
+        std::string ext = std::filesystem::path(ref).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!path.empty())
         {
-            std::vector<UMesh*> parts = UFbxImporter::Load(ref.c_str());
-            if (!parts.empty())
+            if (ext == ".obj") m = UObjImporter::Load(path.c_str());
+            else if (ext == ".fbx")
             {
-                m = parts[0];
-                for (size_t i = 1; i < parts.size(); ++i) delete parts[i];
+                std::vector<UMesh*> parts = UFbxImporter::Load(path.c_str());
+                if (!parts.empty()) m = MergeWithSlots(parts);
+                for (UMesh* part : parts) delete part;
             }
+            else if (ext == ".mesh") m = LoadBinary(path.c_str());
         }
-        else
-            m = LoadBinary(ref.c_str());   // .mesh binary
+        if (!m && enginePath)
+        {
+            std::printf("[Mesh] basic shape asset unavailable: %s; generating fallback\n", ref.c_str());
+            if (key == "/engine/basicshapes/cube.mesh") m = GenerateCube(glm::vec3(1.0f));
+            else if (key == "/engine/basicshapes/plane.mesh") m = GeneratePlane(glm::vec2(5.0f));
+            else if (key == "/engine/basicshapes/sphere.mesh") m = GenerateSphere(1.0f, 28, 14);
+        }
     }
-    cache[ref] = m;                    // cache even nullptr (avoid re-resolving bad refs)
+    if (m)
+    {
+        LoadMeshTexture(m->material);
+        for (Material& slot : m->materials) LoadMeshTexture(slot);
+        resolvedMeshes[key] = m;
+    }
     return m;
 }
 

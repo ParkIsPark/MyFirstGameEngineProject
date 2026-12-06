@@ -95,6 +95,7 @@ public:
     // content path to a .mesh. Same ref returns the same instance. nullptr if
     // unresolvable. (The cache owns these; do not delete the result.)
     static UMesh* Resolve(const std::string& ref);
+    static void InvalidateResolved(const std::string& ref);
 
 private:
     const FMeshAssetId assetId_;

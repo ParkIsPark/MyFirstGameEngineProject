@@ -7,6 +7,9 @@
     <Filter Include="Engine\Framework">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000001}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Math">
+      <UniqueIdentifier>{997967a4-208c-4ed3-8d61-3249c60581bf}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Engine\Core">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000002}</UniqueIdentifier>
     </Filter>
@@ -52,6 +55,7 @@
     <Filter Include="Engine\Physics">
       <UniqueIdentifier>{20000000-0000-0000-0000-00000000000f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Input"><UniqueIdentifier>{C1A56C7F-78DC-4F25-8EF2-A4F3A2012D78}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Player">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000010}</UniqueIdentifier>
     </Filter>
@@ -72,6 +76,9 @@
     <ClCompile Include="Engine\Framework\BuildManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="Engine\Framework\FProjectDescriptor.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="Engine\Framework\USubsystemManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="Engine\Framework\FEngineLoop.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="Engine\Player\ASpectatorCamera.cpp"><Filter>Engine\Player</Filter></ClCompile>
+    <ClCompile Include="Engine\Input\FInputState.cpp"><Filter>Engine\Input</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -80,6 +87,7 @@
     <ClCompile Include="Engine\Script\UScriptComponent.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <!-- Core -->
     <ClCompile Include="Engine\Core\FFeatureLifecycle.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="Engine\Core\FEnginePaths.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Core\UScene.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Core\UPostProcessFilter.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <!-- World -->
@@ -133,6 +141,7 @@
     <ClCompile Include="Engine\Import\UFbxImporter.cpp"><Filter>Engine\Import</Filter></ClCompile>
     <!-- Editor -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FFileDialog.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -200,9 +209,15 @@
     <ClInclude Include="Engine\Framework\FProjectDescriptor.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\USubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\USubsystemManager.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Framework\FEngineLoop.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Player\ASpectatorCamera.h"><Filter>Engine\Player</Filter></ClInclude>
+    <ClInclude Include="Engine\Input\FInputState.h"><Filter>Engine\Input</Filter></ClInclude>
     <!-- Core -->
     <ClInclude Include="Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\FFeatureLifecycle.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\FEnginePaths.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Math\FMath.h"><Filter>Engine\Math</Filter></ClInclude>
+    <ClInclude Include="Engine\Math\InterpCurve.h"><Filter>Engine\Math</Filter></ClInclude>
     <ClInclude Include="Engine\Core\UScene.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\UPostProcessFilter.h"><Filter>Engine\Core</Filter></ClInclude>
     <!-- World -->
@@ -276,6 +291,7 @@
     <ClInclude Include="Engine\Import\UFbxImporter.h"><Filter>Engine\Import</Filter></ClInclude>
     <!-- Editor -->
     <ClInclude Include="Engine\Editor\EditorEngine.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\FUIApplication.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FEditorAssetWorkflow.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FFileDialog.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FProcess.h"><Filter>Engine\Editor</Filter></ClInclude>

@@ -12,6 +12,7 @@
 #include <string>
 #include "EditorEngine.h"
 #include "GameEngine.h"
+#include "FEngineLoop.h"
 
 static const char* kProj = "__PROJECT_NAME__.proj";
 
@@ -24,18 +25,18 @@ int main(int argc, char** argv)
     {
         GameEngine game((argc > 2) ? argv[2] : "");   // ""=boot StartupWorld from .proj
         if (!game.Init(1280, 720, "__PROJECT_NAME__")) return -1;
-        return game.Run(kProj);
+        return GuardedMain(game, argc, argv, kProj);
     }
 
 #ifdef GAME_BUILD
     // Packaged game: double-click -> play.
     GameEngine game("");
     if (!game.Init(1280, 720, "__PROJECT_NAME__")) return -1;
-    return game.Run(kProj);
+    return GuardedMain(game, argc, argv, kProj);
 #else
     // Editor build: author the project.
     EditorEngine editor;
     if (!editor.Init(1280, 800, "__PROJECT_NAME__ Editor")) return -1;
-    return editor.Run(kProj);
+    return GuardedMain(editor, argc, argv, kProj);
 #endif
 }

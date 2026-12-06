@@ -13,7 +13,7 @@
       <!-- ImGui's GLFW backend includes <GLFW/glfw3native.h>; the bundled GLFW
            header requires a context-API macro alongside the window-API one,
            so expose WGL globally (only the imgui_impl_glfw TU includes it). -->
-      <PreprocessorDefinitions>GLFW_EXPOSE_NATIVE_WGL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>GLFW_EXPOSE_NATIVE_WGL;ENGINE_ROOT_DIR=&quot;$(EngineRootDir.TrimEnd('\').Replace('\','/'))&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>
         $(EngineRootDir)include;
         $(EngineRootDir)Engine\Core;
@@ -24,6 +24,8 @@
         $(EngineRootDir)Engine\Light;
         $(EngineRootDir)Engine\Physics;
         $(EngineRootDir)Engine\Player;
+        $(EngineRootDir)Engine\Input;
+        $(EngineRootDir)Engine\Math;
         $(EngineRootDir)Engine\RayTracing;
         $(EngineRootDir)Engine\Render;
         $(EngineRootDir)Engine\Import;

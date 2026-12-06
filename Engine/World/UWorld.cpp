@@ -73,6 +73,7 @@ void UWorld::Tick(float dt)
 {
     if (!playing_ || dispatching_) return;
     DispatchScope scope(dispatching_);
+    spectator_.Tick(camera_, input_, dt);
     // Physics first (gravity/integration/collision for actors with a primitive),
     // then per-actor game logic. Controllers tick as actors too.
     physics_.Tick(dt, scene_);
