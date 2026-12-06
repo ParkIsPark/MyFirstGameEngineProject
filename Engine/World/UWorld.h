@@ -4,6 +4,12 @@
 #include "../Input/FInputState.h"
 #include "../Player/ASpectatorCamera.h"
 #include "../Physics/UPhysicsWorld.h"
+#include "FTickTaskManager.h"
+#include "FTimerManager.h"
+#include "UWorldSubsystem.h"
+#include <memory>
+#include <type_traits>
+#include <vector>
 
 class AActor;
 class UScriptSubsystem;
@@ -37,17 +43,47 @@ public:
     ACamera&       GetCamera()  { return camera_; }
     const ACamera& GetCamera() const { return camera_; }
     UPhysicsWorld& GetPhysics() { return physics_; }
+    FTickTaskManager& GetTickTaskManager() { return tickTaskManager_; }
+    FTimerManager& GetTimerManager() { return timerManager_; }
+    FStartPhysicsTickFunction StartPhysicsTickFunction;
+    void SetupPhysicsTickFunctions(float DeltaSeconds);
+    void SetPaused(bool paused) { paused_ = paused; }
+    bool IsPaused() const { return paused_; }
+    float TimeDilation = 1.f;
+    template<class T> T* GetSubsystem() const {
+        for (const auto& subsystem : subsystems_) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
+        return nullptr;
+    }
+    template<class T> T* AddSubsystem() {
+        static_assert(std::is_base_of_v<UWorldSubsystem, T>, "T must be a world subsystem");
+        if (auto* existing = GetSubsystem<T>()) return existing;
+        auto subsystem = std::make_unique<T>();
+        T* result = subsystem.get();
+        subsystem->Initialize(*this);
+        subsystems_.push_back(std::move(subsystem));
+        return result;
+    }
 
 private:
     void BeginActor(AActor* actor);
     void EndActor(AActor* actor) noexcept;
+    void FlushDeferredDestroy() noexcept;
+    void FinishTick() noexcept;
     void RequireMutationAllowed() const;
     UScriptSubsystem* scripts_ = nullptr;
     bool playing_ = false;
     bool dispatching_ = false;
+    bool ticking_ = false;
+    bool pendingEndPlay_ = false;
+    bool paused_ = false;
     UScene        scene_;
     ACamera       camera_;
     FInputState input_;
     ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
+    FTickTaskManager tickTaskManager_;
+    FTimerManager timerManager_;
+    std::vector<AActor*> deferredDestroy_;
+    AActor* deletingActor_ = nullptr;
+    std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
 };

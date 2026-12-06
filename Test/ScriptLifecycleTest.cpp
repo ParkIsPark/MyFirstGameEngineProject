@@ -23,11 +23,13 @@
 #include <functional>
 
 struct NativeFailure : UActorComponent {
+    NativeFailure() { PrimaryComponentTick.bCanEverTick = true; }
     std::string_view TypeName() const override { return "NativeFailure"; }
     int ticks = 0;
     void Tick(float) override { ++ticks; throw std::runtime_error("native component tick failure"); }
 };
 struct NativeActorFailure : AActor {
+    NativeActorFailure() { PrimaryActorTick.bCanEverTick = true; }
     int ticks = 0;
     void BeginPlay() override { throw std::runtime_error("native actor begin failure"); }
     void Tick(float) override { ++ticks; throw std::runtime_error("native actor tick failure"); }
@@ -37,6 +39,7 @@ struct NativeBeginFailure : UActorComponent {
     void BeginPlay() override { throw std::runtime_error("native component begin failure"); }
 };
 struct NativeTickActor : AActor {
+    NativeTickActor() { PrimaryActorTick.bCanEverTick = true; }
     int ticks = 0;
     void Tick(float) override { ++ticks; throw std::runtime_error("native actor tick failure"); }
 };

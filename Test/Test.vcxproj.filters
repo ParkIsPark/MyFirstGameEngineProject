@@ -84,6 +84,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderMath.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -144,6 +146,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\Material.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\ACamera.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\ALight.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
@@ -190,6 +194,8 @@
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lzio.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="$(EngineRootDir)Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\FEnginePaths.h"><Filter>Engine\Core</Filter></ClInclude>
@@ -223,6 +229,8 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderMath.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Core\FConsoleManager.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -271,5 +279,15 @@
     <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperWorldRenderRoute.cpp"><Filter>Engine\Developer</Filter></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\World\Tickable.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\Tickable.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTimerManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTimerManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\World\UWorldSubsystem.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\UWorldSubsystem.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.h"><Filter>Engine\Editor</Filter></ClInclude>
   </ItemGroup>
 </Project>

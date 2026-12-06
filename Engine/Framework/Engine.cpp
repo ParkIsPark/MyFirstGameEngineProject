@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "FEngineLoop.h"
+#include "FConsoleManager.h"
 #include "UWorld.h"
 #include "FWorldSerializer.h"
 #include "../Script/UScriptSubsystem.h"
@@ -223,6 +224,8 @@ void Engine::handleResize(int w, int h)
 
 void Engine::Tick(float dt)
 {
+    FConsoleManager::Get().CallAllConsoleVariableSinks();
+    TickEditorObjects(dt);
     subsystems_.TickAll(dt);
     if (UWorld* world = TickWorld()) world->Tick(dt);
     Render();

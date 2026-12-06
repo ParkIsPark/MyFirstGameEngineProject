@@ -37,6 +37,7 @@ protected:
     void OnStartup() override;
     void OnShutdown() override;
     void Render()    override;
+    void TickEditorObjects(float dt) override;
     UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
     IUIFrame* UIFrame() override { return imguiReady_ ? &uiFrame_ : nullptr; }
     void FilterWorldInput(FInputState& input) override;

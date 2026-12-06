@@ -53,6 +53,7 @@ protected:
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown
     virtual UWorld* WorldSetting() { return nullptr; } // build world + spawn (code hook)
     virtual void    Tick(float dt);             // world_->Tick(dt) then Render()
+    virtual void    TickEditorObjects(float) {}
     virtual UWorld* TickWorld() { return role_ == Role::Game ? world_ : nullptr; }
     virtual IUIFrame* UIFrame() { return nullptr; }
     virtual void FilterWorldInput(FInputState&) {}

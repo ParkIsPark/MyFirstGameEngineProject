@@ -112,6 +112,7 @@ namespace
 
     struct CountingActor final : AActor
     {
+        CountingActor() { PrimaryActorTick.bCanEverTick = true; }
         int ticks = 0;
         void Tick(float) override { ++ticks; }
     };

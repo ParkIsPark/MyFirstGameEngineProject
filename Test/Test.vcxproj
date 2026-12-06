@@ -95,6 +95,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderMath.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" />
@@ -156,6 +158,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\Material.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\World\ACamera.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp" />
     <!-- Engine: Light -->
     <ClCompile Include="$(EngineRootDir)Engine\Light\ALight.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp" />
@@ -207,6 +211,8 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Engine: Core headers -->
+    <ClInclude Include="$(EngineRootDir)Engine\World\TickFunction.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTickTaskManager.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Core\EngineVersion.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Core\FEnginePaths.h" />
@@ -245,6 +251,8 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderMath.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Core\FConsoleManager.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h" />
@@ -296,5 +304,15 @@
     <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperWorldRenderRoute.cpp" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.h" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\World\Tickable.cpp" />
+    <ClInclude Include="$(EngineRootDir)Engine\World\Tickable.h" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTimerManager.cpp" />
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTimerManager.h" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\UWorldSubsystem.cpp" />
+    <ClInclude Include="$(EngineRootDir)Engine\World\UWorldSubsystem.h" />
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp" />
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.h" />
   </ItemGroup>
 </Project>

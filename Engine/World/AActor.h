@@ -41,6 +41,13 @@ public:
     bool RemoveNonSpatialComponent(UActorComponent* component);
 
     std::string name;                         // unique within a world (serialization id)
+    FActorTickFunction PrimaryActorTick;
+    float CustomTimeDilation = 1.f;
+    UWorld* GetWorld() const { return world_; }
+    void RegisterAllActorTickFunctions(bool bRegister, bool bIncludeComponents);
+    virtual void TickActor(float DeltaTime, ELevelTick TickType, FActorTickFunction& ThisTickFunction);
+    void DispatchActorTick(float DeltaTime, ELevelTick TickType, FActorTickFunction& TickFunction);
+    void DispatchComponentTick(UActorComponent& Component, float DeltaTime, ELevelTick TickType, FActorComponentTickFunction& TickFunction);
 
     // The root scene component owns the actor's transform. Other components
     // attach under it (SetMesh / future attachments) to form the scene graph.
@@ -81,6 +88,8 @@ protected:
     virtual void EndPlay();
 
 private:
+    friend class UWorld;
+    UWorld* world_ = nullptr;
     void RequireComponentMutationAllowed() const;
     bool dispatchingComponents_ = false;
     bool nativeTickFailed_ = false;

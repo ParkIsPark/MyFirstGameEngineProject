@@ -2,6 +2,8 @@
 #include "../Physics/UPrimitiveComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "FArchive.h"
+#include "UWorld.h"
+#include "../Script/UScriptComponent.h"
 #include <algorithm>
 #include <stdexcept>
 #include <exception>
@@ -45,8 +47,35 @@ namespace
 
 AActor::AActor()
 {
+    PrimaryActorTick.Target = this;
     rootComponent.owner_ = this;
     rootComponent.name  = "Root";
+}
+
+void AActor::RegisterAllActorTickFunctions(bool bRegister, bool bIncludeComponents)
+{
+    if (bRegister) { PrimaryActorTick.Target = this; PrimaryActorTick.RegisterTickFunction(world_); }
+    else PrimaryActorTick.UnRegisterTickFunction();
+    if (bIncludeComponents) for (const auto& component : components_) {
+        if (bRegister && dynamic_cast<UScriptComponent*>(component.get()))
+            component->PrimaryComponentTick.TickGroup = PrimaryActorTick.TickGroup;
+        component->RegisterComponentTickFunctions(bRegister);
+    }
+}
+
+void AActor::TickActor(float delta, ELevelTick, FActorTickFunction&) { Tick(delta); }
+void AActor::DispatchActorTick(float delta, ELevelTick type, FActorTickFunction& tick)
+{
+    ComponentDispatchScope scope(dispatchingComponents_);
+    if (!nativeTickFailed_) try { TickActor(delta, type, tick); }
+    catch (...) { nativeTickFailed_ = true; ReportNativeFailure(*this, nullptr, "Tick"); }
+}
+void AActor::DispatchComponentTick(UActorComponent& component, float delta, ELevelTick type, FActorComponentTickFunction& tick)
+{
+    ComponentDispatchScope scope(dispatchingComponents_);
+    if (component.IsEnabled() && !component.nativeTickFailed_)
+        try { component.TickComponent(delta, type, &tick); }
+        catch (...) { component.nativeTickFailed_ = true; ReportNativeFailure(*this, &component, "Tick"); }
 }
 
 AActor::~AActor()
@@ -173,6 +202,11 @@ void AActor::RequireComponentMutationAllowed() const
 void AActor::Serialize(FArchive& ar)
 {
     ar.Field("Name", name);
+    int tickGroup = static_cast<int>(PrimaryActorTick.TickGroup);
+    if (ar.IsLoading() || tickGroup != TG_PrePhysics) ar.Field("TickGroup", tickGroup);
+    if (ar.IsLoading() && tickGroup >= 0 && tickGroup < TG_MAX) PrimaryActorTick.TickGroup = static_cast<ETickingGroup>(tickGroup);
+    if (ar.IsLoading() || PrimaryActorTick.TickInterval != 0.f) ar.Field("TickInterval", PrimaryActorTick.TickInterval);
+    if (ar.IsLoading() || CustomTimeDilation != 1.f) ar.Field("CustomTimeDilation", CustomTimeDilation);
     glm::vec3 loc = rootComponent.relLocation;
     glm::vec3 rot = rootComponent.relRotation;
     glm::vec3 scl = rootComponent.relScale;

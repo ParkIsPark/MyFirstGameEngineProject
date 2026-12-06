@@ -100,6 +100,8 @@
     <ClCompile Include="Engine\Mesh\Material.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\World\ACamera.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="Engine\World\UWorld.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\World\TickFunction.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
     <!-- Mesh -->
     <ClCompile Include="Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
@@ -112,6 +114,8 @@
     <ClCompile Include="Engine\Render\FRenderMath.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FTextureSamplingPolicy.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderQualitySettings.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Core\FConsoleManager.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderHistory.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -229,6 +233,8 @@
     <ClInclude Include="Engine\Serialization\FIniFile.h"><Filter>Engine\Serialization</Filter></ClInclude>
     <ClInclude Include="Engine\World\ACamera.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="Engine\World\UWorld.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
     <!-- Mesh -->
     <ClInclude Include="Engine\Mesh\Vertex.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\Material.h"><Filter>Engine\Mesh</Filter></ClInclude>
@@ -245,6 +251,8 @@
     <ClInclude Include="Engine\Render\FRenderMath.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FTextureSamplingPolicy.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderQualitySettings.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\FConsoleManager.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FRenderQualityCVars.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderHistory.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -330,5 +338,15 @@
     <ClCompile Include="Engine\Developer\FDeveloperWorldRenderRoute.cpp"><Filter>Engine\Developer</Filter></ClCompile>
     <ClInclude Include="Engine\Editor\DeveloperSettingsPanel.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClCompile Include="Engine\Editor\DeveloperSettingsPanel.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\World\Tickable.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\Tickable.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\World\FTimerManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\FTimerManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\World\UWorldSubsystem.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\UWorldSubsystem.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\Editor\TickableEditorObject.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClInclude Include="Engine\Editor\TickableEditorObject.h"><Filter>Engine\Editor</Filter></ClInclude>
   </ItemGroup>
 </Project>

@@ -16,6 +16,7 @@ class GameEngine : public Engine
 {
 public:
     explicit GameEngine(std::string worldPath) : worldPath_(std::move(worldPath)) {}
+    ~GameEngine() override;
     const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
 
 protected:

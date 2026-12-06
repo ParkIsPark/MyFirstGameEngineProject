@@ -121,6 +121,7 @@ std::string FWorldSerializer::Save(UWorld& world)
     out += "[World]\n";
     {
         FSaveArchive a;
+        if (world.TimeDilation != 1.f) a.Field("TimeDilation", world.TimeDilation);
         int sm = sc.shadingModel; a.Field("ShadingModel", sm);
         std::string sky = sc.skyHDRI; a.Field("SkyHDRI", sky);
         UPhysicsWorld& phys = world.GetPhysics();
@@ -231,6 +232,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
 
         if (hdr == "World")
         {
+            a.Field("TimeDilation", world->TimeDilation);
             int sm = sc.shadingModel; a.Field("ShadingModel", sm); sc.shadingModel = sm;
             if (worldFormat <= 2 && a.HasField("RenderMode"))
             {

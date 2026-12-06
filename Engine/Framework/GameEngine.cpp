@@ -10,21 +10,43 @@
 #include "FWorldSerializer.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
+#include "FRenderQualityCVars.h"
+#include "FConsoleManager.h"
+
+namespace { FRenderQuality* gGameQuality = nullptr; }
+
+GameEngine::~GameEngine()
+{
+    if (gGameQuality == &renderQuality_) gGameQuality = nullptr;
+}
 
 void GameEngine::OnStartup()
 {
     worldRenderer_.Init();   // compile GPU passes now that GL is ready
     backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration());
+    FRenderQualityCVars::Register("Game");
+    gGameQuality = &renderQuality_;
+    static bool sinkRegistered = false;
+    if (!sinkRegistered) {
+        FConsoleManager::Get().RegisterConsoleVariableSink([] {
+            if (gGameQuality) *gGameQuality = FRenderQualityCVars::Read("Game");
+        });
+        sinkRegistered = true;
+    }
+    FRenderQuality quality{};
     FIniFile defaults;
     if (defaults.LoadFromFile("Setting/DefaultGame.ini"))
-        renderQuality_ = ReadRenderQuality(defaults, "Render", renderQuality_);
+        quality = ReadRenderQuality(defaults, "Render", quality);
     FIniFile overrides;
     if (overrides.LoadFromFile("Config/GameSettings.ini"))
-        renderQuality_ = ReadRenderQuality(overrides, "Render", renderQuality_);
+        quality = ReadRenderQuality(overrides, "Render", quality);
+    FRenderQualityCVars::Write("Game", quality);
+    renderQuality_ = quality;
 }
 
 void GameEngine::OnShutdown()
 {
+    if (gGameQuality == &renderQuality_) gGameQuality = nullptr;
     worldRenderer_.Shutdown();
     backbufferTarget_.Release();
 }

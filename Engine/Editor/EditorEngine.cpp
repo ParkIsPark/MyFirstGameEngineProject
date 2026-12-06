@@ -1,5 +1,6 @@
 #include "EditorEngine.h"
 #include "DeveloperSettingsPanel.h"
+#include "TickableEditorObject.h"
 
 #include <GL/glew.h>
 #define GLFW_DLL
@@ -36,6 +37,8 @@
 #include "FProcess.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
+#include "FRenderQualityCVars.h"
+#include "FConsoleManager.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
 
@@ -49,7 +52,16 @@
 #include <functional>
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 
+void EditorEngine::TickEditorObjects(float dt) {
+#ifndef GAME_BUILD
+    FTickableEditorObject::TickObjects(dt);
+#else
+    (void)dt;
+#endif
+}
+
 namespace {
+    EditorEngine* gQualityEditor = nullptr;
     const char* kShading[] = { "Flat", "Gouraud", "Phong" };
     const char* kBackends[] = { "Auto", "Compatible", "Compute" };
 
@@ -89,6 +101,7 @@ EditorEngine::~EditorEngine()
 {
     FinalizeShapePreview();
     OnStop();
+    if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
     worldRenderer_.Shutdown();
     viewportTarget_.Release();
@@ -395,6 +408,12 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
     AActor* da = destination.get();
 
     da->name = sa->name;
+    da->PrimaryActorTick.TickGroup = sa->PrimaryActorTick.TickGroup;
+    da->PrimaryActorTick.TickInterval = sa->PrimaryActorTick.TickInterval;
+    da->PrimaryActorTick.bCanEverTick = sa->PrimaryActorTick.bCanEverTick;
+    da->PrimaryActorTick.bTickEvenWhenPaused = sa->PrimaryActorTick.bTickEvenWhenPaused;
+    da->PrimaryActorTick.bStartWithTickEnabled = sa->PrimaryActorTick.bStartWithTickEnabled;
+    da->CustomTimeDilation = sa->CustomTimeDilation;
     // Copy the RELATIVE transform directly (not GetActorLocation, which is world):
     // parented actors must keep their local transform so re-attaching reproduces
     // the same world position. CopyWorld re-establishes the parent links below.
@@ -447,6 +466,7 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
 {
     auto destination = std::make_unique<UWorld>();
     UWorld* dst = destination.get();
+    dst->TimeDilation = src.TimeDilation;
     dst->GetScene().shadingModel = src.GetScene().shadingModel;
     dst->GetScene().renderFeatures = src.GetScene().renderFeatures;
     dst->GetScene().skyHDRI      = src.GetScene().skyHDRI;
@@ -484,12 +504,14 @@ void EditorEngine::OnPlay()
     candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
     candidate->BeginPlay();
     pieWorld_ = candidate.release();
+    if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
     playing_ = true;
 }
 
 void EditorEngine::OnShutdown()
 {
     OnStop();
+    if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
     worldRenderer_.Shutdown();
     viewportTarget_.Release();
@@ -499,6 +521,7 @@ void EditorEngine::OnStop()
 {
     if (pieWorld_) { pieWorld_->EndPlay(); delete pieWorld_; pieWorld_ = nullptr; }
     playing_ = false;
+    if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
 }
 
 void EditorEngine::LaunchGameProcess()
@@ -523,6 +546,20 @@ void EditorEngine::OnStartup()
 
     worldRenderer_.Init();
 
+    FRenderQualityCVars::Register("Editor");
+    FRenderQualityCVars::Register("Game");
+    gQualityEditor = this;
+    static bool sinkRegistered = false;
+    if (!sinkRegistered) {
+        FConsoleManager::Get().RegisterConsoleVariableSink([] {
+            if (gQualityEditor) {
+                gQualityEditor->editorRS_ = FRenderQualityCVars::Read("Editor");
+                if (!gQualityEditor->playing_)
+                    gQualityEditor->gameRS_ = FRenderQualityCVars::Read("Game");
+            }
+        });
+        sinkRegistered = true;
+    }
     LoadRenderSettings();
     developerSettings_ = FDeveloperSettings::Load();
     if (!developerOverride_.Apply(developerSettings_.legacyOverride))
@@ -796,7 +833,8 @@ void EditorEngine::DrawRenderSettings()
         if (disabled) ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1), "PIE running -- Game settings frozen");
         ImGui::BeginDisabled(disabled);
 
-        FRenderQuality& rs = (rsTab_ == 0) ? editorRS_ : gameRS_;
+        const char* profile = (rsTab_ == 0) ? "Editor" : "Game";
+        FRenderQuality rs = disabled ? gameRS_ : FRenderQualityCVars::Read(profile);
         bool changed = false;
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
@@ -821,7 +859,7 @@ void EditorEngine::DrawRenderSettings()
         }
 
         ImGui::EndDisabled();
-        if (changed) SaveRenderSettings();       // persist immediately to ini
+        if (changed) { FRenderQualityCVars::Write(profile, rs); SaveRenderSettings(); }       // persist immediately to ini
     }
     ImGui::End();
 }
@@ -832,10 +870,17 @@ void EditorEngine::LoadRenderSettings()
     // [Game] mirrors GameSettings.ini for editing here). Legacy single-[Render]
     // files are still read as the Editor profile so old configs keep working.
     FIniFile ini;
-    if (!ini.LoadFromFile("Config/EditorSettings.ini")) return;
-    editorRS_ = ReadRenderQuality(ini, "Editor", editorRS_);
-    editorRS_ = ReadRenderQuality(ini, "Render", editorRS_);   // legacy fallback
-    gameRS_   = ReadRenderQuality(ini, "Game",   gameRS_);
+    FRenderQuality editor{};
+    FRenderQuality game{};
+    if (ini.LoadFromFile("Config/EditorSettings.ini")) {
+        editor = ReadRenderQuality(ini, "Editor", editor);
+        editor = ReadRenderQuality(ini, "Render", editor);   // legacy fallback
+        game = ReadRenderQuality(ini, "Game", game);
+    }
+    FRenderQualityCVars::Write("Editor", editor);
+    FRenderQualityCVars::Write("Game", game);
+    editorRS_ = editor;
+    gameRS_ = game;
 }
 
 void EditorEngine::SaveRenderSettings()
@@ -848,8 +893,8 @@ void EditorEngine::SaveRenderSettings()
         if (f) {
             f << "# Editor render preferences (auto-saved). Two profiles:\n"
                  "# [Editor] = live viewport, [Game] = packaged/PIE build.\n";
-            WriteRenderQuality(f, "Editor", editorRS_);
-            WriteRenderQuality(f, "Game",   gameRS_);
+            WriteRenderQuality(f, "Editor", FRenderQualityCVars::Read("Editor"));
+            WriteRenderQuality(f, "Game", FRenderQualityCVars::Read("Game"));
         }
     }
     // ...and the Game profile is also written standalone for the shipped game.
@@ -857,7 +902,7 @@ void EditorEngine::SaveRenderSettings()
         std::ofstream f("Config/GameSettings.ini");
         if (f) {
             f << "# Game render settings consumed by the standalone build.\n";
-            WriteRenderQuality(f, "Render", gameRS_);
+            WriteRenderQuality(f, "Render", FRenderQualityCVars::Read("Game"));
         }
     }
 }
@@ -1285,7 +1330,13 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
 void EditorEngine::DrawToolbar()
 {
     if (!playing_) { if (ImGui::Button("|>  Play")) OnPlay(); }
-    else           { if (ImGui::Button("[]  Stop")) OnStop(); }
+    else {
+        if (ImGui::Button("[]  Stop")) OnStop();
+        if (playing_ && pieWorld_) {
+            ImGui::SameLine();
+            if (ImGui::Button(pieWorld_->IsPaused() ? "Resume" : "Pause")) pieWorld_->SetPaused(!pieWorld_->IsPaused());
+        }
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(playing_);
     if (ImGui::Button(">>  Play (Window)")) LaunchGameProcess();   // separate process
