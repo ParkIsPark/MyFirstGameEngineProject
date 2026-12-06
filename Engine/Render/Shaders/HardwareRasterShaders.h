@@ -3,6 +3,7 @@
 namespace HardwareRasterShaders
 {
 inline constexpr const char* Vertex = R"GLSL(#version 330 core
+invariant gl_Position;
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
@@ -26,6 +27,7 @@ void main()
 )GLSL";
 
 inline constexpr const char* GeometryBeforePointLight = R"GLSL(#version 330 core
+invariant gl_Position;
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
 in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; } gsIn[];

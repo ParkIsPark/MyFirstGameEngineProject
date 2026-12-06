@@ -57,122 +57,111 @@ public:
 
     bool Execute(const FWorldRenderRequest& request) override
     {
-        const std::uint64_t generation = request.target.ContextGeneration();
-        std::string diagnostic;
-        meshCache_.BeginFrame();
-        if (!lighting_.PrepareEnvironment(request.scene, generation, &diagnostic) ||
-            !gbuffer_.Resize(request.internalWidth, request.internalHeight, generation) ||
-            !rasterizer_.RenderGeometry(request.scene, request.quality, meshCache_,
-                                        gbuffer_, generation, &diagnostic))
-        {
-            meshCache_.ReleaseUnused();
-            if (!diagnostic.empty())
-                std::cerr << "[Renderer] " << diagnostic << '\n';
-            return false;
+        FPassContext frame{request, request.target.ContextGeneration()};
+        for (ERenderPass pass : request.passPlan) {
+            bool ok = false;
+            switch (pass) {
+            case ERenderPass::DepthPrePass: ok = RunDepthPrePass(frame); break;
+            case ERenderPass::HardwareGBuffer: ok = RunBasePass(frame); break;
+            case ERenderPass::RasterLighting: ok = RunLighting(frame); break;
+            case ERenderPass::RayTracedEffects: ok = RunRayEffects(frame); break;
+            case ERenderPass::Composite: ok = RunComposite(frame); break;
+            }
+            if (!ok) return false;
         }
-        meshCache_.ReleaseUnused();
-        ++stats_.hardwareGBufferPasses;
+        return true;
+    }
 
+private:
+    struct FPassContext {
+        const FWorldRenderRequest& request;
+        std::uint64_t generation;
+        std::string diagnostic;
         FRasterLightingOutput rasterOutput;
-        if (!lighting_.Render(request.scene, request.quality, gbuffer_, generation,
-                              rasterOutput, &diagnostic))
-        {
-            if (!diagnostic.empty())
-                std::cerr << "[Renderer] " << diagnostic << '\n';
-            return false;
+        FRayEffectOutputs rayOutputs;
+    };
+    void LogFailure(const std::string& diagnostic) const {
+        if (!diagnostic.empty()) std::cerr << "[Renderer] " << diagnostic << '\n';
+    }
+    bool RunDepthPrePass(FPassContext& frame) {
+        const auto& request = frame.request;
+        meshCache_.BeginFrame();
+        if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic) ||
+            !gbuffer_.Resize(request.internalWidth, request.internalHeight, frame.generation) ||
+            !rasterizer_.RenderDepthPrePass(request.scene, meshCache_, gbuffer_, frame.generation, &frame.diagnostic)) {
+            meshCache_.ReleaseUnused(); LogFailure(frame.diagnostic); return false;
+        }
+        return true;
+    }
+    bool RunBasePass(FPassContext& frame) {
+        const auto& request = frame.request;
+        const bool ok = rasterizer_.RenderBasePass(request.scene, request.quality, meshCache_, gbuffer_, frame.generation, &frame.diagnostic);
+        meshCache_.ReleaseUnused();
+        if (!ok) { LogFailure(frame.diagnostic); return false; }
+        ++stats_.hardwareGBufferPasses;
+        return true;
+    }
+    bool RunLighting(FPassContext& frame) {
+        const auto& request = frame.request;
+        if (!lighting_.Render(request.scene, request.quality, gbuffer_, frame.generation, frame.rasterOutput, &frame.diagnostic)) {
+            LogFailure(frame.diagnostic); return false;
         }
         ++stats_.rasterLightingPasses;
-
-        FRayEffectOutputs rayOutputs;
-        if (!request.quality.depthView &&
-            std::find(request.passPlan.begin(), request.passPlan.end(),
-                      ERenderPass::RayTracedEffects) != request.passPlan.end())
-        {
-            const ERayTracingBackend signatureBackend =
-                rayEffects_.ActiveKind() == ERayTracingBackend::Auto
-                    ? request.backendSelection.selected : rayEffects_.ActiveKind();
-            const std::uint64_t signature = BuildRenderHistorySignature(
-                request.scene, request.features, request.quality,
-                request.internalWidth, request.internalHeight, signatureBackend,
-                generation, lighting_.EnvironmentRevision());
-            const FTemporalFrame temporal = temporalSequence_.Begin(signature,
-                static_cast<std::uint32_t>(request.quality.temporalFrames));
-            stats_.temporalFrameIndex = temporal.frameIndex;
-            FRayEffectInputs rayInputs;
-            rayInputs.gbuffer = &gbuffer_;
-            rayInputs.scene = &request.scene;
-            rayInputs.rasterLighting = &rasterOutput;
-            rayInputs.features = request.features;
-            rayInputs.quality = request.quality;
-            rayInputs.environmentTexture = lighting_.EnvironmentTexture();
-            rayInputs.width = request.internalWidth;
-            rayInputs.height = request.internalHeight;
-            rayInputs.historySignature = signature;
-            rayInputs.frameIndex = temporal.frameIndex;
-            rayInputs.contextGeneration = generation;
-            rayEffects_.Execute(rayInputs, request.backendSelection, rayOutputs);
-            stats_.activeRayBackend = rayEffects_.ActiveKind();
-            stats_.backendReason = rayEffects_.BackendReason();
-            if (rayEffects_.ActiveKind() == ERayTracingBackend::Auto ||
-                (!rayOutputs.shadowedDirectTarget && !rayOutputs.globalIlluminationTarget &&
-                 !rayOutputs.opticalContributionTarget))
-            {
-                temporalSequence_.Reset();
-                reconstruction_.Reset();
-                stats_.temporalFrameIndex = 0;
-            }
-            else
-            {
-                FRayEffectOutputs reconstructed;
-                if (reconstruction_.Reconstruct(gbuffer_, rayOutputs, temporal,
-                    request.quality, generation, reconstructed, &diagnostic))
-                    rayOutputs = reconstructed;
-                else
-                {
-                    reconstruction_.Reset();
-                    temporalSequence_.Reset();
-                    stats_.temporalFrameIndex = 0;
-                    if (!diagnostic.empty())
-                        std::cerr << "[Renderer] " << diagnostic << '\n';
-                }
-            }
+        if (std::find(request.passPlan.begin(), request.passPlan.end(), ERenderPass::RayTracedEffects) == request.passPlan.end()) {
+            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
         }
-        else
-        {
-            temporalSequence_.Reset();
-            reconstruction_.Reset();
-            stats_.temporalFrameIndex = 0;
+        return true;
+    }
+    bool RunRayEffects(FPassContext& frame) {
+        const auto& request = frame.request;
+        if (request.quality.depthView) {
+            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
+            return true;
         }
-        if (!presentation_.Resize(request.internalWidth, request.internalHeight,
-                                  generation, &diagnostic))
-        {
-            if (!diagnostic.empty())
-                std::cerr << "[Renderer] " << diagnostic << '\n';
-            return false;
+        const ERayTracingBackend signatureBackend = rayEffects_.ActiveKind() == ERayTracingBackend::Auto
+            ? request.backendSelection.selected : rayEffects_.ActiveKind();
+        const std::uint64_t signature = BuildRenderHistorySignature(
+            request.scene, request.features, request.quality, request.internalWidth,
+            request.internalHeight, signatureBackend, frame.generation, lighting_.EnvironmentRevision());
+        const FTemporalFrame temporal = temporalSequence_.Begin(signature, static_cast<std::uint32_t>(request.quality.temporalFrames));
+        stats_.temporalFrameIndex = temporal.frameIndex;
+        FRayEffectInputs rayInputs;
+        rayInputs.gbuffer = &gbuffer_; rayInputs.scene = &request.scene;
+        rayInputs.rasterLighting = &frame.rasterOutput; rayInputs.features = request.features;
+        rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
+        rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
+        rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
+        rayInputs.contextGeneration = frame.generation;
+        rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
+        stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
+        if (rayEffects_.ActiveKind() == ERayTracingBackend::Auto ||
+            (!frame.rayOutputs.shadowedDirectTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget)) {
+            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
+        } else {
+            FRayEffectOutputs reconstructed;
+            if (reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, &frame.diagnostic))
+                frame.rayOutputs = reconstructed;
+            else { reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic); }
+        }
+        return true;
+    }
+    bool RunComposite(FPassContext& frame) {
+        const auto& request = frame.request;
+        if (!presentation_.Resize(request.internalWidth, request.internalHeight, frame.generation, &frame.diagnostic)) {
+            LogFailure(frame.diagnostic); return false;
         }
         FRenderOutputView presentationInput;
-        if (request.quality.depthView)
-            presentationInput = rasterOutput.environmentAmbientTarget;
-        else if (!presentation_.CompositeHDR(gbuffer_, rasterOutput, rayOutputs,
-                                              request.quality, presentationInput,
-                                              &diagnostic))
-        {
-            if (!diagnostic.empty())
-                std::cerr << "[Renderer] " << diagnostic << '\n';
-            return false;
+        if (request.quality.depthView) presentationInput = frame.rasterOutput.environmentAmbientTarget;
+        else if (!presentation_.CompositeHDR(gbuffer_, frame.rasterOutput, frame.rayOutputs, request.quality, presentationInput, &frame.diagnostic)) {
+            LogFailure(frame.diagnostic); return false;
         }
-        if (!presentation_.Present(presentationInput, request.target,
-                                   request.quality, &diagnostic))
-        {
-            if (!diagnostic.empty())
-                std::cerr << "[Renderer] " << diagnostic << '\n';
-            return false;
+        if (!presentation_.Present(presentationInput, request.target, request.quality, &frame.diagnostic)) {
+            LogFailure(frame.diagnostic); return false;
         }
         ++stats_.compositePasses;
         return true;
     }
 
-private:
     UGPUMeshCache& meshCache_;
     UHardwareGBuffer& gbuffer_;
     UHardwareRasterizer& rasterizer_;
@@ -320,22 +309,24 @@ bool FSceneRenderer::Render(UWorld& world,
                             const FRenderFeatures& features,
                             const FRenderQuality& quality,
                             const FBackendSelection& backendSelection,
-                            std::uint64_t expectedContextGeneration)
+                            std::uint64_t expectedContextGeneration,
+                            const FSceneViewOptions* viewOptions)
 {
     const std::uint64_t generation = expectedContextGeneration == 0
         ? target.ContextGeneration() : expectedContextGeneration;
     if (!executor_ || !target.IsValidForContext(generation)) return false;
 
+    const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions);
     FRenderFeatures normalized = features;
     normalized.hardwareRaster = true;
+    if (scene.shadingModel != ERenderShadingModel::Phong) normalized.rayTracing = false;
     FRenderFeatures effective = normalized;
     if (!backendSelection.rayTracingEnabled) effective.rayTracing = false;
     const std::vector<ERenderPass> passPlan = BuildRenderPipelinePlan(effective);
     stats_.activeRayBackend = ERayTracingBackend::Auto;
-    stats_.backendReason = !features.rayTracing ? "Ray tracing master is off" :
+    stats_.backendReason = !normalized.rayTracing ? "Ray tracing master is off" :
         (!backendSelection.fallbackReason.empty() ? backendSelection.fallbackReason :
          "No secondary ray effects requested");
-    const FRenderScene scene = ExtractRenderScene(world, camera);
     const FRenderQuality sanitizedQuality = SanitizeRenderQuality(quality);
     const FInternalRenderSize internalSize = ResolveInternalRenderSize(
         target.Width(), target.Height(), sanitizedQuality.ssaa,

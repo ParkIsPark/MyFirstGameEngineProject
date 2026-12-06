@@ -7,7 +7,7 @@ This is the current rendering and submission map. Earlier design plans are histo
 `internalSize = outputSize * SSAA`, where SSAA is 1 or 2. Every scene-space pass uses the internal size; only the last pass resolves to output size.
 
 ```text
-UHardwareRasterizer::RenderGeometry
+UHardwareRasterizer::RenderDepthPrePass -> RenderBasePass
   -> UHardwareGBuffer (coverage/position, geometric normal + ambient.r,
      shading normal/model, albedo/shininess, specular/mirror,
      exact object/material identity, precomputed direct + ambient.g,
@@ -87,18 +87,19 @@ frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
   -> viewportTarget_.Resize -> ResolveRayTracingBackend
   -> Developer override controller (None -> normal callback)
   -> FSceneRenderer::Render
-     -> normalize hardware primary -> BuildRenderPipelinePlan
      -> ExtractRenderScene (one immutable snapshot)
+     -> normalize hardware primary and suppress RT for Flat/Gouraud
+     -> BuildRenderPipelinePlan
      -> FRenderTarget::Begin (save caller FBO/viewport)
      -> FHardwareWorldRenderExecutor::Execute
         -> UGPUMeshCache::BeginFrame -> PrepareEnvironment -> UHardwareGBuffer::Resize
-        -> UHardwareRasterizer::RenderGeometry
-           -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
-        -> URasterLightingPass::Render
-        -> optional FRayEffectsScheduler::Execute
+        -> DepthPrePass: UHardwareRasterizer::RenderDepthPrePass
+        -> HardwareGBuffer: RenderBasePass -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
+        -> RasterLighting: URasterLightingPass::Render
+        -> optional RayTracedEffects: FRayEffectsScheduler::Execute
            -> factory -> GL33 fragment or GL43 Compute secondary backend
-        -> URayEffectsReconstruction::Reconstruct
-        -> UHybridPresentationPass::CompositeHDR -> Present -> target
+           -> URayEffectsReconstruction::Reconstruct
+        -> Composite: UHybridPresentationPass::CompositeHDR -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
   -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
      -> ImGui::Image(viewportTarget_.ColorTexture())
@@ -141,7 +142,7 @@ Flat evaluates a face-oriented/precomputed lighting result; Gouraud interpolates
 
 `UMesh::AssetId` is an immutable cache key and `GeometryRevision` is an explicit invalidation signal. Generators/importers finalize geometry. Call `MarkGeometryDirty` or `FinalizeGeometry` after edits; changing transforms or materials does not imply changing vertices/indices. `Material::RuntimeRevision` is likewise runtime-only and monotonic. Engine loaders, imports, editor commits, and cache replacements call `MarkRuntimeDirty`; code that mutates the currently public `texData`, dimensions, channels, or texture metadata directly must call it after the mutation. Raster and ray steady-frame signatures use this revision plus identity, dimensions, channels, path, and file timestamp, and never scan texture payload bytes. No per-frame geometry hash or readback is used. Extraction borrows large texture and triangle-slot arrays for the duration of one render call while copying scalar/transform state.
 
-The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one indexed draw per instance. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry can require multiple contiguous-material draws.
+The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one indexed BasePass draw per instance plus a depth-only draw for opaque geometry. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry can require multiple contiguous-material draws.
 
 Ray scene caching similarly keeps one mesh-local BLAS per identity/revision and separates instance, material and output-size updates. RT master off has no ray pass; turning it off after use stops work while previously created resources may stay cached. Geometry, material, HDRI, ray outputs and target attachments are released by their owning objects. Context changes invalidate generation-labelled GL names; renderers reject mismatched target generations.
 

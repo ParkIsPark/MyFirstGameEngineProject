@@ -261,6 +261,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FScene.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneView.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\RenderCommand.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h" />

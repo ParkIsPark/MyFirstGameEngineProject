@@ -42,6 +42,7 @@
 #include "UFbxImporter.h"
 #include "FFileDialog.h"
 #include "FEditorAssetWorkflow.h"
+#include "FSceneView.h"
 #include "FProcess.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
@@ -839,8 +840,10 @@ void EditorEngine::DrawUI()
     if (ImGui::Begin(u8"\ue106 World Outliner###WorldOutliner")) FEditorOutliner(*this).Draw();
     ImGui::End();
     viewportFocused_ = false;
+    const bool maximized = viewportMaximized_;
     ImGui::SetNextWindowClass(&panelClass);
-    if (ImGui::Begin("Viewport")) DrawViewport(); else { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
+    if (ImGui::Begin("Viewport")) { if (!maximized) DrawViewport(); }
+    else if (!maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
     ImGui::End();
     ImGui::SetNextWindowClass(&panelClass);
     if (focusContent) ImGui::SetNextWindowFocus();
@@ -857,6 +860,18 @@ void EditorEngine::DrawUI()
     ImGui::End();
     if (shapePreviewTarget_ && !ImGui::IsAnyItemActive()) FinalizeShapePreview();
     if (showBuildLog_) FEditorBottomTabs(*this).Draw();
+    if (maximized && vp->WorkSize.x > 0 && vp->WorkSize.y > 0)
+    {
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        if (ImGui::Begin("##MaximizedViewport", nullptr, ImGuiWindowFlags_NoDecoration |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove)) DrawViewport();
+        else { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+    else if (maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
     if (showRenderSettings_) DrawRenderSettings();
     if (showDeveloperSettings_)
     {
@@ -1174,11 +1189,14 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
         ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
         &requestFeatures, &frameQuality, &backend, ContextGeneration()};
+    FSceneViewOptions viewOptions;
+    if (!playing_) for (AActor* actor : world.GetScene().Actors)
+        if (FEditorOutliner::IsActorHidden(actor)) viewOptions.hiddenActors.insert(actor);
     if (ImGui::GetCurrentContext() && ImGui::GetCurrentContext()->WithinFrameScope) ++viewportCallsInsideUI_;
     else ++viewportCallsOutsideUI_;
     viewportShown_ = developerOverride_.Render(developerFrame, [&] { return renderer.Render(
         world, cam, viewportTarget_, requestFeatures,
-        frameQuality, backend, ContextGeneration()); });
+        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions); });
     if (developerSettings_.legacyOverride != developerOverride_.ActiveOverride())
     {
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
@@ -1192,18 +1210,6 @@ void EditorEngine::DrawViewport()
 {
     viewportFocused_ = ImGui::IsWindowFocused();
     const FRenderFeatures viewportFeatures = ViewportRenderFeatures(ActiveWorld().GetScene().renderFeatures, ActiveWorld().GetScene().shadingModel);
-    DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_,
-        viewportFeatures, worldRenderer_.Stats().activeRayBackend));
-    if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride()))
-        ImGui::TextDisabled("[%s] %s", legacy->displayName.c_str(), playing_ ? "Playing (PIE)" : "Editor World");
-    else {
-        const auto& stats = worldRenderer_.Stats();
-        ImGui::TextDisabled("[%s] %s", DescribeRayTracingStatus(viewportFeatures, stats).c_str(),
-                           playing_ ? "Playing (PIE)" : "Editor World");
-        ImGui::TextWrapped("RT status: %s", stats.backendReason.empty()
-            ? "Awaiting first rendered frame" : stats.backendReason.c_str());
-    }
-    ImGui::Separator();
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const int w = (int)avail.x, h = (int)avail.y;
@@ -1215,6 +1221,9 @@ void EditorEngine::DrawViewport()
     const bool shown = viewportShown_ && renderedWorld_ == &world;
     if (shown) ImGui::Image((ImTextureID)(intptr_t)viewportTarget_.ColorTexture(), avail, ImVec2(0, 1), ImVec2(1, 0));
     else { flying_ = false; return; }
+    const ImVec2 imageMin = ImGui::GetItemRectMin();
+    viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;
+    const bool imageHovered = ImGui::IsItemHovered();
 
     // Content Browser -> viewport drops: a mesh spawns a new actor; a material is
     // applied to the actor under the cursor (ray-picked at the drop point).
@@ -1228,6 +1237,70 @@ void EditorEngine::DrawViewport()
         ImGui::EndDragDropTarget();
     }
 
+    if (!playing_) DrawViewportOverlays(cam, imageMin.x, imageMin.y, w, h);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float fps = ImGui::GetIO().Framerate;
+    char fpsText[64]; std::snprintf(fpsText, sizeof(fpsText), u8"%.0f FPS  \u00b7  %.2f ms", fps, fps > 0.f ? 1000.f / fps : 0.f);
+    const std::string rtText = DescribeRayTracingStatus(viewportFeatures, worldRenderer_.Stats());
+    const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
+    const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
+    draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
+    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
+    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
+    const char* help = u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
+    const ImVec2 helpSize = ImGui::CalcTextSize(help);
+    const ImVec2 helpMin(imageMin.x + std::max(0.f, (float)w - helpSize.x - 8.f), imageMin.y + h - helpSize.y - 5.f);
+    if (!playing_) draw->AddText(helpMin, IM_COL32(122,122,122,255), help);
+
+    ImGui::SetCursorScreenPos(ImVec2(imageMin.x + 6.f, imageMin.y + 6.f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(20/255.f,20/255.f,20/255.f,.82f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1,1,1,.06f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(3,1));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6,3));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4,0));
+    const float barW = std::max(1.f, (float)w - 12.f);
+    const bool popupWasOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    ImGui::BeginChild("##ViewportBar", ImVec2(barW, 26.f), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (ImGui::Button(u8"\ue115")) ImGui::OpenPopup("ViewportMenu");
+    if (ImGui::BeginPopup("ViewportMenu")) {
+        DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_, viewportFeatures, worldRenderer_.Stats().activeRayBackend));
+        if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride())) ImGui::TextDisabled("%s", legacy->displayName.c_str());
+        ImGui::TextWrapped("RT status: %s", worldRenderer_.Stats().backendReason.empty() ? "Awaiting first rendered frame" : worldRenderer_.Stats().backendReason.c_str());
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(u8"\ue1a5 Perspective \ue06d")) ImGui::OpenPopup("ViewportProjection");
+    if (ImGui::BeginPopup("ViewportProjection")) {
+        ImGui::MenuItem("Perspective", nullptr, true); ImGui::MenuItem("Top", nullptr, false, false);
+        ImGui::MenuItem("Front", nullptr, false, false); ImGui::MenuItem("Side", nullptr, false, false); ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    const int shading = std::clamp((int)world.GetScene().shadingModel, 0, 2);
+    ImGui::Text(u8"\ue178 Lit \u00b7 %s", kShading[shading]);
+    ImGui::SameLine(); ImGui::Checkbox("Depth View", &depthView_);
+    ImGui::SameLine(); if (ImGui::Button(u8"\ue0ba Show \ue06d")) ImGui::OpenPopup("ViewportShow");
+    if (ImGui::BeginPopup("ViewportShow")) {
+        ImGui::MenuItem("Colliders", nullptr, &showViewportColliders_);
+        ImGui::MenuItem("Light icons", nullptr, &showViewportLights_);
+        ImGui::MenuItem("Grid", nullptr, &showViewportGrid_); ImGui::EndPopup();
+    }
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), barW-170.f));
+    if (ImGui::Selectable(u8"\ue0e9 0.5", translationSnap_, 0, ImVec2(57,22))) translationSnap_ = !translationSnap_;
+    ImGui::SameLine(); if (ImGui::Selectable(u8"\ue527 15\u00b0", rotationSnap_, 0, ImVec2(55,22))) rotationSnap_ = !rotationSnap_;
+    ImGui::SameLine(); if (ImGui::Button(viewportMaximized_ ? u8"\ue11a" : u8"\ue112")) viewportMaximized_ = !viewportMaximized_;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(viewportMaximized_ ? "Restore viewport" : "Maximize viewport");
+    const bool barHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    ImGui::EndChild();
+    ImGui::PopStyleVar(4); ImGui::PopStyleColor(2);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const auto inside = [&](ImVec2 lo, ImVec2 hi) { return mouse.x >= lo.x && mouse.x < hi.x && mouse.y >= lo.y && mouse.y < hi.y; };
+    const bool popupOpen = popupWasOpen || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    const bool overlayBlocked = barHovered || inside(statsMin, statsMax) ||
+        (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
+    if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }
+
     if (shown)
     {
         // ---- transform gizmo (ImGuizmo) over the selected actor, editor only ----
@@ -1237,12 +1310,12 @@ void EditorEngine::DrawViewport()
         // rendered image in screen space. Edits decompose back into actor TRS.
         bool gizmoBusy = false;
         auto& actors = world.GetScene().Actors;
-        if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size())
+        if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size() && !FEditorOutliner::IsActorHidden(actors[selected_]))
         {
             ImGuizmo::SetOrthographic(false);
             ImGuizmo::AllowAxisFlip(false);   // keep axes fixed (no camera-facing flip)
             ImGuizmo::SetDrawlist();
-            const ImVec2 rmin = ImGui::GetItemRectMin();
+            const ImVec2 rmin = imageMin;
             ImGuizmo::SetRect(rmin.x, rmin.y, (float)w, (float)h);
 
             const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
@@ -1257,8 +1330,13 @@ void EditorEngine::DrawViewport()
 
             AActor* a = actors[selected_];
             glm::mat4 model = a->RootComponent->GetWorldMatrix();
+            const float translation[3] = { .5f, .5f, .5f };
+            const float rotation[3] = { 15.f, 15.f, 15.f };
+            const float* snap = gizmoOp_ == 0 && translationSnap_ ? translation : gizmoOp_ == 1 && rotationSnap_ ? rotation : nullptr;
+            ImGuizmo::Enable(!overlayBlocked || (!popupOpen && ImGuizmo::IsUsing()));
             const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
-                                                      op, mode, glm::value_ptr(model));
+                                                      op, mode, glm::value_ptr(model), nullptr, snap);
+            ImGuizmo::Enable(true);
 
             // Snapshot once at drag start: Manipulate only edits the local `model`
             // here -- the actor's TRS is still the pre-edit state until SetActor*
@@ -1282,23 +1360,23 @@ void EditorEngine::DrawViewport()
         }
 
         // Green collision wireframes over the viewport (box edges + sphere rings).
-        { const ImVec2 rm = ImGui::GetItemRectMin(); DrawColliders(cam, rm.x, rm.y, w, h); }
+        if (showViewportColliders_) DrawColliders(cam, imageMin.x, imageMin.y, w, h);
 
         // Latch fly-mode while RMB is held (so hover flicker during a drag does
         // not interrupt simultaneous rotate + WASD movement).
-        if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        if (!overlayBlocked && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
             flying_ = true;
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
             flying_ = false;
 
         if (flying_ && !playing_)
             UpdateEditorCamera(w, h);
-        else if (!playing_ && !gizmoBusy && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        else if (!playing_ && !overlayBlocked && !gizmoBusy && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             PickActor(w, h);
 
         // Mouse wheel over the viewport: dolly the camera along its forward axis
         // (zoom in/out). Shift = faster. -w is forward (ACamera convention).
-        if (!playing_ && ImGui::IsItemHovered() && !flying_)
+        if (!playing_ && !overlayBlocked && imageHovered && !flying_)
         {
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f)
@@ -1334,7 +1412,7 @@ void EditorEngine::UpdateEditorCamera(int /*w*/, int /*h*/)
 
 void EditorEngine::PickActor(int w, int h)
 {
-    const ImVec2 mn = ImGui::GetItemRectMin();
+    const ImVec2 mn(viewportImageX_, viewportImageY_);
     const ImVec2 mp = ImGui::GetIO().MousePos;
     const float fx = (mp.x - mn.x) / (float)w;          // 0..1 left->right
     const float fy = (mp.y - mn.y) / (float)h;          // 0..1 top->bottom
@@ -1348,6 +1426,7 @@ void EditorEngine::PickActor(int w, int h)
     float best = 1e30f; int bestIdx = -1;
     for (int i = 0; i < (int)actors.size(); ++i)
     {
+        if (!playing_ && FEditorOutliner::IsActorHidden(actors[i])) continue;
         UMeshComponent* mc = actors[i]->mesh;
         if (!mc || !mc->mesh) continue;
         float t, u, v; int tri;
@@ -1356,12 +1435,61 @@ void EditorEngine::PickActor(int w, int h)
     if (bestIdx >= 0) selected_ = bestIdx;
 }
 
+void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)
+{
+    const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
+    const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+    const glm::mat4 vp = proj * view;
+    auto project = [&](const glm::vec3& p, ImVec2& out) {
+        const glm::vec4 c = vp * glm::vec4(p, 1.f);
+        if (c.w <= 1e-4f) return false;
+        const glm::vec3 n = glm::vec3(c) / c.w;
+        out = ImVec2(imgX + (n.x * .5f + .5f) * w, imgY + (1.f - (n.y * .5f + .5f)) * h);
+        return true;
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(ImVec2(imgX, imgY), ImVec2(imgX+w, imgY+h), true);
+    if (showViewportGrid_) {
+        auto gridLine = [&](const glm::vec3& p, const glm::vec3& q, ImU32 color) {
+            glm::vec4 a=vp*glm::vec4(p,1.f), b=vp*glm::vec4(q,1.f);
+            const float nearW=.01f;
+            if (a.w<=nearW && b.w<=nearW) return;
+            if (a.w<=nearW) a += (b-a)*((nearW-a.w)/(b.w-a.w));
+            if (b.w<=nearW) b += (a-b)*((nearW-b.w)/(a.w-b.w));
+            const ImVec2 x(imgX+(a.x/a.w*.5f+.5f)*w,imgY+(1.f-(a.y/a.w*.5f+.5f))*h);
+            const ImVec2 y(imgX+(b.x/b.w*.5f+.5f)*w,imgY+(1.f-(b.y/b.w*.5f+.5f))*h);
+            draw->AddLine(x,y,color);
+        };
+        for (int i=-50; i<=50; ++i) {
+            const ImU32 color = i == 0 ? IM_COL32(110,135,110,125) : IM_COL32(120,130,145,60);
+            gridLine(glm::vec3((float)i,0,-50),glm::vec3((float)i,0,50),color);
+            gridLine(glm::vec3(-50,0,(float)i),glm::vec3(50,0,(float)i),color);
+        }
+    }
+    if (showViewportLights_) {
+        for (AActor* actor : ActiveWorld().GetScene().Actors) {
+            const auto* light = dynamic_cast<const ALight*>(actor);
+            if (!light || !light->lightComp || (!playing_ && FEditorOutliner::IsActorHidden(actor))) continue;
+            ImVec2 at;
+            if (!project(light->lightComp->GetWorldLocation(),at) || at.x<imgX || at.y<imgY || at.x>imgX+w || at.y>imgY+h) continue;
+            draw->AddCircle(at, 13.f, IM_COL32(242,193,78,180), 20, 1.f);
+            draw->AddText(ImVec2(at.x-7.f,at.y-7.f), IM_COL32(242,210,122,255), u8"\ue1c2");
+            const ImVec2 size = ImGui::CalcTextSize(actor->name.c_str());
+            const ImVec2 label(at.x-size.x*.5f,at.y+16.f);
+            draw->AddRectFilled(ImVec2(label.x-3.f,label.y-1.f), ImVec2(label.x+size.x+3.f,label.y+size.y+1.f), IM_COL32(0,0,0,160), 3.f);
+            draw->AddText(label, IM_COL32(230,230,230,255), actor->name.c_str());
+        }
+    }
+    draw->PopClipRect();
+}
+
 void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int w, int h)
 {
     // Only the SELECTED actor's collider, and only while its Collision component
     // is the one selected in Details (Unreal-style: collision shown on select).
     auto& actors = ActiveWorld().GetScene().Actors;
     if (detailComp_ != DetailCollision || selected_ < 0 || selected_ >= (int)actors.size()) return;
+    if (!playing_ && FEditorOutliner::IsActorHidden(actors[selected_])) return;
     UShapeComponent* sel = actors[selected_]->physics;
     if (!sel) return;
 

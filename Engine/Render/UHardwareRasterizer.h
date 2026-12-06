@@ -50,12 +50,23 @@ public:
                         std::uint64_t contextGeneration,
                         std::string* diagnostic = nullptr);
 
+    // DepthPrePass and BasePass share the GL error boundary: BasePass checks
+    // the accumulated errors; a texture upload can drain pre-existing errors.
+    // A standalone DepthPrePass call does not check GL errors.
+    bool RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& meshCache,
+                            UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
+                            std::string* diagnostic = nullptr);
+    bool RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
+                        UGPUMeshCache& meshCache, UHardwareGBuffer& gbuffer,
+                        std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
+
     bool IsReady() const { return program_ != 0; }
     unsigned Program() const { return program_; }
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
     std::uint64_t MaterialTextureUploads() const { return materialTextureUploads_; }
     std::uint64_t MaterialTextureUploadFailures() const { return materialTextureUploadFailures_; }
     std::uint64_t MaterialTextureHashComputations() const { return materialTextureHashComputations_; }
+    // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
     std::uint64_t ResourceAllocations() const { return resourceAllocations_; }
     std::uint64_t ReleasedResources() const { return releasedResources_; }
@@ -82,6 +93,8 @@ private:
     void ReleaseUnusedMaterialTextures() noexcept;
     void ClearMaterialTextures() noexcept;
     unsigned program_ = 0;
+    unsigned depthProgram_ = 0;
+    int depthModel_ = -1, depthView_ = -1, depthProjection_ = -1;
     static constexpr int ShaderPointLightCapacity = 16;
     struct FUniformLocations
     {

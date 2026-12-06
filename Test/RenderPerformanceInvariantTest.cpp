@@ -129,8 +129,10 @@ static void CheckFinalRendererSourceInvariants()
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
         gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
-    const std::string rasterDraw = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,\n                                         const FRenderQuality& quality");
+    const std::string rasterDepth = FunctionBody(rasterizerCpp,
+        "bool UHardwareRasterizer::RenderDepthPrePass(");
+    const std::string rasterBase = FunctionBody(rasterizerCpp,
+        "bool UHardwareRasterizer::RenderBasePass(");
     const std::string lightingDraw = FunctionBody(lightingCpp,
         "void ConfigureFullscreenState()");
     const std::string presentationDraw = FunctionBody(presentationCpp,
@@ -152,7 +154,8 @@ static void CheckFinalRendererSourceInvariants()
         return CountText(function, "glEnable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1;
     };
-    Require(operationalDisablesSRGB(rasterDraw) &&
+    Require(operationalDisablesSRGB(rasterDepth) &&
+        operationalDisablesSRGB(rasterBase) &&
         operationalDisablesSRGB(lightingDraw) &&
         operationalDisablesSRGB(presentationDraw) &&
         operationalDisablesSRGB(gl33Draw) &&

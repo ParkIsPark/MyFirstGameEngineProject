@@ -1154,7 +1154,6 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
             DescribeRayTracingStatus(features, worldRenderer_.Stats()).c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", worldRenderer_.Stats().backendReason.c_str());
         }
-        ImGui::SameLine(); ImGui::Checkbox("Depth", &depthView_);
         ImGui::SameLine();
         ImGui::TextDisabled("| Build: %s", buildMgr_.IsRunning() ? "Running" : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "OK" : "FAIL") : "Idle");
         ImGui::SameLine(ImGui::GetWindowWidth() - 100);

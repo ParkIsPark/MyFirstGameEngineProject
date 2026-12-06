@@ -6,6 +6,7 @@
 
 enum class ERenderPass
 {
+    DepthPrePass,
     HardwareGBuffer,
     RasterLighting,
     RayTracedEffects,

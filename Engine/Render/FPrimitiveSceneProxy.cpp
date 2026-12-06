@@ -1,7 +1,7 @@
 #include "FPrimitiveSceneProxy.h"
 #include "../Mesh/UMeshComponent.h"
 FMeshSceneProxy::FMeshSceneProxy(const UMeshComponent& component)
-    : Snapshot(MakeRenderMeshSnapshot(component)), SharedMaterial(component.sharedMaterial),
+    : Owner(component.GetOwner()), Snapshot(MakeRenderMeshSnapshot(component)), SharedMaterial(component.sharedMaterial),
       SharedRevision(SharedMaterial ? SharedMaterial->RuntimeRevision() : 0) {}
 
 bool FMeshSceneProxy::MaterialChanged() const {

@@ -18,6 +18,9 @@
 #include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
 
+#include <algorithm>
+#include <cmath>
+#include <vector>
 #include <cstddef>
 #include <filesystem>
 #include <limits>
@@ -244,6 +247,29 @@ const FResolvedRenderMaterial& MaterialFor(const FRenderMeshInstance& instance,
     return instance.materialSlots[resolvedSlot];
 }
 
+std::vector<const FRenderMeshInstance*> FrontToBack(const FRenderScene& scene)
+{
+    std::vector<const FRenderMeshInstance*> result;
+    result.reserve(scene.meshes.size());
+    for (const auto& instance : scene.meshes) result.push_back(&instance);
+    std::stable_sort(result.begin(), result.end(), [&](const auto* a, const auto* b) {
+        const glm::vec3 da = glm::vec3(a->modelTransform[3]) - scene.camera.eye;
+        const glm::vec3 db = glm::vec3(b->modelTransform[3]) - scene.camera.eye;
+        return glm::dot(da, da) < glm::dot(db, db);
+    });
+    return result;
+}
+void SceneMatrices(const FRenderScene& scene, glm::mat4& view, glm::mat4& projection)
+{
+    ACamera camera;
+    camera.eye = scene.camera.eye; camera.u = scene.camera.right; camera.v = scene.camera.up;
+    camera.w = scene.camera.backward; camera.l = scene.camera.left; camera.r = scene.camera.rightPlane;
+    camera.b = scene.camera.bottom; camera.t = scene.camera.top;
+    camera.d = scene.camera.nearDistance > 0.0f ? scene.camera.nearDistance : 0.1f;
+    view = FTransform::MakeView(camera);
+    projection = FTransform::MakeProjFCG(camera.l, camera.r, camera.b, camera.t, -camera.d, -1000.0f);
+}
+
 std::uint64_t TextureSignature(const Material& material)
 {
     std::uint64_t hash = 1469598103934665603ull;
@@ -449,6 +475,7 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
     {
         materialTextures_.clear(); // names belonged to the destroyed context
         program_ = 0;
+        depthProgram_ = 0;
         contextGeneration_ = 0;
     }
     GLint previousProgram = 0;
@@ -475,6 +502,9 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
     glAttachShader(createdProgram, geometry);
     glAttachShader(createdProgram, fragment);
     glLinkProgram(createdProgram);
+    const GLuint depthProgram = glCreateProgram();
+    glAttachShader(depthProgram, vertex);
+    glLinkProgram(depthProgram);
     glDeleteShader(vertex);
     glDeleteShader(geometry);
     glDeleteShader(fragment);
@@ -490,11 +520,27 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
         log.resize(static_cast<std::size_t>(written));
         error = "Hardware raster program link failed: " + log;
         glDeleteProgram(createdProgram);
+        glDeleteProgram(depthProgram);
         if (diagnostic) *diagnostic = error;
         return false;
     }
+    GLint depthLinked = GL_FALSE;
+    glGetProgramiv(depthProgram, GL_LINK_STATUS, &depthLinked);
+    if (depthLinked != GL_TRUE) {
+        GLint length = 0; glGetProgramiv(depthProgram, GL_INFO_LOG_LENGTH, &length);
+        std::string log(static_cast<std::size_t>(length > 1 ? length : 1), '\0');
+        GLsizei written = 0; glGetProgramInfoLog(depthProgram, static_cast<GLsizei>(log.size()), &written, log.data());
+        log.resize(static_cast<std::size_t>(written));
+        glDeleteProgram(createdProgram); glDeleteProgram(depthProgram);
+        if (diagnostic) *diagnostic = "Hardware depth program link failed: " + log;
+        return false;
+    }
     program_ = createdProgram;
-    ++resourceAllocations_;
+    depthProgram_ = depthProgram;
+    resourceAllocations_ += 2;
+    depthModel_ = glGetUniformLocation(depthProgram_, "uModel");
+    depthView_ = glGetUniformLocation(depthProgram_, "uView");
+    depthProjection_ = glGetUniformLocation(depthProgram_, "uProjection");
     contextGeneration_ = contextGeneration;
     GLint geometryUniformComponents = 0;
     GLint geometryTextureUnits = 0;
@@ -503,8 +549,10 @@ bool UHardwareRasterizer::Init(std::uint64_t contextGeneration,
     if (geometryTextureUnits < 2 || geometryUniformComponents < 160)
     {
         glDeleteProgram(program_);
-        ++releasedResources_;
+        glDeleteProgram(depthProgram_);
+        releasedResources_ += 2;
         program_ = 0;
+        depthProgram_ = 0;
         contextGeneration_ = 0;
         if (diagnostic)
             *diagnostic = "Hardware raster Gouraud/Flat lighting exceeds geometry-stage GL3.3 limits";
@@ -554,9 +602,12 @@ void UHardwareRasterizer::Shutdown() noexcept
         contextGeneration_ == ActiveRenderTargetContextGeneration())
     {
         glDeleteProgram(program_);
-        ++releasedResources_;
+        glDeleteProgram(depthProgram_);
+        releasedResources_ += 2;
     }
     program_ = 0;
+    depthProgram_ = 0;
+    depthModel_ = depthView_ = depthProjection_ = -1;
     uniforms_ = {};
     contextGeneration_ = 0;
     pointLightLimit_ = 0;
@@ -703,6 +754,7 @@ void UHardwareRasterizer::ClearMaterialTextures() noexcept
 std::uint64_t UHardwareRasterizer::ResourceIdentity() const
 {
     std::uint64_t value = (1469598103934665603ull ^ program_) * 1099511628211ull;
+    value = (value ^ depthProgram_) * 1099511628211ull;
     for (const auto& entry : materialTextures_)
     {
         value = (value ^ entry.second.texture) * 1099511628211ull;
@@ -723,6 +775,79 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
 }
 
 bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
+                                         const FRenderQuality& quality,
+                                         UGPUMeshCache& meshCache,
+                                         UHardwareGBuffer& gbuffer,
+                                         std::uint64_t contextGeneration,
+                                         std::string* diagnostic)
+{
+    return RenderDepthPrePass(scene, meshCache, gbuffer, contextGeneration, diagnostic) &&
+        RenderBasePass(scene, quality, meshCache, gbuffer, contextGeneration, diagnostic);
+}
+
+bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene,
+                                              UGPUMeshCache& meshCache,
+                                              UHardwareGBuffer& gbuffer,
+                                              std::uint64_t contextGeneration,
+                                              std::string* diagnostic)
+{
+    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration()) {
+        if (diagnostic) *diagnostic = "Hardware depth context generation does not match the active context";
+        return false;
+    }
+    if ((!program_ || contextGeneration_ != contextGeneration) && !Init(contextGeneration, diagnostic)) return false;
+    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration) {
+        if (diagnostic) *diagnostic = "Hardware depth G-buffer is invalid for this context";
+        return false;
+    }
+    const FGeometryState state = CaptureGeometryState();
+    if (!gbuffer.BindForGeometry()) { if (diagnostic) *diagnostic = "Hardware depth G-buffer binding failed"; return false; }
+    FGeometryStateGuard restore(gbuffer, state);
+    for (GLuint i = 0; i < GeometryDrawBufferCount; ++i) {
+        glDisablei(GL_BLEND, i); glColorMaski(i, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_STENCIL_TEST);
+    glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE); glDisable(GL_FRAMEBUFFER_SRGB);
+    glDisable(GL_DITHER); glDisable(GL_PRIMITIVE_RESTART); glDisable(GL_DEPTH_CLAMP); glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthRange(0.0, 1.0); glPolygonMode(GL_FRONT_AND_BACK, GL_FILL); glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE); gbuffer.Clear();
+    for (GLuint i = 0; i < GeometryDrawBufferCount; ++i) glColorMaski(i, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glUseProgram(depthProgram_);
+    glm::mat4 view, projection; SceneMatrices(scene, view, projection);
+    glUniformMatrix4fv(depthView_, 1, GL_FALSE, glm::value_ptr(view));
+    glUniformMatrix4fv(depthProjection_, 1, GL_FALSE, glm::value_ptr(projection));
+    try {
+        for (const auto* instance : FrontToBack(scene)) {
+            if (!instance->mesh || !ValidMesh(*instance->mesh)) continue;
+            const auto& resource = meshCache.Acquire(*instance->mesh, contextGeneration);
+            if (!resource.vao || !resource.indexCount) continue;
+            glBindVertexArray(resource.vao);
+            glUniformMatrix4fv(depthModel_, 1, GL_FALSE, glm::value_ptr(instance->modelTransform));
+            const std::size_t count = resource.indexCount / 3;
+            const bool mapped = instance->triangleMaterialSlots && instance->triangleMaterialSlotCount >= count;
+            for (std::size_t first = 0; first < count;) {
+                const auto slot = mapped ? (*instance->triangleMaterialSlots)[first] : 0u;
+                std::size_t end = first + 1;
+                if (mapped) while (end < count && (*instance->triangleMaterialSlots)[end] == slot) ++end;
+                else end = count;
+                std::uint32_t identity = 0;
+                if (MaterialFor(*instance, slot, identity).blendMode == EMaterialBlendMode::Opaque)
+                    glDrawElements(GL_TRIANGLES, static_cast<GLsizei>((end-first)*3), GL_UNSIGNED_INT,
+                                   reinterpret_cast<const void*>(first*3*sizeof(std::uint32_t)));
+                first = end;
+            }
+        }
+    } catch (const std::exception& error) {
+        if (diagnostic) *diagnostic = std::string("Hardware depth geometry failed: ") + error.what();
+        return false;
+    }
+    // Keep the geometry error boundary in BasePass: texture upload may drain a
+    // pre-existing GL error before its capability probe, as it did before the split.
+    if (diagnostic) diagnostic->clear();
+    return true;
+}
+
+bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene,
                                          const FRenderQuality& quality,
                                          UGPUMeshCache& meshCache,
                                          UHardwareGBuffer& gbuffer,
@@ -771,10 +896,9 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
     glDepthRange(0.0, 1.0);
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
     glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_EQUAL);
+    glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE); // mirrored meshes remain visible; winding may vary in imported assets.
-    gbuffer.Clear();
     glUseProgram(program_);
     ++materialTextureFrame_;
     materialSignaturesThisFrame_.clear();
@@ -797,19 +921,8 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
                      glm::value_ptr(scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity));
     }
 
-    ACamera camera;
-    camera.eye = scene.camera.eye;
-    camera.u = scene.camera.right;
-    camera.v = scene.camera.up;
-    camera.w = scene.camera.backward;
-    camera.l = scene.camera.left;
-    camera.r = scene.camera.rightPlane;
-    camera.b = scene.camera.bottom;
-    camera.t = scene.camera.top;
-    camera.d = scene.camera.nearDistance > 0.0f ? scene.camera.nearDistance : 0.1f;
-    const glm::mat4 view = FTransform::MakeView(camera);
-    const glm::mat4 projection = FTransform::MakeProjFCG(
-        camera.l, camera.r, camera.b, camera.t, -camera.d, -1000.0f);
+    glm::mat4 view, projection;
+    SceneMatrices(scene, view, projection);
     glUniformMatrix4fv(uniforms_.view, 1, GL_FALSE,
                        glm::value_ptr(view));
     glUniformMatrix4fv(uniforms_.projection, 1, GL_FALSE,
@@ -817,8 +930,12 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
 
     try
     {
-        for (const FRenderMeshInstance& instance : scene.meshes)
+        const auto sorted = FrontToBack(scene);
+        bool hasTranslucent = false;
+        for (int phase = 0; phase < 2 && (phase == 0 || hasTranslucent); ++phase)
+        for (std::size_t index = 0; index < scene.meshes.size(); ++index)
         {
+            const FRenderMeshInstance& instance = phase == 0 ? *sorted[index] : scene.meshes[index];
             if (!instance.mesh || !ValidMesh(*instance.mesh)) continue;
             const FGPUMeshResource& resource = meshCache.Acquire(
                 *instance.mesh, contextGeneration);
@@ -853,6 +970,11 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,
                 std::uint32_t materialIdentity = 0;
                 const FResolvedRenderMaterial& material =
                     MaterialFor(instance, slot, materialIdentity);
+                const bool opaque = material.blendMode == EMaterialBlendMode::Opaque;
+                if (phase == 0 && !opaque) hasTranslucent = true;
+                if (opaque != (phase == 0)) { firstTriangle = endTriangle; continue; }
+                glDepthFunc(opaque ? GL_EQUAL : GL_LESS);
+                glDepthMask(opaque ? GL_FALSE : GL_TRUE);
                 unsigned texture = 0;
                 std::string textureDiagnostic;
                 if (!ResolveMaterialTexture(material.source, contextGeneration,

@@ -235,6 +235,7 @@
     <ClInclude Include="Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="Engine\Render\FRenderScene.h" />
     <ClInclude Include="Engine\Render\FScene.h" />
+    <ClInclude Include="Engine\Render\FSceneView.h" />
     <ClInclude Include="Engine\Render\FPrimitiveSceneProxy.h" />
     <ClInclude Include="Engine\Render\RenderCommand.h" />
     <ClInclude Include="Engine\Render\FRenderHistory.h" />

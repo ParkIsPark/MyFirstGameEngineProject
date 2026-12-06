@@ -1,5 +1,6 @@
 #include "FRenderScene.h"
 #include "FScene.h"
+#include "FSceneView.h"
 #include "FPrimitiveSceneProxy.h"
 
 #include "AActor.h"
@@ -75,7 +76,7 @@ FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
     return instance;
 }
 
-FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
+FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions)
 {
     FRenderScene result;
     result.camera.eye = camera.eye;
@@ -117,14 +118,16 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
     if (const FScene* renderScene = world.GetRenderScene()) {
         for (size_t i = 0; i < renderScene->Proxies.size(); ++i) {
             const auto* proxy = static_cast<const FMeshSceneProxy*>(renderScene->Proxies[i]);
-            appendMesh(proxy->Snapshot, renderScene->PrimitiveTransforms[i], renderScene->NormalTransforms[i]);
+            if (!viewOptions || !viewOptions->hiddenActors.count(proxy->Owner))
+                appendMesh(proxy->Snapshot, renderScene->PrimitiveTransforms[i], renderScene->NormalTransforms[i]);
         }
     }
     for (const AActor* actor : scene.Actors)
     {
         if (!actor) continue;
         const UMeshComponent* component = actor->mesh;
-        if (!world.GetRenderScene() && component && component->mesh) {
+        if (!world.GetRenderScene() && component && component->mesh &&
+            (!viewOptions || !viewOptions->hiddenActors.count(actor))) {
             const glm::mat4 transform = component->GetWorldMatrix();
             const glm::mat3 model3(transform);
             const float determinant = glm::determinant(model3);
@@ -132,6 +135,7 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
                 std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f));
         }
 
+        if (viewOptions && viewOptions->hiddenActors.count(actor)) continue;
         const ALight* light = dynamic_cast<const ALight*>(actor);
         if (!light || !light->lightComp) continue;
         if (const auto* point = dynamic_cast<const PointLightComponent*>(light->lightComp))

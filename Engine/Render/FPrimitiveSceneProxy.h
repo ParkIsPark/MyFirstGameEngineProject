@@ -2,6 +2,7 @@
 #include "FRenderScene.h"
 #include <cstdint>
 class UMeshComponent;
+class AActor;
 class FPrimitiveSceneProxy;
 struct FPrimitiveSceneInfo { FPrimitiveSceneProxy* Proxy = nullptr; int32_t PackedIndex = -1; };
 class FPrimitiveSceneProxy {
@@ -16,6 +17,7 @@ class FMeshSceneProxy : public FPrimitiveSceneProxy {
 public:
     explicit FMeshSceneProxy(const UMeshComponent& component);
     bool MaterialChanged() const;
+    const AActor* Owner = nullptr;
     FRenderMeshInstance Snapshot;
     const Material* SharedMaterial = nullptr;
     std::uint64_t SharedRevision = 0;

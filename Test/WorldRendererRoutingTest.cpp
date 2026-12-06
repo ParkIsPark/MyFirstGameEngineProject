@@ -13,6 +13,8 @@
 #include "UGBuffer.h"
 #include "URasterizer.h"
 #include "FSceneRenderer.h"
+#include "FScene.h"
+#include "FSceneView.h"
 
 #include "AActor.h"
 #include "ACamera.h"
@@ -23,6 +25,8 @@
 #include "UMeshComponent.h"
 #include "UWorld.h"
 
+#include <algorithm>
+#include <iterator>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -254,6 +258,61 @@ public:
     std::vector<ERenderPass> plan;
 };
 
+void CheckHiddenActorsAndDepthPlan()
+{
+    auto meshA = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
+    auto meshB = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(2.f)));
+    FScene persistent; UWorld world;
+    auto* hidden = new AActor; auto* hiddenMesh = new UMeshComponent; hiddenMesh->mesh = meshA.get(); hidden->SetMesh(hiddenMesh); world.Spawn(hidden);
+    auto* visible = new AActor; auto* visibleMesh = new UMeshComponent; visibleMesh->mesh = meshB.get(); visible->SetMesh(visibleMesh); world.Spawn(visible);
+    auto* hiddenPoint = new ALight(); hiddenPoint->SetActorLocation(glm::vec3(1.f,2.f,3.f));
+    hiddenPoint->SetLightComponent(new PointLightComponent(glm::vec3(1.f,0.f,0.f), glm::vec3(2.f))); world.Spawn(hiddenPoint);
+    auto* visiblePoint = new ALight(); visiblePoint->SetActorLocation(glm::vec3(4.f,5.f,6.f));
+    visiblePoint->SetLightComponent(new PointLightComponent(glm::vec3(0.f,1.f,0.f), glm::vec3(3.f))); world.Spawn(visiblePoint);
+    auto* hiddenEnvironment = new ALight();
+    auto* environment = new EnvironmentLightComponent(glm::vec3(.2f,.4f,.6f), glm::vec3(2.f));
+    environment->skyTexPath = "Content/hidden.hdr"; environment->horizonColor = glm::vec3(.8f); environment->skyExp = 7.f;
+    hiddenEnvironment->SetLightComponent(environment); world.Spawn(hiddenEnvironment);
+    UWorld noEnvironment;
+    noEnvironment.GetScene().skyHDRI = world.GetScene().skyHDRI;
+    const auto emptyScene = ExtractRenderScene(noEnvironment, noEnvironment.GetCamera());
+    const auto defaultEnvironment = emptyScene.environment;
+    auto spy = std::make_unique<FSpyWorldRenderExecutor>(); auto* observed = spy.get();
+    FSceneRenderer renderer(std::move(spy)); FRenderTarget target = FRenderTarget::DefaultFramebuffer(64,64,9);
+    FRenderFeatures features; features.rayTracing = false; FRenderQuality quality; FBackendSelection backend;
+    FSceneViewOptions options; options.hiddenActors.insert(hidden);
+    options.hiddenActors.insert(hiddenPoint); options.hiddenActors.insert(hiddenEnvironment);
+    for (bool attach : {false, true}) {
+        world.SetRenderScene(attach ? &persistent : nullptr);
+        Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "hidden actor render request");
+        Require(observed->scene.meshes.size()==1 && observed->scene.meshes[0].mesh==meshB.get(), "hidden actor excluded; other actor retained");
+        Require(observed->scene.pointLights.size()==1 && observed->scene.pointLights[0].worldPosition==glm::vec3(4.f,5.f,6.f) &&
+                observed->scene.pointLights[0].sourceIntensity==glm::vec3(0.f,3.f,0.f), "hidden point light excluded; other light retained");
+        const auto& env = observed->scene.environment;
+        Require(env.skyPath==defaultEnvironment.skyPath && env.tint==defaultEnvironment.tint && env.horizon==defaultEnvironment.horizon &&
+                env.zenith==defaultEnvironment.zenith && env.exponent==defaultEnvironment.exponent, "hidden environment uses no-environment defaults");
+        const auto pre=std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::DepthPrePass);
+        Require(pre!=observed->plan.end() && std::next(pre)!=observed->plan.end() && *std::next(pre)==ERenderPass::HardwareGBuffer, "DepthPrePass immediately precedes GBuffer");
+        Require(std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(), "RT off omits ray pass");
+        options.hiddenActors.insert(visiblePoint);
+        Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "all lights hidden render request");
+        Require(observed->scene.usesDefaultPointLight == emptyScene.usesDefaultPointLight &&
+                observed->scene.pointLights.size() == emptyScene.pointLights.size() &&
+                observed->scene.pointLights[0].worldPosition == emptyScene.pointLights[0].worldPosition &&
+                observed->scene.pointLights[0].sourceIntensity == emptyScene.pointLights[0].sourceIntensity,
+                "all hidden point lights use the existing no-light fallback");
+        options.hiddenActors.erase(visiblePoint);
+    }
+    world.GetScene().shadingModel = 0;
+    features.rayTracing = true; backend.rayTracingEnabled = true;
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "Flat render request");
+    Require(!observed->features.rayTracing &&
+            std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(),
+            "Flat shading suppresses ray effects without changing authored features");
+    Require(features.rayTracing, "Flat shading preserves authored RT setting");
+    world.SetRenderScene(nullptr);
+}
+
 void CheckSceneExtractionAndRouting()
 {
     UWorld world;
@@ -342,7 +401,7 @@ void CheckSceneExtractionAndRouting()
     assert(observed->target->Width() == 800 && observed->target->Height() == 400);
     assert(observed->internalWidth == 1600 && observed->internalHeight == 800);
     assert(observed->features.hardwareRaster);
-    assert(observed->features.rayTracing);
+    assert(!observed->features.rayTracing); // Gouraud does not execute ray effects.
     assert(!observed->features.rayTracedShadows);
     assert(observed->features.rayTracedGI);
     assert(!observed->features.rayTracedReflections);
@@ -350,9 +409,9 @@ void CheckSceneExtractionAndRouting()
     assert(observed->quality.giSamples == 17);
     assert(observed->backend.available && observed->backend.rayTracingEnabled);
     assert(observed->plan == std::vector<ERenderPass>({
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
-        ERenderPass::RayTracedEffects,
         ERenderPass::Composite,
     }));
 
@@ -432,6 +491,7 @@ void CheckDefaultLightAndTargetValidation()
     assert(observed->scene.usesDefaultPointLight);
     assert(observed->scene.pointLights[0].worldPosition == glm::vec3(6.0f, 8.0f, 2.0f));
     assert(observed->plan == std::vector<ERenderPass>({
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
         ERenderPass::Composite,
@@ -495,7 +555,7 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     assert(observed->backend.requested == ERayTracingBackend::ComputeGL43);
     assert(observed->features.rayTracingBackend == ERayTracingBackend::ComputeGL43);
     assert(observed->features.rayTracing); // authored request is preserved; plan is session-effective
-    assert(observed->plan.size() == 3);
+    assert(observed->plan.size() == 4);
 
     features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
     FBackendSelection compatible;
@@ -508,8 +568,8 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     assert(observed->calls == 2);
     assert(observed->backend.requested == ERayTracingBackend::CompatibleGL33);
     assert(observed->features.rayTracing);
-    assert(observed->plan.size() == 4);
-    assert(observed->plan[2] == ERenderPass::RayTracedEffects);
+    assert(observed->plan.size() == 5);
+    assert(observed->plan[3] == ERenderPass::RayTracedEffects);
 }
 
 UMesh* MakeTwoMaterialMesh()
@@ -740,6 +800,7 @@ int main()
 {
     CheckNormalRouteSourceIsolation();
     CheckDeprecatedOverrideFactoryIsExplicitAndLazy();
+    CheckHiddenActorsAndDepthPlan();
     CheckSceneExtractionAndRouting();
     CheckDefaultLightAndTargetValidation();
     CheckNeutralRayOutputs();

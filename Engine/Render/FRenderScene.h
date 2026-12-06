@@ -14,6 +14,7 @@ class ACamera;
 struct Material;
 class UMesh;
 class UWorld;
+struct FSceneViewOptions;
 
 struct FRenderCamera
 {
@@ -110,7 +111,7 @@ struct FRenderScene
     FRenderEnvironment environment;
 };
 
-FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera);
+FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr);
 
 class UMeshComponent;
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);

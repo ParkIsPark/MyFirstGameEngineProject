@@ -260,6 +260,7 @@
     <ClInclude Include="Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FScene.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FSceneView.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FPrimitiveSceneProxy.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\RenderCommand.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderHistory.h"><Filter>Engine\Render</Filter></ClInclude>

@@ -20,6 +20,7 @@ void RequirePlan(const FRenderFeatures& features,
 void CheckRasterOnlyPlans()
 {
     const std::initializer_list<ERenderPass> rasterOnly = {
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
         ERenderPass::Composite,
@@ -51,6 +52,7 @@ void CheckRasterOnlyPlans()
 void CheckEachRayEffectSchedulesOnePass()
 {
     const std::initializer_list<ERenderPass> withRayEffects = {
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
         ERenderPass::RayTracedEffects,
@@ -88,6 +90,7 @@ void CheckEachRayEffectSchedulesOnePass()
 void CheckBackendDoesNotAffectOrdering()
 {
     const std::vector<ERenderPass> expected = {
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
         ERenderPass::RayTracedEffects,
@@ -117,7 +120,7 @@ void CheckPlansAreFreshAndDeterministic()
     first.clear();
 
     assert(BuildRenderPipelinePlan(features) == second);
-    assert(second.size() == 4);
+    assert(second.size() == 5);
 }
 } // namespace
 

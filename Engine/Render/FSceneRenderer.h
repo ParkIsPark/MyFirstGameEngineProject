@@ -24,6 +24,7 @@ class UHybridPresentationPass;
 class URayEffectsReconstruction;
 class FTemporalSequence;
 class UWorld;
+struct FSceneViewOptions;
 
 struct FWorldRenderRequest
 {
@@ -40,6 +41,7 @@ struct FWorldRenderRequest
 struct FWorldRendererStats
 {
     // Cumulative for this renderer's lifetime, including Shutdown/Init cycles.
+    // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t hardwareDrawCalls = 0;
     std::uint64_t geometryUploads = 0;
     std::uint64_t geometryReuploads = 0;
@@ -157,7 +159,8 @@ public:
                 const FRenderFeatures& features,
                 const FRenderQuality& quality,
                 const FBackendSelection& backendSelection,
-                std::uint64_t expectedContextGeneration = 0);
+                std::uint64_t expectedContextGeneration = 0,
+                const FSceneViewOptions* viewOptions = nullptr);
     const FWorldRendererStats& Stats() const;
 
 private:
