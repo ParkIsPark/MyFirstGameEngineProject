@@ -85,7 +85,7 @@ public:
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
 
-    // UWorldRenderer pairs Begin/End around every executor call. End restores
+    // FSceneRenderer pairs Begin/End around every executor call. End restores
     // the caller's independent read/draw framebuffers and viewport, including failures.
     bool Begin();
     void End() noexcept;

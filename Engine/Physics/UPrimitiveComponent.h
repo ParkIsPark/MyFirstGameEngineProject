@@ -3,6 +3,8 @@
 #include "../World/USceneComponent.h"
 
 class AActor;
+class FScene;
+class FPrimitiveSceneProxy;
 
 // Collision shape kind, used by UPhysicsWorld's narrowphase dispatch.
 enum class EShape { Sphere, Box, Capsule };
@@ -40,7 +42,21 @@ public:
 
     UPrimitiveComponent() = default;
     explicit UPrimitiveComponent(AActor* owner) : USceneComponent(owner) {}
-    virtual ~UPrimitiveComponent() = default;
+    UPrimitiveComponent(const UPrimitiveComponent& other) : USceneComponent(other) { *this = other; }
+    UPrimitiveComponent& operator=(const UPrimitiveComponent& other) {
+        if (this != &other) {
+            USceneComponent::operator=(other);
+            mass = other.mass; restitution = other.restitution; friction = other.friction;
+            bAffectedByGravity = other.bAffectedByGravity; bSimulate = other.bSimulate;
+            velocity = other.velocity; force = other.force; isGrounded = other.isGrounded;
+        }
+        return *this;
+    }
+    virtual ~UPrimitiveComponent();
+    virtual FPrimitiveSceneProxy* CreateSceneProxy() { return nullptr; }
+    void DoDeferredRenderUpdates() override;
+    FPrimitiveSceneProxy* SceneProxy = nullptr;
+    FScene* RenderScene = nullptr;
     std::string_view TypeName() const override { return "Primitive"; }
     void Serialize(FArchive& ar) override;
 

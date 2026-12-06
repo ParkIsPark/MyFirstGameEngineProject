@@ -139,14 +139,14 @@ public:
     virtual bool Execute(const FWorldRenderRequest& request) = 0;
 };
 
-class UWorldRenderer
+class FSceneRenderer
 {
 public:
-    UWorldRenderer();
-    explicit UWorldRenderer(std::unique_ptr<IWorldRenderExecutor> executor);
-    ~UWorldRenderer();
-    UWorldRenderer(const UWorldRenderer&) = delete;
-    UWorldRenderer& operator=(const UWorldRenderer&) = delete;
+    FSceneRenderer();
+    explicit FSceneRenderer(std::unique_ptr<IWorldRenderExecutor> executor);
+    ~FSceneRenderer();
+    FSceneRenderer(const FSceneRenderer&) = delete;
+    FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
     void Init();
     void Shutdown() noexcept;

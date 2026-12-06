@@ -1,12 +1,13 @@
 #pragma once
 #include "Engine.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FViewportClient.h"
 #include <string>
 
 // ---------------------------------------------------------------------------
 // GameEngine (P9) — the standalone GAME runtime: an Engine with NO editor/ImGui.
 // It loads a .world, runs the world lifecycle (BeginPlay -> physics + actor tick),
-// and renders it with the world's named render features via UWorldRenderer.
+// and renders it with the world's named render features via FSceneRenderer.
 //
 // This is what `Test.exe --game <world>` launches, what the editor's
 // "Play (Window)" spawns as a separate process, and what a packaged game
@@ -26,8 +27,11 @@ protected:
     void    Render() override;        // render per the world's render mode
 
 private:
+    friend class FGameViewportClient;
+    void RenderViewport(FSceneRenderer& renderer);
     std::string    worldPath_;
-    UWorldRenderer worldRenderer_;
+    FSceneRenderer worldRenderer_;
+    FGameViewportClient viewportClient_{*this};
     FRenderTarget  backbufferTarget_;
     FRenderQuality renderQuality_;
 };

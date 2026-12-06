@@ -60,7 +60,7 @@
 #include "URasterLightingPass.h"
 #include "UHybridPresentationPass.h"
 #include "USkyHDRI.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
 #include "FRenderTarget.h"
 #include "FRenderQuality.h"
 #include "FRenderMath.h"
@@ -2175,7 +2175,7 @@ public:
                   hdriGeometryDelta > 0.01f);
             std::remove(parityHDRPath);
 
-            UWorldRenderer worldRenderer;
+            FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget viewport = FRenderTarget::TextureViewport(
                 64, 64, ContextGeneration());
@@ -2203,7 +2203,7 @@ public:
             glBindFramebuffer(GL_READ_FRAMEBUFFER, viewport.Identity());
             glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, routedPixels.data());
             glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-            check("normal UWorldRenderer routes fixture through hardware output",
+            check("normal FSceneRenderer routes fixture through hardware output",
                   routed && routedAgain && routedWithPendingRT &&
                   imageEnergy(routedPixels) > 1000u &&
                   fixtureWorld->GetScene().outputImage == cpuSentinel);
@@ -5311,7 +5311,7 @@ public:
             ACamera& routedCamera = routedWorld->GetCamera();
             routedCamera.SetOrientation(routedCamera.yaw, routedCamera.pitch);
             routedCamera.SetFOV(routedCamera.fov, 1.0f);
-            UWorldRenderer worldRenderer;
+            FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget routedTarget = FRenderTarget::TextureViewport(
                 64, 64, ContextGeneration());
@@ -5399,7 +5399,7 @@ public:
                 routedTarget, routedFeatures, routedQuality, routedSelection,
                 ContextGeneration());
             const auto resetPixels = readTarget(routedTarget);
-            UWorldRenderer freshRenderer;
+            FSceneRenderer freshRenderer;
             freshRenderer.Init();
             FRenderTarget freshTarget = FRenderTarget::TextureViewport(
                 64, 64, ContextGeneration());
@@ -5417,7 +5417,7 @@ public:
             freshTarget.Release();
             worldRenderer.Shutdown();
         }
-        check("UWorldRenderer factory scheduler executes the real GL33 ray path",
+        check("FSceneRenderer factory scheduler executes the real GL33 ray path",
               routedWorld != nullptr && routedRayEffects);
 
         if (computeQualityAvailable)
@@ -5431,7 +5431,7 @@ public:
                 computeRoutedCamera.SetOrientation(
                     computeRoutedCamera.yaw, computeRoutedCamera.pitch);
                 computeRoutedCamera.SetFOV(computeRoutedCamera.fov, 1.0f);
-                UWorldRenderer computeWorldRenderer;
+                FSceneRenderer computeWorldRenderer;
                 computeWorldRenderer.Init();
                 FRenderTarget computeRoutedTarget =
                     FRenderTarget::TextureViewport(
@@ -5480,7 +5480,7 @@ public:
                     routedStats.cpuFramebufferUploads == 0u;
                 computeWorldRenderer.Shutdown();
             }
-            check("UWorldRenderer explicit Compatible then Auto promotes to Compute with zero CPU bridges",
+            check("FSceneRenderer explicit Compatible then Auto promotes to Compute with zero CPU bridges",
                   computeRoutedWorld != nullptr && computeRoutedRayEffects);
         }
 
@@ -5655,7 +5655,7 @@ public:
                 CreateDeprecatedWorldRenderExecutor(
                     ELegacyRendererOverride::SoftwareRasterizer);
             IDeprecatedWorldRenderExecutor* observed = software.get();
-            UWorldRenderer routed(std::move(software));
+            FSceneRenderer routed(std::move(software));
             routed.Init();
             routed.Init();
             const bool firstRender = routed.Render(
@@ -5690,7 +5690,7 @@ public:
                 CreateDeprecatedWorldRenderExecutor(
                     ELegacyRendererOverride::PureGPURayTracer);
             IDeprecatedWorldRenderExecutor* observed = pureGPU.get();
-            UWorldRenderer routed(std::move(pureGPU));
+            FSceneRenderer routed(std::move(pureGPU));
             routed.Init();
             routed.Init();
             const bool firstRender = routed.Render(
@@ -5728,7 +5728,7 @@ public:
         passed = 0; failed = 0;
         int developerWarnings = 0;
         int normalCalls = 0;
-        UWorldRenderer normalRenderer;
+        FSceneRenderer normalRenderer;
         normalRenderer.Init();
         FDeveloperOverrideController developer(CreateDeveloperWorldRenderRoute,
             [&](const std::string&) { ++developerWarnings; });
@@ -5899,7 +5899,7 @@ public:
                     (float(i / 32) - 15.5f) * .09f, -5));
                 world.Spawn(actor);
             }
-            UWorldRenderer renderer; renderer.Init();
+            FSceneRenderer renderer; renderer.Init();
             FRenderTarget target = FRenderTarget::TextureViewport(64, 64, ContextGeneration());
             FRenderFeatures features;
             FRenderQuality quality; quality.giSamples = 1; quality.giBounces = 1;
@@ -6117,23 +6117,22 @@ public:
         for (int frame = 0; frame != 3; ++frame)
         {
             glfwPollEvents();
-            IUIFrame* ui = UIFrame();
-            ui->BeginFrame();
             Tick(1.0f / 60.0f);
-            ui->EndFrame();
         }
         const auto stats = RendererStats();
+        const auto outsideUI = ViewportCallsOutsideUI(), insideUI = ViewportCallsInsideUI();
         OnShutdown();
-        const bool ok = stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
+        const bool ok = outsideUI > 0 && insideUI == 0 && stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
             stats.outputWidth > 0 && stats.outputHeight > 0 &&
             stats.internalWidth == stats.outputWidth * ssaa &&
             stats.internalHeight == stats.outputHeight * ssaa &&
             stats.cpuFramebufferGenerations == 0 && stats.cpuFramebufferUploads == 0 && stats.cpuReadbacks == 0 &&
             (rayTracing ? stats.rayBackendCalls > 0 : stats.rayFactoryCalls == 0);
-        std::printf("[%s] production Editor Render -> DrawViewport -> UWorldRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
+        std::printf("[%s] production Editor Render -> FEditorViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
             stats.compositePasses);
+        std::printf("[Editor viewport calls] outside UI=%llu inside UI=%llu\n", outsideUI, insideUI);
         return ok ? 0 : 1;
     }
 };
@@ -6152,11 +6151,13 @@ public:
         component->mesh = cube.get(); actor->SetMesh(component);
         actor->SetActorLocation(glm::vec3(0, 0, -5)); world_->Spawn(actor);
         world_->GetScene().renderFeatures.rayTracing = rayTracing;
+        AttachRenderScene(world_);
         world_->BeginPlay();
-        for (int frame = 0; frame != 3; ++frame) Render();
+        for (int frame = 0; frame != 3; ++frame) { world_->SendAllEndOfFrameUpdates(); Render(); }
         world_->EndPlay();
         const auto stats = RendererStats();
         OnShutdown();
+        DetachRenderScene();
         delete world_; world_ = nullptr;
         const bool ok = stats.hardwareDrawCalls == 3 && stats.compositePasses == 3 &&
             stats.outputWidth == Width() && stats.outputHeight == Height() &&
@@ -6164,7 +6165,7 @@ public:
             stats.internalHeight == Height() * ssaa &&
             stats.cpuFramebufferGenerations == 0 && stats.cpuFramebufferUploads == 0 && stats.cpuReadbacks == 0 &&
             (rayTracing ? stats.rayBackendCalls == 3 : stats.rayFactoryCalls == 0);
-        std::printf("[%s] production Game Render -> UWorldRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
+        std::printf("[%s] production Game Render -> FGameViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
             stats.compositePasses);

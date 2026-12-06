@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <vector>
 
+class FScene;
 class AActor;
 class UActorComponent;
 class UScriptSubsystem;
@@ -40,6 +41,8 @@ public:
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
 
+    void SetRenderScene(FScene* scene);
+    FScene* GetRenderScene() const { return renderScene_; }
     UScene&        GetScene()   { return scene_; }
     const UScene&  GetScene() const { return scene_; }
     ACamera&       GetCamera()  { return camera_; }
@@ -82,6 +85,7 @@ private:
     bool ticking_ = false;
     bool pendingEndPlay_ = false;
     bool paused_ = false;
+    FScene* renderScene_ = nullptr;
     UScene        scene_;
     ACamera       camera_;
     FInputState input_;

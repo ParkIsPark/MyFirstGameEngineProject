@@ -12,7 +12,7 @@
 #include "FTransform.h"
 #include "UGBuffer.h"
 #include "URasterizer.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
 
 #include "AActor.h"
 #include "ACamera.h"
@@ -91,11 +91,41 @@ std::size_t CountOccurrences(const std::string& text, const char* needle)
     return count;
 }
 
+bool HasValidRenderRouting(const std::string& editor, const std::string& game)
+{
+    if (CountOccurrences(editor, "renderer.Render(") != 1 ||
+        CountOccurrences(game, "renderer.Render(") != 1 ||
+        CountOccurrences(editor, "worldRenderer_.Render(") != 0 ||
+        CountOccurrences(game, "worldRenderer_.Render(") != 0 ||
+        CountOccurrences(editor, "viewportClient_.Draw(worldRenderer_)") != 1 ||
+        CountOccurrences(game, "viewportClient_.Draw(worldRenderer_)") != 1) return false;
+
+    const auto declaration = editor.find("void EditorEngine::Render()");
+    if (declaration == std::string::npos) return false;
+    const auto open = editor.find('{', declaration);
+    if (open == std::string::npos) return false;
+    std::size_t close = open;
+    int depth = 0;
+    for (; close < editor.size(); ++close) {
+        if (editor[close] == '{') ++depth;
+        else if (editor[close] == '}' && --depth == 0) break;
+    }
+    if (close == editor.size()) return false;
+    const std::string body = editor.substr(open + 1, close - open - 1);
+    const auto draw = body.find("viewportClient_.Draw(worldRenderer_);");
+    const auto beginUI = body.find("uiFrame_.BeginFrame();");
+    const auto drawUI = body.find("DrawUI();");
+    const auto endUI = body.find("uiFrame_.EndFrame();");
+    return draw != std::string::npos && beginUI != std::string::npos &&
+        drawUI != std::string::npos && endUI != std::string::npos &&
+        draw < beginUI && beginUI < drawUI && drawUI < endUI;
+}
+
 void CheckNormalRouteSourceIsolation()
 {
     const std::string editor = ReadSource("Engine/Editor/EditorEngine.cpp");
     const std::string game = ReadSource("Engine/Framework/GameEngine.cpp");
-    const std::string renderer = ReadSource("Engine/Render/UWorldRenderer.cpp");
+    const std::string renderer = ReadSource("Engine/Render/FSceneRenderer.cpp");
     const std::string engine = ReadSource("Engine/Framework/Engine.cpp");
     const std::string deprecatedHeader =
         ReadSource("Engine/Render/FDeprecatedWorldRenderExecutor.h");
@@ -105,8 +135,23 @@ void CheckNormalRouteSourceIsolation()
     const std::string pureGPUHeader =
         ReadSource("Engine/RayTracing/UMeshRayTracer.h");
 
-    assert(CountOccurrences(editor, "worldRenderer_.Render(") == 1);
-    assert(CountOccurrences(game, "worldRenderer_.Render(") == 1);
+    Require(HasValidRenderRouting(editor, game), "normal renderer routing and frame order");
+
+    // Exercise the source checks on copies; production files stay untouched.
+    auto withoutEnd = editor;
+    const auto endCall = withoutEnd.find("uiFrame_.EndFrame();", withoutEnd.find("void EditorEngine::Render()"));
+    Require(endCall != std::string::npos, "EndFrame mutation target exists");
+    withoutEnd.erase(endCall, std::char_traits<char>::length("uiFrame_.EndFrame();"));
+    Require(!HasValidRenderRouting(withoutEnd, game), "missing EndFrame must fail");
+    auto withoutDrawUI = editor;
+    const auto drawCall = withoutDrawUI.find("DrawUI();", withoutDrawUI.find("void EditorEngine::Render()"));
+    Require(drawCall != std::string::npos, "DrawUI mutation target exists");
+    withoutDrawUI.erase(drawCall, std::char_traits<char>::length("DrawUI();"));
+    Require(!HasValidRenderRouting(withoutDrawUI, game), "missing DrawUI must fail");
+    Require(!HasValidRenderRouting(editor + "\nworldRenderer_.Render(", game),
+            "direct editor renderer call must fail");
+    Require(!HasValidRenderRouting(editor, game + "\nworldRenderer_.Render("),
+            "direct game renderer call must fail");
 
     const char* duplicateRouteSymbols[] = {
         "RenderWorldGPU", "renderMode_", "vpTex_", "glDrawPixels",
@@ -121,7 +166,7 @@ void CheckNormalRouteSourceIsolation()
         Require(game.find(symbol) == std::string::npos,
                 std::string("Game normal route contains ") + symbol);
         Require(renderer.find(symbol) == std::string::npos,
-                std::string("UWorldRenderer normal route contains ") + symbol);
+                std::string("FSceneRenderer normal route contains ") + symbol);
     }
 
     const char* legacyDependencies[] = {
@@ -271,7 +316,7 @@ void CheckSceneExtractionAndRouting()
 
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
 
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(800, 400, 9);
     FRenderFeatures features;
@@ -359,7 +404,7 @@ void CheckDefaultLightAndTargetValidation()
     UWorld world;
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderFeatures features;
     features.rayTracing = true;
     features.rayTracedShadows = false;
@@ -432,7 +477,7 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     UWorld world;
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(64, 64, 3);
     FRenderFeatures features;
     features.rayTracing = true;
@@ -504,7 +549,7 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
 
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(64, 64, 5);
     FRenderFeatures features;
     FRenderQuality quality;

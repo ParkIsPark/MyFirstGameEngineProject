@@ -87,6 +87,8 @@
     <ClCompile Include="Engine\Core\FConsoleManager.cpp" />
     <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="Engine\Render\FRenderScene.cpp" />
+    <ClCompile Include="Engine\Render\FScene.cpp" />
+    <ClCompile Include="Engine\Render\FPrimitiveSceneProxy.cpp" />
     <ClCompile Include="Engine\Render\FRenderHistory.cpp" />
     <ClCompile Include="Engine\Render\URayEffectsReconstruction.cpp" />
     <ClCompile Include="Engine\Render\UHardwareGBuffer.cpp" />
@@ -102,7 +104,7 @@
     <ClCompile Include="Engine\Render\FRenderPipelinePlan.cpp" />
     <ClCompile Include="Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="Engine\Render\URenderer.cpp" />
-    <ClCompile Include="Engine\Render\UWorldRenderer.cpp" />
+    <ClCompile Include="Engine\Render\FSceneRenderer.cpp" />
     <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp" />
     <ClCompile Include="Engine\Render\USkyHDRI.cpp" />
     <ClCompile Include="Engine\Render\UHybridPass.cpp" />
@@ -113,6 +115,7 @@
     <ClCompile Include="Engine\Import\UFbxImporter.cpp" />
     <!-- Engine: Editor + ImGui -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp" />
+    <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp" />
     <ClCompile Include="Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp" />
     <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp" />
@@ -231,6 +234,9 @@
     <ClInclude Include="Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="Engine\Render\FRenderScene.h" />
+    <ClInclude Include="Engine\Render\FScene.h" />
+    <ClInclude Include="Engine\Render\FPrimitiveSceneProxy.h" />
+    <ClInclude Include="Engine\Render\RenderCommand.h" />
     <ClInclude Include="Engine\Render\FRenderHistory.h" />
     <ClInclude Include="Engine\Render\URayEffectsReconstruction.h" />
     <ClInclude Include="Engine\Render\UHardwareGBuffer.h" />
@@ -257,7 +263,7 @@
     <ClInclude Include="Engine\Render\FRenderPipelinePlan.h" />
     <ClInclude Include="Engine\Render\UGPUMeshCache.h" />
     <ClInclude Include="Engine\Render\URenderer.h" />
-    <ClInclude Include="Engine\Render\UWorldRenderer.h" />
+    <ClInclude Include="Engine\Render\FSceneRenderer.h" />
     <ClInclude Include="Engine\Render\FDeprecatedWorldRenderExecutor.h" />
     <ClInclude Include="Engine\Render\USkyHDRI.h" />
     <ClInclude Include="Engine\Render\FRenderShowFlag.h" />
@@ -271,6 +277,9 @@
     <ClInclude Include="Engine\Import\UFbxImporter.h" />
     <!-- Engine: Editor headers -->
     <ClInclude Include="Engine\Editor\EditorEngine.h" />
+    <ClInclude Include="Engine\Editor\UI\FEditorPanels.h" />
+    <ClInclude Include="Engine\Editor\UI\FEditorTheme.h" />
+    <ClInclude Include="Engine\Editor\UI\FEditorWidgets.h" />
     <ClInclude Include="Engine\Editor\FUIApplication.h" />
     <ClInclude Include="Engine\Editor\FEditorAssetWorkflow.h" />
     <ClInclude Include="Engine\Editor\FFileDialog.h" />
@@ -279,6 +288,7 @@
     <!-- Engine: Framework headers -->
     <ClInclude Include="Engine\Framework\Engine.h" />
     <ClInclude Include="Engine\Framework\GameEngine.h" />
+    <ClInclude Include="Engine\Framework\FViewportClient.h" />
     <ClInclude Include="Engine\Framework\BuildManager.h" />
     <ClInclude Include="Engine\Framework\FProjectDescriptor.h" />
     <ClInclude Include="Engine\Framework\USubsystem.h" />

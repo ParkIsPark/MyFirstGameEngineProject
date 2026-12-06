@@ -98,6 +98,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp" />
@@ -113,7 +115,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderPipelinePlan.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UWorldRenderer.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPass.cpp" />
@@ -121,6 +123,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Import\UObjImporter.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Import\UFbxImporter.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorAssetWorkflow.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorScriptWorkflow.cpp" />
@@ -220,6 +223,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Input\FInputState.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FViewportClient.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Math\FMath.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Math\InterpCurve.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Core\UScene.h" />
@@ -255,6 +259,10 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FScene.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RenderCommand.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.h" />
@@ -314,5 +322,10 @@
     <ClInclude Include="$(EngineRootDir)Engine\World\UWorldSubsystem.h" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h" />
   </ItemGroup>
 </Project>

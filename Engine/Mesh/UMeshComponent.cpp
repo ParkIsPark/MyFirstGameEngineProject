@@ -3,6 +3,7 @@
 #include "UMaterial.h"
 #include "URay.h"
 #include "FArchive.h"
+#include "../Render/FPrimitiveSceneProxy.h"
 
 REGISTER_COMPONENT("Mesh", UMeshComponent)
 
@@ -46,3 +47,5 @@ void UMeshComponent::Serialize(FArchive& ar)
         MarkRenderStateDirty();
     }
 }
+
+FPrimitiveSceneProxy* UMeshComponent::CreateSceneProxy() { return mesh ? new FMeshSceneProxy(*this) : nullptr; }

@@ -4,9 +4,11 @@
 #include "USubsystemManager.h"
 #include "../Render/FGraphicsCapabilities.h"
 #include <cstdint>
+#include <memory>
 
 struct GLFWwindow;
 class  UWorld;
+class FScene;
 class FEngineLoop;
 class IUIFrame;
 struct FInputState;
@@ -48,6 +50,8 @@ public:
 
 protected:
     void BootWorld(const std::string& projectRoot);
+    void AttachRenderScene(UWorld* world);
+    void DetachRenderScene();
     // ---- hooks (override in the app) ----
     virtual void    OnStartup() {}              // once, after GL is ready
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown
@@ -74,6 +78,8 @@ protected:
     USubsystemManager  subsystems_;
 
 private:
+    std::unique_ptr<FScene> renderScene_;
+    UWorld* renderSceneWorld_ = nullptr;
     const Role role_;
     void cleanupGraphics();
     void resolveRayTracingBackend();

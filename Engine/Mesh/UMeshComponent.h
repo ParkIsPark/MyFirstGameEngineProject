@@ -18,6 +18,7 @@ class UMeshComponent : public UPrimitiveComponent
 {
 public:
     UMeshComponent() { bSimulate = false; }
+    FPrimitiveSceneProxy* CreateSceneProxy() override;
     UMesh* mesh = nullptr;             // shared asset (resolved from meshRef on load)
     std::string meshRef;               // descriptor ("Sphere 2 32 16") or "Content/x.mesh"
 

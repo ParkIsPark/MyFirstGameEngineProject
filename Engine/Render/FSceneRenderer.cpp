@@ -1,4 +1,4 @@
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
 
 #include "ACamera.h"
 #include "IRayTracingBackend.h"
@@ -194,7 +194,7 @@ private:
 };
 } // namespace
 
-UWorldRenderer::UWorldRenderer()
+FSceneRenderer::FSceneRenderer()
     : hardwareUploadAdapter_(std::make_unique<FOpenGLMeshUploadAdapter>()),
       hardwareMeshCache_(std::make_unique<UGPUMeshCache>(*hardwareUploadAdapter_)),
       hardwareGBuffer_(std::make_unique<UHardwareGBuffer>()),
@@ -214,24 +214,24 @@ UWorldRenderer::UWorldRenderer()
         *rayEffectsReconstruction_, *temporalSequence_, stats_);
 }
 
-UWorldRenderer::UWorldRenderer(std::unique_ptr<IWorldRenderExecutor> executor)
+FSceneRenderer::FSceneRenderer(std::unique_ptr<IWorldRenderExecutor> executor)
     : executor_(std::move(executor))
 {
 }
 
-UWorldRenderer::~UWorldRenderer()
+FSceneRenderer::~FSceneRenderer()
 {
     Shutdown();
 }
 
-void UWorldRenderer::Init()
+void FSceneRenderer::Init()
 {
     if (initialized_ || !executor_) return;
     executor_->Init();
     initialized_ = true;
 }
 
-void UWorldRenderer::Shutdown() noexcept
+void FSceneRenderer::Shutdown() noexcept
 {
     if (!executor_) return;
     if (rayEffectsScheduler_) rayEffectsScheduler_->Shutdown();
@@ -248,7 +248,7 @@ void UWorldRenderer::Shutdown() noexcept
     stats_.backendReason.clear();
 }
 
-const FWorldRendererStats& UWorldRenderer::Stats() const
+const FWorldRendererStats& FSceneRenderer::Stats() const
 {
     if (hardwareMeshCache_)
     {
@@ -314,7 +314,7 @@ const FWorldRendererStats& UWorldRenderer::Stats() const
     return stats_;
 }
 
-bool UWorldRenderer::Render(UWorld& world,
+bool FSceneRenderer::Render(UWorld& world,
                             const ACamera& camera,
                             FRenderTarget& target,
                             const FRenderFeatures& features,

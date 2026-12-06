@@ -111,3 +111,6 @@ struct FRenderScene
 };
 
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera);
+
+class UMeshComponent;
+FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);

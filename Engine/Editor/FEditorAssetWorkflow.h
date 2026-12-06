@@ -18,6 +18,7 @@ struct FEditorContentAsset
     std::filesystem::path relativePath; // relative to the active Content root
     std::string category;
     std::string icon;
+    bool codePageSupported = true;
 };
 
 struct FEditorScriptAssignment
@@ -29,6 +30,8 @@ struct FEditorScriptAssignment
 };
 
 std::vector<FEditorContentAsset> DiscoverEditorContent(const std::filesystem::path& contentRoot);
+// Legacy mesh/material/texture loaders consume paths in the Windows code page.
+bool EditorLegacyPathFromUtf8(const std::string& utf8Path, std::string& legacyPath);
 std::filesystem::path ResolveEditorContentPath(
     const std::filesystem::path& contentRoot, const FEditorContentAsset& asset);
 std::filesystem::path CopyEditorAssetToContent(

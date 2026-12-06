@@ -3,7 +3,8 @@
 #include "FUIApplication.h"
 #include "UWorld.h"
 #include "FRenderQuality.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FViewportClient.h"
 #include "BuildManager.h"
 #include "FEditorAssetWorkflow.h"
 #include "UMesh.h"
@@ -31,7 +32,12 @@ class EditorEngine : public Engine
 public:
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
+    static FRenderFeatures ViewportRenderFeatures(const FRenderFeatures& saved, int shadingModel) {
+        FRenderFeatures result = saved; if (shadingModel < 2) result.rayTracing = false; return result;
+    }
     const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
+    std::uint64_t ViewportCallsOutsideUI() const { return viewportCallsOutsideUI_; }
+    std::uint64_t ViewportCallsInsideUI() const { return viewportCallsInsideUI_; }
 
 protected:
     void OnStartup() override;
@@ -40,11 +46,14 @@ protected:
     void TickEditorObjects(float dt) override;
     UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
     UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
-    IUIFrame* UIFrame() override { return imguiReady_ ? &uiFrame_ : nullptr; }
+    IUIFrame* UIFrame() override { return nullptr; }
     void FilterWorldInput(FInputState& input) override;
 
 private:
+    friend class FEditorViewportClient;
     friend struct FEditorDeletionTestAccess;
+    friend class FEditorToolbar; friend class FEditorMenuBar; friend class FEditorBottomTabs;
+    friend class FEditorStatusBar; friend class FEditorOutliner; friend class FEditorContentBrowser; friend class FEditorDetailsPanel;
     void SaveWorld();                    // editor world -> Content/<name>.world
     void NewWorld();                     // replace editor world with an empty one
     void NewMaterial();                  // write a fresh Content/Material_N.material
@@ -85,6 +94,7 @@ private:
     void DrawToolbar();
     void DrawOutliner();
     void DrawDetails();
+    AActor* DetailsActor();
     void DrawActorTransformDetails(AActor& actor);
     void DrawMeshDetails(UMeshComponent& mc);
     void DrawCollisionDetails(UShapeComponent& phys);
@@ -93,6 +103,7 @@ private:
     void DrawAddComponentDetails(AActor& actor);
     void SnapshotDetailsEditStart();
     void DrawViewport();
+    void RenderViewport(FSceneRenderer& renderer);
     void DrawContentBrowser();
     void DrawBuildLog();                  // background-build output panel
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
@@ -121,8 +132,11 @@ private:
 
     FUIApplication uiFrame_;
     bool imguiReady_   = false;
+    bool resetLayout_ = false;
+    unsigned long long revision_ = 0, savedRevision_ = 0, nextRevision_ = 1;
+    std::vector<unsigned long long> undoRevisions_, redoRevisions_;
     bool showDemo_     = false;
-    bool showBuildLog_ = false;
+    bool showBuildLog_ = true;
     bool showRenderSettings_ = false;
     bool showDeveloperSettings_ = false;
     FDeveloperSettings developerSettings_;
@@ -150,6 +164,12 @@ private:
     static constexpr int DetailCollision = 2;
     static constexpr int DetailLight = 3;
     static constexpr int DetailScriptBase = 4;
+    bool detailsLocked_ = false;
+    AActor* detailsLockedActor_ = nullptr;
+    AActor* detailsNameActor_ = nullptr;
+    AActor* detailsDisplayedActor_ = nullptr;
+    char detailsNameBuffer_[256] = {};
+    bool detailsNameEditing_ = false;
     int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
@@ -159,11 +179,18 @@ private:
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)
     UWorld*   pieWorld_    = nullptr;    // spawned on Play (deep copy of editorWorld_)
     AActor*   clipboard_   = nullptr;    // Ctrl+C/Ctrl+V actor clipboard (a clone)
-    UWorldRenderer worldRenderer_;
+    FSceneRenderer worldRenderer_;
+    FEditorViewportClient viewportClient_{*this};
+    int viewportWidth_ = 0, viewportHeight_ = 0;
+    bool viewportShown_ = false;
+    std::uint64_t viewportCallsOutsideUI_ = 0, viewportCallsInsideUI_ = 0;
+    ACamera renderedCamera_;
+    UWorld* renderedWorld_ = nullptr;
     FRenderTarget viewportTarget_;
 
     std::vector<std::string> actorNames_;   // parallel to scene.Actors
 
+    std::vector<std::filesystem::path> contentFolders_;
     std::vector<FEditorContentAsset> content_; // recursive scan, paths relative to Content/
     std::string contentDir_ = "Content";    // dir ScanContent actually read from
     int  cbFilter_ = 0;                     // 0=All, then category tabs in DrawContentBrowser

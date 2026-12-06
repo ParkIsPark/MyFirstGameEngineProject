@@ -31,7 +31,7 @@ private:
     const ELegacyRendererOverride kind_;
     // Borrowed from renderer_, whose executor ownership outlives this pointer.
     const IDeprecatedWorldRenderExecutor* executor_;
-    UWorldRenderer renderer_;
+    FSceneRenderer renderer_;
 };
 }
 std::unique_ptr<IDeveloperRenderRoute> CreateDeveloperWorldRenderRoute(ELegacyRendererOverride kind)

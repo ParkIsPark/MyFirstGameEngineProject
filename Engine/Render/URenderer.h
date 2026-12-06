@@ -26,7 +26,7 @@ enum class ERenderStage { Raster, GBuffer, Upload, GPUShadow, GPURayTrace };
 // ---------------------------------------------------------------------------
 // URenderer (page 4) — deprecated-only educational/regression whole-frame
 // infrastructure retained for compatibility. Normal Editor/Game rendering uses
-// UWorldRenderer's hardware raster plus optional ray-effects path. The legacy
+// FSceneRenderer's hardware raster plus optional ray-effects path. The legacy
 // GPU shadow/reflection pass uses a fragment shader (#version 330), so no GL 4.3
 // is assumed on the target machine.
 // ---------------------------------------------------------------------------
@@ -44,7 +44,7 @@ public:
     void RasterShaded(UWorld& world, const FRenderShowFlag& flag, const USkyHDRI* sky = nullptr);
     // Narrow compatibility sink used only by the deprecated software executor.
     // The common request remains a value snapshot and never exposes UScene/world.
-    ENGINE_DEPRECATED("Use hardware raster rendering through UWorldRenderer instead.")
+    ENGINE_DEPRECATED("Use hardware raster rendering through FSceneRenderer instead.")
     const std::vector<float>& RasterShadedLegacyOutput(
         const FRenderScene& renderScene, int width, int height,
         const FRenderShowFlag& flag, const USkyHDRI* sky = nullptr);

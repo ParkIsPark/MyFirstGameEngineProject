@@ -1,4 +1,6 @@
 #include "FRenderScene.h"
+#include "FScene.h"
+#include "FPrimitiveSceneProxy.h"
 
 #include "AActor.h"
 #include "ACamera.h"
@@ -56,6 +58,23 @@ FResolvedRenderMaterial ResolveMaterial(const Material& material)
 }
 } // namespace
 
+FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
+{
+    FRenderMeshInstance instance;
+    instance.mesh = component.mesh;
+    if (!component.mesh) return instance;
+    if (const Material* material = component.EffectiveOverride()) {
+        instance.materialOverride = ResolveMaterial(*material);
+        instance.materialOverrideKind = component.sharedMaterial ? ERenderMaterialOverrideKind::SharedMaterial : ERenderMaterialOverrideKind::ComponentOverride;
+    }
+    if (component.mesh->materials.empty()) instance.materialSlots.push_back(ResolveMaterial(component.mesh->material));
+    else for (const Material& material : component.mesh->materials) instance.materialSlots.push_back(ResolveMaterial(material));
+    instance.triangleMaterialSlots = &component.mesh->triMaterial;
+    instance.triangleMaterialSlotCount = component.mesh->triMaterial.size();
+    instance.uvTiling = component.uvTiling;
+    return instance;
+}
+
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
 {
     FRenderScene result;
@@ -80,64 +99,37 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
     bool environmentPropertiesResolved = false;
     bool actorSkyResolved = false;
 
-    // This is the render request's only actor traversal. All pass consumers use
-    // the ordered, immutable values below.
+    auto appendMesh = [&](FRenderMeshInstance instance, const glm::mat4& transform, const glm::mat3& normal) {
+        auto identityFor = [&](const FResolvedRenderMaterial& material) {
+            auto inserted = materialIdentities.emplace(material.source, nextMaterialIdentity);
+            if (inserted.second) { result.materialsByIdentity.push_back(material); ++nextMaterialIdentity; }
+            return inserted.first->second;
+        };
+        instance.modelTransform = transform;
+        instance.normalTransform = normal;
+        if (instance.materialOverride) instance.materialOverrideIdentity = identityFor(*instance.materialOverride);
+        instance.materialSlotIdentities.clear();
+        for (const auto& slot : instance.materialSlots) instance.materialSlotIdentities.push_back(identityFor(slot));
+        instance.shadingModel = shading;
+        instance.objectIdentity = nextObjectIdentity++;
+        result.meshes.push_back(std::move(instance));
+    };
+    if (const FScene* renderScene = world.GetRenderScene()) {
+        for (size_t i = 0; i < renderScene->Proxies.size(); ++i) {
+            const auto* proxy = static_cast<const FMeshSceneProxy*>(renderScene->Proxies[i]);
+            appendMesh(proxy->Snapshot, renderScene->PrimitiveTransforms[i], renderScene->NormalTransforms[i]);
+        }
+    }
     for (const AActor* actor : scene.Actors)
     {
         if (!actor) continue;
-
         const UMeshComponent* component = actor->mesh;
-        if (component && component->mesh)
-        {
-            auto identityFor = [&](const Material& material)
-            {
-                auto inserted = materialIdentities.emplace(&material, nextMaterialIdentity);
-                if (inserted.second)
-                {
-                    result.materialsByIdentity.push_back(ResolveMaterial(material));
-                    ++nextMaterialIdentity;
-                }
-                return inserted.first->second;
-            };
-
-            FRenderMeshInstance instance;
-            instance.mesh = component->mesh;
-            instance.modelTransform = component->GetWorldMatrix();
-            const glm::mat3 model3(instance.modelTransform);
+        if (!world.GetRenderScene() && component && component->mesh) {
+            const glm::mat4 transform = component->GetWorldMatrix();
+            const glm::mat3 model3(transform);
             const float determinant = glm::determinant(model3);
-            instance.normalTransform = std::abs(determinant) > 0.000001f
-                ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f);
-            if (const Material* componentOverride = component->EffectiveOverride())
-            {
-                instance.materialOverride = ResolveMaterial(*componentOverride);
-                instance.materialOverrideKind = component->sharedMaterial
-                    ? ERenderMaterialOverrideKind::SharedMaterial
-                    : ERenderMaterialOverrideKind::ComponentOverride;
-                instance.materialOverrideIdentity = identityFor(*componentOverride);
-            }
-            const std::vector<Material>& slots = component->mesh->materials;
-            if (slots.empty())
-            {
-                instance.materialSlots.push_back(ResolveMaterial(component->mesh->material));
-                instance.materialSlotIdentities.push_back(
-                    identityFor(component->mesh->material));
-            }
-            else
-            {
-                instance.materialSlots.reserve(slots.size());
-                instance.materialSlotIdentities.reserve(slots.size());
-                for (const Material& slot : slots)
-                {
-                    instance.materialSlots.push_back(ResolveMaterial(slot));
-                    instance.materialSlotIdentities.push_back(identityFor(slot));
-                }
-            }
-            instance.triangleMaterialSlots = &component->mesh->triMaterial;
-            instance.triangleMaterialSlotCount = component->mesh->triMaterial.size();
-            instance.uvTiling = component->uvTiling;
-            instance.shadingModel = shading;
-            instance.objectIdentity = nextObjectIdentity++;
-            result.meshes.push_back(std::move(instance));
+            appendMesh(MakeRenderMeshSnapshot(*component), transform,
+                std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f));
         }
 
         const ALight* light = dynamic_cast<const ALight*>(actor);

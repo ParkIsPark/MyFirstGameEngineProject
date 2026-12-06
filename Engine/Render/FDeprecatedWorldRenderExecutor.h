@@ -1,7 +1,7 @@
 #pragma once
 
 #include "FRenderFeatures.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
 
 #include <cstdint>
 #include <memory>

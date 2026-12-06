@@ -1,6 +1,8 @@
 #include "UPrimitiveComponent.h"
 #include "../World/AActor.h"
 #include "FArchive.h"
+#include "../Render/FScene.h"
+#include "../World/UWorld.h"
 
 void UPrimitiveComponent::Serialize(FArchive& ar)
 {
@@ -48,4 +50,16 @@ void UPrimitiveComponent::Integrate(float dt)
 void UPrimitiveComponent::ClearForces()
 {
     force = glm::vec3(0.0f);
+}
+
+UPrimitiveComponent::~UPrimitiveComponent() { if (RenderScene) RenderScene->RemovePrimitive(this); }
+void UPrimitiveComponent::DoDeferredRenderUpdates() {
+    const auto flags = GetRenderDirtyFlags();
+    if (RenderScene) {
+        if (flags & RD_RenderState) RenderScene->RecreatePrimitive(this);
+        else if (flags & RD_Transform) RenderScene->UpdatePrimitiveTransform(this);
+    } else if (GetOwner() && GetOwner()->GetWorld() && (flags & RD_RenderState)) {
+        if (auto* scene = GetOwner()->GetWorld()->GetRenderScene()) scene->AddPrimitive(this);
+    }
+    UActorComponent::DoDeferredRenderUpdates();
 }

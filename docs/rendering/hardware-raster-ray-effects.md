@@ -82,11 +82,11 @@ The Editor route uses an offscreen texture destination:
 ```text
 Engine::Run (Editor role) -> EditorEngine::OnStartup
   -> worldRenderer_.Init + local Developer Settings + editor world load/build
-frame -> EditorEngine::Render -> DrawUI -> DrawViewport
+frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
   -> choose ActiveWorld and Editor/PIE quality -> update camera
   -> viewportTarget_.Resize -> ResolveRayTracingBackend
   -> Developer override controller (None -> normal callback)
-  -> UWorldRenderer::Render
+  -> FSceneRenderer::Render
      -> normalize hardware primary -> BuildRenderPipelinePlan
      -> ExtractRenderScene (one immutable snapshot)
      -> FRenderTarget::Begin (save caller FBO/viewport)
@@ -100,7 +100,8 @@ frame -> EditorEngine::Render -> DrawUI -> DrawViewport
         -> URayEffectsReconstruction::Reconstruct
         -> UHybridPresentationPass::CompositeHDR -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
-  -> ImGui::Image(viewportTarget_.ColorTexture())
+  -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
+     -> ImGui::Image(viewportTarget_.ColorTexture())
 ```
 
 The Game route loads the saved world and uses the backbuffer:
@@ -111,10 +112,10 @@ Template Game main or Editor executable --game <world>
      -> GameEngine::OnStartup (renderer + Game quality)
      -> Engine::BootWorld -> GameEngine::WorldSetting / project StartupWorld
         -> FWorldSerializer -> script subsystem -> UWorld::BeginPlay
-frame -> world Tick -> GameEngine::Render
+frame -> world Tick -> GameEngine::Render -> FGameViewportClient::Draw
   -> camera/frustum + backbufferTarget_.Resize
   -> ResolveRayTracingBackend(world named features)
-  -> UWorldRenderer::Render -> same extraction/planner/cache/G-buffer/
+  -> FSceneRenderer::Render -> same extraction/planner/cache/G-buffer/
      raster lighting/optional scheduler/backend/composite chain above
   -> default framebuffer -> swap
 exit -> world EndPlay -> GameEngine::OnShutdown -> subsystem shutdown
@@ -126,7 +127,7 @@ The explicit Developer override branch is:
 
 ```text
 Editor DeveloperSettingsPanel -> FDeveloperSettings -> FDeveloperOverrideController
-  -> None: invoke shared UWorldRenderer normal callback
+  -> None: invoke shared FSceneRenderer normal callback
   -> SoftwareRasterizer / PureGPURayTracer:
      CreateDeveloperWorldRenderRoute -> FDeprecatedWorldRenderExecutor
      -> legacy implementation; readiness check and isolated teardown
@@ -171,7 +172,7 @@ Defaults and accepted ranges are:
 
 ## Telemetry and verification
 
-Read `UWorldRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger. These getters expose read-only snapshots; they do not change render decisions or perform GL reads. Keep a value copy before the next frame to compare deltas.
+Read `FSceneRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger. These getters expose read-only snapshots; they do not change render decisions or perform GL reads. Keep a value copy before the next frame to compare deltas.
 
 | Counter group | Meaning |
 |---|---|
@@ -188,7 +189,7 @@ Read `UWorldRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger.
 | `cpuFramebufferGenerations`, `cpuReadbacks`, `cpuFramebufferUploads` | Zero in every normal hardware frame. |
 | `activeRayBackend`, `backendReason` | Effective backend and selected/fallback/disable/failure explanation. |
 
-`--render-performance-selftest` uses real OpenGL and production UWorldRenderer, tests 1/100/1000 shared cubes, raster/Compatible/Auto routes, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
+`--render-performance-selftest` uses real OpenGL and production FSceneRenderer, tests 1/100/1000 shared cubes, raster/Compatible/Auto routes, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
 
 From repository root after `Engine.sln Debug|Win32`:
 
@@ -225,7 +226,7 @@ Paths are relative to the repository root; paired headers define the contracts i
 | `Engine/Render/FGraphicsCapabilities.cpp/.h`, `FGL43ComputeApi.cpp/.h` | Actual driver capabilities, backend policy and Compute entry-point validation. |
 | `Engine/Editor/EditorEngine.cpp/.h` | AddActor, camera, clone/Play/Stop, viewport and shared renderer call. |
 | `Engine/Framework/GameEngine.cpp/.h` | Saved-world runtime, quality, shared renderer/backbuffer call. |
-| `Engine/Render/UWorldRenderer.cpp/.h` | One scene extraction, normal hardware executor, optional scheduler, aggregate telemetry. |
+| `Engine/Render/FSceneRenderer.cpp/.h` | One scene extraction, normal hardware executor, optional scheduler, aggregate telemetry. |
 | `Engine/Render/FRenderFeatures.h`, `FRenderQuality.h`, `FRenderPipelinePlan.cpp/.h` | Named feature/quality contract and ordered pass plan. |
 | `Engine/Render/FRenderScene.cpp/.h`, `FRenderOutputs.h` | Immutable per-call scene and backend-neutral output semantics. |
 | `Engine/Render/UGPUMeshCache.cpp/.h`, `FGPUMeshResource.h` | Identity/revision cache, upload adapter, ownership counters. |
@@ -247,7 +248,7 @@ Paths are relative to the repository root; paired headers define the contracts i
 | `Scripts/GenerateProject.ps1`, `Template/Template.vcxproj`, `Template/Package.ps1` | Independent Editor/Game artifacts, linked/package paths, Lua packaging. |
 | `Test/RenderPerformanceInvariantTest.cpp`, `RunStandaloneTests.ps1`, `RunStandaloneRunnerSelfTest.ps1`, `main.cpp`, `Fixtures/box.fbx` | Structural tests, standalone/failure-cleanup recipes, real-GL gates and deterministic import fixture. |
 
-Assignment item 1, cube creation/draw: `EditorEngine::AddActor("Cube", name)` -> `UMesh::GenerateCube` -> `UMeshComponent`/`AActor` -> `UWorld::Spawn` -> `ExtractRenderScene` -> `UWorldRenderer::Render` -> `UHardwareRasterizer::RenderGeometry` -> `UGPUMeshCache::Acquire` -> `glDrawElements`. Item 2, multiple cubes: Actor list -> one immutable extraction -> shared cache for shared asset identities -> one indexed draw per cube instance. Item 3, current click action: viewport selection reaches `EditorEngine::PickActor`; clicking Add/Cube uses `camera.eye + normalize(-camera.w) * 8`, then follows the draw path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click ray selection and camera-forward Add are not a completed literal click-position rubric.
+Assignment item 1, cube creation/draw: `EditorEngine::AddActor("Cube", name)` -> `UMesh::GenerateCube` -> `UMeshComponent`/`AActor` -> `UWorld::Spawn` -> `ExtractRenderScene` -> `FSceneRenderer::Render` -> `UHardwareRasterizer::RenderGeometry` -> `UGPUMeshCache::Acquire` -> `glDrawElements`. Item 2, multiple cubes: Actor list -> one immutable extraction -> shared cache for shared asset identities -> one indexed draw per cube instance. Item 3, current click action: viewport selection reaches `EditorEngine::PickActor`; clicking Add/Cube uses `camera.eye + normalize(-camera.w) * 8`, then follows the draw path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click ray selection and camera-forward Add are not a completed literal click-position rubric.
 
 Rotation is authored in C++ `AActor::Tick`, reached through `UWorld::Tick`. The Actor-only Lua milestone exposes `Engine.Log` only. Its lifecycle pointer is `Engine::Run/BootWorld` (or Editor CopyWorld/OnPlay) -> `UWorld::BeginPlay/Tick/EndPlay` -> `AActor::Dispatch*` -> `UScriptComponent` -> isolated `FLuaScriptInstance` callbacks. World format 3 preserves script attachment configuration; VM/closures are runtime-only. See [Lua Actor scripting](../scripting/lua-actor-scripting.md).
 

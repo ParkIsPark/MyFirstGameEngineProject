@@ -2,6 +2,7 @@
 #include "FEngineLoop.h"
 #include "FConsoleManager.h"
 #include "UWorld.h"
+#include "../Render/FScene.h"
 #include "FWorldSerializer.h"
 #include "../Script/UScriptSubsystem.h"
 #include "FRenderTarget.h"
@@ -84,8 +85,25 @@ Engine::Engine(Role role) : role_(role)
 
 Engine::~Engine()
 {
+    DetachRenderScene();
     delete world_;
     cleanupGraphics();
+}
+
+void Engine::AttachRenderScene(UWorld* world)
+{
+    if (renderSceneWorld_ == world) return;
+    DetachRenderScene();
+    if (!world) return;
+    renderScene_ = std::make_unique<FScene>();
+    renderSceneWorld_ = world;
+    world->SetRenderScene(renderScene_.get());
+}
+void Engine::DetachRenderScene()
+{
+    if (renderSceneWorld_) renderSceneWorld_->SetRenderScene(nullptr);
+    renderSceneWorld_ = nullptr;
+    renderScene_.reset();
 }
 
 bool Engine::Init(int width, int height, const char* title)
@@ -297,6 +315,7 @@ void Engine::Stop()
     }
     try { subsystems_.ShutdownAll(); }
     catch (...) { if (!firstError) firstError = std::current_exception(); }
+    DetachRenderScene();
     delete world_;
     world_ = nullptr;
     if (firstError) std::rethrow_exception(firstError);
@@ -320,6 +339,6 @@ void Engine::BootWorld(const std::string& projectRoot)
     auto* scripts = subsystems_.Get<UScriptSubsystem>();
     scripts->SetProjectRoot(projectRoot);
     subsystems_.InitAll();
-    if (role_ == Role::Game && world_) { world_->SetScriptSubsystem(scripts); world_->BeginPlay(); }
+    if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->BeginPlay(); }
 
 }

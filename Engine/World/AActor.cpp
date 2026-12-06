@@ -4,6 +4,7 @@
 #include "../Light/ALight.h"
 #include "FArchive.h"
 #include "UWorld.h"
+#include "../Render/FScene.h"
 #include "../Script/UScriptComponent.h"
 #include <algorithm>
 #include <stdexcept>
@@ -125,6 +126,11 @@ void AActor::AdoptComponent(UActorComponent* component)
     components_.emplace_back();
     components_.back().reset(component);
     component->owner_ = this;
+    if (world_ && world_->GetRenderScene())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component)) {
+            world_->GetRenderScene()->AddPrimitive(primitive);
+            if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+        }
     if (world_ && component->GetRenderDirtyFlags()) world_->MarkActorComponentForNeededEndOfFrameUpdate(component);
 }
 

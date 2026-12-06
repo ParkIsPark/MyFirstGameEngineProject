@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <system_error>
+#include <cstdio>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -17,6 +18,18 @@
 #endif
 
 namespace fs = std::filesystem;
+
+bool EditorLegacyPathFromUtf8(const std::string& utf8Path, std::string& legacyPath)
+{
+    try {
+        legacyPath = fs::u8path(utf8Path).make_preferred().string();
+        return true;
+    } catch (const std::system_error&) {
+        legacyPath.clear();
+        std::fprintf(stderr, "[Editor] Cannot use asset path with the current code page: %s\n", utf8Path.c_str());
+        return false;
+    }
+}
 
 namespace
 {
@@ -29,7 +42,7 @@ namespace
     bool SamePathPart(const fs::path& left, const fs::path& right)
     {
 #ifdef _WIN32
-        return Lower(left.generic_string()) == Lower(right.generic_string());
+        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 #else
         return left == right;
 #endif
@@ -122,7 +135,7 @@ namespace
 
     void Classify(const fs::path& path, std::string& category, std::string& icon)
     {
-        const std::string ext = Lower(path.extension().string());
+        const std::string ext = Lower(path.extension().generic_u8string());
         category = "Other"; icon = "[?]";
         if      (ext == ".world")                         { category = "World";    icon = "[W]"; }
         else if (ext == ".obj" || ext == ".fbx" || ext == ".mesh")          { category = "Mesh";     icon = "[M]"; }
@@ -225,21 +238,29 @@ std::vector<FEditorContentAsset> DiscoverEditorContent(const fs::path& contentRo
     {
         const fs::directory_entry entry = *current;
         const bool reparse = IsReparsePoint(entry.path());
-        if (reparse && entry.is_directory()) current.disable_recursion_pending();
+        std::error_code entryError;
+        if (reparse && entry.is_directory(entryError)) current.disable_recursion_pending();
         current.increment(ec);
         if (reparse) continue;
-        std::error_code entryError;
+        try {
         if (!entry.is_regular_file(entryError)) continue;
         fs::path relative = entry.path().lexically_normal().lexically_relative(lexicalRoot);
-        if (!IsSafeRelative(relative) || ResolveSafeContentEntry(lexicalRoot, relative).empty()) continue;
+        if (!IsSafeRelative(relative)) continue;
+        const fs::path resolved = ResolveSafeContentEntry(lexicalRoot, relative);
+        if (resolved.empty()) continue;
         FEditorContentAsset asset;
         asset.relativePath = relative.lexically_normal();
         Classify(asset.relativePath, asset.category, asset.icon);
+        std::string legacyPath;
+        asset.codePageSupported = EditorLegacyPathFromUtf8(resolved.generic_u8string(), legacyPath);
         result.push_back(std::move(asset));
+        } catch (const std::system_error&) {
+            continue;
+        }
     }
 
     std::sort(result.begin(), result.end(), [](const auto& left, const auto& right) {
-        return left.relativePath.generic_string() < right.relativePath.generic_string();
+        return left.relativePath.native() < right.relativePath.native();
     });
     return result;
 }
@@ -295,7 +316,7 @@ fs::path CopyEditorAssetToContent(
         return {};
     }
 
-    const std::string extension = Lower(source.extension().string());
+    const std::string extension = Lower(source.extension().generic_u8string());
     const bool meshFile = extension == ".obj" || extension == ".fbx" || extension == ".mesh";
     if (IsStrictlyWithinPhysicalRoot(physicalSource, physicalRoot))
     {
@@ -323,7 +344,9 @@ fs::path CopyEditorAssetToContent(
     const fs::path meshRef = contentRoot.is_relative()
         ? (contentRoot / source.filename()).lexically_normal()
         : FEnginePaths::RelativeOrAbsolute(destination, fs::current_path());
-    UMesh::InvalidateResolved(meshRef.generic_string());
+    std::string legacyMeshRef;
+    if (EditorLegacyPathFromUtf8(meshRef.generic_u8string(), legacyMeshRef))
+        UMesh::InvalidateResolved(legacyMeshRef);
     return meshRef;
 }
 
@@ -407,9 +430,9 @@ fs::path SelectEditorScriptAsset(
     const std::vector<FEditorContentAsset>& assets,
     size_t assetIndex)
 {
-    if (assetIndex >= assets.size() || assets[assetIndex].category != "Script") return {};
+    if (assetIndex >= assets.size() || assets[assetIndex].category != "Script" || !assets[assetIndex].codePageSupported) return {};
     const fs::path selected = ResolveSafeContentEntry(contentRoot, assets[assetIndex].relativePath);
-    if (selected.empty() || Lower(selected.extension().string()) != ".lua") return {};
+    if (selected.empty() || Lower(selected.extension().generic_u8string()) != ".lua") return {};
     return selected;
 }
 

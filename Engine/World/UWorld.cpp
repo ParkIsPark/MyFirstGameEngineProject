@@ -1,5 +1,9 @@
 #include "UWorld.h"
 #include "AActor.h"
+#include "../Physics/UPrimitiveComponent.h"
+#include "../Mesh/UMeshComponent.h"
+#include "../Render/FScene.h"
+#include "../Render/FPrimitiveSceneProxy.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
 #include <algorithm>
@@ -17,6 +21,7 @@ namespace
 
 UWorld::~UWorld() {
     EndPlay();
+    SetRenderScene(nullptr);
     for (auto& subsystem : subsystems_) subsystem->Deinitialize();
     for (AActor* actor : scene_.Actors) if (actor) actor->world_ = nullptr;
     while (!endOfFrameUpdates_.empty()) ClearActorComponentEndOfFrameUpdate(endOfFrameUpdates_.back());
@@ -51,8 +56,31 @@ void UWorld::ClearActorComponentEndOfFrameUpdate(UActorComponent* component)
     }
 }
 
+void UWorld::SetRenderScene(FScene* scene)
+{
+    if (renderScene_ == scene) return;
+    for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get()))
+                if (renderScene_) renderScene_->RemovePrimitive(primitive);
+    renderScene_ = scene;
+    for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get()))
+                if (renderScene_) {
+                    renderScene_->AddPrimitive(primitive);
+                    if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+                }
+}
+
 void UWorld::SendAllEndOfFrameUpdates()
 {
+    if (renderScene_) for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* mesh = dynamic_cast<UMeshComponent*>(component.get()))
+                if (auto* proxy = static_cast<FMeshSceneProxy*>(mesh->SceneProxy))
+                    if (!(mesh->GetRenderDirtyFlags() & RD_RenderState) && proxy->MaterialChanged())
+                        mesh->MarkRenderStateDirty();
     endOfFrameStats_ = {};
     auto processing = std::move(endOfFrameUpdates_);
     processingEndOfFrameUpdates_ = &processing;
@@ -112,6 +140,11 @@ void UWorld::Spawn(AActor* a)
     if (!a || std::find(scene_.Actors.begin(), scene_.Actors.end(), a) != scene_.Actors.end()) return;
     scene_.Actors.push_back(a);
     a->world_ = this;
+    if (renderScene_) for (const auto& component : a->Components())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) {
+            renderScene_->AddPrimitive(primitive);
+            if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+        }
     if (a->RootComponent->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(a->RootComponent);
     for (const auto& component : a->Components())
         if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
@@ -125,6 +158,8 @@ bool UWorld::Destroy(AActor* actor)
     if (found == scene_.Actors.end()) return false;
     if (ticking_) deferredDestroy_.push_back(actor);
     if (playing_) { DispatchScope scope(dispatching_); EndActor(actor); }
+    if (renderScene_) for (const auto& component : actor->Components())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) renderScene_->RemovePrimitive(primitive);
     scene_.Actors.erase(found);
     actor->world_ = nullptr;
     if (!ticking_) delete actor;

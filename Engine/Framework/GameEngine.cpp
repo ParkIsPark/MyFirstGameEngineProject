@@ -72,10 +72,12 @@ UWorld* GameEngine::WorldSetting()
     return w;
 }
 
-void GameEngine::Render()
+void FGameViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }
+void GameEngine::Render() { viewportClient_.Draw(worldRenderer_); }
+void GameEngine::RenderViewport(FSceneRenderer& renderer)
 {
     UWorld* w = World();
-    if (!w) return;
+    if (!w || Width() <= 0 || Height() <= 0) return;
 
     UScene&  scene = w->GetScene();
     ACamera& cam   = w->GetCamera();
@@ -90,6 +92,6 @@ void GameEngine::Render()
     if (!backbufferTarget_.Resize(Width(), Height(), ContextGeneration())) return;
     const FBackendSelection& backend =
         ResolveRayTracingBackend(scene.renderFeatures.rayTracingBackend);
-    worldRenderer_.Render(*w, cam, backbufferTarget_, scene.renderFeatures,
+    renderer.Render(*w, cam, backbufferTarget_, scene.renderFeatures,
                           renderQuality_, backend, ContextGeneration());
 }

@@ -11,6 +11,9 @@
 //   $env:Path = "$PWD\bin;$env:Path"; .\script_editor_workflow_test.exe
 
 #include "FEditorAssetWorkflow.h"
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+#include "EditorEngine.h"
+#endif
 #include "FWorldSerializer.h"
 #include "UWorld.h"
 #include "UScene.h"
@@ -114,6 +117,17 @@ namespace
 
 int main()
 {
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+    {
+        UWorld world;
+        world.GetScene().renderFeatures.rayTracing = true;
+        const auto flat = EditorEngine::ViewportRenderFeatures(world.GetScene().renderFeatures, 0);
+        Check(!flat.rayTracing && world.GetScene().renderFeatures.rayTracing, "Flat request disables RT without changing saved setting");
+        const auto phong = EditorEngine::ViewportRenderFeatures(world.GetScene().renderFeatures, 2);
+        Check(phong.rayTracing && world.GetScene().renderFeatures.rayTracing, "Phong request preserves saved RT setting");
+    }
+#endif
+
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
     const fs::path content = root / "Content";

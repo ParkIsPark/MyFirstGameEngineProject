@@ -52,3 +52,6 @@ Config/GameSettings.ini
 .worktrees/
 .superpowers/
 Config/DeveloperSettings.ini
+
+# Editor docking layout is local to each user.
+Config/EditorLayout.ini
