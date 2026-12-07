@@ -18,6 +18,7 @@
 #include "FSceneView.h"
 #include "Material.h"
 #include "RenderCommand.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 #include <cassert>
 
 #include <algorithm>
@@ -108,6 +109,7 @@ public:
         const auto generation=request.target.ContextGeneration();
         if (externalDevice_) {
             if (!externalDevice_->IsContextActive() || externalDevice_->ContextGeneration()!=generation) return false;
+            if (dynamic_cast<FVulkanDevice*>(externalDevice_) && !externalDevice_->BackbufferTexture()) return true;
             if (request.target.Kind()==ERenderTargetKind::DefaultFramebuffer && !externalDevice_->BackbufferTexture()) return true;
         } else if (!device_ || device_->ContextGeneration()!=generation) {
             try { Init(); } catch (const std::exception& e) { LogFailure(e.what()); return false; }

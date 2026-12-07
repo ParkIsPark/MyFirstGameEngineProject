@@ -46,10 +46,12 @@
 #include "FEngineLoop.h"
 #include "../Engine/RHI/Vulkan/FVulkanDevice.h"
 #include "../Engine/RHI/Vulkan/VulkanInclude.h"
+#include "FImGuiVulkanRenderer.h"
 #include "FOpenGLCommandList.h"
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
+#include <stb_image.h>
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
@@ -6531,6 +6533,29 @@ static int RunRenderPerformanceGates()
 }
 
 struct FEditorDeletionTestAccess {
+    static void PrepareComparison(EditorEngine& editor) {
+        ImGui::GetIO().IniFilename=nullptr;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
+        editor.resetLayout_=true; editor.comparisonMode_=true;
+        for (int i=0;i<100;++i) {
+            const std::string name="Cube"+std::to_string(i);
+            AActor* cube=editor.AddActor("Cube",name.c_str());
+            cube->SetActorLocation({(i%10-4.5f)*.25f,(i/10-4.5f)*.25f,-6.f});
+            cube->SetActorScale({.09f,.09f,.09f});
+        }
+        AActor* light=editor.AddActor("Light","KeyLight"); light->SetActorLocation({-2,3,-3});
+        light=editor.AddActor("Light","FillLight"); light->SetActorLocation({2,1,-4});
+        editor.selected_=0; editor.camEye_={0,0,0}; editor.camYaw_=0; editor.camPitch_=0;
+        editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
+    }
+    static void ComparisonRect(const EditorEngine& editor, int& x,int& y,int& w,int& h) {
+        x=static_cast<int>(editor.viewportImageX_); y=static_cast<int>(editor.viewportImageY_);
+        w=editor.viewportWidth_; h=editor.viewportHeight_;
+    }
+    static void ResizeComparisonPanel(EditorEngine& editor, float width) {
+        editor.comparisonDockLeftWidth_=width; editor.resetLayout_=true;
+    }
+    static void ReleaseComparisonTarget(EditorEngine& editor) { editor.viewportTarget_.Release(); }
     static void Prepare(EditorEngine& editor) {
         AActor* cube = editor.AddActor("Cube", "RenderThreadCube");
         cube->SetActorLocation({0, 0, -5});
@@ -7514,6 +7539,122 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     }
 }
 
+
+static int RunEditorCompare(int argc, char** argv) {
+    const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
+    std::string output,deviceName; bool threaded=true;
+    for (int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if (arg=="--thread=0") threaded=false;
+        else if (arg=="--thread=1") threaded=true;
+        else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
+    }
+    if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
+    if(resizeSmoke && !threaded) { std::fprintf(stderr,"resize smoke requires render thread On\n"); return 2; }
+    const auto root=std::filesystem::absolute(std::filesystem::u8path(output));
+    std::filesystem::create_directories(root/"work"/"Content");
+    std::filesystem::create_directories(root/"work"/"Config");
+    const auto oldPath=std::filesystem::current_path();
+    struct Restore { std::filesystem::path path; int argc; char** argv; ~Restore(){std::filesystem::current_path(path); __argc=argc; __argv=argv;} } restore{oldPath,__argc,__argv};
+    std::string captureArg="--vk-capture="+(root/"editor.png").string();
+    std::vector<char*> rawArgs(__argv,__argv+__argc); rawArgs.push_back(captureArg.data()); rawArgs.push_back(nullptr);
+    __argc=static_cast<int>(rawArgs.size()-1); __argv=rawArgs.data();
+    std::filesystem::current_path(root/"work");
+    FRenderThreadTestEditor app;
+    if(!app.Init(1280,800,"Editor comparison")) return 1;
+    const bool requestedVulkan=std::any_of(rawArgs.begin(),rawArgs.end()-1,[](const char* value){return std::string(value)=="--rhi=vulkan";});
+    if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"editor comparison: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("editor initialization failed"); started=true;
+        if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+            const bool unavailable=VulkanDeviceUnavailable(app);
+            loop.Exit(); started=false;
+            if (unavailable) { std::printf("SKIP: Vulkan backend unavailable after initialization\n"); return 0; }
+            throw std::runtime_error("Vulkan editor fell back to OpenGL");
+        }
+        FEditorDeletionTestAccess::PrepareComparison(app);
+        for(int i=0;i<3;++i) loop.Tick();
+        int panelChanges=0, previousWidth=-1;
+        if(resizeSmoke) {
+            if(!app.VulkanDevice()) throw std::runtime_error("resize smoke requires Vulkan");
+            { int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h); previousWidth=w; }
+            for(int i=0;i<10;++i) {
+                FEditorDeletionTestAccess::ResizeComparisonPanel(app,180.f+float(i%2)*140.f);
+                loop.Tick(); loop.Tick(); FlushRenderingCommands();
+                int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h);
+                if(previousWidth>=0 && w!=previousWidth) ++panelChanges;
+                previousWidth=w;
+            }
+            glfwSetWindowSize(app.Window(),1000,700); loop.Tick(); loop.Tick();
+            glfwIconifyWindow(app.Window()); loop.Tick(); loop.Tick();
+            const bool iconified=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_TRUE;
+            glfwRestoreWindow(app.Window()); loop.Tick(); loop.Tick(); loop.Tick();
+            const bool restored=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_FALSE;
+            std::printf("[Editor resize] panel-changes=%d iconified=%d restored=%d\n",panelChanges,iconified,restored);
+            if(panelChanges!=10 || !iconified || !restored) throw std::runtime_error("editor resize/minimize actions failed");
+        }
+        FlushRenderingCommands();
+        int width=0,height=0,x=0,y=0,w=0,h=0;
+        glfwGetFramebufferSize(app.Window(),&width,&height);
+        FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h);
+        if(width<=0 || height<=0 || w<=0 || h<=0 || x<0 || y<0 || x+w>width || y+h>height)
+            throw std::runtime_error("invalid editor viewport rectangle");
+        std::vector<unsigned char> pixels;
+        std::string error;
+        if(app.VulkanDevice()) {
+            if(!app.CaptureVulkan((root/"editor.png").string(),error)) throw std::runtime_error(error);
+            int pw=0,ph=0,channels=0; auto* image=stbi_load((root/"editor.png").string().c_str(),&pw,&ph,&channels,4);
+            if(!image || pw!=width || ph!=height) { if(image) stbi_image_free(image); throw std::runtime_error("invalid Vulkan capture"); }
+            pixels.assign(image,image+static_cast<std::size_t>(width)*height*4); stbi_image_free(image);
+        } else {
+            bool read=false;
+            SubmitRenderingCommand("EditorCompareReadback",[&] {
+                std::vector<unsigned char> bottom(static_cast<std::size_t>(width)*height*4);
+                glPixelStorei(GL_PACK_ALIGNMENT,1); glReadBuffer(GL_FRONT);
+                glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,bottom.data()); glReadBuffer(GL_BACK);
+                read=glGetError()==GL_NO_ERROR; pixels.resize(bottom.size());
+                for(int row=0;row<height;++row) std::memcpy(pixels.data()+static_cast<std::size_t>(row)*width*4,bottom.data()+static_cast<std::size_t>(height-1-row)*width*4,static_cast<std::size_t>(width)*4);
+            }); FlushRenderingCommands();
+            if(!read || !stbi_write_png((root/"editor.png").string().c_str(),width,height,4,pixels.data(),width*4)) throw std::runtime_error("GL capture failed");
+        }
+        std::ofstream bin(root/"editor.bin",std::ios::binary); bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+        std::ofstream meta(root/"viewport.txt"); meta<<width<<' '<<height<<' '<<x<<' '<<y<<' '<<w<<' '<<h<<'\n';
+        if(!bin || !meta) throw std::runtime_error("editor comparison output failed");
+        if(resizeSmoke) {
+            FEditorDeletionTestAccess::ReleaseComparisonTarget(app);
+            FImGuiTextureStats textureStats;
+            auto* device=app.VulkanDevice();
+            SubmitRenderingCommand("DrainEditorDescriptors",[&] {
+                auto* renderer=FImGuiVulkanRenderer::ActiveFor(*device);
+                if(!renderer) return;
+                for(int i=0;i<4;++i) {
+                    if(device->BeginFrame()) { renderer->NewFrame(); const float black[4]={0,0,0,1}; device->ClearAndPresent(black); }
+                }
+                textureStats=renderer->TextureStats();
+            }); FlushRenderingCommands();
+            std::printf("[Editor resize] descriptors registered=%llu released=%llu live=%llu pending=%llu\n",
+                (unsigned long long)textureStats.registered,(unsigned long long)textureStats.released,
+                (unsigned long long)textureStats.live,(unsigned long long)textureStats.pending);
+            if(textureStats.registered<11 || textureStats.registered!=textureStats.released || textureStats.live || textureStats.pending)
+                throw std::runtime_error("editor descriptor lifetime mismatch");
+        }
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        std::printf("[Editor comparison] %s validation=%u size=%dx%d viewport=%d,%d,%d,%d\n",validation ? "FAIL":"PASS",validation,width,height,x,y,w,h);
+        return validation ? 1 : 0;
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) {std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;}
+        std::fprintf(stderr,"editor comparison failed: %s\n",e.what()); if(started) try{loop.Exit();}catch(...){} return 1;
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::vector<char*> filtered;
@@ -7532,6 +7673,7 @@ int main(int argc, char** argv)
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
+    if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(argc, argv);
     if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
     if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();
     if (arg == "--hw6" || arg == "--demo" || arg == "--render-performance-selftest" || arg == "--ray-compute-init-selftest" ||

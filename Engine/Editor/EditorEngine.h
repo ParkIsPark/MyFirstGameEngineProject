@@ -131,6 +131,8 @@ private:
     FUIApplication uiFrame_;
     bool imguiReady_   = false;
     bool resetLayout_ = false;
+    bool comparisonMode_ = false;
+    float comparisonDockLeftWidth_ = 0.f;
     unsigned long long revision_ = 0, savedRevision_ = 0, nextRevision_ = 1;
     std::vector<unsigned long long> undoRevisions_, redoRevisions_;
     bool showDemo_     = false;

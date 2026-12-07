@@ -167,6 +167,9 @@ bool Engine::Init(int width, int height, const char* title)
     glfwInitialized_ = true;
 
     std::string rhiReason;
+    if (forceOpenGL_)
+        rhiReason = vulkanInitResult_ == EVulkanInitResult::RequestedDeviceNotFound
+            ? "Vulkan fallback: requested device not found" : "Vulkan fallback: unavailable";
     rhiBackend_ = forceOpenGL_ ? ERHIBackend::OpenGL : ResolveRHIBackend(__argc, __argv, role_ == Role::Editor, rhiReason);
     std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
               << " (" << rhiReason << ")\n";

@@ -32,6 +32,7 @@ PFN_vkVoidFunction LoadVulkanFunction(const char* name, void* context) {
 
 struct FImGuiVulkanRenderer::FTextureState {
     FVulkanDevice* device = nullptr;
+    std::uint64_t registered = 0, released = 0;
     std::map<std::uint64_t,std::uint64_t> live;
     struct FRetired { std::uint64_t texture, serial; };
     std::vector<FRetired> retired;
@@ -77,7 +78,9 @@ bool FImGuiVulkanRenderer::Init(FVulkanDevice& device, std::string& diagnostic) 
     ImGui_ImplVulkan_InitInfo init{};
     init.Instance=info.instance; init.PhysicalDevice=info.physicalDevice; init.Device=info.device;
     init.QueueFamily=info.queueFamily; init.Queue=info.graphicsQueue; init.DescriptorPool=descriptorPool_;
-    init.MinImageCount=info.minImageCount; init.ImageCount=info.swapchainImageCount; init.MSAASamples=VK_SAMPLE_COUNT_1_BIT;
+    // The backend cycles frame buffers, independently of swapchain image indices.
+    // Eight slots comfortably exceed the device's two frames in flight.
+    init.MinImageCount=2; init.ImageCount=(std::max)(info.swapchainImageCount,8u); init.MSAASamples=VK_SAMPLE_COUNT_1_BIT;
     init.UseDynamicRendering=true;
     init.PipelineRenderingCreateInfo.sType=VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
     init.PipelineRenderingCreateInfo.colorAttachmentCount=1;
@@ -87,7 +90,7 @@ bool FImGuiVulkanRenderer::Init(FVulkanDevice& device, std::string& diagnostic) 
         vkDestroyDescriptorPool(info.device,descriptorPool_,nullptr); descriptorPool_=VK_NULL_HANDLE;
         diagnostic = "ImGui Vulkan backend initialization failed"; return false;
     }
-    device_=&device; minImageCount_=info.minImageCount;
+    device_=&device;
     textureState_=std::make_shared<FTextureState>(); textureState_->device=&device; activeRenderer=this;
     if (!ImGui_ImplVulkan_CreateFontsTexture()) {
         diagnostic = "ImGui Vulkan font upload failed"; Shutdown(); return false;
@@ -108,16 +111,12 @@ void FImGuiVulkanRenderer::Shutdown() {
     ImGui_ImplVulkan_Shutdown();
     if (textureSampler_) vkDestroySampler(device_->NativeInfo().device,textureSampler_,nullptr);
     if (descriptorPool_) vkDestroyDescriptorPool(device_->NativeInfo().device,descriptorPool_,nullptr);
-    descriptorPool_=VK_NULL_HANDLE; textureSampler_=VK_NULL_HANDLE; device_=nullptr; minImageCount_=0; colorFormat_=VK_FORMAT_UNDEFINED;
+    descriptorPool_=VK_NULL_HANDLE; textureSampler_=VK_NULL_HANDLE; device_=nullptr; colorFormat_=VK_FORMAT_UNDEFINED;
 }
 
 void FImGuiVulkanRenderer::NewFrame() {
     if (!device_) return;
     CollectRetired();
-    const auto info=device_->NativeInfo();
-    if (info.minImageCount >= 2) {
-        ImGui_ImplVulkan_SetMinImageCount(info.minImageCount); minImageCount_=info.minImageCount;
-    }
     ImGui_ImplVulkan_NewFrame();
 }
 
@@ -153,7 +152,7 @@ std::uint64_t FImGuiVulkanRenderer::RegisterTexture(FRHITexture& texture) {
     if (found != textureState_->live.end()) return found->second;
     const auto descriptor=ImGui_ImplVulkan_AddTexture(textureSampler_,native->handles_.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if (!descriptor) return 0;
-    const auto id=ToTextureId(descriptor); textureState_->live.emplace(texture.ResourceId(),id);
+    const auto id=ToTextureId(descriptor); textureState_->live.emplace(texture.ResourceId(),id); ++textureState_->registered;
     std::weak_ptr<FTextureState> weak=textureState_;
     texture.OnDestroy([weak](std::uint64_t resource) {
         const auto state=weak.lock();
@@ -175,8 +174,12 @@ void FImGuiVulkanRenderer::CollectRetired() {
     if (!device_ || !textureState_) return;
     const auto complete=device_->CompletedFrameSerial();
     auto& retired=textureState_->retired;
-    retired.erase(std::remove_if(retired.begin(),retired.end(),[complete](const FTextureState::FRetired& item) {
+    retired.erase(std::remove_if(retired.begin(),retired.end(),[this,complete](const FTextureState::FRetired& item) {
         if (item.serial > complete) return false;
-        ImGui_ImplVulkan_RemoveTexture(ToDescriptorSet(item.texture)); return true;
+        ImGui_ImplVulkan_RemoveTexture(ToDescriptorSet(item.texture)); ++textureState_->released; return true;
     }),retired.end());
+}
+FImGuiTextureStats FImGuiVulkanRenderer::TextureStats() const {
+    if (!textureState_) return {};
+    return {textureState_->registered,textureState_->released,textureState_->live.size(),textureState_->retired.size()};
 }

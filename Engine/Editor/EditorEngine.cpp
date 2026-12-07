@@ -769,6 +769,7 @@ void EditorEngine::Render()
     if (!imguiReady_) return;
     viewportClient_.Draw(worldRenderer_);
     uiFrame_.BeginFrame();
+    if (comparisonMode_) ImGui::GetIO().Framerate=60.f;
     DrawUI();
     uiFrame_.EndFrame();
 }
@@ -826,7 +827,8 @@ void EditorEngine::DrawUI()
         ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockId, vp->WorkSize);
         ImGuiID center = dockId, left, right, bottom;
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, std::clamp(260.f / vp->WorkSize.x, 0.05f, 0.45f), &left, &center);
+        const float leftWidth=comparisonMode_ && comparisonDockLeftWidth_>0.f ? comparisonDockLeftWidth_ : 260.f;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, std::clamp(leftWidth / vp->WorkSize.x, 0.05f, 0.45f), &left, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, std::clamp(320.f / std::max(1.f, vp->WorkSize.x - std::min(260.f, vp->WorkSize.x * 0.45f)), 0.05f, 0.45f), &right, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, std::clamp(236.f / vp->WorkSize.y, 0.05f, 0.45f), &bottom, &center);
         ImGui::DockBuilderDockWindow(u8"\ue106 World Outliner###WorldOutliner", left);
@@ -1280,6 +1282,9 @@ void EditorEngine::DrawViewport()
     UWorld& world = ActiveWorld();
     const ACamera& cam = renderedCamera_;
     const bool shown = viewportShown_ && renderedWorld_ == &world;
+    if (shown && viewportTarget_.ColorResource() && !viewportTarget_.UITextureHandle()) {
+        ImGui::Dummy(avail); flying_ = false; return;
+    }
     if (shown && viewportTarget_.ColorResource()) {
         const auto uv=worldRenderer_.Device()->UITextureUV();
         ImGui::Image(static_cast<ImTextureID>(viewportTarget_.UITextureHandle()), avail, ImVec2(uv.u0,uv.v0), ImVec2(uv.u1,uv.v1));

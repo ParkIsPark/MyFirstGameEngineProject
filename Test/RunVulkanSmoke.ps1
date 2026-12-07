@@ -69,3 +69,8 @@ try {
         Write-Host "game $stem PASS"
     } }
 } finally { Remove-Item -LiteralPath $world -ErrorAction Stop }
+
+& (Join-Path $PSScriptRoot 'RunRHIEditorComparison.ps1')
+if (!$?) { throw 'RHI editor comparison failed' }
+& (Join-Path $PSScriptRoot 'RunRHIEditorResizeSmoke.ps1')
+if (!$?) { throw 'RHI editor resize smoke failed' }

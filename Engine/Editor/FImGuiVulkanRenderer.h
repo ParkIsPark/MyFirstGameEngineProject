@@ -8,6 +8,7 @@
 class FVulkanDevice;
 class FRHITexture;
 struct ImDrawData;
+struct FImGuiTextureStats { std::uint64_t registered=0, released=0, live=0, pending=0; };
 
 class FImGuiVulkanRenderer {
 public:
@@ -19,6 +20,7 @@ public:
     std::uint64_t RegisterTexture(FRHITexture&);
     void ReleaseTexture(std::uint64_t, std::uint64_t retireSerial);
     static FImGuiVulkanRenderer* ActiveFor(FVulkanDevice&);
+    FImGuiTextureStats TextureStats() const;
 private:
     struct FTextureState;
     void CollectRetired();
@@ -27,5 +29,4 @@ private:
     VkSampler textureSampler_ = VK_NULL_HANDLE;
     std::shared_ptr<FTextureState> textureState_;
     VkFormat colorFormat_ = VK_FORMAT_UNDEFINED;
-    std::uint32_t minImageCount_ = 0;
 };

@@ -71,8 +71,8 @@ written under `task3-evidence` in the batch 15 SDD directory. The same gate is
 included in `Test/RunVulkanSmoke.ps1`.
 
 V4 game windows render the scene using the Engine-owned Vulkan device, including
-forward, shadow, lighting, composite and Present passes. Vulkan editor windows
-remain clear-only and Vulkan ray effects are disabled. Swapchain formats use
+forward, shadow, lighting, composite and Present passes. Vulkan ray effects are
+disabled. Swapchain formats use
 UNORM because Present performs sRGB encoding itself; comparison targets are
 RGBA8 UNORM.
 
@@ -96,3 +96,28 @@ both devices and render-thread modes. The game smoke renders 120 frames, resizes
 minimizes and restores its window, checks zero validation messages and saves a
 `--vk-capture` PNG. Run it from the repository root with the 32-bit validation
 layer installed as described above.
+
+# Vulkan editor checks (V5)
+
+The Vulkan editor renders its viewport through the shared scene renderer and
+draws Dear ImGui into the swapchain as the final pass. Viewport images end in
+ShaderRead; UI texture descriptors are retired after the referencing frame
+serial has completed. Vulkan editor ray effects and the legacy GL renderer
+override are disabled. The game UI described in 08 is not implemented.
+
+Run `Test/RunRHIEditorComparison.ps1` for the fixed editor world, camera,
+dock layout and selection on GL and on NVIDIA/AMD Vulkan, with rendering
+thread On and Off. Each capture under
+`.superpowers/sdd/2026-12-08-engine-refactor-batch17-vulkan-v5/editor-comparison`
+contains `editor.png`, top-first RGBA `editor.bin`, the actual framebuffer
+size and viewport rectangle in `viewport.txt`, and a capture log. The validation
+layer is required. For both viewport and UI, each RGB channel must have mean
+absolute error at most 0.05/255 and at most 0.1% of pixels may exceed 8/255.
+Layer absence and changed interior pixels are negative controls; the log
+records the coordinates and RGBA values of the first UI pixel over 8/255.
+
+Run `Test/RunRHIEditorResizeSmoke.ps1` to change the docked viewport ten times,
+resize and minimize/restore the window, and verify zero validation messages
+and matching registered/released descriptor counts on NVIDIA and AMD. The
+output captures are under the adjacent `editor-resize-smoke` directory. Both
+V5 checks are included in `Test/RunVulkanSmoke.ps1`.

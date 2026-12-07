@@ -80,7 +80,10 @@ void FUIApplication::Init(GLFWwindow* window, FVulkanDevice* device)
         }
     });
     FlushRenderingCommands();
-    if (!initialized) throw std::runtime_error(diagnostic);
+    if (!initialized) {
+        Shutdown();
+        throw std::runtime_error(diagnostic);
+    }
 }
 
 void FUIApplication::Shutdown()
