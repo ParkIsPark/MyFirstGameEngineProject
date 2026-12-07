@@ -1,6 +1,9 @@
 #pragma once
 class EditorEngine;
 class AActor;
+int EditorViewportShading();
+void SetEditorViewportShading(int value);
+void LoadEditorViewportShading();
 class FEditorToolbar { public: explicit FEditorToolbar(EditorEngine& editor) : editor_(editor) {} void Draw(); private: EditorEngine& editor_; };
 class FEditorMenuBar { public: explicit FEditorMenuBar(EditorEngine& editor) : editor_(editor) {} void Draw(); private: EditorEngine& editor_; };
 class FEditorBottomTabs { public: explicit FEditorBottomTabs(EditorEngine& editor) : editor_(editor) {} void Draw(); private: EditorEngine& editor_; };

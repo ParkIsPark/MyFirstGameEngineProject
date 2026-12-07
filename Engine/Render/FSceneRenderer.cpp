@@ -530,13 +530,14 @@ bool FSceneRenderer::Render(UWorld& world,
                             const FRenderQuality& quality,
                             const FBackendSelection& backendSelection,
                             std::uint64_t expectedContextGeneration,
-                            const FSceneViewOptions* viewOptions)
+                            const FSceneViewOptions* viewOptions,
+                            int shadingModel)
 {
     const std::uint64_t generation = expectedContextGeneration == 0
         ? target.ContextGeneration() : expectedContextGeneration;
     if (!executor_ || !target.IsValidForContext(generation)) return false;
 
-    const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions);
+    const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions, shadingModel);
     stats_.drawCommandRebuilds += scene.drawCommandRebuilds;
     stats_.culledInstances = scene.culledInstances;
     FRenderFeatures normalized = features;

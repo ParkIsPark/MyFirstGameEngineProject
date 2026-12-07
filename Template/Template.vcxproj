@@ -157,6 +157,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp" />
@@ -334,6 +335,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystem.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystemManager.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Input\FInputState.h" />
     <!-- Engine: World headers -->

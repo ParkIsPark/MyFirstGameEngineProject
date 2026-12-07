@@ -32,9 +32,6 @@ class EditorEngine : public Engine
 public:
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
-    static FRenderFeatures ViewportRenderFeatures(const FRenderFeatures& saved, int shadingModel) {
-        FRenderFeatures result = saved; if (shadingModel < 2) result.rayTracing = false; return result;
-    }
     const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
     std::uint64_t ViewportCallsOutsideUI() const { return viewportCallsOutsideUI_; }
     std::uint64_t ViewportCallsInsideUI() const { return viewportCallsInsideUI_; }
@@ -110,8 +107,8 @@ private:
     void DrawMaterialEditor();            // double-click a .material -> edit the shared asset
     bool DrawMaterialFields(Material& m, UMeshComponent* componentTarget = nullptr); // shared material widgets
     void DrawRenderSettings();            // AA / GI quality popup (persisted to ini)
-    void LoadRenderSettings();            // Config/EditorSettings.ini -> members
-    void SaveRenderSettings();            // members -> Config/EditorSettings.ini
+    void LoadRenderSettings();            // project render profiles -> members
+    void SaveRenderSettings();            // profiles -> Setting/RenderProfiles.ini
     void DrawStatusBar(float x, float y, float w, float h);
     void ScanContent();
     // Copy an imported asset (mesh/texture and its sidecars) into Content/ so the

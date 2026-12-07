@@ -297,7 +297,7 @@ bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
     FStateGuard restore;
     std::string error;
     auto* map=device.GlobalShaderMap();
-    if (!map || !map->Init(device,error) || !TShaderRef<FCompositeShader>(*map)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader unavailable" : error; return false; }
+    if (!map || !map->Init(device,error) || !TShaderRef<FCompositeShader>(*map, 0) || !TShaderRef<FCompositeShader>(*map, 1)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader unavailable" : error; return false; }
     GLuint candidatePresentation = 0;
     if (!LinkProgram(HybridPresentationShaders::PresentationFragment, "presentation fragment", candidatePresentation, error)) {
         if (candidatePresentation) glDeleteProgram(candidatePresentation);
@@ -434,7 +434,7 @@ bool UHybridPresentationPass::CompositeHDR(
     auto* map=device.GlobalShaderMap();
     std::string error;
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader map unavailable" : error; return false; }
-    TShaderRef<FCompositeShader> shader(*map);
+    TShaderRef<FCompositeShader> shader(*map, hasGI ? 1u : 0u);
     if (!shader) { if (diagnostic) *diagnostic="Composite shader unavailable"; return false; }
     FRHITexture* position = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
     if (!position) { if (diagnostic) *diagnostic="Hybrid HDR composite missing position texture"; return false; }
@@ -447,7 +447,7 @@ bool UHybridPresentationPass::CompositeHDR(
     FCompositeShader::FParameters params;
     params.uPositionCoverage=position; params.uEnvironmentAmbient=&ambient; params.uSelectedDirect=&direct;
     params.uGIRadiance=&gi; params.uOpticalContribution=&optical; params.uEmissive=&emissive;
-    params.uHasGIRadiance=hasGI ? 1 : 0; params.uHasOpticalContribution=hasOptical ? 1 : 0;
+    params.uHasOpticalContribution=hasOptical ? 1 : 0;
     FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
     commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
     commands.SetParameters(shader.Pipeline(),&params,shader.Layout());

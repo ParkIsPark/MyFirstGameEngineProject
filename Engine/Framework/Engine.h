@@ -28,7 +28,7 @@ struct FInputState;
 //     return game.Run("My.proj");      // load .proj -> build world -> loop
 //
 // Run() flow:  OnStartup -> WorldSetting -> subsystems.InitAll ->
-//              world.BeginPlay -> loop{ TickAll -> world.Tick -> Render } ->
+//              world.BeginPlay -> loop{ TickAll -> world.Tick -> Render -> audio } ->
 //              world.EndPlay -> subsystems.ShutdownAll.
 // No global state: the resize callback dispatches through a GLFW user-pointer
 // trampoline to a member.
@@ -56,7 +56,7 @@ protected:
     virtual void    OnStartup() {}              // once, after GL is ready
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown
     virtual UWorld* WorldSetting() { return nullptr; } // build world + spawn (code hook)
-    virtual void    Tick(float dt);             // world_->Tick(dt) then Render()
+    virtual void    Tick(float dt);             // world tick, Render(), then audio update
     virtual void    TickEditorObjects(float) {}
     virtual UWorld* TickWorld() { return role_ == Role::Game ? world_ : nullptr; }
     virtual UWorld* EndOfFrameUpdateWorld() { return world_; }

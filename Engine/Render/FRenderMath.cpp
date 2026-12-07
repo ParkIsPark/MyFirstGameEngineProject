@@ -11,6 +11,10 @@
 
 FRenderQuality SanitizeRenderQuality(FRenderQuality value)
 {
+    value.shadingModel = std::clamp(value.shadingModel, 0, 2);
+    value.features.hardwareRaster = true;
+    const int backend = static_cast<int>(value.features.rayTracingBackend);
+    if (backend < 0 || backend > 2) value.features.rayTracingBackend = ERayTracingBackend::Auto;
     value.ssaa = value.ssaa <= 1 ? 1 : 2;
     if (value.shadowMapResolution != 512 && value.shadowMapResolution != 1024 && value.shadowMapResolution != 2048) value.shadowMapResolution = 1024;
     value.shadowSamples = std::clamp(value.shadowSamples, 1, 16);

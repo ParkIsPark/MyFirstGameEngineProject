@@ -34,12 +34,16 @@ void GameEngine::OnStartup()
         sinkRegistered = true;
     }
     FRenderQuality quality{};
+    quality.features = proj_.defaultRenderFeatures;
     FIniFile defaults;
     if (defaults.LoadFromFile("Setting/DefaultGame.ini"))
         quality = ReadRenderQuality(defaults, "Render", quality);
     FIniFile overrides;
     if (overrides.LoadFromFile("Config/GameSettings.ini"))
         quality = ReadRenderQuality(overrides, "Render", quality);
+    FIniFile profiles;
+    if (profiles.LoadFromFile("Setting/RenderProfiles.ini"))
+        quality = ReadRenderQuality(profiles, "Game", quality);
     FRenderQualityCVars::Write("Game", quality);
     renderQuality_ = quality;
 }
@@ -64,7 +68,6 @@ UWorld* GameEngine::WorldSetting()
     {
         std::printf("[Game] could not load '%s' -- starting empty.\n", worldPath_.c_str());
         w = new UWorld();
-        w->GetScene().renderFeatures = proj_.defaultRenderFeatures;
         return w;
     }
     std::printf("[Game] loaded '%s' (%d actors)\n",
@@ -90,8 +93,9 @@ void GameEngine::RenderViewport(FSceneRenderer& renderer)
     cam.SetFOV(cam.fov, (float)Width() / (float)Height());
 
     if (!backbufferTarget_.Resize(Width(), Height(), ContextGeneration())) return;
-    const FBackendSelection& backend =
-        ResolveRayTracingBackend(scene.renderFeatures.rayTracingBackend);
-    renderer.Render(*w, cam, backbufferTarget_, scene.renderFeatures,
-                          renderQuality_, backend, ContextGeneration());
+    const auto resolved = ResolveRenderFeatures(renderQuality_.features, renderQuality_.shadingModel,
+                                                std::nullopt, scene.renderOverrides);
+    const FBackendSelection& backend = ResolveRayTracingBackend(resolved.features.rayTracingBackend);
+    renderer.Render(*w, cam, backbufferTarget_, resolved.features,
+                    renderQuality_, backend, ContextGeneration(), nullptr, resolved.shadingModel);
 }

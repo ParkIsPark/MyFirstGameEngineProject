@@ -123,9 +123,8 @@ private:
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                           unsigned sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FPointShadowParameters* shadow = nullptr);
-    void UploadMaterial(const FRenderMeshInstance& instance,
-                        const FResolvedRenderMaterial& material,
-                        std::uint32_t materialIdentity, FRHITexture* texture, FBaseShader::FParameters& params) const;
+    void UploadMaterial(const FResolvedRenderMaterial& material,
+                        FRHITexture* texture, FBaseShader::FParameters& params) const;
     bool ResolveMaterialTexture(const Material* material,
                                 std::uint64_t contextGeneration,
                                 float requestedAnisotropy,

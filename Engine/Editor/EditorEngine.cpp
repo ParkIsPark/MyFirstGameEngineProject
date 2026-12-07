@@ -194,25 +194,19 @@ void EditorEngine::PushUndo()
     redoStack_.clear(); redoRevisions_.clear();        // a new edit forks the timeline
 }
 
-// View settings (camera + render features/shading) are NOT part of undo history:
-// moving the camera or changing render features must not be reverted by Ctrl+Z, and
-// undoing an edit must not jump the camera. Capture them before a snapshot swap
-// and restore after.
+// The editor camera is local view state and must not jump on a snapshot swap.
+// World render overrides are part of the snapshot and therefore undo normally.
 void EditorEngine::Undo()
 {
     FinalizeShapePreview();
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
-    const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
-    const int sm = editorWorld_->GetScene().shadingModel;
     redoRevisions_.push_back(revision_);
     revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
     redoStack_.push_back(CopyWorld(*editorWorld_));     // current -> redo
     UWorld* prev = undoStack_.back(); undoStack_.pop_back();
     SetEditorWorld(prev, worldName_);                   // adopts prev (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
-    editorWorld_->GetScene().renderFeatures = features;
-    editorWorld_->GetScene().shadingModel = sm;
 }
 
 void EditorEngine::Redo()
@@ -220,22 +214,17 @@ void EditorEngine::Redo()
     FinalizeShapePreview();
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
-    const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
-    const int sm = editorWorld_->GetScene().shadingModel;
     undoRevisions_.push_back(revision_);
     revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
     undoStack_.push_back(CopyWorld(*editorWorld_));     // current -> undo
     UWorld* next = redoStack_.back(); redoStack_.pop_back();
     SetEditorWorld(next, worldName_);                   // adopts next (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
-    editorWorld_->GetScene().renderFeatures = features;
-    editorWorld_->GetScene().shadingModel = sm;
 }
 
 void EditorEngine::NewWorld()
 {
     UWorld* world = new UWorld();
-    world->GetScene().renderFeatures = proj_.defaultRenderFeatures;
     SetEditorWorld(world, "Untitled");
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;
@@ -498,8 +487,7 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
     auto destination = std::make_unique<UWorld>();
     UWorld* dst = destination.get();
     dst->TimeDilation = src.TimeDilation;
-    dst->GetScene().shadingModel = src.GetScene().shadingModel;
-    dst->GetScene().renderFeatures = src.GetScene().renderFeatures;
+    dst->GetScene().renderOverrides = src.GetScene().renderOverrides;
     dst->GetScene().skyHDRI      = src.GetScene().skyHDRI;
     dst->GetCamera() = src.GetCamera();                 // value copy of all camera fields
     dst->GetPhysics() = src.GetPhysics();               // floor/gravity settings
@@ -609,6 +597,7 @@ void EditorEngine::OnStartup()
         sinkRegistered = true;
     }
     LoadRenderSettings();
+    LoadEditorViewportShading();
     developerSettings_ = FDeveloperSettings::Load();
     if (!developerOverride_.Apply(developerSettings_.legacyOverride))
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
@@ -618,7 +607,6 @@ void EditorEngine::OnStartup()
     if (!std::filesystem::exists("Config/DeveloperSettings.ini", developerSettingsError) && !developerSettingsError)
         developerSettings_.Save();
     editorWorld_ = new UWorld();
-    editorWorld_->GetScene().renderFeatures = proj_.defaultRenderFeatures;
     ScanContent();
 
     // Boot into the configured DefaultWorld (Project Settings) if it exists,
@@ -876,7 +864,9 @@ void EditorEngine::DrawUI()
     if (showDeveloperSettings_)
     {
         const auto description = DescribeDeveloperSettings(developerSettings_,
-            ActiveWorld().GetScene().renderFeatures, worldRenderer_.Stats().activeRayBackend);
+            ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+                playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
+                ActiveWorld().GetScene().renderOverrides).features, worldRenderer_.Stats().activeRayBackend);
         if (DrawDeveloperSettingsPanel(showDeveloperSettings_, developerSettings_, description))
         {
             if (!developerOverride_.Apply(developerSettings_.legacyOverride))
@@ -903,7 +893,32 @@ void EditorEngine::DrawRenderSettings()
         ImGui::SameLine(); if (ImGui::RadioButton("Game",   rsTab_ == 1)) rsTab_ = 1;
         ImGui::Separator();
         ImGui::TextUnformatted("World settings");
-        ImGui::Checkbox("Shadows", &ActiveWorld().GetScene().renderFeatures.shadows);
+        if (playing_) ImGui::TextDisabled("World overrides are locked during PIE");
+        ImGui::BeginDisabled(playing_);
+        auto& overrides = ActiveWorld().GetScene().renderOverrides;
+        const FRenderQuality base = activeRS();
+        auto boolOverride = [&](const char* label, std::optional<bool>& option, bool fallback) {
+            ImGui::PushID(label); bool enabled=option.has_value();
+            if (ImGui::Checkbox("Override",&enabled)) { if(!playing_) PushUndo(); if(enabled) option=fallback; else option.reset(); }
+            ImGui::SameLine(); bool value=option.value_or(fallback); ImGui::BeginDisabled(!enabled);
+            if (ImGui::Checkbox(label,&value)) { if(!playing_) PushUndo(); option=value; }
+            ImGui::EndDisabled(); ImGui::PopID();
+        };
+        boolOverride("Shadows",overrides.shadows,base.features.shadows);
+        boolOverride("Ray Tracing",overrides.rayTracing,base.features.rayTracing);
+        boolOverride("Ray Shadows",overrides.rayTracedShadows,base.features.rayTracedShadows);
+        boolOverride("Ray GI",overrides.rayTracedGI,base.features.rayTracedGI);
+        boolOverride("Ray Reflections",overrides.rayTracedReflections,base.features.rayTracedReflections);
+        boolOverride("Ray Translucency",overrides.rayTracedTranslucency,base.features.rayTracedTranslucency);
+        bool shadingOverride=overrides.shadingModel.has_value();
+        if(ImGui::Checkbox("Override Shading",&shadingOverride)) { if(!playing_) PushUndo(); if(shadingOverride) overrides.shadingModel=playing_ ? base.shadingModel : EditorViewportShading(); else overrides.shadingModel.reset(); }
+        int shading=overrides.shadingModel.value_or(base.shadingModel); ImGui::BeginDisabled(!shadingOverride);
+        if(ImGui::Combo("World Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
+        bool backendOverride=overrides.rayTracingBackend.has_value();
+        if(ImGui::Checkbox("Override Backend",&backendOverride)) { if(!playing_) PushUndo(); if(backendOverride) overrides.rayTracingBackend=base.features.rayTracingBackend; else overrides.rayTracingBackend.reset(); }
+        int worldBackend=BackendIndex(overrides.rayTracingBackend.value_or(base.features.rayTracingBackend)); ImGui::BeginDisabled(!backendOverride);
+        if(ImGui::Combo("World Backend",&worldBackend,kBackends,3)) { if(!playing_) PushUndo(); overrides.rayTracingBackend=BackendFromIndex(worldBackend); } ImGui::EndDisabled();
+        ImGui::EndDisabled();
         ImGui::Separator();
 
         // The Editor profile edits live; the Game profile is frozen mid-play.
@@ -914,6 +929,15 @@ void EditorEngine::DrawRenderSettings()
         const char* profile = (rsTab_ == 0) ? "Editor" : "Game";
         FRenderQuality rs = disabled ? gameRS_ : FRenderQualityCVars::Read(profile);
         bool changed = false;
+        changed |= ImGui::Combo("Profile Shading",&rs.shadingModel,kShading,3);
+        changed |= ImGui::Checkbox("Profile Shadows",&rs.features.shadows);
+        changed |= ImGui::Checkbox("Profile Ray Tracing",&rs.features.rayTracing);
+        changed |= ImGui::Checkbox("Profile Ray Shadows",&rs.features.rayTracedShadows);
+        changed |= ImGui::Checkbox("Profile Ray GI",&rs.features.rayTracedGI);
+        changed |= ImGui::Checkbox("Profile Ray Reflections",&rs.features.rayTracedReflections);
+        changed |= ImGui::Checkbox("Profile Ray Translucency",&rs.features.rayTracedTranslucency);
+        int profileBackend=BackendIndex(rs.features.rayTracingBackend);
+        if(ImGui::Combo("Profile Backend",&profileBackend,kBackends,3)) { rs.features.rayTracingBackend=BackendFromIndex(profileBackend); changed=true; }
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -947,16 +971,21 @@ void EditorEngine::DrawRenderSettings()
 
 void EditorEngine::LoadRenderSettings()
 {
-    // EditorSettings.ini holds BOTH profiles ([Editor] drives the viewport,
-    // [Game] mirrors GameSettings.ini for editing here). Legacy single-[Render]
-    // files are still read as the Editor profile so old configs keep working.
+    // Legacy local settings are fallback; project profiles take precedence.
     FIniFile ini;
     FRenderQuality editor{};
     FRenderQuality game{};
+    editor.features = proj_.defaultRenderFeatures;
+    game.features = proj_.defaultRenderFeatures;
     if (ini.LoadFromFile("Config/EditorSettings.ini")) {
         editor = ReadRenderQuality(ini, "Editor", editor);
         editor = ReadRenderQuality(ini, "Render", editor);   // legacy fallback
         game = ReadRenderQuality(ini, "Game", game);
+    }
+    FIniFile project;
+    if (project.LoadFromFile("Setting/RenderProfiles.ini")) {
+        editor = ReadRenderQuality(project, "Editor", editor);
+        game = ReadRenderQuality(project, "Game", game);
     }
     FRenderQualityCVars::Write("Editor", editor);
     FRenderQualityCVars::Write("Game", game);
@@ -967,23 +996,15 @@ void EditorEngine::LoadRenderSettings()
 void EditorEngine::SaveRenderSettings()
 {
     namespace fs = std::filesystem;
-    std::error_code ec; fs::create_directories("Config", ec);
-    // Both profiles live in the editor's own ini...
+    std::error_code ec; fs::create_directories("Setting", ec);
+    // Profiles are project settings; viewport shading remains editor-local.
     {
-        std::ofstream f("Config/EditorSettings.ini");
+        std::ofstream f("Setting/RenderProfiles.ini");
         if (f) {
             f << "# Editor render preferences (auto-saved). Two profiles:\n"
                  "# [Editor] = live viewport, [Game] = packaged/PIE build.\n";
             WriteRenderQuality(f, "Editor", FRenderQualityCVars::Read("Editor"));
             WriteRenderQuality(f, "Game", FRenderQualityCVars::Read("Game"));
-        }
-    }
-    // ...and the Game profile is also written standalone for the shipped game.
-    {
-        std::ofstream f("Config/GameSettings.ini");
-        if (f) {
-            f << "# Game render settings consumed by the standalone build.\n";
-            WriteRenderQuality(f, "Render", FRenderQualityCVars::Read("Game"));
         }
     }
 }
@@ -1055,9 +1076,7 @@ void EditorEngine::DrawProjectSettings()
             saveFailed = false;
             FIniFile ini; std::string def;
             if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", "");
-            FProjectDescriptor descriptor;
-            descriptor.LoadSettings("Setting/DefaultEngine.ini");
-            projectFeatures = descriptor.defaultRenderFeatures;
+            projectFeatures = FRenderQualityCVars::Read("Game").features;
             std::snprintf(buf, sizeof(buf), "%s", def.c_str());
         }
         ImGui::TextDisabled("DefaultWorld: loaded on editor startup (and by a packaged game).");
@@ -1089,7 +1108,9 @@ void EditorEngine::DrawProjectSettings()
         ImGui::TextDisabled("Requested backend: %s",
             projectFeatures.rayTracing ? FProjectDescriptor::RayTracingBackendName(projectFeatures.rayTracingBackend) : "Off");
         ImGui::TextWrapped("Current viewport: %s", DescribeRayTracingStatus(
-            ActiveWorld().GetScene().renderFeatures, worldRenderer_.Stats()).c_str());
+            ResolveRenderFeatures(activeRS().features,activeRS().shadingModel,
+                playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
+                ActiveWorld().GetScene().renderOverrides).features, worldRenderer_.Stats()).c_str());
         if (!worldRenderer_.Stats().backendReason.empty())
             ImGui::TextWrapped("Backend note: %s", worldRenderer_.Stats().backendReason.c_str());
         ImGui::Separator();
@@ -1100,6 +1121,10 @@ void EditorEngine::DrawProjectSettings()
             if (!saveFailed)
             {
                 proj_.defaultRenderFeatures = projectFeatures;
+                FRenderQuality gameProfile=FRenderQualityCVars::Read("Game");
+                gameProfile.features=projectFeatures;
+                FRenderQualityCVars::Write("Game",gameProfile);
+                SaveRenderSettings();
                 proj_.startupWorld = buf;
                 std::printf("[Editor] DefaultWorld = %s\n", buf);
             }
@@ -1190,11 +1215,13 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 
     FRenderQuality frameQuality = activeRS();
     frameQuality.depthView = depthView_;
-    const FRenderFeatures requestFeatures = ViewportRenderFeatures(world.GetScene().renderFeatures, world.GetScene().shadingModel);
+    const auto resolved = ResolveRenderFeatures(frameQuality.features, frameQuality.shadingModel,
+        playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, world.GetScene().renderOverrides);
+    const FRenderFeatures requestFeatures = resolved.features;
     const FBackendSelection& backend =
         ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
-        &requestFeatures, &frameQuality, &backend, ContextGeneration()};
+        &requestFeatures, &frameQuality, &backend, ContextGeneration(), resolved.shadingModel};
     FSceneViewOptions viewOptions;
     if (!playing_) for (AActor* actor : world.GetScene().Actors)
         if (FEditorOutliner::IsActorHidden(actor)) viewOptions.hiddenActors.insert(actor);
@@ -1202,7 +1229,7 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     else ++viewportCallsOutsideUI_;
     viewportShown_ = developerOverride_.Render(developerFrame, [&] { return renderer.Render(
         world, cam, viewportTarget_, requestFeatures,
-        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions); });
+        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions, resolved.shadingModel); });
     if (developerSettings_.legacyOverride != developerOverride_.ActiveOverride())
     {
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
@@ -1215,7 +1242,9 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 void EditorEngine::DrawViewport()
 {
     viewportFocused_ = ImGui::IsWindowFocused();
-    const FRenderFeatures viewportFeatures = ViewportRenderFeatures(ActiveWorld().GetScene().renderFeatures, ActiveWorld().GetScene().shadingModel);
+    const auto resolvedViewport = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+        playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides);
+    const FRenderFeatures viewportFeatures = resolvedViewport.features;
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const int w = (int)avail.x, h = (int)avail.y;
@@ -1283,7 +1312,7 @@ void EditorEngine::DrawViewport()
         ImGui::MenuItem("Front", nullptr, false, false); ImGui::MenuItem("Side", nullptr, false, false); ImGui::EndPopup();
     }
     ImGui::SameLine();
-    const int shading = std::clamp((int)world.GetScene().shadingModel, 0, 2);
+    const int shading = resolvedViewport.shadingModel;
     ImGui::Text(u8"\ue178 Lit \u00b7 %s", kShading[shading]);
     ImGui::SameLine(); ImGui::Checkbox("Depth View", &depthView_);
     ImGui::SameLine(); if (ImGui::Button(u8"\ue0ba Show \ue06d")) ImGui::OpenPopup("ViewportShow");

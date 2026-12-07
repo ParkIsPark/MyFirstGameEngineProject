@@ -18,10 +18,11 @@ layout(location = 0) out vec4 oHDR;
 uniform sampler2D uPositionCoverage;
 uniform sampler2D uEnvironmentAmbient;
 uniform sampler2D uSelectedDirect;
+#if GI_ON
 uniform sampler2D uGIRadiance;
+#endif
 uniform sampler2D uOpticalContribution;
 uniform sampler2D uEmissive;
-uniform bool uHasGIRadiance;
 uniform bool uHasOpticalContribution;
 void main()
 {
@@ -32,12 +33,14 @@ void main()
         return;
     }
     vec3 direct = texture(uSelectedDirect, vUV).rgb;
-    vec3 gi = uHasGIRadiance ? texture(uGIRadiance, vUV).rgb : vec3(0.0);
     vec3 emissive = texture(uEmissive, vUV).rgb;
     vec4 optical = uHasOpticalContribution
         ? texture(uOpticalContribution, vUV) : vec4(0.0, 0.0, 0.0, 1.0);
-    oHDR = vec4(emissive + optical.a * (environmentAmbient + direct + gi) +
-                optical.rgb, 1.0);
+#if GI_ON
+    oHDR = vec4(emissive + optical.a * (direct + texture(uGIRadiance, vUV).rgb) + optical.rgb, 1.0);
+#else
+    oHDR = vec4(emissive + optical.a * (environmentAmbient + direct) + optical.rgb, 1.0);
+#endif
 }
 )GLSL";
 

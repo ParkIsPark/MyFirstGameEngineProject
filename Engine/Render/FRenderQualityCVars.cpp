@@ -12,6 +12,14 @@ std::string Name(const char* profile, const char* field) { return std::string("r
 void FRenderQualityCVars::Register(const char* profile) {
     FRenderQuality q;
     auto& manager = FConsoleManager::Get();
+    manager.RegisterConsoleVariable(Name(profile, "ShadingModel").c_str(), q.shadingModel, "Shading model: 0 Flat, 1 Gouraud, 2 Phong");
+    manager.RegisterConsoleVariable(Name(profile, "Shadows").c_str(), q.features.shadows, "Raster shadows");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracing").c_str(), q.features.rayTracing, "Ray effects");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracedShadows").c_str(), q.features.rayTracedShadows, "Ray shadows");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracedGI").c_str(), q.features.rayTracedGI, "Ray GI");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracedReflections").c_str(), q.features.rayTracedReflections, "Ray reflections");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracedTranslucency").c_str(), q.features.rayTracedTranslucency, "Ray translucency");
+    manager.RegisterConsoleVariable(Name(profile, "RayTracingBackend").c_str(), static_cast<int>(q.features.rayTracingBackend), "Ray backend: 0 Auto, 1 Compatible, 2 Compute");
     manager.RegisterConsoleVariable(Name(profile, "SSAA").c_str(), q.ssaa, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "AmbientStrength").c_str(), q.ambientStrength, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "GISamples").c_str(), q.giSamples, "Render quality");
@@ -28,6 +36,15 @@ void FRenderQualityCVars::Register(const char* profile) {
 }
 FRenderQuality FRenderQualityCVars::Read(const char* profile) {
     FRenderQuality q; auto& manager = FConsoleManager::Get();
+    q.shadingModel = std::clamp(manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->GetInt(),0,2);
+    q.features.shadows = manager.FindConsoleVariable(Name(profile, "Shadows").c_str())->GetBool();
+    q.features.rayTracing = manager.FindConsoleVariable(Name(profile, "RayTracing").c_str())->GetBool();
+    q.features.rayTracedShadows = manager.FindConsoleVariable(Name(profile, "RayTracedShadows").c_str())->GetBool();
+    q.features.rayTracedGI = manager.FindConsoleVariable(Name(profile, "RayTracedGI").c_str())->GetBool();
+    q.features.rayTracedReflections = manager.FindConsoleVariable(Name(profile, "RayTracedReflections").c_str())->GetBool();
+    q.features.rayTracedTranslucency = manager.FindConsoleVariable(Name(profile, "RayTracedTranslucency").c_str())->GetBool();
+    const int backend = manager.FindConsoleVariable(Name(profile, "RayTracingBackend").c_str())->GetInt();
+    q.features.rayTracingBackend = backend >= 0 && backend <= 2 ? static_cast<ERayTracingBackend>(backend) : ERayTracingBackend::Auto;
     q.ssaa = manager.FindConsoleVariable(Name(profile, "SSAA").c_str())->GetInt();
     q.ambientStrength = manager.FindConsoleVariable(Name(profile, "AmbientStrength").c_str())->GetFloat();
     q.giSamples = manager.FindConsoleVariable(Name(profile, "GISamples").c_str())->GetInt();
@@ -45,6 +62,14 @@ FRenderQuality FRenderQualityCVars::Read(const char* profile) {
 }
 void FRenderQualityCVars::Write(const char* profile, const FRenderQuality& q) {
     auto& manager = FConsoleManager::Get();
+    manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->Set(ToString(std::clamp(q.shadingModel,0,2)).c_str());
+    manager.FindConsoleVariable(Name(profile, "Shadows").c_str())->Set(ToString(q.features.shadows).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracing").c_str())->Set(ToString(q.features.rayTracing).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracedShadows").c_str())->Set(ToString(q.features.rayTracedShadows).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracedGI").c_str())->Set(ToString(q.features.rayTracedGI).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracedReflections").c_str())->Set(ToString(q.features.rayTracedReflections).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracedTranslucency").c_str())->Set(ToString(q.features.rayTracedTranslucency).c_str());
+    manager.FindConsoleVariable(Name(profile, "RayTracingBackend").c_str())->Set(ToString(static_cast<int>(q.features.rayTracingBackend)).c_str());
     manager.FindConsoleVariable(Name(profile, "SSAA").c_str())->Set(ToString(q.ssaa).c_str());
     manager.FindConsoleVariable(Name(profile, "AmbientStrength").c_str())->Set(ToString(q.ambientStrength).c_str());
     manager.FindConsoleVariable(Name(profile, "GISamples").c_str())->Set(ToString(q.giSamples).c_str());

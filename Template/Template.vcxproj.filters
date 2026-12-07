@@ -83,6 +83,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp"><Filter>Engine\Player</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp"><Filter>Engine\Input</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -218,6 +219,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystemManager.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h"><Filter>Engine\Player</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Input\FInputState.h"><Filter>Engine\Input</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>

@@ -116,14 +116,13 @@ std::string FWorldSerializer::Save(UWorld& world)
     UScene&  sc  = world.GetScene();
     ACamera& cam = world.GetCamera();
 
-    sc.renderFeatures.hardwareRaster = true;
     std::string out = "WorldFormat = 3\n\n";
 
     out += "[World]\n";
     {
         FSaveArchive a;
         if (world.TimeDilation != 1.f) a.Field("TimeDilation", world.TimeDilation);
-        int sm = sc.shadingModel; a.Field("ShadingModel", sm);
+        if (sc.renderOverrides.shadingModel) { int sm = *sc.renderOverrides.shadingModel; a.Field("ShadingModel", sm); }
         std::string sky = sc.skyHDRI; a.Field("SkyHDRI", sky);
         UPhysicsWorld& phys = world.GetPhysics();
         int gravEnabled = phys.enableFloor ? 1 : 0; a.Field("FloorEnabled", gravEnabled);
@@ -136,14 +135,12 @@ std::string FWorldSerializer::Save(UWorld& world)
     out += "[RenderFeatures]\n";
     {
         FSaveArchive a;
-        bool hardware = true; a.Field("HardwareRaster", hardware);
-        bool rasterShadows = sc.renderFeatures.shadows; a.Field("Shadows", rasterShadows);
-        bool rayTracing = sc.renderFeatures.rayTracing; a.Field("RayTracing", rayTracing);
-        bool shadows = sc.renderFeatures.rayTracedShadows; a.Field("RayTracedShadows", shadows);
-        bool gi = sc.renderFeatures.rayTracedGI; a.Field("RayTracedGI", gi);
-        bool reflections = sc.renderFeatures.rayTracedReflections; a.Field("RayTracedReflections", reflections);
-        bool translucency = sc.renderFeatures.rayTracedTranslucency; a.Field("RayTracedTranslucency", translucency);
-        std::string backend = BackendName(sc.renderFeatures.rayTracingBackend); a.Field("RayTracingBackend", backend);
+        auto writeBool = [&](const char* key, const std::optional<bool>& value) { if(value) { bool v=*value; a.Field(key,v); } };
+        const auto& o=sc.renderOverrides;
+        writeBool("Shadows",o.shadows); writeBool("RayTracing",o.rayTracing);
+        writeBool("RayTracedShadows",o.rayTracedShadows); writeBool("RayTracedGI",o.rayTracedGI);
+        writeBool("RayTracedReflections",o.rayTracedReflections); writeBool("RayTracedTranslucency",o.rayTracedTranslucency);
+        if(o.rayTracingBackend) { std::string backend=BackendName(*o.rayTracingBackend); a.Field("RayTracingBackend",backend); }
         out += a.str();
     }
     out += "\n";
@@ -219,7 +216,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     RegisterScriptComponentType();
     UWorld* world = new UWorld();
     UScene& sc = world->GetScene();
-    sc.renderFeatures = defaults;
+    (void)defaults; // Profile defaults are resolved at render time, not copied into the world.
     AActor* curActor = nullptr;
     struct ActorParent { AActor* Actor; std::string Name; int ComponentIndex; };
     std::vector<ActorParent> pendingParents;
@@ -241,13 +238,17 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         if (hdr == "World")
         {
             a.Field("TimeDilation", world->TimeDilation);
-            int sm = sc.shadingModel; a.Field("ShadingModel", sm); sc.shadingModel = sm;
+            if (a.HasField("ShadingModel")) { int sm=2; a.Field("ShadingModel",sm); sc.renderOverrides.shadingModel=std::clamp(sm,0,2); }
             if (worldFormat <= 2 && a.HasField("RenderMode"))
             {
                 std::string token; a.Field("RenderMode", token);
                 int mode = 0;
-                if (ParseLegacyMode(token, mode))
-                    migratedLegacy = ApplyLegacyMode(mode, sc.renderFeatures) || migratedLegacy;
+                if (ParseLegacyMode(token, mode)) {
+                    FRenderFeatures f; migratedLegacy = ApplyLegacyMode(mode, f) || migratedLegacy;
+                    auto& o=sc.renderOverrides; o.rayTracing=f.rayTracing; o.rayTracedShadows=f.rayTracedShadows;
+                    o.rayTracedGI=f.rayTracedGI; o.rayTracedReflections=f.rayTracedReflections;
+                    o.rayTracedTranslucency=f.rayTracedTranslucency; o.rayTracingBackend=f.rayTracingBackend;
+                }
             }
             std::string sky = sc.skyHDRI; a.Field("SkyHDRI", sky); sc.skyHDRI = sky;
             UPhysicsWorld& phys = world->GetPhysics();
@@ -257,36 +258,30 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         }
         else if (hdr == "RenderFeatures" && worldFormat >= 3)
         {
-            auto readBool = [&](const char* key, bool& destination)
+            auto readBool = [&](const char* key, std::optional<bool>& destination)
             {
                 if (!a.HasField(key)) return;
                 std::string value; a.Field(key, value);
                 bool parsed = false;
                 if (ParseBool(value, parsed)) destination = parsed;
             };
-            readBool("HardwareRaster", sc.renderFeatures.hardwareRaster);
-            readBool("Shadows", sc.renderFeatures.shadows);
-            readBool("RayTracing", sc.renderFeatures.rayTracing);
-            readBool("RayTracedShadows", sc.renderFeatures.rayTracedShadows);
-            readBool("RayTracedGI", sc.renderFeatures.rayTracedGI);
-            readBool("RayTracedReflections", sc.renderFeatures.rayTracedReflections);
-            readBool("RayTracedTranslucency", sc.renderFeatures.rayTracedTranslucency);
+            auto& o=sc.renderOverrides;
+            readBool("Shadows", o.shadows); readBool("RayTracing", o.rayTracing);
+            readBool("RayTracedShadows", o.rayTracedShadows); readBool("RayTracedGI", o.rayTracedGI);
+            readBool("RayTracedReflections", o.rayTracedReflections); readBool("RayTracedTranslucency", o.rayTracedTranslucency);
             if (a.HasField("RayTracingBackend"))
             {
                 std::string value; a.Field("RayTracingBackend", value);
                 ERayTracingBackend backend;
-                if (ParseBackend(value, backend)) sc.renderFeatures.rayTracingBackend = backend;
+                if (ParseBackend(value, backend)) o.rayTracingBackend = backend;
                 else
                 {
-                    sc.renderFeatures.rayTracingBackend = ERayTracingBackend::Auto;
+                    o.rayTracingBackend = ERayTracingBackend::Auto;
                     Warn("unknown RayTracingBackend '" + value + "'; using Auto");
                 }
             }
-            if (!sc.renderFeatures.hardwareRaster)
-            {
-                sc.renderFeatures.hardwareRaster = true;
-                Warn("HardwareRaster=0 is unsupported; normalized to 1");
-            }
+            if (a.HasField("HardwareRaster")) { std::string value; a.Field("HardwareRaster",value); bool hardware=true;
+                if (ParseBool(value,hardware) && !hardware) Warn("HardwareRaster=0 is unsupported; normalized to 1"); }
         }
         else if (hdr == "Camera")
         {

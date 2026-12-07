@@ -36,6 +36,15 @@ struct EditorAdapter : BootAdapter<EditorEngine> {
 
 // Exercise the production deletion and snapshot path without an ImGui/GL boot.
 struct FEditorDeletionTestAccess {
+    template<class Check> static void CheckRenderOverrideHistory(Check check) {
+        EditorEngine editor; editor.editorWorld_=new UWorld;
+        editor.editorWorld_->GetScene().renderOverrides.rayTracing=true;
+        editor.PushUndo(); editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
+        editor.Undo();
+        check(editor.editorWorld_->GetScene().renderOverrides.rayTracing==true, "Undo restores world render override");
+        editor.Redo();
+        check(editor.editorWorld_->GetScene().renderOverrides.rayTracing==false, "Redo restores world render override");
+    }
     template<class Check> static void CheckParentDeletion(Check check) {
         EditorEngine editor;
         editor.editorWorld_ = new UWorld;
@@ -106,6 +115,7 @@ int main() {
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
     FEditorDeletionTestAccess::CheckParentDeletion(check);
+    FEditorDeletionTestAccess::CheckRenderOverrideHistory(check);
     {
         EditorAdapter editor; editor.StartupName("Startup");
         std::ostringstream output; auto* prior = std::cout.rdbuf(output.rdbuf());
@@ -115,7 +125,11 @@ int main() {
         try { editor.Scripts()->ClearScriptCache(); } catch (const std::logic_error&) { cacheAvailable = false; }
         check(cacheAvailable, "editor boot leaves no live instance blocking PIE cache reset");
         if (editor.StartupWorld()) editor.StartupWorld()->EndPlay();
+        source.GetScene().renderOverrides.rayTracing=true;
+        source.GetScene().renderOverrides.shadingModel=1;
         std::unique_ptr<UWorld> copy(editor.CopyWorld(source, true));
+        check(copy->GetScene().renderOverrides.rayTracing == true && copy->GetScene().renderOverrides.shadingModel == 1,
+              "production CopyWorld preserves render overrides for PIE and undo snapshots");
         auto* cloned = dynamic_cast<ALight*>(copy->GetScene().Actors[0]);
         bool ordered = cloned && cloned->Components().size() == actor->Components().size();
         for (size_t i = 0; ordered && i < actor->Components().size(); ++i) ordered = actor->Components()[i]->TypeName() == cloned->Components()[i]->TypeName();

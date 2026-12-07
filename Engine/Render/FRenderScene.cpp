@@ -127,7 +127,7 @@ FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
     return instance;
 }
 
-FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions)
+FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel)
 {
     FRenderScene result;
     result.camera.eye = camera.eye;
@@ -143,7 +143,7 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
 
     const UScene& scene = world.GetScene();
     result.environment.skyPath = scene.skyHDRI;
-    const ERenderShadingModel shading = ResolveShadingModel(scene.shadingModel);
+    const ERenderShadingModel shading = ResolveShadingModel(shadingModel);
     result.shadingModel = shading;
     std::unordered_map<const Material*, std::uint32_t> materialIdentities;
     std::uint32_t nextMaterialIdentity = 1;

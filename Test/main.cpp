@@ -57,6 +57,7 @@
 #include "UHardwareGBuffer.h"
 #include "UHardwareRasterizer.h"
 #include "FOpenGLDevice.h"
+#include "FGlobalShaderMap.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
 #include "URenderer.h"
@@ -1912,7 +1913,6 @@ public:
         }
         {
             UWorld oversizedWorld;
-            oversizedWorld.GetScene().shadingModel = 0;
             FSceneRenderer oversizedRenderer; oversizedRenderer.Init();
             const auto allocationsBefore = oversizedRenderer.Stats().primaryResourceAllocations;
             FRenderTarget oversizedTarget = FRenderTarget::DefaultFramebuffer(maximumTextureSize / 2 + 1, 450, ContextGeneration());
@@ -1920,7 +1920,7 @@ public:
             FRenderFeatures oversizedFeatures;
             FBackendSelection oversizedSelection;
             const bool rejected = !oversizedRenderer.Render(oversizedWorld, oversizedWorld.GetCamera(), oversizedTarget,
-                oversizedFeatures, oversizedQuality, oversizedSelection, ContextGeneration());
+                oversizedFeatures, oversizedQuality, oversizedSelection, ContextGeneration(), nullptr, 0);
             check("forward SSAA2 over-limit size is rejected before graph allocation",
                   rejected && oversizedRenderer.Stats().primaryResourceAllocations == allocationsBefore);
             oversizedRenderer.Shutdown();
@@ -2292,15 +2292,15 @@ public:
             backend.rayTracingEnabled = true;
             const bool routed = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport,
-                fixtureWorld->GetScene().renderFeatures, quality, backend,
+                ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features, quality, backend,
                 ContextGeneration());
             const std::vector<float> cpuSentinel = {0.25f, 0.5f, 0.75f};
             fixtureWorld->GetScene().outputImage = cpuSentinel;
             const bool routedAgain = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport,
-                fixtureWorld->GetScene().renderFeatures, quality, backend,
+                ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features, quality, backend,
                 ContextGeneration());
-            FRenderFeatures rtFeatures = fixtureWorld->GetScene().renderFeatures;
+            FRenderFeatures rtFeatures = ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features;
             rtFeatures.rayTracing = true;
             const bool routedWithPendingRT = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport, rtFeatures, quality,
@@ -2849,6 +2849,19 @@ public:
             constantHDRTexture(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)),
         };
         FRasterLightingOutput controlledRaster;
+        {
+            FOpenGLDevice permutationDevice(ContextGeneration());
+            std::string permutationDiagnostic;
+            auto* map = permutationDevice.GlobalShaderMap();
+            const bool ready = map && map->Init(permutationDevice, permutationDiagnostic);
+            TShaderRef<FCompositeShader> off(*map, 0), on(*map, 1), invalid(*map, 2);
+            check("composite GI permutations compile with per-variant reflection",
+                  ready && off && on && !invalid &&
+                  off.Pipeline().NativeHandle() != on.Pipeline().NativeHandle() &&
+                  off.Pipeline().UniformLocation("uGIRadiance") < 0 &&
+                  on.Pipeline().UniformLocation("uGIRadiance") >= 0 &&
+                  !FCompositeShader::StaticType().shouldCompilePermutation(2));
+        }
         controlledRaster.valid = true;
         controlledRaster.environmentAmbientTarget = {controlledTextures[0], 64, 64, true};
         controlledRaster.unshadowedDirectTarget = {controlledTextures[1], 64, 64, true};
@@ -2883,13 +2896,18 @@ public:
         const glm::vec3 emissive(0.10f, 0.15f, 0.05f);
         const glm::vec3 invariantGI(0.08f, 0.04f, 0.12f);
         const glm::vec3 opticalRGB(0.03f, 0.06f, 0.09f);
-        const glm::vec3 expectedInvariant = emissive + 0.5f * (ambient + invariantGI) + opticalRGB;
-        check("fully shadowed direct changes only direct RGB; ambient/emissive/GI/optics stay invariant",
+        const glm::vec3 expectedInvariant = emissive + 0.5f * invariantGI + opticalRGB;
+        check("GI permutation excludes ambient and shadow changes only direct RGB",
               directVisible.first && directFullyShadowed.first &&
               glm::all(glm::lessThan(glm::abs(directFullyShadowed.second -
                   expectedInvariant), glm::vec3(0.002f))) &&
               glm::all(glm::lessThan(glm::abs((directVisible.second -
                   directFullyShadowed.second) - 0.5f * direct), glm::vec3(0.002f))));
+        controlledEffects.globalIlluminationTarget = FRenderOutputView{999999u, 1, 1, true};
+        const auto invalidGI = compositeLinearCenter(controlledEffects);
+        const glm::vec3 expectedNoGI = emissive + 0.5f * ambient + opticalRGB;
+        check("invalid GI target selects ambient permutation", invalidGI.first &&
+              glm::all(glm::lessThan(glm::abs(invalidGI.second - expectedNoGI), glm::vec3(0.002f))));
         glDeleteTextures(6, controlledTextures);
 
         auto execute = [&](bool shadows, bool gi, bool reflections,
@@ -5423,7 +5441,7 @@ public:
             worldRenderer.Init();
             FRenderTarget routedTarget = FRenderTarget::TextureViewport(
                 64, 64, ContextGeneration());
-            FRenderFeatures routedFeatures = routedWorld->GetScene().renderFeatures;
+            FRenderFeatures routedFeatures = ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, routedWorld->GetScene().renderOverrides).features;
             routedFeatures.rayTracing = true;
             routedFeatures.rayTracedShadows = true;
             routedFeatures.rayTracedGI = true;
@@ -5545,7 +5563,7 @@ public:
                     FRenderTarget::TextureViewport(
                         64, 64, ContextGeneration());
                 FRenderFeatures computeRoutedFeatures =
-                    computeRoutedWorld->GetScene().renderFeatures;
+                    ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, computeRoutedWorld->GetScene().renderOverrides).features;
                 computeRoutedFeatures.rayTracing = true;
                 computeRoutedFeatures.rayTracedShadows = true;
                 computeRoutedFeatures.rayTracedGI = true;
@@ -6262,7 +6280,7 @@ public:
         // temporary project, including this case's RT setting.
         {
             UWorld fixture;
-            fixture.GetScene().renderFeatures = proj_.defaultRenderFeatures;
+            fixture.GetScene().renderOverrides.rayTracing = rayTracing;
             auto* actor = new AActor();
             auto* component = new UMeshComponent();
             component->meshRef = "Cube 0.5 0.5 0.5";
@@ -6317,7 +6335,7 @@ public:
         auto* actor = new AActor(); auto* component = new UMeshComponent();
         component->mesh = cube.get(); actor->SetMesh(component);
         actor->SetActorLocation(glm::vec3(0, 0, -5)); world_->Spawn(actor);
-        world_->GetScene().renderFeatures.rayTracing = rayTracing;
+        world_->GetScene().renderOverrides.rayTracing = rayTracing;
         AttachRenderScene(world_);
         world_->BeginPlay();
         for (int frame = 0; frame != 3; ++frame) { world_->SendAllEndOfFrameUpdates(); Render(); }

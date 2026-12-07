@@ -94,10 +94,17 @@ std::vector<FShaderParameterField> FCompositeShader::Fields() { using P=FParamet
     {"uGIRadiance",offsetof(P,uGIRadiance),EShaderParameterType::Texture},
     {"uOpticalContribution",offsetof(P,uOpticalContribution),EShaderParameterType::Texture},
     {"uEmissive",offsetof(P,uEmissive),EShaderParameterType::Texture},
-    {"uHasGIRadiance",offsetof(P,uHasGIRadiance),EShaderParameterType::Int},
     {"uHasOpticalContribution",offsetof(P,uHasOpticalContribution),EShaderParameterType::Int},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FCompositeShader, HybridPresentationShaders, Graphics)
+
+std::vector<FShaderParameterField> TShaderPermutationDomain<FCompositeShader>::Fields(std::uint32_t id) {
+ auto fields = FCompositeShader::Fields();
+ if ((id & 1u) == 0) fields.erase(std::remove_if(fields.begin(), fields.end(), [](const FShaderParameterField& field) {
+  return std::strcmp(field.name, "uGIRadiance") == 0;
+ }), fields.end());
+ return fields;
+}
 
 namespace {
 const char* ForwardSkyFunctions = R"GLSL(
@@ -180,9 +187,6 @@ FRHIGraphicsPipelineDesc FForwardShader::Description() {
 }
 std::vector<FShaderParameterField> FForwardShader::Fields() {
  auto f=FBaseShader::Fields();
- f.erase(std::remove_if(f.begin(),f.end(),[](const FShaderParameterField& e) {
-  return std::strcmp(e.name,"uMirrorFactor")==0 || std::strcmp(e.name,"uObjectIdentity")==0 || std::strcmp(e.name,"uMaterialIdentity")==0;
- }),f.end());
  for(auto& e:f) e.offset+=offsetof(FParameters,base);
  f.push_back({"uSky",offsetof(FParameters,uSky),EShaderParameterType::Texture});
  f.push_back({"uHasSky",offsetof(FParameters,uHasSky),EShaderParameterType::Int});

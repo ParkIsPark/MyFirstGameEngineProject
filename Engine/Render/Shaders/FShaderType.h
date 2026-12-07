@@ -3,18 +3,26 @@
 #include <glm/glm.hpp>
 #include <array>
 #include <vector>
+template<class T> struct TShaderPermutationDomain {
+    static std::vector<const char*> Dimensions() { return {}; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id == 0; }
+    static std::vector<FShaderParameterField> Fields(std::uint32_t) { return T::Fields(); }
+};
 struct FShaderType {
     const char* name;
     const char* source;
     const char* stage;
     FRHIGraphicsPipelineDesc (*description)();
     std::vector<FShaderParameterField> (*fields)();
+    std::vector<const char*> (*permutationDimensions)();
+    bool (*shouldCompilePermutation)(std::uint32_t);
+    std::vector<FShaderParameterField> (*permutationFields)(std::uint32_t);
 };
 void RegisterGlobalShader(const FShaderType* type);
 const std::vector<const FShaderType*>& RegisteredGlobalShaders();
 void EnsureBuiltinShaderTypes();
 #define DECLARE_GLOBAL_SHADER(T) static const FShaderType& StaticType(); static FRHIGraphicsPipelineDesc Description(); static std::vector<FShaderParameterField> Fields();
-#define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
+#define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields, &TShaderPermutationDomain<T>::Dimensions, &TShaderPermutationDomain<T>::ShouldCompilePermutation, &TShaderPermutationDomain<T>::Fields}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
 struct FPointShadowParameters {
     FRHITexture* uShadowCube{};
     glm::vec3 uShadowLightPosition{};
@@ -22,39 +30,26 @@ struct FPointShadowParameters {
     int uShadowLightIndex{-1};
 };
 struct FPointShadowShader {
-    struct FParameters { glm::mat4 uModel{}, uShadowMatrix{}; };
+    struct FParameters { glm::mat4 uShadowMatrix{}; };
     DECLARE_GLOBAL_SHADER(FPointShadowShader)
 };
 struct FDepthShader {
     struct FParameters {
-        glm::mat4 uModel{};
         glm::mat4 uView{};
         glm::mat4 uProjection{};
-        glm::mat3 uNormalTransform{};
         int uShadingModel{};
     };
     DECLARE_GLOBAL_SHADER(FDepthShader)
 };
 struct FBaseShader {
     struct FParameters {
-        glm::mat4 uModel{};
         glm::mat4 uView{};
         glm::mat4 uProjection{};
-        glm::mat3 uNormalTransform{};
         int uShadingModel{};
         int uPointLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         glm::vec3 uEye{};
-        glm::vec3 uAlbedo{};
-        glm::vec3 uAmbient{};
-        glm::vec3 uSpecular{};
-        glm::vec3 uEmissive{};
-        float uShininess{};
-        float uMirrorFactor{};
-        unsigned uObjectIdentity{};
-        unsigned uMaterialIdentity{};
-        glm::vec2 uUVTiling{};
         int uHasDiffuseTexture{};
         int uRepeatDiffuseTexture{};
         FRHITexture* uDiffuseTexture{};
@@ -101,10 +96,14 @@ struct FCompositeShader {
         FRHITexture* uGIRadiance{};
         FRHITexture* uOpticalContribution{};
         FRHITexture* uEmissive{};
-        int uHasGIRadiance{};
         int uHasOpticalContribution{};
     };
     DECLARE_GLOBAL_SHADER(FCompositeShader)
+};
+template<> struct TShaderPermutationDomain<FCompositeShader> {
+    static std::vector<const char*> Dimensions() { return {"GI_ON"}; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 2; }
+    static std::vector<FShaderParameterField> Fields(std::uint32_t id);
 };
 struct FForwardShader {
     struct FParameters {

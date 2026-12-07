@@ -38,6 +38,7 @@ struct FDeveloperRenderFrame
     const FRenderQuality* quality = nullptr;
     const FBackendSelection* backend = nullptr;
     std::uint64_t contextGeneration = 0;
+    int shadingModel = 2;
 };
 struct FDeveloperRouteStats
 {

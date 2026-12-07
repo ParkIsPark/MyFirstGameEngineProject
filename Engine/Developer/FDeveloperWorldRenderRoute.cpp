@@ -25,7 +25,7 @@ public:
     {
         if (!frame.world || !frame.camera || !frame.target || !frame.features || !frame.quality || !frame.backend) return false;
         return renderer_.Render(*frame.world,*frame.camera,*frame.target,*frame.features,
-                                *frame.quality,*frame.backend,frame.contextGeneration);
+                                *frame.quality,*frame.backend,frame.contextGeneration,nullptr,frame.shadingModel);
     }
 private:
     const ELegacyRendererOverride kind_;

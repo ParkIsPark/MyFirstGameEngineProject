@@ -60,18 +60,6 @@ const FResolvedRenderMaterial& MaterialFor(const FRenderMeshInstance& instance,
     return instance.materialSlots[resolvedSlot];
 }
 
-std::vector<const FRenderMeshInstance*> FrontToBack(const FRenderScene& scene)
-{
-    std::vector<const FRenderMeshInstance*> result;
-    result.reserve(scene.meshes.size());
-    for (const auto& instance : scene.meshes) if (instance.rasterVisible) result.push_back(&instance);
-    std::stable_sort(result.begin(), result.end(), [&](const auto* a, const auto* b) {
-        const glm::vec3 da = glm::vec3(a->modelTransform[3]) - scene.camera.eye;
-        const glm::vec3 db = glm::vec3(b->modelTransform[3]) - scene.camera.eye;
-        return glm::dot(da, da) < glm::dot(db, db);
-    });
-    return result;
-}
 std::size_t CullVariant(const FRenderMeshInstance& instance, const FResolvedRenderMaterial& material)
 {
     if (material.twoSided) return 2;
@@ -96,7 +84,8 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
     FDrawList list;
     for (const auto& instance : scene.meshes) {
         if (!instance.mesh || !ValidMesh(*instance.mesh) || (pass != EMeshDrawPass::Shadow && !instance.rasterVisible)) continue;
-        const auto built = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : instance.drawCommands;
+        const auto fallback = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : std::vector<FMeshDrawCommand>{};
+        const auto& built = instance.drawCommands.empty() ? fallback : instance.drawCommands;
         for (const auto& command : built) {
             if (command.pass != pass || (!includeTranslucent && command.translucent)) continue;
             std::uint32_t identity = 0;
@@ -253,17 +242,12 @@ UHardwareRasterizer::~UHardwareRasterizer() noexcept
     Shutdown();
 }
 
-void UHardwareRasterizer::UploadMaterial(const FRenderMeshInstance& instance,
-                                        const FResolvedRenderMaterial& material,
-                                        std::uint32_t materialIdentity, FRHITexture* texture,
+void UHardwareRasterizer::UploadMaterial(const FResolvedRenderMaterial& material,
+                                        FRHITexture* texture,
                                         FBaseShader::FParameters& params) const
 {
-    params.uAlbedo=material.albedo; params.uAmbient=material.ambient;
-    params.uSpecular=material.specularColor; params.uEmissive=material.emissive;
-    params.uShininess=material.shininess; params.uMirrorFactor=material.mirrorFactor;
-    params.uMaterialIdentity=materialIdentity; params.uUVTiling=instance.uvTiling;
     bool repeat=true;
-    if (material.source) { params.uUVTiling*=material.source->uvTiling; repeat=material.source->wrapMode==EWrapMode::Repeat; }
+    if (material.source) repeat=material.source->wrapMode==EWrapMode::Repeat;
     params.uRepeatDiffuseTexture=repeat ? 1 : 0; params.uHasDiffuseTexture=texture ? 1 : 0;
     params.uDiffuseTexture=texture;
 }
@@ -578,7 +562,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
             }
-            UploadMaterial(instance, material, item.materialIdentity, texture, params);
+            UploadMaterial(material, texture, params);
             if (!params.uDiffuseTexture) params.uDiffuseTexture = &emptyTexture;
             if (forward) commands.SetParameters(pipeline, &forwardParams, forwardShader.Layout());
             else commands.SetParameters(pipeline, &params, shader.Layout());

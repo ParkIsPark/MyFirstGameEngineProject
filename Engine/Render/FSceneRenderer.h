@@ -168,7 +168,8 @@ public:
                 const FRenderQuality& quality,
                 const FBackendSelection& backendSelection,
                 std::uint64_t expectedContextGeneration = 0,
-                const FSceneViewOptions* viewOptions = nullptr);
+                const FSceneViewOptions* viewOptions = nullptr,
+                int shadingModel = 2);
     const FWorldRendererStats& Stats() const;
 
 private:

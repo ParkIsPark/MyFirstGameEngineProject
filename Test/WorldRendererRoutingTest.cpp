@@ -303,9 +303,8 @@ void CheckHiddenActorsAndDepthPlan()
                 "all hidden point lights use the existing no-light fallback");
         options.hiddenActors.erase(visiblePoint);
     }
-    world.GetScene().shadingModel = 0;
     features.rayTracing = true; backend.rayTracingEnabled = true;
-    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "Flat render request");
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options,0), "Flat render request");
     Require(!observed->features.rayTracing &&
             std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(),
             "Flat shading suppresses ray effects without changing authored features");
@@ -366,7 +365,6 @@ void CheckSceneExtractionAndRouting()
     skyActor->SetLightComponent(skyEnvironment);
     world.Spawn(skyActor);
     world.GetScene().skyHDRI = "Content/Sky/Scene.hdr";
-    world.GetScene().shadingModel = 1;
 
     ACamera& camera = world.GetCamera();
     camera.eye = {11.0f, 12.0f, 13.0f};
@@ -395,7 +393,7 @@ void CheckSceneExtractionAndRouting()
     backend.available = true;
     backend.rayTracingEnabled = true;
 
-    assert(renderer.Render(world, camera, target, features, quality, backend));
+    assert(renderer.Render(world, camera, target, features, quality, backend, 0, nullptr, 1));
     assert(observed->calls == 1);
     assert(observed->target == &target);
     assert(observed->target->Width() == 800 && observed->target->Height() == 400);

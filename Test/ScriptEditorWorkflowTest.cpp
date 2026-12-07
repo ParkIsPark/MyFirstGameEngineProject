@@ -13,6 +13,7 @@
 #include "FEditorAssetWorkflow.h"
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
 #include "EditorEngine.h"
+#include "UI/FEditorPanels.h"
 #endif
 #include "FWorldSerializer.h"
 #include "UWorld.h"
@@ -120,16 +121,33 @@ int main()
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {
         UWorld world;
-        world.GetScene().renderFeatures.rayTracing = true;
-        const auto flat = EditorEngine::ViewportRenderFeatures(world.GetScene().renderFeatures, 0);
-        Check(!flat.rayTracing && world.GetScene().renderFeatures.rayTracing, "Flat request disables RT without changing saved setting");
-        const auto phong = EditorEngine::ViewportRenderFeatures(world.GetScene().renderFeatures, 2);
-        Check(phong.rayTracing && world.GetScene().renderFeatures.rayTracing, "Phong request preserves saved RT setting");
+    world.GetScene().renderOverrides.rayTracing = true;
+    const auto flat = ResolveRenderFeatures(FRenderFeatures{},2,0,world.GetScene().renderOverrides);
+    Check(!flat.features.rayTracing && world.GetScene().renderOverrides.rayTracing == true, "Flat request disables RT without changing saved setting");
+    const auto phong = ResolveRenderFeatures(FRenderFeatures{},2,2,world.GetScene().renderOverrides);
+    Check(phong.features.rayTracing && world.GetScene().renderOverrides.rayTracing == true, "Phong request preserves saved RT setting");
     }
 #endif
 
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+    {
+        const auto previous=fs::current_path(); const auto settingsRoot=root/"viewport-settings";
+        fs::create_directories(settingsRoot/"Config"); fs::current_path(settingsRoot);
+        Write("Config/EditorSettings.ini", "[Editor]\nSSAA = 2\n[Viewport]\nShadingModel = 0\n[Other]\nKeep = yes\n");
+        const auto before=Read("Config/EditorSettings.ini");
+        for(int i=0;i<40;++i) SetEditorViewportShading(i%3);
+        const auto after=Read("Config/EditorSettings.ini");
+        Check(std::count(before.begin(),before.end(),'\n')==std::count(after.begin(),after.end(),'\n') &&
+              after.find("SSAA = 2")!=std::string::npos && after.find("Keep = yes")!=std::string::npos,
+              "viewport shading updates existing key without growing or losing other settings");
+        LoadEditorViewportShading(); Check(EditorViewportShading()==0, "viewport shading reloads last selection");
+        fs::remove("Config/EditorSettings.ini"); LoadEditorViewportShading();
+        Check(EditorViewportShading()==2, "missing viewport settings resets to Phong");
+        fs::current_path(previous);
+    }
+#endif
     const fs::path content = root / "Content";
     Write(content / "Root.world", "world");
     Write(content / "Meshes" / "Nested.obj", "mesh");

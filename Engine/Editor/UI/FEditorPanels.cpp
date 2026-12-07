@@ -59,6 +59,50 @@
 #include <set>
 #include <unordered_set>
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
+namespace { int gEditorViewportShading = 2; }
+int EditorViewportShading() { return gEditorViewportShading; }
+void SetEditorViewportShading(int value) {
+    gEditorViewportShading = std::clamp(value,0,2);
+    std::error_code ec; std::filesystem::create_directories("Config",ec);
+    if (ec) return;
+    const char* path="Config/EditorSettings.ini";
+    std::ifstream input(path);
+    if (!input && (std::filesystem::exists(path,ec) || ec)) return;
+    std::vector<std::string> lines; std::string line;
+    while (std::getline(input,line)) { if (!line.empty() && line.back()=='\r') line.pop_back(); lines.push_back(line); }
+    if (input.bad()) return;
+    auto normalize=[](std::string text) {
+        const auto comment=text.find('#'); if(comment!=std::string::npos) text.erase(comment);
+        const auto begin=text.find_first_not_of(" \t\r\n"); if(begin==std::string::npos) return std::string();
+        const auto end=text.find_last_not_of(" \t\r\n"); text=text.substr(begin,end-begin+1);
+        std::transform(text.begin(),text.end(),text.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        return text;
+    };
+    bool viewport=false, foundSection=false, foundKey=false; std::size_t insertAt=lines.size();
+    for(std::size_t i=0;i<lines.size();++i) {
+        const std::string text=normalize(lines[i]);
+        if(text.size()>=2 && text.front()=='[' && text.back()==']') {
+            viewport=normalize(text.substr(1,text.size()-2))=="viewport";
+            if(viewport) { foundSection=true; insertAt=i+1; }
+        } else if(viewport) {
+            const auto eq=text.find('=');
+            if(eq!=std::string::npos && normalize(text.substr(0,eq))=="shadingmodel") {
+                lines[i]="ShadingModel = "+std::to_string(gEditorViewportShading); foundKey=true;
+            }
+        }
+    }
+    if(!foundKey) {
+        if(!foundSection) { lines.push_back("[Viewport]"); insertAt=lines.size(); }
+        lines.insert(lines.begin()+insertAt,"ShadingModel = "+std::to_string(gEditorViewportShading));
+    }
+    std::ofstream output(path,std::ios::trunc);
+    if(output) for(const auto& entry:lines) output << entry << '\n';
+}
+void LoadEditorViewportShading() {
+    gEditorViewportShading=2;
+    FIniFile ini; if (ini.LoadFromFile("Config/EditorSettings.ini"))
+        gEditorViewportShading=std::clamp(ini.GetInt("Viewport","ShadingModel",2),0,2);
+}
 namespace {
 ImGuiTextFilter gDetailsFilter;
 bool gFilteringDetails = false;
@@ -218,42 +262,77 @@ void EditorEngine::DrawToolbar()
     if (paused) ImGui::PopStyleColor();
     ImGui::SameLine(); if (icon(u8"\ue167", "Stop", playing_)) OnStop();
     ImGui::SameLine(); if (icon(u8"\ue426", "Play in Window", !playing_)) LaunchGameProcess();
-    ImGui::SameLine(); ImGui::TextDisabled("Shading");
-    int& sm = ActiveWorld().GetScene().shadingModel;
+    auto& worldOverrides = editorWorld_->GetScene().renderOverrides;
+    ImGui::SameLine(); ImGui::TextDisabled(worldOverrides.shadingModel ? "Shading *" : "Shading");
+    if(worldOverrides.shadingModel && ImGui::IsItemHovered()) ImGui::SetTooltip("World shading override is active");
+    int sm = EditorViewportShading();
+    FRenderQuality toolbarProfile = FRenderQualityCVars::Read("Editor");
     const char* models[] = { "Flat", "Gouraud", "Phong", "PBR" };
     for (int i=0; i<4; ++i) {
         ImGui::SameLine(0, 0); ImGui::BeginDisabled(i == 3);
         const bool selected = sm == i;
         if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.24f,.55f,1,1));
-        if (ImGui::Button(models[i], ImVec2(0,28))) sm = i;
+        if (ImGui::Button(models[i], ImVec2(0,28))) { sm = i; SetEditorViewportShading(i); }
         if (selected) ImGui::PopStyleColor();
         ImGui::EndDisabled();
         if (i == 3 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Not implemented yet");
     }
-    FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
-    ImGui::SameLine(); ImGui::Checkbox("Shadows", &features.shadows);
+    FRenderFeatures features = toolbarProfile.features;
+    features.shadows = worldOverrides.shadows.value_or(features.shadows);
+    features.rayTracing = worldOverrides.rayTracing.value_or(features.rayTracing);
+    features.rayTracedShadows = worldOverrides.rayTracedShadows.value_or(features.rayTracedShadows);
+    features.rayTracedGI = worldOverrides.rayTracedGI.value_or(features.rayTracedGI);
+    features.rayTracedReflections = worldOverrides.rayTracedReflections.value_or(features.rayTracedReflections);
+    features.rayTracedTranslucency = worldOverrides.rayTracedTranslucency.value_or(features.rayTracedTranslucency);
+    features.rayTracingBackend = worldOverrides.rayTracingBackend.value_or(features.rayTracingBackend);
+    auto editBool = [&](const char* label, bool& value, std::optional<bool>& overrideValue, bool& profileValue) {
+        bool edited=value;
+        ImGui::BeginDisabled(playing_ && overrideValue.has_value());
+        const bool changed=ImGui::Checkbox(label,&edited);
+        ImGui::EndDisabled();
+        if(changed) {
+            if(overrideValue) { PushUndo(); overrideValue=edited; }
+            else { profileValue=edited; FRenderQualityCVars::Write("Editor",toolbarProfile); SaveRenderSettings(); }
+            value=edited;
+        }
+        if(overrideValue && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(playing_ ? "World override locked during PIE" : "World override active");
+    };
+    ImGui::SameLine(); editBool(worldOverrides.shadows ? "Shadows *" : "Shadows",features.shadows,worldOverrides.shadows,toolbarProfile.features.shadows);
     ImGui::SameLine();
-    char rtLabel[80]; std::snprintf(rtLabel, sizeof(rtLabel), "Ray Tracing \xc2\xb7 %s", features.rayTracing ? kBackends[BackendIndex(features.rayTracingBackend)] : "Off");
-    ImGui::BeginDisabled(sm < 2);
+    const bool rtOverride = worldOverrides.rayTracing.has_value() || worldOverrides.rayTracedShadows.has_value() ||
+        worldOverrides.rayTracedGI.has_value() || worldOverrides.rayTracedReflections.has_value() ||
+        worldOverrides.rayTracedTranslucency.has_value() || worldOverrides.rayTracingBackend.has_value();
+    char rtLabel[80]; std::snprintf(rtLabel, sizeof(rtLabel), "Ray Tracing%s \xc2\xb7 %s", rtOverride ? " *" : "", features.rayTracing ? kBackends[BackendIndex(features.rayTracingBackend)] : "Off");
+    const int effectiveShading=worldOverrides.shadingModel.value_or(sm);
+    ImGui::BeginDisabled(effectiveShading < 2);
     if (ImGui::Button(rtLabel, ImVec2(0,28))) ImGui::OpenPopup("RayTracingMenu");
     const ImVec2 rtMenuPos(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y);
     ImGui::EndDisabled();
-    if (sm < 2 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Ray tracing is unavailable in Flat and Gouraud shading");
+    if (effectiveShading < 2 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Ray tracing is unavailable in Flat and Gouraud shading");
+    else if (rtOverride && ImGui::IsItemHovered()) ImGui::SetTooltip("World override active");
     if (ImGui::IsPopupOpen("RayTracingMenu")) ImGui::SetNextWindowPos(rtMenuPos);
     if (ImGui::BeginPopup("RayTracingMenu")) {
         ImGui::TextDisabled("RASTERIZATION");
         bool raster = true; ImGui::BeginDisabled(); ImGui::Checkbox("Hardware Raster (always on)", &raster); ImGui::EndDisabled();
         ImGui::Separator(); ImGui::TextDisabled("RAY TRACING");
-        ImGui::BeginDisabled(sm < 2);
-        ImGui::Checkbox("Enable Ray Tracing", &features.rayTracing);
+        ImGui::BeginDisabled(effectiveShading < 2);
+        editBool("Enable Ray Tracing",features.rayTracing,worldOverrides.rayTracing,toolbarProfile.features.rayTracing);
         ImGui::BeginDisabled(!features.rayTracing);
-        ImGui::Indent(); ImGui::Checkbox("Shadows", &features.rayTracedShadows);
-        ImGui::Checkbox("Global Illumination", &features.rayTracedGI);
-        ImGui::Checkbox("Reflections", &features.rayTracedReflections);
-        ImGui::Checkbox("Ray-Traced Translucency", &features.rayTracedTranslucency); ImGui::Unindent();
+        ImGui::Indent(); editBool("Shadows",features.rayTracedShadows,worldOverrides.rayTracedShadows,toolbarProfile.features.rayTracedShadows);
+        editBool("Global Illumination",features.rayTracedGI,worldOverrides.rayTracedGI,toolbarProfile.features.rayTracedGI);
+        editBool("Reflections",features.rayTracedReflections,worldOverrides.rayTracedReflections,toolbarProfile.features.rayTracedReflections);
+        editBool("Ray-Traced Translucency",features.rayTracedTranslucency,worldOverrides.rayTracedTranslucency,toolbarProfile.features.rayTracedTranslucency); ImGui::Unindent();
         ImGui::TextDisabled("Backend"); ImGui::SameLine();
         int backend = BackendIndex(features.rayTracingBackend);
-        if (EditorWidgets::Segmented("RTBackend", kBackends, 3, &backend)) features.rayTracingBackend = BackendFromIndex(backend);
+        ImGui::BeginDisabled(playing_ && worldOverrides.rayTracingBackend.has_value());
+        const bool backendChanged=EditorWidgets::Segmented("RTBackend", kBackends, 3, &backend);
+        ImGui::EndDisabled();
+        if (backendChanged) {
+            if(worldOverrides.rayTracingBackend) { PushUndo(); worldOverrides.rayTracingBackend=BackendFromIndex(backend); }
+            else { toolbarProfile.features.rayTracingBackend=BackendFromIndex(backend); FRenderQualityCVars::Write("Editor",toolbarProfile); SaveRenderSettings(); }
+        }
+        if(worldOverrides.rayTracingBackend && ImGui::IsItemHovered()) ImGui::SetTooltip("World override active");
         ImGui::EndDisabled(); ImGui::EndDisabled();
         ImGui::Separator(); if (ImGui::MenuItem("Render Settings...")) showRenderSettings_ = true;
         ImGui::EndPopup();
@@ -512,7 +591,8 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     ImGui::EndDisabled();
     if (edited.blendMode == EMaterialBlendMode::Translucent)
     {
-        const FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
+        const FRenderFeatures features = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+            playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides).features;
         const bool available = features.rayTracing && features.rayTracedTranslucency &&
             worldRenderer_.Stats().activeRayBackend != ERayTracingBackend::Auto;
         if (!available && MatchesDetail("Ray-traced translucency"))
@@ -1146,7 +1226,8 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
                            playing_ ? "Play-In-Editor" : "Editor Mode");
         ImGui::SameLine(); ImGui::TextDisabled("|  Selected: %s",
             (selected_ >= 0 && selected_ < (int)actorNames_.size()) ? actorNames_[selected_].c_str() : "(none)");
-        const FRenderFeatures features = ViewportRenderFeatures(ActiveWorld().GetScene().renderFeatures, ActiveWorld().GetScene().shadingModel);
+        const FRenderFeatures features = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+            playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides).features;
         if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride()))
         {
             ImGui::SameLine(); ImGui::TextDisabled("|  %s (Deprecated)", legacy->displayName.c_str());

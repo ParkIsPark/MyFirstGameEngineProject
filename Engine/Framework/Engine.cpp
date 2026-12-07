@@ -1,5 +1,6 @@
 #include "Engine.h"
 #include "FEngineLoop.h"
+#include "UAudioSubsystem.h"
 #include "FConsoleManager.h"
 #include "UWorld.h"
 #include "../Render/FScene.h"
@@ -81,6 +82,7 @@ public:
 Engine::Engine(Role role) : role_(role)
 {
     subsystems_.Register(new UScriptSubsystem());
+    subsystems_.Register(new UAudioSubsystem());
 }
 
 Engine::~Engine()
@@ -248,6 +250,7 @@ void Engine::Tick(float dt)
     if (UWorld* world = TickWorld()) world->Tick(dt);
     if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
     Render();
+    subsystems_.Get<UAudioSubsystem>()->Update(dt);
 }
 
 int Engine::Run(const char* projPath)

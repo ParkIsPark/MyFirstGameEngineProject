@@ -16,13 +16,7 @@ public:
 
     std::vector<AActor*> Actors;
 
-    // World render option (EShadingModel order: 0 Flat, 1 Gouraud, 2 Phong).
-    // Stored as int to avoid a Core->Rasterizer dependency; serialized in [World].
-    int shadingModel = 2;
-
-    // Authoritative per-world renderer configuration. Hardware raster primary
-    // visibility is mandatory; optional ray effects are independently authored.
-    FRenderFeatures renderFeatures;
+    FRenderFeatureOverrides renderOverrides;
 
     // Equirectangular .hdr environment map path (empty = procedural gradient).
     // Sampled by the GPU paths' skyColor() for background + ambient. [World].

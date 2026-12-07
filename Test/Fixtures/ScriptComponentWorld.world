@@ -8,7 +8,6 @@ FloorY = 0
 Gravity = 0 -9.80000019 0
 
 [RenderFeatures]
-HardwareRaster = 1
 Shadows = 1
 RayTracing = 0
 RayTracedShadows = 1

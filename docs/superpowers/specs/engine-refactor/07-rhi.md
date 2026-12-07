@@ -95,6 +95,7 @@ Engine/RHI/Vulkan/     Vulkan 구현 (③단계)
 - Vulkan 파이프라인은 만들 때 셰이더 컴파일이 들어가 비싸다(수 ms~수십 ms). 그래서 한 번 만들어 공유한다.
 - 캐시 키: (셰이더, 정점 레이아웃, cull/블렌드/깊이 상태, 어태치먼트 포맷). GL에서 VAO가 하던 정점 레이아웃 역할이 Vulkan에서는 파이프라인 안으로 들어가므로 키에 넣는다.
 - `VkPipelineCache`를 디스크에 저장해 다음 실행의 생성 비용을 줄인다.
+- 셰이더 퍼뮤테이션 번호도 PSO 캐시 키에 포함한다. Vulkan V2에서는 각 불리언 조합마다 `glslc -DGI_ON=0/1`처럼 정의를 적용해 SPIR-V를 각각 빌드하고, 해당 번호의 반사 정보와 파이프라인을 함께 연결한다.
 - cull 모드는 동적 상태(`vkCmdSetCullMode`, 아래 참고 메모)로 두어 키에서 빼면 양면 재질 때문에 파이프라인 수가 늘지 않는다(R6c (1)과 연결).
 - RHI 모양: `FRHIDevice::GetOrCreatePipeline(desc)`. GL 구현은 프로그램 + 상태 묶음을 같은 키로 캐시한다.
 

@@ -47,7 +47,7 @@ static bool veq(const glm::vec3& a, const glm::vec3& b, float e = 1e-3f)
 static UWorld* buildWorld()
 {
     UWorld* w = new UWorld();
-    w->GetScene().shadingModel = 1;                  // Gouraud
+    w->GetScene().renderOverrides.shadingModel = 1; // Gouraud
     ACamera& cam = w->GetCamera();
     cam.eye = {0,2,8}; cam.yaw = 10; cam.pitch = -5; cam.fov = 60;
 
@@ -93,22 +93,22 @@ int main()
     ck("T6", "camera fields round-trip",
        veq(cam.eye, {0,2,8}) && std::fabs(cam.yaw-10)<1e-3f && std::fabs(cam.pitch+5)<1e-3f && std::fabs(cam.fov-60)<1e-3f);
 
-    ck("T7", "world ShadingModel round-trip", sc.shadingModel == 1);
+    ck("T7", "world ShadingModel round-trip", sc.renderOverrides.shadingModel == 1);
 
     std::string text2 = FWorldSerializer::Save(*w2);
     ck("T8", "save->load->save is identical", text == text2);
     ck("shadow", "missing Shadows defaults on and disabled value round-trips", [&] {
-        const bool defaultOn=sc.renderFeatures.shadows;
-        sc.renderFeatures.shadows=false;
+        const bool defaultOn=!sc.renderOverrides.shadows.has_value();
+        sc.renderOverrides.shadows=false;
         UWorld* disabled=FWorldSerializer::Load(FWorldSerializer::Save(*w2));
-        const bool saved=disabled && !disabled->GetScene().renderFeatures.shadows;
+        const bool saved=disabled && disabled->GetScene().renderOverrides.shadows == false;
         delete disabled;
         const auto key=text.find("Shadows = ");
         std::string legacy=text;
         if (key!=std::string::npos) legacy.erase(key,legacy.find('\n',key)-key+1);
         UWorld* missing=FWorldSerializer::Load(legacy);
-        const bool fallback=missing && missing->GetScene().renderFeatures.shadows;
-        delete missing; sc.renderFeatures.shadows=true;
+        const bool fallback=missing && !missing->GetScene().renderOverrides.shadows.has_value();
+        delete missing; sc.renderOverrides.shadows.reset();
         return defaultOn && saved && fallback;
     }());
 
