@@ -142,6 +142,7 @@ public:
 };
 
 class FOpenGLDevice;
+class FRDGResourcePool;
 
 class FSceneRenderer
 {
@@ -168,6 +169,7 @@ public:
 private:
     std::unique_ptr<IWorldRenderExecutor> executor_;
     std::unique_ptr<FOpenGLDevice> renderDevice_;
+    std::unique_ptr<FRDGResourcePool> graphPool_;
     // Shared hardware path resources. The injected-executor constructor leaves
     // these empty so GL-free routing tests retain their narrow seam.
     std::unique_ptr<FOpenGLMeshUploadAdapter> hardwareUploadAdapter_;

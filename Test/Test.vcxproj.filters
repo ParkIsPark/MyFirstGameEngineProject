@@ -55,6 +55,7 @@
     </Filter>
     <Filter Include="Engine\RHI"><UniqueIdentifier>{E3B5943D-31A0-4B60-92C0-CC28E4888150}</UniqueIdentifier></Filter>
     <Filter Include="Engine\RHI\OpenGL"><UniqueIdentifier>{A4C573F0-88F5-4A08-B9E2-23EFD7B2C341}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\Render\RDG"><UniqueIdentifier>{F78EB5E6-0A9C-468E-B3AC-16CC2F26C64F}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Render">
       <UniqueIdentifier>{626481ee-70b5-c0ad-0327-166d6d3e258d}</UniqueIdentifier>
     </Filter>
@@ -108,6 +109,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
@@ -245,6 +248,11 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphDefinitions.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphResources.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphPass.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>

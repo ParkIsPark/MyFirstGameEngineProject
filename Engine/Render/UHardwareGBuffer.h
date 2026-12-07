@@ -28,6 +28,9 @@ public:
     UHardwareGBuffer& operator=(const UHardwareGBuffer&) = delete;
 
     bool Resize(int width, int height, std::uint64_t contextGeneration);
+    static FRHITextureDesc PooledColorDesc(unsigned index, int width, int height);
+    static FRHITextureDesc PooledDepthDesc(int width, int height);
+    bool BindPooled(FRHITexture* const* colors, FRHITexture* depth, int width, int height, std::uint64_t generation);
     bool BindForGeometry();
     void EndGeometry() noexcept;
     void Clear();
@@ -51,9 +54,9 @@ public:
     FRHITexture* TextureResource(EHardwareGBufferSemantic semantic) const
     {
         const auto index = static_cast<std::size_t>(semantic);
-        return index < ColorTextureCount ? colorResources_[index].get() : nullptr;
+        return index < ColorTextureCount ? (borrowed_ ? borrowedColors_[index] : colorResources_[index].get()) : nullptr;
     }
-    FRHITexture* DepthResource() const { return depthResource_.get(); }
+    FRHITexture* DepthResource() const { return borrowed_ ? borrowedDepth_ : depthResource_.get(); }
     unsigned ColorAttachment(EHardwareGBufferSemantic semantic) const;
 
 private:
@@ -68,6 +71,9 @@ private:
     unsigned depthTexture_ = 0;
     std::unique_ptr<FRHITexture> colorResources_[ColorTextureCount];
     std::unique_ptr<FRHITexture> depthResource_;
+    FRHITexture* borrowedColors_[ColorTextureCount] = {};
+    FRHITexture* borrowedDepth_ = nullptr;
+    bool borrowed_ = false;
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;

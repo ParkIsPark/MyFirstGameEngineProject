@@ -8,7 +8,6 @@
 #include "FRHICommandList.h"
 #include "FOpenGLDevice.h"
 #include "FOpenGLCommandList.h"
-#include "FOpenGLStateScope.h"
 
 #include <GL/glew.h>
 
@@ -449,8 +448,6 @@ bool UHybridPresentationPass::CompositeHDR(
     FOpenGLExternalTexture emissive(textureDesc,static_cast<unsigned>(raster.emissiveTarget.identity));
     const FRHITexture* textures[] = {position,&ambient,&direct,&gi,&optical,&emissive};
     const char* samplers[] = {"uPositionCoverage", "uEnvironmentAmbient", "uSelectedDirect", "uGIRadiance", "uOpticalContribution", "uEmissive"};
-    // Present is a legacy GL caller and expects its previously bound target.
-    FOpenGLStateScope restoreTarget;
     FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
     commands.BeginRenderPass(pass);
     commands.SetPipeline(*pipeline);

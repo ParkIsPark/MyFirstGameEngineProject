@@ -149,7 +149,8 @@ FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
 bool FOpenGLDevice::UpdateTextureAnisotropy(FRHITexture& texture, float value)
 {
     auto* t=dynamic_cast<FTexture*>(&texture);
-    if (!t || t->generation != generation_ || !Current(generation_)) return false;
+    if (!t || t->generation != generation_ || !Current(generation_) ||
+        !GLEW_EXT_texture_filter_anisotropic) return false;
     GLint previous=0; glGetIntegerv(GL_TEXTURE_BINDING_2D,&previous);
     glBindTexture(GL_TEXTURE_2D,t->name);
     glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MAX_ANISOTROPY_EXT,value);

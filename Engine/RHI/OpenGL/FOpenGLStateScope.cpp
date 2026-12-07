@@ -9,6 +9,7 @@ struct FOpenGLSavedState
 {
     GLint drawFramebuffer = 0;
     GLint readFramebuffer = 0;
+    GLint readBuffer = GL_BACK;
     GLint viewport[4] = {};
     GLint program = 0;
     GLint vao = 0;
@@ -44,6 +45,7 @@ FOpenGLSavedState CaptureState()
     FOpenGLSavedState state;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &state.drawFramebuffer);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &state.readFramebuffer);
+    glGetIntegerv(GL_READ_BUFFER, &state.readBuffer);
     glGetIntegerv(GL_VIEWPORT, state.viewport);
     glGetIntegerv(GL_CURRENT_PROGRAM, &state.program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &state.vao);
@@ -90,6 +92,7 @@ void RestoreState(const FOpenGLSavedState& state)
 {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(state.drawFramebuffer));
     glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(state.readFramebuffer));
+    glReadBuffer(static_cast<GLenum>(state.readBuffer));
     if (state.drawFramebuffer == 0)
         glDrawBuffer(static_cast<GLenum>(state.drawBuffers[0]));
     else

@@ -34,6 +34,41 @@ UHardwareGBuffer::~UHardwareGBuffer() noexcept
     Release();
 }
 
+FRHITextureDesc UHardwareGBuffer::PooledColorDesc(unsigned index, int width, int height)
+{
+    FRHITextureDesc desc; desc.width=width; desc.height=height;
+    desc.format=ColorFormats[index]; desc.renderTarget=true; return desc;
+}
+FRHITextureDesc UHardwareGBuffer::PooledDepthDesc(int width, int height)
+{
+    FRHITextureDesc desc; desc.width=width; desc.height=height;
+    desc.format=ERHIPixelFormat::Depth24; desc.depthStencil=true; return desc;
+}
+bool UHardwareGBuffer::BindPooled(FRHITexture* const* colors, FRHITexture* depth, int width, int height, std::uint64_t generation)
+{
+    if (boundForGeometry_ || !colors || !depth || width<=0 || height<=0 || !generation || generation!=ActiveRenderTargetContextGeneration()) return false;
+    for (unsigned i=0;i<ColorTextureCount;++i) if (!colors[i]) return false;
+    if (framebuffer_ && (!borrowed_ || contextGeneration_!=generation)) Release();
+    bool changed=!complete_ || width_!=width || height_!=height;
+    for (unsigned i=0;i<ColorTextureCount;++i) changed |= borrowedColors_[i]!=colors[i];
+    changed |= borrowedDepth_!=depth;
+    if (!framebuffer_) { glGenFramebuffers(1,&framebuffer_); if (!framebuffer_) return false; ++resourceAllocations_; changed=true; }
+    if (changed) {
+        GLint draw=0,read=0; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&draw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&read);
+        glBindFramebuffer(GL_FRAMEBUFFER,framebuffer_);
+        for (unsigned i=0;i<ColorTextureCount;++i) glFramebufferTexture2D(GL_FRAMEBUFFER,ColorAttachments[i],GL_TEXTURE_2D,colors[i]->NativeHandle(),0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth->NativeHandle(),0);
+        glDrawBuffers(static_cast<GLsizei>(ColorTextureCount),ColorAttachments);
+        complete_=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,static_cast<unsigned>(draw)); glBindFramebuffer(GL_READ_FRAMEBUFFER,static_cast<unsigned>(read));
+        if (!complete_) { DeleteCurrentResources(); return false; }
+        ++resourceRevision_;
+    }
+    borrowed_=true; borrowedDepth_=depth; depthTexture_=depth->NativeHandle();
+    for (unsigned i=0;i<ColorTextureCount;++i) { borrowedColors_[i]=colors[i]; colorTextures_[i]=colors[i]->NativeHandle(); }
+    width_=width; height_=height; contextGeneration_=generation; return true;
+}
+
 bool UHardwareGBuffer::Resize(int width, int height,
                               std::uint64_t contextGeneration)
 {
@@ -218,7 +253,7 @@ std::uint64_t UHardwareGBuffer::ResourceIdentity() const
 
 void UHardwareGBuffer::DeleteCurrentResources() noexcept
 {
-    releasedResources_ += (framebuffer_ ? 1u : 0u) + OwnedTextureCount();
+    releasedResources_ += (framebuffer_ ? 1u : 0u) + (borrowed_ ? 0u : OwnedTextureCount());
     if (framebuffer_) glDeleteFramebuffers(1, &framebuffer_);
     ForgetCurrentResources();
 }
@@ -228,6 +263,8 @@ void UHardwareGBuffer::ForgetCurrentResources() noexcept
     framebuffer_ = 0;
     depthResource_.reset();
     for (auto& resource : colorResources_) resource.reset();
+    std::fill(std::begin(borrowedColors_), std::end(borrowedColors_), nullptr);
+    borrowedDepth_=nullptr; borrowed_=false;
     std::fill(std::begin(colorTextures_), std::end(colorTextures_), 0u);
     depthTexture_ = 0;
     width_ = 0;

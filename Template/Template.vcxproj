@@ -122,6 +122,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.cpp"></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"></ClCompile>
@@ -284,6 +286,11 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\URenderer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphDefinitions.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphResources.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphPass.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"></ClInclude>

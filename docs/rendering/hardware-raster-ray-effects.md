@@ -92,18 +92,25 @@ frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
      -> BuildRenderPipelinePlan
      -> FRenderTarget::Begin (save caller FBO/viewport)
      -> FHardwareWorldRenderExecutor::Execute
+        -> FOpenGLCommandList (FOpenGLStateScope saves external GL state)
         -> UGPUMeshCache::BeginFrame -> PrepareEnvironment -> UHardwareGBuffer::Resize
         -> DepthPrePass: UHardwareRasterizer::RenderDepthPrePass
         -> HardwareGBuffer: RenderBasePass -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
         -> RasterLighting: URasterLightingPass::Render
+        -> close command list before the direct-GL ray backend
         -> optional RayTracedEffects: FRayEffectsScheduler::Execute
            -> factory -> GL33 fragment or GL43 Compute secondary backend
            -> URayEffectsReconstruction::Reconstruct
-        -> Composite: UHybridPresentationPass::CompositeHDR -> Present -> target
+        -> Composite: new command list -> UHybridPresentationPass::CompositeHDR
+        -> close command list -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
   -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
      -> ImGui::Image(viewportTarget_.ColorTexture())
 ```
+
+`Engine/RHI` defines the device, resource, pipeline and command-list interfaces; `Engine/RHI/OpenGL` implements them for OpenGL. `FOpenGLStateScope` is the external GL state boundary for a command list. Lists are closed while the ray backend runs and before the legacy Present call, so those direct-GL paths do not inherit an open list's state.
+
+`UMesh` owns its `FMeshRenderData`, including its RHI buffers. Destruction queues GPU resource release; the queue drains with the active context and abandons names from a different context generation. `UGPUMeshCache` provides lookup and statistics, not frame-age ownership: `ReleaseUnused` prunes expired owners and does not evict a live mesh merely because it was unused in a frame. `residentResources` counts live unique mesh entries currently known to the cache.
 
 The Game route loads the saved world and uses the backbuffer:
 
@@ -135,6 +142,14 @@ Editor DeveloperSettingsPanel -> FDeveloperSettings -> FDeveloperOverrideControl
 ```
 
 Deprecated CPU software raster, whole-frame `UMeshRayTracer`, and CPU-G-buffer `UHybridPass` are educational/regression implementations. The hybrid implementation has no third Developer override. Normal Editor/Game settings cannot select these old modes. Override failure disables the route with a diagnostic; the following valid frame returns to hardware rendering.
+
+## Remaining direct GL
+
+- Raster and lighting initialization and resize retain native framebuffer and texture creation, attachment and cleanup, including `GL_MAX_*` limit queries. The native framebuffer contract remains in use.
+- Lighting still uploads and replaces HDRI textures directly. These lifecycle and upload operations are outside the per-frame RHI draw path.
+- The mesh upload adapter obtains vertex and index buffers through `FRHIDevice`; it keeps a compatibility VAO for native-handle checks.
+- Shared Present still uses direct GL for its program, vertex array, state and final draw. The deprecated `UHybridPass` also keeps its existing direct-GL path.
+- RHI's OpenGL implementation necessarily issues GL calls. Moving framebuffer lifecycle to transient RHI resources is future work.
 
 ## Shading, extraction and reuse
 
