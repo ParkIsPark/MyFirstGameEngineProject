@@ -200,7 +200,7 @@ bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     result.width=d.width; result.height=d.height; result.layers=d.cube ? 6u : 1u; result.format=d.format;
     result.ok=ReadOpenGLTexture(texture,generation_,result.bytes,result.error);
     if (result.ok) ++readbackStats_.copies;
-    readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size();
+    readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size()+backbufferReadbacks_.size();
     return readbacks_.back().second.ok;
 }
 bool FOpenGLDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
@@ -220,6 +220,7 @@ void FOpenGLDevice::CapturePendingBackbuffer(int width,int height) {
             glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&buffer); for(unsigned i=0;i<8;++i) glGetIntegerv(names[i],&values[i]);
             glBindBuffer(GL_PIXEL_PACK_BUFFER,0); glPixelStorei(GL_PACK_ALIGNMENT,1); for(unsigned i=1;i<8;++i) glPixelStorei(names[i],0);
             glReadBuffer(GL_BACK); const size_t stride=static_cast<size_t>(width)*4; result.bytes.resize(stride*height);
+            DrainGLErrors();
             glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,result.bytes.data()); const GLenum error=glGetError();
             glReadBuffer(readBuffer); glBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer); glBindBuffer(GL_PIXEL_PACK_BUFFER,buffer);
             for(unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);

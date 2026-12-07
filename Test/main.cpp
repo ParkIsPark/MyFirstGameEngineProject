@@ -6911,8 +6911,8 @@ private:
 static bool CaptureRenderThreadEvidence(Engine& app, FEngineLoop& loop, std::filesystem::path output)
 {
     output.replace_extension(".png");
-    app.RequestScreenshot(output.string()); loop.Tick(); app.FlushScreenshots();
-    return std::filesystem::exists(output);
+    auto result=app.RequestScreenshot(output.string()); loop.Tick(); std::string error;
+    return app.FlushScreenshots(result,error);
 }
 
 static int RunRenderThreadEvidence()
@@ -7397,7 +7397,7 @@ static int RunVulkanSmoke(int argc, char** argv) {
         else if (arg.rfind("--device=", 0) == 0) device = arg.substr(9);
         else if (arg == "--thread=0") threaded = false;
     }
-    if (capture.empty()) { std::fprintf(stderr, "missing --vk-capture\n"); return 2; }
+    if (capture.empty()) { std::fprintf(stderr, "missing --capture\n"); return 2; }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(device.c_str());
     FVulkanSmokeApp app;
@@ -7405,19 +7405,19 @@ static int RunVulkanSmoke(int argc, char** argv) {
     FEngineLoop loop;
     try {
         if (loop.Init(app) != 0) return 1;
+        std::shared_ptr<Engine::FScreenshotResult> screenshot;
         for (int frame = 0; frame < 120; ++frame) {
             if (frame == 20) glfwSetWindowSize(app.Window(), 800, 600);
             if (frame == 40) glfwSetWindowSize(app.Window(), 512, 384);
             if (frame == 60) glfwSetWindowSize(app.Window(), 640, 480);
             if (frame == 80) glfwIconifyWindow(app.Window());
             if (frame == 85) glfwRestoreWindow(app.Window());
-            if(frame==119) app.RequestScreenshot(capture);
+            if(frame==119) screenshot=app.RequestScreenshot(capture);
             loop.Tick();
             if (frame == 81) std::printf("[Vulkan smoke] iconified=%d\n", glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
             if (frame == 86) std::printf("[Vulkan smoke] restored=%d\n", !glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
         }
-        app.FlushScreenshots(); std::string error;
-        bool captured = std::filesystem::exists(std::filesystem::u8path(capture));
+        std::string error; bool captured = app.FlushScreenshots(screenshot,error);
         const auto skipped = app.VulkanMinimizedFrameCount();
         loop.Exit();
         const auto warnings = app.VulkanValidationMessageCount();
@@ -7447,7 +7447,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         else if(arg=="--thread=1" || arg=="--vk-game-smoke") {}
         else { std::fprintf(stderr,"unknown game smoke argument: %s\n",arg.c_str()); return 2; }
     }
-    if(capture.empty()) { std::fprintf(stderr,"game smoke requires --vk-capture\n"); return 2; }
+    if(capture.empty()) { std::fprintf(stderr,"game smoke requires --capture\n"); return 2; }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
     FVulkanGameSmokeApp app(world);
@@ -7460,16 +7460,17 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     try {
         if(loop.Init(app)!=0) return 1;
         started=true;
+        std::shared_ptr<Engine::FScreenshotResult> screenshot;
         for(int frame=0;frame<120;++frame) {
             if(frame==20) glfwSetWindowSize(app.Window(),800,600);
             if(frame==60) glfwIconifyWindow(app.Window());
             if(frame==65) glfwRestoreWindow(app.Window());
-            if(frame==119) app.RequestScreenshot(capture);
+            if(frame==119) screenshot=app.RequestScreenshot(capture);
             loop.Tick();
             if(frame==61) std::printf("[Vulkan game smoke] iconified=%d\n",glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
             if(frame==66) std::printf("[Vulkan game smoke] restored=%d\n",!glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
         }
-        app.FlushScreenshots(); std::string error; const bool captured=std::filesystem::exists(std::filesystem::u8path(capture));
+        std::string error; const bool captured=app.FlushScreenshots(screenshot,error);
         const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
         bool reconstructionShadersAbsent=false;
         SubmitRenderingCommand("CheckRTOffShaders",[&] {
@@ -7977,7 +7978,8 @@ static int RunEditorCompare(int argc, char** argv) {
                 (initialWidth==resizedWidth && initialHeight==resizedHeight) || minimizedFrames==0)
                 throw std::runtime_error("editor resize/minimize actions failed");
         }
-        app.RequestScreenshot(capturePath); loop.Tick(); app.FlushScreenshots();
+        auto screenshot=app.RequestScreenshot(capturePath); loop.Tick(); std::string captureError;
+        if(!app.FlushScreenshots(screenshot,captureError)) throw std::runtime_error("screenshot capture failed: "+captureError);
         FlushRenderingCommands();
         int width=0,height=0,x=0,y=0,w=0,h=0;
         glfwGetFramebufferSize(app.Window(),&width,&height);
@@ -8028,7 +8030,12 @@ int main(int argc, char** argv)
     argc = static_cast<int>(filtered.size());
     filtered.push_back(nullptr);
     argv = filtered.data();
-    const std::string arg = (argc > 1) ? argv[1] : "";
+    std::vector<char*> ordinaryArgs;
+    for(int i=0;i<argc;++i) {
+        const std::string value(argv[i]);
+        if(i==0 || (value.rfind("--capture=",0)!=0 && value.rfind("--vk-capture=",0)!=0)) ordinaryArgs.push_back(argv[i]);
+    }
+    const std::string arg = ordinaryArgs.size()>1 ? ordinaryArgs[1] : "";
     if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
     if (arg == "--vulkan-sync-validation-probe") return RunVulkanSyncValidationProbe();
     if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
@@ -8116,7 +8123,7 @@ int main(int argc, char** argv)
 
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
     {
-        const std::string worldPath = (argc > 2) ? argv[2] : "Content/EditorWorld.world";
+        const std::string worldPath = (ordinaryArgs.size() > 2) ? ordinaryArgs[2] : "Content/EditorWorld.world";
         if (argc > 3 && std::any_of(argv+3,argv+argc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
             return RunVulkanGameSmoke(worldPath,argc,argv);
         GameEngine game(worldPath);

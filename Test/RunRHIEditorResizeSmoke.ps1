@@ -10,10 +10,11 @@ try {
     $env:VK_ADD_LAYER_PATH=(Resolve-Path 'Tools/VulkanLayers32/bin').Path; $env:VK_LAYER_PATH=$env:VK_ADD_LAYER_PATH
     foreach($gpu in $Device) {
         $out=Join-Path $evidence $gpu; New-Item -ItemType Directory -Force -Path $out | Out-Null
+        Remove-Item -LiteralPath (Join-Path $out 'editor.png') -ErrorAction SilentlyContinue
         $log=Join-Path $out 'capture.log'; $saved=$ErrorActionPreference; $ErrorActionPreference='Continue'
         try { & .\bin\Test.exe --rhi=vulkan --editor-resize-smoke --thread=1 "--device=$gpu" "--output-dir=$out" "--capture=$out/editor.png" *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$saved }
         $text=Get-Content -LiteralPath $log -Raw
-        if($code -ne 0){throw "editor resize failed: $log"}
+        if($code -ne 0 -or $text -match '\[Screenshot\] failed:'){throw "editor resize failed: $log"}
         if($text -match '(?m)^SKIP:'){Write-Host "$gpu SKIP"; continue}
         if($text -notmatch 'validation layer enabled' -or $text -notmatch '\[Editor comparison\] PASS validation=0' -or
            $text -notmatch '\[Editor resize\] panel-changes=10 iconified=1 restored=1' -or

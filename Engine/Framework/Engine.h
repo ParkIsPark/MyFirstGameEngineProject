@@ -40,14 +40,15 @@ struct FInputState;
 class Engine
 {
 public:
+    struct FScreenshotResult { bool complete = false; bool ok = false; std::string error; };
     enum class Role { Game, Editor };
     explicit Engine(Role role = Role::Game);
     virtual ~Engine();
 
     bool Init(int width = 1024, int height = 1024, const char* title = "Engine");
     ERHIBackend RHIBackend() const { return rhiBackend_; }
-    void RequestScreenshot(const std::string& pngPath);
-    void FlushScreenshots();
+    std::shared_ptr<FScreenshotResult> RequestScreenshot(const std::string& pngPath);
+    bool FlushScreenshots(const std::shared_ptr<FScreenshotResult>& result, std::string& error);
     std::uint32_t VulkanValidationMessageCount() const;
     std::uint32_t VulkanMinimizedFrameCount() const;
     FVulkanDevice* VulkanDevice() const { return vulkanDevice_.get(); }

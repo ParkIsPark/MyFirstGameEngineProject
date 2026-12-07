@@ -172,9 +172,8 @@ struct FVulkanDevice::FState {
     uint32_t slot = 0, image = 0;
     bool resize = true, begun = false;
     FVulkanCommandList* activeCommands = nullptr;
-    bool canCapture = false, hasPresented = false;
+    bool canCapture = false;
     bool canCopyToSwapchain = false;
-    uint32_t lastSlot = 0;
     int requestedWidth = 0, requestedHeight = 0;
     std::atomic<uint32_t> validationMessages{0};
     std::atomic<uint32_t> minimizedFrames{0};
@@ -980,7 +979,7 @@ void FVulkanDevice::Shutdown() {
     if (s.instance) vkDestroyInstance(s.instance, nullptr);
     s.surface = VK_NULL_HANDLE; s.messenger = VK_NULL_HANDLE; s.instance = VK_NULL_HANDLE;
     s.physical = VK_NULL_HANDLE; s.queue = VK_NULL_HANDLE; s.resize = true; s.begun = false;
-    s.hasPresented = false; s.canCapture = false; s.offscreenRendered = false; s.slot = 0;
+    s.canCapture = false; s.offscreenRendered = false; s.slot = 0;
     s.completedSerial = 0; s.bufferOwner->submittedSerial = 0; s.bufferOwner->pendingUploads = 0; s.bufferOwner->frameActive = false;
 }
 void FVulkanDevice::RequestResize(int width, int height) {
@@ -1062,12 +1061,11 @@ bool FVulkanDevice::BeginFrame() {
         s.offscreenColors.clear(); s.offscreenDepths.clear();
         s.renderDone.clear(); s.views.clear(); s.images.clear();
         if (oldSwapchain) vkDestroySwapchainKHR(s.device, oldSwapchain, nullptr);
-        s.swapchain = VK_NULL_HANDLE; s.hasPresented = false;
+        s.swapchain = VK_NULL_HANDLE;
         if (created != VK_SUCCESS) return false;
         s.swapchain = newSwapchain; s.format = chosen.format; s.extent = extent;
         s.canCapture = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         s.canCopyToSwapchain = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
-        s.hasPresented = false;
         vkGetSwapchainImagesKHR(s.device, s.swapchain, &count, nullptr); s.images.resize(count);
         vkGetSwapchainImagesKHR(s.device, s.swapchain, &count, s.images.data());
         s.views.assign(count, VK_NULL_HANDLE); s.renderDone.assign(count, VK_NULL_HANDLE);
@@ -1218,7 +1216,6 @@ void FVulkanDevice::PresentRendered() {
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR}; present.waitSemaphoreCount = 1;
         present.pWaitSemaphores = &s.renderDone[s.image]; present.swapchainCount = 1; present.pSwapchains = &s.swapchain; present.pImageIndices = &s.image;
         VkResult result = vkQueuePresentKHR(s.queue, &present);
-        if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) { s.lastSlot = s.slot; s.hasPresented = true; }
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) s.resize = true;
     } else {
         for(auto& item:s.readbacks) if(!item.fence && item.serial==s.bufferOwner->submittedSerial+1) {

@@ -22,7 +22,7 @@ public:
     void Tick();
     bool ShouldExit() const;
     void Exit();
-    void CaptureFinalFrame(const std::string& path);
+    bool CaptureFinalFrame(const std::string& path);
 
 private:
     friend int GuardedMain(Engine&, int, char**, const char*);
@@ -31,6 +31,7 @@ private:
     double lastTime_ = 0.0;
     FInputState input_;
     FFrameEndSync frameSync_;
+    bool finalCapture_ = false;
 };
 
 int GuardedMain(Engine& engine, int argc, char** argv);

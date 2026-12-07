@@ -23,6 +23,7 @@ foreach ($device in @('auto', 'AMD')) {
     foreach ($thread in @(0, 1)) {
         $stem = "$device-thread$thread"
         $png = "$evidence/$stem.png"
+        Remove-Item -LiteralPath $png -ErrorAction SilentlyContinue
         $log = "$evidence/$stem.log"
         $arguments = @('--rhi=vulkan', '--vulkan-smoke', "--thread=$thread", "--capture=$png")
         if ($device -eq 'AMD') { $arguments += '--device=AMD' }
@@ -32,7 +33,7 @@ foreach ($device in @('auto', 'AMD')) {
         $code = $LASTEXITCODE
         $ErrorActionPreference = $oldPreference
         $output = Get-Content -LiteralPath $log -Raw
-        if ($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
+        if ($code -ne 0 -or $output -match '\[Screenshot\] failed:' -or $output -notmatch 'validation layer enabled' -or
             $output -notmatch 'iconified=1' -or $output -notmatch 'restored=1' -or
             $output -notmatch 'frames=120 validation=0 capture=ok') { throw "$stem failed; see $log" }
         $image = [System.Drawing.Bitmap]::new((Resolve-Path $png).Path)
@@ -82,12 +83,13 @@ Copy-Item -LiteralPath 'Test/Fixtures/RenderParityScene.world' -Destination $wor
 try {
     foreach($device in @('NVIDIA','AMD')) { foreach($thread in @(0,1)) {
         $stem="$device-thread$thread"; $log=Join-Path $gameEvidence "$stem.log"; $png=Join-Path $gameEvidence "$stem.png"
+        Remove-Item -LiteralPath $png -ErrorAction SilentlyContinue
         $arguments=@('--rhi=vulkan','--game',$world,'--vk-game-smoke',"--thread=$thread","--device=$device","--capture=$png")
         $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
         try { & .\bin\Test.exe @arguments *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
         $output=Get-Content -LiteralPath $log -Raw
         if($output -match '(?m)^SKIP:') { Write-Host "$stem SKIP"; continue }
-        if($code -ne 0 -or $output -notmatch 'validation layer enabled' -or $output -notmatch 'iconified=1' -or
+        if($code -ne 0 -or $output -match '\[Screenshot\] failed:' -or $output -notmatch 'validation layer enabled' -or $output -notmatch 'iconified=1' -or
             $output -notmatch 'restored=1' -or $output -notmatch '\[Vulkan game smoke\] PASS frames=120.*validation=0 capture=ok') {
             throw "game $stem failed; see $log"
         }

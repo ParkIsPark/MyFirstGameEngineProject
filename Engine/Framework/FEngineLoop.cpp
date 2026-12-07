@@ -37,9 +37,9 @@ void FEngineLoop::Tick()
     lastTime_ = now;
     glfwPollEvents();
     input_ = FInputState::Capture(engine_->window_, input_);
-    if (glfwWindowShouldClose(engine_->window_)) return;
+    if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
 
-    if (engine_->role_ == Engine::Role::Game &&
+    if (!finalCapture_ && engine_->role_ == Engine::Role::Game &&
         (glfwGetKey(engine_->window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
          glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
     {
@@ -105,14 +105,19 @@ void FEngineLoop::Tick()
     frameSync_.Sync();
 }
 
-void FEngineLoop::CaptureFinalFrame(const std::string& path)
+bool FEngineLoop::CaptureFinalFrame(const std::string& path)
 {
-    if(!engine_ || !engine_->window_) return;
+    if(!engine_ || !engine_->window_) return false;
     glfwSetWindowShouldClose(engine_->window_,GL_FALSE);
-    engine_->RequestScreenshot(path);
+    auto result=engine_->RequestScreenshot(path);
+    finalCapture_=true;
     Tick();
-    engine_->FlushScreenshots();
+    finalCapture_=false;
+    std::string error;
+    const bool ok=engine_->FlushScreenshots(result,error);
+    if(!ok) std::cerr << "[Screenshot] failed: " << path << " " << error << '\n';
     glfwSetWindowShouldClose(engine_->window_,GL_TRUE);
+    return ok;
 }
 
 bool FEngineLoop::ShouldExit() const
@@ -161,8 +166,8 @@ int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* proje
     if (result == 0) {
         for (int i = 1; i < __argc; ++i) {
             const std::string arg(__argv[i]);
-            if (arg.rfind("--capture=",0)==0) loop.CaptureFinalFrame(arg.substr(10));
-            else if (arg.rfind("--vk-capture=",0)==0) loop.CaptureFinalFrame(arg.substr(13));
+            if (arg.rfind("--capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(10))) result=1;
+            else if (arg.rfind("--vk-capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(13))) result=1;
         }
     }
     try { loop.Exit(); }

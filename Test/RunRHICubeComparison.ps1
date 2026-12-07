@@ -11,23 +11,25 @@ $metrics = [System.Collections.Generic.List[string]]::new()
 foreach ($thread in @(0,1)) {
     foreach ($mode in @('color','depth')) {
         $gl = "$dir/gl-thread$thread-$mode.png"
+        Remove-Item -LiteralPath $gl -ErrorAction SilentlyContinue
         $glLog = "$dir/gl-thread$thread-$mode.log"
-        $runArgs = @('--rhi=gl','--rhi-cube-compare',"--thread=$thread", "--output=$gl", "--capture=$gl")
+        $runArgs = @('--rhi=gl','--rhi-cube-compare',"--thread=$thread", "--output=$gl")
         if ($mode -eq 'depth') { $runArgs += '--depth' }
         $oldPreference = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         & .\bin\Test.exe @runArgs *> $glLog
         $code = $LASTEXITCODE; $ErrorActionPreference = $oldPreference
-        if ($code -ne 0) { throw "GL comparison failed: $glLog" }
+        if ($code -ne 0 -or (Get-Content -LiteralPath $glLog -Raw) -match '\[Screenshot\] failed:') { throw "GL comparison failed: $glLog" }
         foreach ($device in @('auto','AMD')) {
             $vk = "$dir/$device-thread$thread-$mode.png"
+            Remove-Item -LiteralPath $vk -ErrorAction SilentlyContinue
             $vkLog = "$dir/$device-thread$thread-$mode.log"
-            $runArgs = @('--rhi=vulkan','--rhi-cube-compare',"--thread=$thread", "--output=$vk", "--capture=$vk")
+            $runArgs = @('--rhi=vulkan','--rhi-cube-compare',"--thread=$thread", "--output=$vk")
             if ($mode -eq 'depth') { $runArgs += '--depth' }
             if ($device -eq 'AMD') { $runArgs += '--device=AMD' }
             $ErrorActionPreference = 'Continue'; & .\bin\Test.exe @runArgs *> $vkLog
             $code = $LASTEXITCODE; $ErrorActionPreference = $oldPreference
             $text = Get-Content -LiteralPath $vkLog -Raw
-            if ($code -ne 0 -or $text -notmatch 'validation layer enabled' -or $text -notmatch 'success=1 validation=0') { throw "Vulkan comparison failed: $vkLog" }
+            if ($code -ne 0 -or $text -match '\[Screenshot\] failed:' -or $text -notmatch 'validation layer enabled' -or $text -notmatch 'success=1 validation=0') { throw "Vulkan comparison failed: $vkLog" }
             $left = [Drawing.Bitmap]::new((Resolve-Path $gl).Path)
             $right = [Drawing.Bitmap]::new((Resolve-Path $vk).Path)
             $diff = [Drawing.Bitmap]::new($left.Width, $left.Height)

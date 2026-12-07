@@ -270,6 +270,10 @@ bool Engine::Init(int width, int height, const char* title)
 void Engine::cleanupGraphics()
 {
     FlushRenderingCommands();
+    if (screenshotDevice_) {
+        SubmitRenderingCommand("CleanupScreenshots", [this] { screenshotDevice_.reset(); });
+    }
+    FlushRenderingCommands();
     StopRenderingThread();
     if (vulkanDevice_) { vulkanDevice_->Shutdown(); vulkanDevice_.reset(); }
     SetActiveRenderTargetContextGeneration(0);
@@ -512,20 +516,33 @@ void Engine::Stop()
     if (firstError) std::rethrow_exception(firstError);
 }
 
-void Engine::RequestScreenshot(const std::string& path) {
-    SubmitRenderingCommand("RequestScreenshot",[this,path] {
+std::shared_ptr<Engine::FScreenshotResult> Engine::RequestScreenshot(const std::string& path) {
+    auto status=std::make_shared<FScreenshotResult>();
+    std::error_code removalError;
+    std::filesystem::remove(std::filesystem::u8path(path),removalError);
+    if(removalError) {
+        status->complete=true; status->error="cannot remove existing capture: "+removalError.message();
+        std::cerr << "[Screenshot] failed: " << path << " " << status->error << '\n';
+        return status;
+    }
+    SubmitRenderingCommand("RequestScreenshot",[this,path,status] {
         if(!vulkanDevice_ && !screenshotDevice_) screenshotDevice_=std::make_unique<FOpenGLDevice>(contextGeneration_);
         FRHIDevice* device=vulkanDevice_ ? static_cast<FRHIDevice*>(vulkanDevice_.get()) : screenshotDevice_.get();
-        device->RequestBackbufferReadback([path](FRHIReadbackResult&& result) {
-            if(!result.ok || !stbi_write_png(path.c_str(),static_cast<int>(result.width),static_cast<int>(result.height),4,result.bytes.data(),static_cast<int>(result.width*4)))
-                std::cerr << "[Screenshot] failed: " << path << " " << (result.ok ? "PNG encoding failed" : result.error) << '\n';
+        device->RequestBackbufferReadback([path,status](FRHIReadbackResult&& result) {
+            status->ok=result.ok && stbi_write_png(path.c_str(),static_cast<int>(result.width),static_cast<int>(result.height),4,result.bytes.data(),static_cast<int>(result.width*4));
+            status->error=status->ok ? "" : (result.ok ? "PNG encoding failed" : result.error);
+            status->complete=true;
+            if(!status->ok) std::cerr << "[Screenshot] failed: " << path << " " << status->error << '\n';
             else std::cout << "[Screenshot] saved: " << path << '\n';
         });
     });
+    return status;
 }
-void Engine::FlushScreenshots() {
+bool Engine::FlushScreenshots(const std::shared_ptr<FScreenshotResult>& result, std::string& error) {
     SubmitRenderingCommand("FlushScreenshots",[this] { if(vulkanDevice_) vulkanDevice_->FlushReadbacks(); if(screenshotDevice_) screenshotDevice_->FlushReadbacks(); });
     FlushRenderingCommands();
+    if(!result || !result->complete) { error="backbuffer was not presented"; return false; }
+    error=result->error; return result->ok;
 }
 std::uint32_t Engine::VulkanValidationMessageCount() const {
     if (!vulkanDevice_) return vulkanValidationMessages_;

@@ -47,12 +47,13 @@ public static class EditorImageComparison {
 '@
 function Capture([string]$backend,[int]$thread,[string]$device,[string]$destination) {
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
+    Remove-Item -LiteralPath (Join-Path $destination 'editor.png') -ErrorAction SilentlyContinue
     $args=@("--rhi=$backend",'--editor-compare',"--thread=$thread","--output-dir=$destination","--capture=$destination/editor.png")
     if($device) { $args += "--device=$device" }
     $log=Join-Path $destination 'capture.log'; $old=$ErrorActionPreference; $ErrorActionPreference='Continue'
     try { & .\bin\Test.exe @args *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$old }
     $text=Get-Content -LiteralPath $log -Raw
-    if($code -ne 0) { throw "editor capture failed: $log" }
+    if($code -ne 0 -or $text -match '\[Screenshot\] failed:') { throw "editor capture failed: $log" }
     if($text -match '(?m)^SKIP:') { Write-Host ($text | Select-String 'SKIP:').Line; return $false }
     if($text -notmatch '\[Editor comparison\] PASS validation=0') { throw "editor capture did not pass: $log" }
     if($backend -eq 'vulkan' -and $text -notmatch 'validation layer enabled') { throw "Vulkan validation unavailable: $log" }
