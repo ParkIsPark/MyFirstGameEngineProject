@@ -16,6 +16,11 @@ class AActor;
 class UActorComponent;
 class UScriptSubsystem;
 struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; };
+struct FTickParallelStats {
+    double physicsStepMs = 0, duringPhysicsGameThreadMs = 0, physicsOverlapMs = 0;
+    unsigned anyThreadTicks = 0;
+    std::uint64_t workerTasksExecuted = 0;
+};
 
 // ---------------------------------------------------------------------------
 // UWorld (E4) — runtime scene container (Unreal UWorld analogue).
@@ -60,6 +65,7 @@ public:
     void SetupPhysicsTickFunctions(float DeltaSeconds);
     void StartPhysics(float DeltaSeconds);
     void EndPhysics();
+    const FTickParallelStats& TickParallelStats() const { return tickParallelStats_; }
     void SetPaused(bool paused) { paused_ = paused; }
     bool IsPaused() const { return paused_; }
     float TimeDilation = 1.f;
@@ -96,6 +102,10 @@ private:
     ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
     std::vector<FPhysicsBodyState> physicsBodies_;
+    FTask* physicsStepTask_ = nullptr;
+    FTickTaskManager::FClock::time_point physicsStart_, physicsEnd_;
+    bool physicsExecuted_ = false;
+    FTickParallelStats tickParallelStats_;
     FTickTaskManager tickTaskManager_;
     FTimerManager timerManager_;
     std::vector<AActor*> deferredDestroy_;

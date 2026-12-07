@@ -1,6 +1,7 @@
 #pragma once
 #include <glm/glm.hpp>
 #include "USceneComponent.h"
+#include <atomic>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -94,7 +95,7 @@ private:
     friend class UWorld;
     UWorld* world_ = nullptr;
     void RequireComponentMutationAllowed() const;
-    bool dispatchingComponents_ = false;
+    std::atomic<int> dispatchingComponents_{0};
     bool nativeTickFailed_ = false;
     // Owns the root and all other components.
     std::vector<std::unique_ptr<UActorComponent>> components_;

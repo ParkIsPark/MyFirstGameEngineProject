@@ -1,6 +1,7 @@
 #pragma once
 #include <string_view>
 #include <cstdint>
+#include <atomic>
 #include "TickFunction.h"
 
 class AActor;
@@ -40,7 +41,7 @@ protected:
     UActorComponent(const UActorComponent& other);
     UActorComponent& operator=(const UActorComponent& other)
     {
-        enabled_ = other.enabled_;
+        enabled_ = other.enabled_.load();
         PrimaryComponentTick.TickGroup = other.PrimaryComponentTick.TickGroup;
         PrimaryComponentTick.TickInterval = other.PrimaryComponentTick.TickInterval;
         PrimaryComponentTick.bCanEverTick = other.PrimaryComponentTick.bCanEverTick;
@@ -65,6 +66,6 @@ private:
     bool deferredUpdatePending_ = false;
     uint8_t redirtiedDuringProcessing_ = RD_None;
     uint8_t renderDirtyFlags_ = RD_None;
-    bool enabled_ = true;
+    std::atomic<bool> enabled_{true};
     bool nativeTickFailed_ = false;
 };

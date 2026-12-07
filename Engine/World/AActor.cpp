@@ -31,19 +31,16 @@ namespace
         }
         catch (...) {} // Diagnostic failure cannot interrupt healthy callbacks.
     }
-    // Restore the prior state on normal return and exception unwinding, including
-    // nested dispatches that must leave the outer dispatch protected.
+    // Concurrent and nested dispatches each hold one guard until they return.
     class ComponentDispatchScope
     {
     public:
-        explicit ComponentDispatchScope(bool& active) : active_(active), previous_(active)
-        { active_ = true; }
-        ~ComponentDispatchScope() { active_ = previous_; }
+        explicit ComponentDispatchScope(std::atomic<int>& active) : active_(active) { ++active_; }
+        ~ComponentDispatchScope() { --active_; }
         ComponentDispatchScope(const ComponentDispatchScope&) = delete;
         ComponentDispatchScope& operator=(const ComponentDispatchScope&) = delete;
     private:
-        bool& active_;
-        bool previous_;
+        std::atomic<int>& active_;
     };
 }
 

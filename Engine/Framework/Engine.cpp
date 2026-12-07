@@ -9,6 +9,7 @@
 #include "FRenderTarget.h"
 #include "FIniFile.h"
 #include "../Render/RenderingThread.h"
+#include "../Threading/FTaskGraph.h"
 
 #include <iostream>
 #include <exception>
@@ -93,6 +94,7 @@ Engine::~Engine()
     StopRenderingThread();
     DetachRenderScene();
     delete world_;
+    FTaskGraph::Get().Shutdown();
     cleanupGraphics();
 }
 
@@ -173,6 +175,7 @@ bool Engine::Init(int width, int height, const char* title)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
+    FTaskGraph::Get().Startup(0);
 
     // member resize callback via user-pointer trampoline (no global state)
     glfwSetWindowUserPointer(window_, this);

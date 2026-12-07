@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <atomic>
 #include <vector>
 
 class UWorld;
@@ -36,7 +37,7 @@ private:
     friend class FTickTaskManager;
     FTickTaskManager* Manager = nullptr;
     float AccumulatedTime = 0.f;
-    bool bEnabled = true;
+    std::atomic<bool> bEnabled{true};
     std::vector<FTickFunction*> Prerequisites;
     std::vector<FTickFunction*> Dependents;
     uint64_t visitedFrame = 0;

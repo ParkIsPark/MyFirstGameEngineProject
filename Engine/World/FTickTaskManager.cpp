@@ -44,19 +44,22 @@ void FTickTaskManager::RemoveTickFunction(FTickFunction* function) {
     if (!function || function->Manager != this) return;
     Functions.erase(std::remove(Functions.begin(), Functions.end(), function), Functions.end());
     auto found = FrameTicks.find(function);
-    if (found != FrameTicks.end()) found->second->Function = nullptr;
+    if (found != FrameTicks.end()) {
+        std::lock_guard<std::mutex> lock(found->second->WorkerMutex);
+        found->second->Function = nullptr;
+    }
     while (!function->Dependents.empty()) function->Dependents.back()->RemovePrerequisite(function);
     while (!function->Prerequisites.empty()) function->RemovePrerequisite(function->Prerequisites.back());
     function->Manager = nullptr; function->FrameTask = nullptr;
 }
 void FTickTaskManager::StartFrame(float delta, ELevelTick tickType, bool paused) {
-    EndFrame(); ++FrameNumber; FrameTickType = tickType;
+    EndFrame(); ++FrameNumber; FrameTickType = tickType; AnyTicks = 0; WorkerJobs = 0; DuringWork.clear();
     for (FTickFunction* function : Functions) {
         function->FrameTask = nullptr;
         if (!function->bEnabled || (paused && !function->bTickEvenWhenPaused)) continue;
         function->AccumulatedTime += delta;
         if (function->TickInterval > 0.f && function->AccumulatedTime + 1.e-6f < function->TickInterval) continue;
-        FrameTicks.emplace(function, std::make_shared<FQueuedTick>(FQueuedTick{function, function->AccumulatedTime}));
+        FrameTicks.emplace(function, std::make_shared<FQueuedTick>(function, function->AccumulatedTime));
         function->AccumulatedTime = 0.f;
     }
     auto& graph = FTaskGraph::Get();
@@ -86,12 +89,23 @@ void FTickTaskManager::StartFrame(float delta, ELevelTick tickType, bool paused)
                 assert(!function->bRunOnAnyThread);
             }
         }
-        queued->Task = graph.CreateTask([this, queued] {
-            if (ContinueGroup && queued->Function && queued->Function->bEnabled) {
+        const bool anyThread = function->bRunOnAnyThread;
+        queued->Task = graph.CreateTask([this, queued, anyThread] {
+            if (anyThread) {
+                ++WorkerJobs;
+                std::lock_guard<std::mutex> lock(queued->WorkerMutex);
+                if (ContinueGroup && queued->Function && queued->Function->bEnabled) {
+                    queued->Function->ExecuteTick(queued->DeltaTime, FrameTickType);
+                    ++AnyTicks;
+                }
+            } else if (ContinueGroup && queued->Function && queued->Function->bEnabled) {
+                const auto start = FClock::now();
                 queued->Function->ExecuteTick(queued->DeltaTime, FrameTickType);
+                const auto end = FClock::now();
+                if (CurrentGroup == TG_DuringPhysics) DuringWork.emplace_back(start, end);
                 if (AfterTick && *AfterTick && !(*AfterTick)()) ContinueGroup = false;
             }
-        }, ENamedThread::GameThread, this);
+        }, anyThread ? ENamedThread::AnyThread : ENamedThread::GameThread, this);
         FrameTasks.push_back(queued->Task);
         function->FrameTask = queued->Task;
         for (FTask* p : prerequisites) graph.AddPrerequisite(queued->Task, p);
@@ -100,7 +114,7 @@ void FTickTaskManager::StartFrame(float delta, ELevelTick tickType, bool paused)
     for (FTickFunction* function : Functions) if (FrameTicks.count(function)) visit(function);
 }
 void FTickTaskManager::RunTickGroup(ETickingGroup group, const std::function<bool()>& afterTick) {
-    auto& graph = FTaskGraph::Get(); ContinueGroup = true; AfterTick = &afterTick;
+    auto& graph = FTaskGraph::Get(); ContinueGroup = true; AfterTick = &afterTick; CurrentGroup = group;
     struct FAfterTickGuard {
         const std::function<bool()>*& Slot;
         ~FAfterTickGuard() { Slot = nullptr; }
@@ -110,9 +124,20 @@ void FTickTaskManager::RunTickGroup(ETickingGroup group, const std::function<boo
     graph.WaitUntilTasksComplete(tasks);
 }
 void FTickTaskManager::EndFrame() {
+    ContinueGroup = false;
+    FTaskGraph::Get().WaitForDispatchedTasks(FrameTasks);
     for (auto& group : Groups) group.clear();
     FrameTicks.clear();
     FTaskGraph::Get().ReleaseFrameTasks(FrameTasks);
     FrameTasks.clear();
     AfterTick = nullptr;
+}
+FTask* FTickTaskManager::CreateFrameTask(std::function<void()> work, FTickFunction* dependent) {
+    auto& graph = FTaskGraph::Get();
+    FTask* task = graph.CreateTask(std::move(work), ENamedThread::AnyThread, this);
+    FrameTasks.push_back(task);
+    if (dependent && dependent->Manager == this && dependent->FrameTask)
+        graph.AddPrerequisite(dependent->FrameTask, task);
+    graph.Dispatch(task);
+    return task;
 }

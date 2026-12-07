@@ -27,7 +27,7 @@ void UActorComponent::DoDeferredRenderUpdates()
     deferredUpdatePending_ = false;
 }
 
-UActorComponent::UActorComponent(const UActorComponent& other) : enabled_(other.enabled_)
+UActorComponent::UActorComponent(const UActorComponent& other) : enabled_(other.enabled_.load())
 {
     *this = other;
 }

@@ -8,11 +8,9 @@
 #include "../Script/UScriptSubsystem.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
-#include "../Core/FConsoleManager.h"
 #include <algorithm>
 #include <cassert>
 #include <stdexcept>
-#include <thread>
 
 namespace
 {
@@ -24,11 +22,7 @@ namespace
     };
 }
 
-UWorld::UWorld() {
-    auto* setting = FConsoleManager::Get().RegisterConsoleVariable("t.TaskWorkers", 0, "Task graph worker count (0 = auto)");
-    const int automatic = (std::max)(1, static_cast<int>(std::thread::hardware_concurrency()) - 2);
-    FTaskGraph::Get().Startup(setting && setting->GetInt() > 0 ? setting->GetInt() : automatic);
-}
+UWorld::UWorld() = default;
 
 UWorld::~UWorld() {
     EndPlay();
@@ -205,6 +199,9 @@ void UWorld::Tick(float dt)
 {
     if (!playing_ || dispatching_ || ticking_) return;
     ticking_ = true;
+    physicsExecuted_ = false;
+    tickParallelStats_.physicsStepMs = tickParallelStats_.duringPhysicsGameThreadMs = tickParallelStats_.physicsOverlapMs = 0;
+    tickParallelStats_.anyThreadTicks = 0;
     try {
         spectator_.Tick(camera_, input_, dt);
         const float worldDelta = dt * TimeDilation;
@@ -239,6 +236,20 @@ void UWorld::FlushDeferredDestroy() noexcept
 void UWorld::FinishTick() noexcept
 {
     tickTaskManager_.EndFrame();
+    tickParallelStats_.anyThreadTicks = tickTaskManager_.AnyThreadTicks();
+    tickParallelStats_.workerTasksExecuted += tickTaskManager_.WorkerTasks() + (physicsExecuted_ ? 1 : 0);
+    using FClock = FTickTaskManager::FClock;
+    const auto millis = [](FClock::duration value) { return std::chrono::duration<double, std::milli>(value).count(); };
+    if (physicsExecuted_) tickParallelStats_.physicsStepMs = millis(physicsEnd_ - physicsStart_);
+    for (const auto& interval : tickTaskManager_.DuringIntervals()) {
+        tickParallelStats_.duringPhysicsGameThreadMs += millis(interval.second - interval.first);
+        if (physicsExecuted_) {
+            const auto begin = (std::max)(interval.first, physicsStart_);
+            const auto end = (std::min)(interval.second, physicsEnd_);
+            if (end > begin) tickParallelStats_.physicsOverlapMs += millis(end - begin);
+        }
+    }
+    physicsStepTask_ = nullptr;
     physicsBodies_.clear();
     FlushDeferredDestroy();
     ticking_ = false;
@@ -255,16 +266,26 @@ void UWorld::SetupPhysicsTickFunctions(float)
     EndPhysicsTickFunction.TickGroup = TG_EndPhysics;
     EndPhysicsTickFunction.bCanEverTick = true;
     EndPhysicsTickFunction.RegisterTickFunction(this);
+    EndPhysicsTickFunction.AddPrerequisite(&StartPhysicsTickFunction);
 }
 
 void UWorld::StartPhysics(float delta)
 {
     physicsBodies_ = physics_.GatherBodies(scene_);
-    UPhysicsWorld::Step(physicsBodies_, delta, physics_.StepParams());
-    physics_.ApplyResults(scene_, physicsBodies_);
+    const auto params = physics_.StepParams();
+    auto* bodies = &physicsBodies_;
+    auto* start = &physicsStart_; auto* end = &physicsEnd_; auto* executed = &physicsExecuted_;
+    physicsStepTask_ = tickTaskManager_.CreateFrameTask([bodies, delta, params, start, end, executed] {
+        *start = FTickTaskManager::FClock::now();
+        UPhysicsWorld::Step(*bodies, delta, params);
+        *end = FTickTaskManager::FClock::now();
+        *executed = true;
+    }, &EndPhysicsTickFunction);
 }
 void UWorld::EndPhysics()
 {
+    if (physicsStepTask_) FTaskGraph::Get().WaitUntilTasksComplete({physicsStepTask_});
+    physics_.ApplyResults(scene_, physicsBodies_);
     physicsBodies_.clear();
 }
 
