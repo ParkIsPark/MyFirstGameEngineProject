@@ -252,7 +252,8 @@ private:
             auto defaultTarget=CurrentDevice()->BackbufferTexture() ? std::unique_ptr<FRHITexture>() : CurrentDevice()->RegisterExternalTexture(defaultDesc,0);
             auto* target=request.target.ColorResource() ? request.target.ColorResource() : (CurrentDevice()->BackbufferTexture() ? CurrentDevice()->BackbufferTexture() : defaultTarget.get());
             if (!target) throw std::runtime_error("Viewport texture registration failed");
-            auto output=graph.RegisterExternalTexture(target,"Viewport");
+            auto output=graph.RegisterExternalTexture(target,"Viewport",ERHIAccess::Undefined,
+                request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
             auto shadow=AddShadowDepthPass(graph,frame);
             const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
             const bool rayShadows=hasRayEffects && request.backendSelection.available && request.backendSelection.rayTracingEnabled &&
@@ -293,7 +294,8 @@ private:
             auto defaultTarget=CurrentDevice()->BackbufferTexture() ? std::unique_ptr<FRHITexture>() : CurrentDevice()->RegisterExternalTexture(defaultDesc,0);
             auto* target=request.target.ColorResource() ? request.target.ColorResource() : (CurrentDevice()->BackbufferTexture() ? CurrentDevice()->BackbufferTexture() : defaultTarget.get());
             if (!target) throw std::runtime_error("Viewport texture registration failed");
-            auto output=graph.RegisterExternalTexture(target,"Viewport");
+            auto output=graph.RegisterExternalTexture(target,"Viewport",ERHIAccess::Undefined,
+                request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
             FRDGPassParameters depth,background,base,debug;
             depth.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Clear,ERHIStoreOp::Store});
             background.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});

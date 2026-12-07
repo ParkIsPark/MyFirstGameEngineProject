@@ -117,7 +117,7 @@ ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& 
     return ERHIBackend::OpenGL;
 }
 
-Engine::Engine(Role role) : role_(role)
+Engine::Engine(Role role) : role_(role), vulkanInitResult_(EVulkanInitResult::Failed)
 {
     subsystems_.Register(new UScriptSubsystem());
     subsystems_.Register(new UAudioSubsystem());
@@ -153,6 +153,8 @@ bool Engine::Init(int width, int height, const char* title)
 {
     width_  = width;
     height_ = height;
+    initialWindowTitle_ = title ? title : "Engine";
+    if (!forceOpenGL_) vulkanInitResult_ = EVulkanInitResult::Failed;
 
     cleanupGraphics();
     backendWarnings_.Reset();
@@ -165,7 +167,7 @@ bool Engine::Init(int width, int height, const char* title)
     glfwInitialized_ = true;
 
     std::string rhiReason;
-    rhiBackend_ = ResolveRHIBackend(__argc, __argv, role_ == Role::Editor, rhiReason);
+    rhiBackend_ = forceOpenGL_ ? ERHIBackend::OpenGL : ResolveRHIBackend(__argc, __argv, role_ == Role::Editor, rhiReason);
     std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
               << " (" << rhiReason << ")\n";
     if (rhiBackend_ == ERHIBackend::Vulkan) {
@@ -173,8 +175,10 @@ bool Engine::Init(int width, int height, const char* title)
         if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
             std::cerr << "[RHI] " << shaderError << "; falling back to OpenGL.\n";
         } else if (!glfwVulkanSupported()) {
+            vulkanInitResult_ = EVulkanInitResult::Unavailable;
             std::cerr << "[RHI] GLFW Vulkan loader unavailable; falling back to OpenGL.\n";
         } else if (volkInitialize() != VK_SUCCESS) {
+            vulkanInitResult_ = EVulkanInitResult::Unavailable;
             std::cerr << "[RHI] volk initialization failed; falling back to OpenGL.\n";
         } else {
             volkInitialized_ = true;
@@ -184,7 +188,11 @@ bool Engine::Init(int width, int height, const char* title)
             if (window_) {
                 std::cout << "[RHI] effective Vulkan\n";
                 FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
-                FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device name substring");
+                auto* deviceSetting=FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device name substring");
+                for (int i=1; i<__argc; ++i) {
+                    const std::string arg(__argv[i]);
+                    if (arg.rfind("--device=",0)==0) deviceSetting->Set(arg.substr(9).c_str());
+                }
                 FTaskGraph::Get().Startup(0);
                 glfwSetWindowUserPointer(window_, this);
                 glfwSetFramebufferSizeCallback(window_, &Engine::resizeTrampoline);
@@ -332,10 +340,11 @@ void Engine::Tick(float dt)
 {
     FConsoleManager::Get().CallAllConsoleVariableSinks();
     if (rhiBackend_ == ERHIBackend::Vulkan) {
+        if (role_ == Role::Editor) TickEditorObjects(dt);
         subsystems_.TickAll(dt);
         if (UWorld* world = TickWorld()) world->Tick(dt);
         if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
-        if (role_ == Role::Game && DrawsVulkanScene()) Render();
+        if (role_ == Role::Editor || (role_ == Role::Game && DrawsVulkanScene())) Render();
         return;
     }
     TickEditorObjects(dt);
@@ -403,7 +412,7 @@ void Engine::Start(const char* projPath)
         const auto* thread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
         StartRenderingThread(thread && thread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off, {});
         vulkanDevice_ = std::make_unique<FVulkanDevice>();
-        bool initialized = false; std::string error;
+        EVulkanInitResult initialized = EVulkanInitResult::Failed; std::string error;
         SubmitRenderingCommand("VulkanInit", [this, &initialized, &error, framebufferWidth, framebufferHeight] {
 #ifdef _DEBUG
             constexpr bool validation = true;
@@ -411,13 +420,27 @@ void Engine::Start(const char* projPath)
             constexpr bool validation = false;
 #endif
             initialized = vulkanDevice_->Initialize(window_, validation, error);
-            if (initialized) vulkanDevice_->RequestResize(framebufferWidth, framebufferHeight);
+            if (initialized == EVulkanInitResult::Ok) vulkanDevice_->RequestResize(framebufferWidth, framebufferHeight);
         });
         FlushRenderingCommands();
-        if (!initialized) throw std::runtime_error("Vulkan initialization failed: " + error);
+        vulkanInitResult_ = initialized;
+        if (initialized != EVulkanInitResult::Ok) {
+            if (role_ == Role::Editor && (initialized == EVulkanInitResult::Unavailable || initialized == EVulkanInitResult::RequestedDeviceNotFound)) {
+                std::cerr << "[Vulkan] " << error << "; falling back to OpenGL.\n";
+                SubmitRenderingCommand("VulkanFallbackShutdown", [this] { vulkanDevice_->Shutdown(); });
+                FlushRenderingCommands(); StopRenderingThread(); vulkanDevice_.reset();
+                const int oldWidth=width_, oldHeight=height_;
+                const std::string title=projPath ? proj_.windowTitle : initialWindowTitle_;
+                forceOpenGL_=true;
+                const bool ok=Init(oldWidth,oldHeight,title.c_str());
+                forceOpenGL_=false;
+                if (!ok) throw std::runtime_error("OpenGL fallback initialization failed");
+                vulkanInitResult_=initialized; Start(projPath); return;
+            }
+            throw std::runtime_error("Vulkan initialization failed: " + error);
+        }
         contextGeneration_=vulkanDevice_->ContextGeneration();
-        if (role_ == Role::Game) { startupBegun_=true; OnStartup(); }
-        if (role_ == Role::Editor) std::cerr << "[Vulkan] Editor UI unavailable on Vulkan until V5.\n";
+        startupBegun_=true; OnStartup();
         BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
         return;
     }

@@ -5,6 +5,7 @@
 #include "FGlobalShaderMap.h"
 #include "VulkanInclude.h"
 #include "FConsoleManager.h"
+#include "../../Editor/FImGuiVulkanRenderer.h"
 #define GLFW_DLL
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -611,7 +612,7 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     if (result != VK_SUCCESS) { error = "Vulkan graphics pipeline creation failed"; return nullptr; }
     auto* output = pipeline.get(); s.pipelines.emplace(key.str(), std::move(pipeline)); error.clear(); return output;
 }
-bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::string& error) {
+EVulkanInitResult FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::string& error) {
     auto& s = *state_; s.window = window;
     for (int i = 1; i < __argc; ++i)
         if (std::string(__argv[i]).rfind("--vk-capture=", 0) == 0) s.captureRequested = true;
@@ -621,7 +622,7 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
 #endif
     uint32_t extensionCount = 0;
     const char** required = glfwGetRequiredInstanceExtensions(&extensionCount);
-    if (!required) { error = "GLFW supplied no Vulkan extensions"; return false; }
+    if (!required) { error = "GLFW supplied no Vulkan extensions"; return EVulkanInitResult::Unavailable; }
     std::vector<const char*> extensions(required, required + extensionCount);
     const bool validation = enableValidation && HasLayer("VK_LAYER_KHRONOS_validation");
     if (validation) std::cout << "[Vulkan] validation layer enabled\n";
@@ -637,7 +638,8 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
         if (instanceResult == VK_ERROR_INCOMPATIBLE_DRIVER) error = "Vulkan driver unavailable";
         else if (instanceResult == VK_ERROR_EXTENSION_NOT_PRESENT) error = "required Vulkan instance extension unavailable";
         else error = "vkCreateInstance failed";
-        return false;
+        return instanceResult == VK_ERROR_INCOMPATIBLE_DRIVER || instanceResult == VK_ERROR_EXTENSION_NOT_PRESENT
+            ? EVulkanInitResult::Unavailable : EVulkanInitResult::Failed;
     }
     volkLoadInstance(s.instance);
     if (validation) {
@@ -645,14 +647,14 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
         debug.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
         debug.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
         debug.pfnUserCallback = ValidationCallback; debug.pUserData = &s.validationMessages;
-        if (vkCreateDebugUtilsMessengerEXT(s.instance, &debug, nullptr, &s.messenger) != VK_SUCCESS) { error = "debug messenger creation failed"; return false; }
+        if (vkCreateDebugUtilsMessengerEXT(s.instance, &debug, nullptr, &s.messenger) != VK_SUCCESS) { error = "debug messenger creation failed"; return EVulkanInitResult::Failed; }
     }
-    if (glfwCreateWindowSurface(s.instance, window, nullptr, &s.surface) != VK_SUCCESS) { error = "window surface creation failed"; return false; }
+    if (glfwCreateWindowSurface(s.instance, window, nullptr, &s.surface) != VK_SUCCESS) { error = "window surface creation failed"; return EVulkanInitResult::Failed; }
     uint32_t physicalCount = 0;
-    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, nullptr) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return false; }
-    if (!physicalCount) { error = "no Vulkan physical devices"; return false; }
+    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, nullptr) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return EVulkanInitResult::Failed; }
+    if (!physicalCount) { error = "no Vulkan physical devices"; return EVulkanInitResult::Unavailable; }
     std::vector<VkPhysicalDevice> physicals(physicalCount);
-    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, physicals.data()) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return false; }
+    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, physicals.data()) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return EVulkanInitResult::Failed; }
     auto* overrideVar = FConsoleManager::Get().FindConsoleVariable("r.Vulkan.Device");
     const std::string overrideName = overrideVar ? overrideVar->GetString() : "";
     int bestScore = -1; bool requestedDeviceFound = false;
@@ -678,11 +680,12 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
         }
     }
     if (!s.physical) {
-        error = !overrideName.empty() && !requestedDeviceFound ? "requested Vulkan device not found" : "no Vulkan 1.3 graphics/present device matching requirements";
-        return false;
+        const bool missing = !overrideName.empty() && !requestedDeviceFound;
+        error = missing ? "requested Vulkan device not found" : "no Vulkan 1.3 graphics/present device matching requirements";
+        return missing ? EVulkanInitResult::RequestedDeviceNotFound : EVulkanInitResult::Failed;
     }
     VkSurfaceFormatKHR initialFormat{};
-    if (!ChooseSurfaceFormat(s.physical, s.surface, initialFormat)) { error = "Vulkan surface format unavailable"; return false; }
+    if (!ChooseSurfaceFormat(s.physical, s.surface, initialFormat)) { error = "Vulkan surface format unavailable"; return EVulkanInitResult::Failed; }
     s.format = initialFormat.format;
     VkPhysicalDeviceProperties props{}; vkGetPhysicalDeviceProperties(s.physical, &props);
     s.uniformAlignment = (std::max)(VkDeviceSize(1), props.limits.minUniformBufferOffsetAlignment);
@@ -705,7 +708,7 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     VkPhysicalDeviceFeatures enabled{}; enabled.geometryShader = VK_TRUE; enabled.samplerAnisotropy = supported.samplerAnisotropy;
     dc.pEnabledFeatures = &enabled;
     dc.enabledExtensionCount = 1; dc.ppEnabledExtensionNames = &swapchainExt;
-    if (vkCreateDevice(s.physical, &dc, nullptr, &s.device) != VK_SUCCESS) { error = "vkCreateDevice failed"; return false; }
+    if (vkCreateDevice(s.physical, &dc, nullptr, &s.device) != VK_SUCCESS) { error = "vkCreateDevice failed"; return EVulkanInitResult::Failed; }
     volkLoadDevice(s.device); vkGetDeviceQueue(s.device, s.family, 0, &s.queue);
     s.bufferOwner->device = s.device; s.bufferOwner->physical = s.physical;
     static std::atomic<uint64_t> nextGeneration{0}; s.generation = ++nextGeneration; s.bufferOwner->generation = s.generation;
@@ -718,7 +721,7 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     const bool cacheLoaded = cacheResult == VK_SUCCESS && !savedCache.empty();
     if (cacheResult != VK_SUCCESS) {
         cache.initialDataSize = 0; cache.pInitialData = nullptr;
-        if (vkCreatePipelineCache(s.device, &cache, nullptr, &s.pipelineCache) != VK_SUCCESS) { error = "pipeline cache creation failed"; return false; }
+        if (vkCreatePipelineCache(s.device, &cache, nullptr, &s.pipelineCache) != VK_SUCCESS) { error = "pipeline cache creation failed"; return EVulkanInitResult::Failed; }
     }
     std::cout << "[Vulkan] pipeline cache loaded bytes=" << (cacheLoaded ? savedCache.size() : 0) << '\n';
 #ifdef _DEBUG
@@ -736,25 +739,25 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     for (auto& slot : s.slots) {
         VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.queueFamilyIndex = s.family;
         pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        if (vkCreateCommandPool(s.device, &pool, nullptr, &slot.pool) != VK_SUCCESS) { error = "command pool failed"; return false; }
+        if (vkCreateCommandPool(s.device, &pool, nullptr, &slot.pool) != VK_SUCCESS) { error = "command pool failed"; return EVulkanInitResult::Failed; }
         VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; alloc.commandPool = slot.pool;
         alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; alloc.commandBufferCount = 1;
-        if (vkAllocateCommandBuffers(s.device, &alloc, &slot.command) != VK_SUCCESS) { error = "command buffer failed"; return false; }
+        if (vkAllocateCommandBuffers(s.device, &alloc, &slot.command) != VK_SUCCESS) { error = "command buffer failed"; return EVulkanInitResult::Failed; }
         VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; fence.flags = VK_FENCE_CREATE_SIGNALED_BIT;
         VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         if (vkCreateFence(s.device, &fence, nullptr, &slot.fence) != VK_SUCCESS ||
-            vkCreateSemaphore(s.device, &semaphore, nullptr, &slot.acquired) != VK_SUCCESS) { error = "frame sync creation failed"; return false; }
+            vkCreateSemaphore(s.device, &semaphore, nullptr, &slot.acquired) != VK_SUCCESS) { error = "frame sync creation failed"; return EVulkanInitResult::Failed; }
     }
     const uint8_t white[] = {255, 255, 255, 255};
     FRHITextureDesc whiteDesc; whiteDesc.width = whiteDesc.height = 1; whiteDesc.initialData = white;
     s.whiteTexture = CreateTexture(whiteDesc);
-    if (!s.whiteTexture) { error = "default white texture creation failed"; return false; }
+    if (!s.whiteTexture) { error = "default white texture creation failed"; return EVulkanInitResult::Failed; }
     const float farDepth=1.0f;
     FRHITextureDesc cubeDesc; cubeDesc.width=cubeDesc.height=1; cubeDesc.cube=true;
     cubeDesc.format=ERHIPixelFormat::Depth24; cubeDesc.depthStencil=true; cubeDesc.initialData=&farDepth;
     s.whiteCube=CreateTexture(cubeDesc);
-    if (!s.whiteCube) { error="default depth cube creation failed"; return false; }
-    return true;
+    if (!s.whiteCube) { error="default depth cube creation failed"; return EVulkanInitResult::Failed; }
+    return EVulkanInitResult::Ok;
 }
 void FVulkanDevice::WaitIdle() { if (state_->device) vkDeviceWaitIdle(state_->device); }
 void FVulkanDevice::Shutdown() {
@@ -829,6 +832,34 @@ uint32_t FVulkanDevice::ValidationMessageCount() const { return state_->validati
 uint32_t FVulkanDevice::MinimizedFrameCount() const { return state_->minimizedFrames.load(); }
 uint64_t FVulkanDevice::RetiredBufferReleaseCount() const { return state_->bufferOwner->releaseCount; }
 uint64_t FVulkanDevice::RetiredTextureReleaseCount() const { return state_->bufferOwner->imageReleaseCount; }
+std::uint64_t FVulkanDevice::GetUITextureHandle(FRHITexture& texture) {
+    auto* renderer=FImGuiVulkanRenderer::ActiveFor(*this);
+    return renderer ? renderer->RegisterTexture(texture) : 0;
+}
+FRHIUIUV FVulkanDevice::UITextureUV() const { return {0,0,1,1}; }
+std::uint64_t FVulkanDevice::CurrentFrameRetireSerial() const {
+    return state_->bufferOwner->submittedSerial + (state_->begun ? 1u : 0u);
+}
+std::uint64_t FVulkanDevice::CompletedFrameSerial() const { return state_->completedSerial; }
+FVulkanNativeInfo FVulkanDevice::NativeInfo() const {
+    const auto& s = *state_;
+    FVulkanNativeInfo result;
+    result.instance=s.instance; result.physicalDevice=s.physical; result.device=s.device;
+    result.graphicsQueue=s.queue; result.queueFamily=s.family;
+    result.swapchainImageCount=static_cast<uint32_t>(s.images.size()); result.swapchainFormat=s.format;
+    VkSurfaceCapabilitiesKHR caps{};
+    if (s.physical && s.surface && vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical,s.surface,&caps)==VK_SUCCESS)
+        result.minImageCount=(std::max)(2u,caps.minImageCount);
+    return result;
+}
+VkCommandBuffer FVulkanDevice::CurrentFrameCommandBuffer() const {
+    const auto& s=*state_;
+    return s.begun && !s.activeCommands ? s.slots[s.slot].command : VK_NULL_HANDLE;
+}
+void FVulkanDevice::InvalidateCachedCommandState() {
+    // RHI command lists bind pipeline and descriptors explicitly for each pass;
+    // there is no device-wide cached binding once the active pass has ended.
+}
 FRHITexture* FVulkanDevice::BackbufferTexture() {
     auto& s=*state_;
     return s.begun && s.image < s.backbuffers.size() ? s.backbuffers[s.image].get() : nullptr;

@@ -12,6 +12,7 @@ class  UWorld;
 class FScene;
 class FEngineLoop;
 class FVulkanDevice;
+enum class EVulkanInitResult;
 class IUIFrame;
 struct FInputState;
 
@@ -48,6 +49,7 @@ public:
     std::uint32_t VulkanValidationMessageCount() const;
     std::uint32_t VulkanMinimizedFrameCount() const;
     FVulkanDevice* VulkanDevice() const { return vulkanDevice_.get(); }
+    EVulkanInitResult VulkanInitResult() const { return vulkanInitResult_; }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
@@ -101,6 +103,9 @@ private:
     bool glfwInitialized_ = false;
     ERHIBackend rhiBackend_ = ERHIBackend::OpenGL;
     bool volkInitialized_ = false;
+    bool forceOpenGL_ = false;
+    EVulkanInitResult vulkanInitResult_;
+    std::string initialWindowTitle_;
     std::unique_ptr<FVulkanDevice> vulkanDevice_;
     std::uint32_t vulkanValidationMessages_ = 0;
     FBackendWarningDeduplicator backendWarnings_;

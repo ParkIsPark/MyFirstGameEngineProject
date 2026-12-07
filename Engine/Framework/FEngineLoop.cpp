@@ -57,12 +57,22 @@ void FEngineLoop::Tick()
             if (width > 0 && height > 0) engine_->handleResize(width, height);
         }
         auto* device = engine_->vulkanDevice_.get();
-        const bool game=engine_->role_ == Engine::Role::Game && engine_->DrawsVulkanScene();
-        SubmitRenderingCommand("VulkanBeginFrame", [device] { device->BeginFrame(); });
+        const bool scene=engine_->role_ == Engine::Role::Editor || engine_->DrawsVulkanScene();
+        const bool editor=engine_->role_ == Engine::Role::Editor;
+        SubmitRenderingCommand("VulkanBeginFrame", [device,editor] {
+            if (!device->BeginFrame() || !editor) return;
+            auto* target=device->BackbufferTexture();
+            auto commands=device->CreateCommandList();
+            if (!target || !commands) return;
+            commands->Transition(*target,ERHIAccess::Undefined,ERHIAccess::RenderTarget);
+            FRHIRenderPassDesc pass; pass.width=target->Desc().width; pass.height=target->Desc().height;
+            FRHIColorAttachment color; color.texture=target; color.load=ERHILoadOp::Clear; color.clear={0.f,0.f,0.f,1.f};
+            pass.colors.push_back(color); commands->BeginRenderPass(pass); commands->EndRenderPass();
+        });
         if (UWorld* world=engine_->TickWorld()) { FInputState worldInput=input_; engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
         engine_->Tick(dt);
-        SubmitRenderingCommand("VulkanPresent", [device,game] {
-            if (game) device->PresentRendered();
+        SubmitRenderingCommand("VulkanPresent", [device,scene] {
+            if (scene) device->PresentRendered();
             else { static constexpr float color[4]={0.05f,0.15f,0.30f,1.0f}; device->ClearAndPresent(color); }
         });
         frameSync_.Sync();

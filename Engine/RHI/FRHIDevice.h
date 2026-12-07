@@ -7,6 +7,7 @@ class FGlobalShaderMap;
 class FRHICommandList;
 
 struct FRHIFramebufferStats { std::uint64_t allocations=0, releases=0, live=0; };
+struct FRHIUIUV { float u0,v0,u1,v1; };
 
 class FRHIDevice
 {
@@ -15,6 +16,7 @@ public:
     // Backbuffer ownership remains with the device; valid only for its current frame.
     virtual FRHITexture* BackbufferTexture() { return nullptr; }
     virtual std::uint64_t GetUITextureHandle(FRHITexture&) { return 0; }
+    virtual FRHIUIUV UITextureUV() const { return {0,1,1,0}; }
     virtual glm::mat4 ClipSpaceCorrection() const = 0;
     virtual std::unique_ptr<FRHICommandList> CreateCommandList() = 0;
     // Depth24 readback uses float32 values in [0,1], matching Vulkan D32_SFLOAT. Rows are top-first.

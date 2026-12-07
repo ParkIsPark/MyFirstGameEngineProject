@@ -8,6 +8,8 @@
 #include "FMeshDrawCommand.h"
 #include "FGlobalShaderMap.h"
 #include "UGPUMeshCache.h"
+#include "FImGuiVulkanRenderer.h"
+#include "imgui.h"
 #include "../ThirdParty/SPIRV-Reflect/spirv_reflect.h"
 #define GLFW_DLL
 #define GLFW_INCLUDE_NONE
@@ -66,14 +68,60 @@ int main() {
         glfwTerminate(); volkFinalize(); std::cout << "SKIP: Vulkan window unavailable\n"; return 0;
     }
     FVulkanDevice device; std::string error;
-    if (!device.Initialize(window, true, error)) {
+    const auto initResult=device.Initialize(window, true, error);
+    if (initResult != EVulkanInitResult::Ok) {
         device.Shutdown(); glfwDestroyWindow(window); glfwTerminate(); volkFinalize();
-        const bool unavailable = error == "GLFW supplied no Vulkan extensions" || error == "vkCreateInstance failed" ||
-            error == "window surface creation failed" || error == "no Vulkan 1.3 graphics/present device matching requirements";
+        const bool unavailable = initResult == EVulkanInitResult::Unavailable || initResult == EVulkanInitResult::RequestedDeviceNotFound;
         if (unavailable) { std::cout << "SKIP: " << error << '\n'; return 0; }
         std::cerr << "Vulkan initialization failure: " << error << '\n'; return 1;
     }
     device.RequestResize(64, 64);
+    {
+        ImGui::CreateContext();
+        FImGuiVulkanRenderer ui;
+        if (!ui.Init(device,error)) { std::cerr << "ImGui Vulkan init: " << error << '\n'; return 1; }
+        const std::uint8_t red[]={255,0,0,255};
+        FRHITextureDesc imageDesc; imageDesc.width=1; imageDesc.height=1; imageDesc.format=ERHIPixelFormat::RGBA8; imageDesc.initialData=red;
+        auto image=device.CreateTexture(imageDesc); assert(image);
+        const auto imageHandle=device.GetUITextureHandle(*image); assert(imageHandle);
+        assert(device.GetUITextureHandle(*image)==imageHandle);
+        auto& io=ImGui::GetIO(); io.DisplaySize=ImVec2(64,64); io.DeltaTime=1.f/60.f;
+        ui.NewFrame(); ImGui::NewFrame();
+        ImGui::GetBackgroundDrawList()->AddImage(static_cast<ImTextureID>(imageHandle),ImVec2(4,4),ImVec2(60,60));
+        ImGui::Render();
+        assert(device.BeginFrame());
+        auto commands=device.CreateCommandList();
+        FRHIRenderPassDesc pass; pass.width=64; pass.height=64;
+        FRHIColorAttachment color; color.texture=device.BackbufferTexture(); color.load=ERHILoadOp::Clear;
+        pass.colors.push_back(color); commands->BeginRenderPass(pass); commands->EndRenderPass();
+        assert(commands->CheckError("ImGui test clear",error)); commands.reset();
+        assert(ui.Render(ImGui::GetDrawData(),device));
+        device.PresentRendered(); device.WaitIdle();
+        FRHITextureDesc targetDesc; targetDesc.width=64; targetDesc.height=64;
+        targetDesc.format=ERHIPixelFormat::BGRA8; targetDesc.renderTarget=true;
+        auto target=device.CreateTexture(targetDesc); assert(target);
+        assert(device.BeginFrame());
+        commands=device.CreateCommandList(); color.texture=target.get();
+        pass.colors.clear(); pass.colors.push_back(color);
+        commands->BeginRenderPass(pass); commands->EndRenderPass();
+        assert(commands->CheckError("ImGui offscreen clear",error)); commands.reset();
+        assert(ui.RenderToTarget(ImGui::GetDrawData(),device,*target));
+        device.PresentRendered();
+        image.reset();
+        device.WaitIdle();
+        std::vector<std::uint8_t> uiPixels;
+        assert(device.DebugReadbackTexture(*target,uiPixels,error));
+        const auto center=static_cast<std::size_t>((32*64+32)*4);
+        assert(uiPixels.size()==64u*64u*4u && uiPixels[center]<8 && uiPixels[center+1]<8 && uiPixels[center+2]>247 && uiPixels[center+3]>247);
+        std::cout << "ImGui Vulkan registered texture BGRA8 readback: PASS\n";
+        const float uiClear[4]={0.f,0.f,0.f,1.f};
+        for (int i=0;i<3;++i) { assert(device.BeginFrame()); ui.NewFrame(); device.ClearAndPresent(uiClear); }
+        ui.Shutdown(); ImGui::DestroyContext();
+        target.reset();
+        for (int i=0;i<3;++i) { assert(device.BeginFrame()); device.ClearAndPresent(uiClear); }
+        assert(device.ValidationMessageCount()==0);
+        std::cout << "ImGui Vulkan init/font/render/shutdown: PASS\n";
+    }
     UHardwareRasterizer rasterizer;
     if (!rasterizer.Init(device, device.ContextGeneration(), &error)) { std::cerr << "Vulkan raster init: " << error << '\n'; return 1; }
     const std::uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};

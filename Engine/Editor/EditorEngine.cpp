@@ -49,6 +49,8 @@
 #include "../Render/RenderingThread.h"
 #include "FRenderQualityCVars.h"
 #include "FConsoleManager.h"
+#include "../RHI/FRHIDevice.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
 
@@ -57,6 +59,7 @@
 #include <cmath>
 #include <sstream>
 #include <fstream>
+#include <iostream>
 #include <filesystem>
 #include <algorithm>
 #include <functional>
@@ -115,8 +118,8 @@ EditorEngine::~EditorEngine()
     OnStop();
     if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
-    worldRenderer_.Shutdown();
     viewportTarget_.Release();
+    worldRenderer_.Shutdown();
     if (imguiReady_)
     {
         uiFrame_.Shutdown();
@@ -547,8 +550,9 @@ void EditorEngine::OnShutdown()
     OnStop();
     if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
-    worldRenderer_.Shutdown();
     viewportTarget_.Release();
+    worldRenderer_.Shutdown();
+    if (VulkanDevice() && imguiReady_) { uiFrame_.Shutdown(); imguiReady_=false; }
 }
 
 void EditorEngine::OnStop()
@@ -577,15 +581,17 @@ void EditorEngine::LaunchGameProcess()
 
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
-    const bool ok = FProcess::LaunchDetached(exe, "--game \"" + tmp + "\"");
+    const bool ok = FProcess::LaunchDetached(exe, "--game \"" + tmp + "\" --rhi=" +
+        (RHIBackend() == ERHIBackend::Vulkan ? "vulkan" : "gl"));
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
 }
 
 void EditorEngine::OnStartup()
 {
-    uiFrame_.Init(window_);
+    uiFrame_.Init(window_, VulkanDevice());
     imguiReady_ = true;
 
+    if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
     worldRenderer_.Init();
 
     FRenderQualityCVars::Register("Editor");
@@ -605,6 +611,10 @@ void EditorEngine::OnStartup()
     LoadRenderSettings();
     LoadEditorViewportShading();
     developerSettings_ = FDeveloperSettings::Load();
+    if (VulkanDevice() && developerSettings_.legacyOverride != ELegacyRendererOverride::None) {
+        std::cerr << "[Vulkan] legacy renderer override is unavailable; using the common renderer.\n";
+        developerSettings_.legacyOverride = ELegacyRendererOverride::None;
+    }
     if (!developerOverride_.Apply(developerSettings_.legacyOverride))
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
     // First launch creates the canonical local file; a rejected existing file
@@ -876,6 +886,10 @@ void EditorEngine::DrawUI()
                 ActiveWorld().GetScene().renderOverrides).features, uiStats_.activeRayBackend);
         if (DrawDeveloperSettingsPanel(showDeveloperSettings_, developerSettings_, description))
         {
+            if (VulkanDevice() && developerSettings_.legacyOverride != ELegacyRendererOverride::None) {
+                std::cerr << "[Vulkan] legacy renderer override is unavailable; using the common renderer.\n";
+                developerSettings_.legacyOverride = ELegacyRendererOverride::None;
+            }
             if (!developerOverride_.Apply(developerSettings_.legacyOverride))
                 developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
             developerSettings_.Save();
@@ -1218,13 +1232,18 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 
     if (viewportTarget_.Kind() != ERenderTargetKind::TextureViewport ||
         !viewportTarget_.Resize(w, h, ContextGeneration()))
-        viewportTarget_ = FRenderTarget::TextureViewport(w, h, ContextGeneration());
+        viewportTarget_ = FRenderTarget::TextureViewport(*worldRenderer_.Device(), w, h, ContextGeneration());
 
     FRenderQuality frameQuality = activeRS();
     frameQuality.depthView = depthView_;
     const auto resolved = ResolveRenderFeatures(frameQuality.features, frameQuality.shadingModel,
         playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, world.GetScene().renderOverrides);
-    const FRenderFeatures requestFeatures = resolved.features;
+    FRenderFeatures requestFeatures = resolved.features;
+    if (VulkanDevice() && requestFeatures.rayTracing) {
+        static bool warned=false;
+        if (!warned) { std::cerr << "[Vulkan] ray effects are unavailable until V6; disabling them.\n"; warned=true; }
+        requestFeatures.rayTracing=false;
+    }
     const FBackendSelection& backend =
         ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
@@ -1261,7 +1280,10 @@ void EditorEngine::DrawViewport()
     UWorld& world = ActiveWorld();
     const ACamera& cam = renderedCamera_;
     const bool shown = viewportShown_ && renderedWorld_ == &world;
-    if (shown && viewportTarget_.ColorResource()) ImGui::Image((ImTextureID)(intptr_t)worldRenderer_.GetUITextureHandle(*viewportTarget_.ColorResource()), avail, ImVec2(0, 1), ImVec2(1, 0));
+    if (shown && viewportTarget_.ColorResource()) {
+        const auto uv=worldRenderer_.Device()->UITextureUV();
+        ImGui::Image(static_cast<ImTextureID>(viewportTarget_.UITextureHandle()), avail, ImVec2(uv.u0,uv.v0), ImVec2(uv.u1,uv.v1));
+    }
     else { flying_ = false; return; }
     const ImVec2 imageMin = ImGui::GetItemRectMin();
     viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;

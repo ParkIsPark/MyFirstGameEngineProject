@@ -1,10 +1,24 @@
 #pragma once
 #include "../FRHIDevice.h"
 #include "../FRHICommandList.h"
+#include "VulkanInclude.h"
 #include <cstdint>
 #include <memory>
 #include <string>
 struct GLFWwindow;
+
+enum class EVulkanInitResult { Ok, Unavailable, RequestedDeviceNotFound, Failed };
+
+struct FVulkanNativeInfo {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    std::uint32_t queueFamily = 0;
+    std::uint32_t swapchainImageCount = 0;
+    std::uint32_t minImageCount = 0;
+    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
+};
 
 class FVulkanDevice : public FRHIDevice {
 public:
@@ -12,6 +26,13 @@ public:
     ~FVulkanDevice() override;
     glm::mat4 ClipSpaceCorrection() const override;
     FRHITexture* BackbufferTexture() override;
+    std::uint64_t GetUITextureHandle(FRHITexture&) override;
+    FRHIUIUV UITextureUV() const override;
+    FVulkanNativeInfo NativeInfo() const;
+    VkCommandBuffer CurrentFrameCommandBuffer() const;
+    void InvalidateCachedCommandState();
+    std::uint64_t CurrentFrameRetireSerial() const;
+    std::uint64_t CompletedFrameSerial() const;
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
@@ -27,7 +48,7 @@ public:
     void RenderTargetLimits(int&, int&, int&) const override;
     bool IsContextActive() const override;
     std::uint64_t ContextGeneration() const override;
-    bool Initialize(GLFWwindow* window, bool enableValidation, std::string& error);
+    EVulkanInitResult Initialize(GLFWwindow* window, bool enableValidation, std::string& error);
     void Shutdown();
     bool BeginFrame();
     void ClearAndPresent(const float rgba[4]);

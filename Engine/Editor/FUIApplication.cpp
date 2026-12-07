@@ -2,6 +2,8 @@
 
 #ifndef GAME_BUILD
 #include "FUIApplication.h"
+#include "FImGuiVulkanRenderer.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -12,10 +14,12 @@
 #include "UI/FEditorTheme.h"
 #include "../Render/RenderingThread.h"
 #include <memory>
+#include <stdexcept>
 
 namespace {
 struct FOwnedDrawData {
     ImDrawData data;
+    ImGuiViewport viewport;
     FOwnedDrawData(const FOwnedDrawData&) = delete;
     FOwnedDrawData& operator=(const FOwnedDrawData&) = delete;
     FOwnedDrawData(FOwnedDrawData&&) = delete;
@@ -28,6 +32,13 @@ struct FOwnedDrawData {
         data.CmdListsCount = source.CmdListsCount;
         data.TotalIdxCount = source.TotalIdxCount;
         data.TotalVtxCount = source.TotalVtxCount;
+        // The backend owns RendererUserData until queued drawing is flushed at
+        // shutdown. Snapshot the viewport so the render thread never reads the
+        // game thread's mutable ImGuiViewport fields.
+        if (source.OwnerViewport) {
+            viewport.RendererUserData = source.OwnerViewport->RendererUserData;
+            data.OwnerViewport = &viewport;
+        }
         for (const ImDrawList* list : source.CmdLists) {
             ImDrawList* copy = list->CloneOutput();
             copy->_CallbacksDataBuf = list->_CallbacksDataBuf;
@@ -37,11 +48,14 @@ struct FOwnedDrawData {
             data.CmdLists.push_back(copy);
         }
     }
-    ~FOwnedDrawData() { for (ImDrawList* list : data.CmdLists) IM_DELETE(list); }
+    ~FOwnedDrawData() {
+        for (ImDrawList* list : data.CmdLists) IM_DELETE(list);
+        viewport.RendererUserData = nullptr;
+    }
 };
 }
 
-void FUIApplication::Init(GLFWwindow* window)
+void FUIApplication::Init(GLFWwindow* window, FVulkanDevice* device)
 {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -51,27 +65,40 @@ void FUIApplication::Init(GLFWwindow* window)
     ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     EditorTheme::Apply();
     EditorTheme::LoadFonts();
-    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    vulkanDevice_=device;
+    if (device) ImGui_ImplGlfw_InitForVulkan(window, true);
+    else ImGui_ImplGlfw_InitForOpenGL(window, true);
     const bool threaded = IsRenderingThreadRunning();
-    SubmitRenderingCommand("InitImGuiRenderer", [threaded] {
-        ImGui_ImplOpenGL3_Init("#version 330");
-        if (threaded) ImGui_ImplOpenGL3_NewFrame();
+    if (device) vulkanRenderer_=std::make_shared<FImGuiVulkanRenderer>();
+    std::string diagnostic;
+    bool initialized=true;
+    SubmitRenderingCommand("InitImGuiRenderer", [this,device,threaded,&diagnostic,&initialized] {
+        if (device) initialized=vulkanRenderer_->Init(*device,diagnostic);
+        else {
+            ImGui_ImplOpenGL3_Init("#version 330");
+            if (threaded) ImGui_ImplOpenGL3_NewFrame();
+        }
     });
     FlushRenderingCommands();
+    if (!initialized) throw std::runtime_error(diagnostic);
 }
 
 void FUIApplication::Shutdown()
 {
     EditorTheme::ResetFonts();
-    SubmitRenderingCommand("ShutdownImGuiRenderer", [] { ImGui_ImplOpenGL3_Shutdown(); });
+    SubmitRenderingCommand("ShutdownImGuiRenderer", [this] {
+        if (vulkanRenderer_) vulkanRenderer_->Shutdown();
+        else ImGui_ImplOpenGL3_Shutdown();
+    });
     FlushRenderingCommands();
+    vulkanRenderer_.reset(); vulkanDevice_=nullptr;
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
 }
 
 void FUIApplication::BeginFrame()
 {
-    if (!IsRenderingThreadRunning()) ImGui_ImplOpenGL3_NewFrame();
+    if (!vulkanDevice_ && !IsRenderingThreadRunning()) ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
@@ -82,6 +109,17 @@ void FUIApplication::EndFrame()
     ImGui::Render();
     ImDrawData* source = ImGui::GetDrawData();
     if (!source) return;
+    if (vulkanDevice_) {
+        if (!IsRenderingThreadRunning()) {
+            vulkanRenderer_->NewFrame(); vulkanRenderer_->Render(source,*vulkanDevice_); return;
+        }
+        auto drawData=std::make_shared<FOwnedDrawData>(*source);
+        auto renderer=vulkanRenderer_; auto* device=vulkanDevice_;
+        SubmitRenderingCommand("DrawVulkanUI", [drawData,renderer,device] {
+            renderer->NewFrame(); renderer->Render(&drawData->data,*device);
+        });
+        return;
+    }
     if (!IsRenderingThreadRunning()) {
         ImGui_ImplOpenGL3_RenderDrawData(source);
         return;

@@ -191,6 +191,7 @@ public:
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
     void SetDevice(FRHIDevice& device);
+    FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }
     void Init();
     void Shutdown() noexcept;
     bool RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error);

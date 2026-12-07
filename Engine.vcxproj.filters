@@ -165,6 +165,7 @@
     <ClCompile Include="Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FFileDialog.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -176,6 +177,7 @@
     <ClCompile Include="Engine\Editor\External\imgui\imgui_demo.cpp"><Filter>Engine\Editor\External\imgui</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\ImGuizmo\ImGuizmo.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <!-- Light -->
     <ClCompile Include="Engine\Light\ALight.cpp"><Filter>Engine\Light</Filter></ClCompile>
@@ -232,6 +234,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Framework -->
+    <ClInclude Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.h"><Filter>Engine\Editor\External\imgui\backends</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\Engine.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\GameEngine.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\FViewportClient.h"><Filter>Engine\Framework</Filter></ClInclude>
@@ -362,6 +365,7 @@
     <ClInclude Include="Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FUIApplication.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\FImGuiVulkanRenderer.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FEditorAssetWorkflow.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FFileDialog.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FProcess.h"><Filter>Engine\Editor</Filter></ClInclude>

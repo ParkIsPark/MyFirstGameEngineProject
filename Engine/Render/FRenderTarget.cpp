@@ -24,26 +24,8 @@ public:
     bool AllocateTextureViewport(int width, int height,
                                  FRenderTargetAttachments& out) override
     {
-        FOpenGLDevice device(activeGeneration_);
-        FRHITextureDesc color; color.width = width; color.height = height;
-        color.format = ERHIPixelFormat::RGB8; color.renderTarget = true;
-        color.minFilter = ERHITextureFilter::Linear; color.magFilter = ERHITextureFilter::Linear;
-        FRHITextureDesc depth; depth.width = width; depth.height = height;
-        depth.format = ERHIPixelFormat::Depth24; depth.depthStencil = true;
-        FRenderTargetAttachments created;
-        created.colorResource = device.CreateTexture(color);
-        created.depthResource = device.CreateTexture(depth);
-        created.colorTexture = created.colorResource ? created.colorResource->NativeHandle() : 0;
-        created.depthAttachment = created.depthResource ? created.depthResource->NativeHandle() : 0;
-        if (!created.colorResource || !created.depthResource) return false;
-        FRHIRenderPassDesc pass; pass.width=width; pass.height=height;
-        pass.colors={{created.colorResource.get(),ERHILoadOp::Load}};
-        pass.depth.texture=created.depthResource.get();
-        created.framebuffer=device.AcquireFramebuffer(pass);
-        if (!created.framebuffer) return false;
-        created.framebufferOwner=device.FramebufferCache();
-        out = std::move(created);
-        return true;
+        (void)width; (void)height; (void)out;
+        return false;
     }
 
     void DeleteTextureViewport(const FRenderTargetAttachments& attachments) noexcept override
@@ -140,11 +122,15 @@ FRenderTarget FRenderTarget::ExternalTexture(FRHITexture& texture, std::uint64_t
     return result;
 }
 
-FRenderTarget FRenderTarget::TextureViewport(int width,
+FRenderTarget FRenderTarget::TextureViewport(FRHIDevice& device, int width,
                                              int height,
                                              std::uint64_t contextGeneration)
 {
-    return TextureViewport(width, height, contextGeneration, DefaultAdapter());
+    FRenderTarget result(ERenderTargetKind::TextureViewport, width, height, contextGeneration, DefaultAdapter());
+    result.device_ = &device;
+    result.deviceUsesGL_ = dynamic_cast<FOpenGLDevice*>(&device) != nullptr;
+    if (!result.AllocateTextureAttachments()) { result.width_ = 0; result.height_ = 0; }
+    return result;
 }
 
 FRenderTarget FRenderTarget::TextureViewport(int width,
@@ -204,6 +190,8 @@ bool FRenderTarget::IsValid() const
     if (width_ <= 0 || height_ <= 0 || contextGeneration_ == 0) return false;
     if (kind_ == ERenderTargetKind::DefaultFramebuffer) return true;
     if (kind_ == ERenderTargetKind::RHITexture) return attachments_.colorResource != nullptr;
+    if (device_ && !deviceUsesGL_)
+        return attachments_.colorResource && attachments_.depthResource;
     return attachments_.framebuffer != 0 && attachments_.colorTexture != 0
         && attachments_.depthAttachment != 0;
 }
@@ -241,15 +229,16 @@ void FRenderTarget::Release() noexcept
         return;
     }
     End();
-    if (adapter_ && adapter_->ActiveContextGeneration() == contextGeneration_
+    if (adapter_ && (device_ && !deviceUsesGL_ ? true : adapter_->ActiveContextGeneration() == contextGeneration_)
         && (attachments_.framebuffer || attachments_.colorTexture
-            || attachments_.depthAttachment))
+            || attachments_.depthAttachment || (device_ && attachments_.colorResource)))
     {
         adapter_->DeleteTextureViewport(attachments_);
         releasedResources_ += OwnedAttachmentCount();
         ++resourceRevision_;
     }
     attachments_ = {};
+    uiTextureHandle_ = 0;
     width_ = 0;
     height_ = 0;
     contextGeneration_ = 0;
@@ -265,9 +254,27 @@ bool FRenderTarget::AllocateTextureAttachments()
     }
     if (kind_ != ERenderTargetKind::TextureViewport || !adapter_
         || width_ <= 0 || height_ <= 0 || contextGeneration_ == 0
-        || adapter_->ActiveContextGeneration() != contextGeneration_)
+        || (!device_ && adapter_->ActiveContextGeneration() != contextGeneration_))
         return false;
-    const bool allocated = adapter_->AllocateTextureViewport(width_, height_, attachments_);
+    bool allocated = false;
+    if (device_) {
+        if (!device_->IsContextActive() || device_->ContextGeneration() != contextGeneration_) return false;
+        FRHITextureDesc color; color.width=width_; color.height=height_; color.format=ERHIPixelFormat::RGB8; color.renderTarget=true;
+        color.minFilter=ERHITextureFilter::Linear; color.magFilter=ERHITextureFilter::Linear;
+        FRHITextureDesc depth; depth.width=width_; depth.height=height_; depth.format=ERHIPixelFormat::Depth24; depth.depthStencil=true;
+        FRenderTargetAttachments created;
+        created.colorResource=device_->CreateTexture(color); created.depthResource=device_->CreateTexture(depth);
+        if (!created.colorResource || !created.depthResource) return false;
+        created.colorTexture=created.colorResource->NativeHandle(); created.depthAttachment=created.depthResource->NativeHandle();
+        if (auto* gl=dynamic_cast<FOpenGLDevice*>(device_)) {
+            FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
+            pass.colors={{created.colorResource.get(),ERHILoadOp::Load}}; pass.depth.texture=created.depthResource.get();
+            created.framebuffer=gl->AcquireFramebuffer(pass); if (!created.framebuffer) return false;
+            created.framebufferOwner=gl->FramebufferCache();
+        }
+        uiTextureHandle_=device_->GetUITextureHandle(*created.colorResource);
+        attachments_=std::move(created); allocated=true;
+    } else allocated = adapter_->AllocateTextureViewport(width_, height_, attachments_);
     if (allocated)
     {
         resourceAllocations_ += OwnedAttachmentCount();
@@ -279,6 +286,11 @@ bool FRenderTarget::AllocateTextureAttachments()
 std::uint64_t FRenderTarget::ResourceIdentity() const
 {
     std::uint64_t value = 1469598103934665603ull;
+    if (device_ && attachments_.colorResource && !attachments_.colorTexture) {
+        value = (value ^ attachments_.colorResource->ResourceId()) * 1099511628211ull;
+        if (attachments_.depthResource) value = (value ^ attachments_.depthResource->ResourceId()) * 1099511628211ull;
+        return value;
+    }
     for (unsigned name : {attachments_.framebuffer, attachments_.colorTexture,
                           attachments_.depthAttachment})
         value = (value ^ name) * 1099511628211ull;
@@ -294,6 +306,9 @@ void FRenderTarget::MoveFrom(FRenderTarget&& other) noexcept
     attachments_ = other.attachments_;
     priorBinding_ = other.priorBinding_;
     adapter_ = other.adapter_;
+    device_ = other.device_;
+    deviceUsesGL_ = other.deviceUsesGL_;
+    uiTextureHandle_ = other.uiTextureHandle_;
     bound_ = other.bound_;
     resourceRevision_ = other.resourceRevision_;
     resourceAllocations_ = other.resourceAllocations_;
@@ -303,6 +318,9 @@ void FRenderTarget::MoveFrom(FRenderTarget&& other) noexcept
     other.contextGeneration_ = 0;
     other.attachments_ = {};
     other.adapter_ = nullptr;
+    other.device_ = nullptr;
+    other.deviceUsesGL_ = false;
+    other.uiTextureHandle_ = 0;
     other.bound_ = false;
     other.resourceRevision_ = 0;
     other.resourceAllocations_ = 0;

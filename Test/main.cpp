@@ -2347,7 +2347,7 @@ public:
             FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget viewport = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
+                *worldRenderer.Device(), 64, 64, ContextGeneration());
             FBackendSelection backend;
             backend.requested = ERayTracingBackend::CompatibleGL33;
             backend.selected = ERayTracingBackend::CompatibleGL33;
@@ -5072,8 +5072,9 @@ public:
         // New allocation, refresh, resize and rollback under complete hostile
         // unpack state. Removing any normalizing field or binding restore fails.
         {
-            auto readTarget = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
-            auto drawTarget = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
+            FOpenGLDevice viewportDevice(ContextGeneration());
+            auto readTarget = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
+            auto drawTarget = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
             auto bindSeparate = [&] {
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, readTarget.Identity());
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawTarget.Identity());
@@ -5086,7 +5087,7 @@ public:
                     draw == static_cast<GLint>(drawTarget.Identity());
             };
             bindSeparate();
-            auto nested = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
+            auto nested = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
             check("target allocation preserves distinct READ=A DRAW=B", separatePreserved());
             bindSeparate();
             const bool began = nested.Begin(); nested.End();
@@ -5098,7 +5099,7 @@ public:
                 atlasUploadCalls = invalidAtlasUnpack = 0;
                 __glewTexImage3D = ObserveAtlasUpload;
                 bindSeparate();
-                auto firstHostile = FRenderTarget::TextureViewport(32, 32, ContextGeneration());
+                auto firstHostile = FRenderTarget::TextureViewport(viewportDevice, 32, 32, ContextGeneration());
                 check("target first allocation normalizes full unpack and preserves READ/DRAW",
                       firstHostile.IsValid() && hostile.Preserved() && separatePreserved() && hostile.NoError());
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -5507,7 +5508,7 @@ public:
             FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget routedTarget = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
+                *worldRenderer.Device(), 64, 64, ContextGeneration());
             FRenderFeatures routedFeatures = ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, routedWorld->GetScene().renderOverrides).features;
             routedFeatures.rayTracing = true;
             routedFeatures.rayTracedShadows = true;
@@ -5595,7 +5596,7 @@ public:
             FSceneRenderer freshRenderer;
             freshRenderer.Init();
             FRenderTarget freshTarget = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
+                *freshRenderer.Device(), 64, 64, ContextGeneration());
             const bool freshOK = freshRenderer.Render(*routedWorld, routedCamera,
                 freshTarget, routedFeatures, routedQuality, routedSelection,
                 ContextGeneration());
@@ -5628,7 +5629,7 @@ public:
                 computeWorldRenderer.Init();
                 FRenderTarget computeRoutedTarget =
                     FRenderTarget::TextureViewport(
-                        64, 64, ContextGeneration());
+                        *computeWorldRenderer.Device(), 64, 64, ContextGeneration());
                 FRenderFeatures computeRoutedFeatures =
                     ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, computeRoutedWorld->GetScene().renderOverrides).features;
                 computeRoutedFeatures.rayTracing = true;
@@ -6103,7 +6104,7 @@ public:
             actor->SetActorLocation(glm::vec3(0,0,-5)); world.Spawn(actor);
             FSceneRenderer renderer; renderer.Init(); FRenderFeatures features; FRenderQuality quality;
             const auto selection=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
-            FRenderTarget first=FRenderTarget::TextureViewport(32,32,generation);
+            FRenderTarget first=FRenderTarget::TextureViewport(*renderer.Device(),32,32,generation);
             const bool deferred=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
             const auto deferredStats=renderer.Stats();
             const bool forward=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,0);
@@ -6112,7 +6113,8 @@ public:
                 forwardStats.liveGBufferFramebuffers==0,"forward transition clears borrowed G-buffer live stats");
             const bool deferredAgain=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
             SetActiveRenderTargetContextGeneration(generation+100);
-            FRenderTarget next=FRenderTarget::TextureViewport(32,32,generation+100);
+            FOpenGLDevice nextDevice(generation+100);
+            FRenderTarget next=FRenderTarget::TextureViewport(nextDevice,32,32,generation+100);
             const bool changed=renderer.Render(world,world.GetCamera(),next,features,quality,selection,generation+100,nullptr,0);
             const auto changedStats=renderer.Stats();
             check(deferredAgain && changed && changedStats.liveGBufferTextures==0 && changedStats.liveGBufferFramebuffers==0,
@@ -6151,7 +6153,7 @@ public:
                 world.Spawn(actor);
             }
             FSceneRenderer renderer; renderer.Init();
-            FRenderTarget target = FRenderTarget::TextureViewport(64, 64, ContextGeneration());
+            FRenderTarget target = FRenderTarget::TextureViewport(*renderer.Device(), 64, 64, ContextGeneration());
             FRenderFeatures features;
             FRenderQuality quality; quality.giSamples = 1; quality.giBounces = 1;
             auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
@@ -6322,7 +6324,7 @@ public:
                 target.OwnedAttachmentCount() == 0,
                 "shutdown releases all owned resource classes");
             renderer.Init();
-            target = FRenderTarget::TextureViewport(64, 64, ContextGeneration());
+            target = FRenderTarget::TextureViewport(*renderer.Device(), 64, 64, ContextGeneration());
             const auto restarted = render();
             check(restarted.geometryUploads == lifetime.geometryUploads + 1 &&
                 restarted.rayResourceAllocations == lifetime.rayResourceAllocations,
@@ -6338,7 +6340,7 @@ public:
             auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
             actor->SetActorLocation({0,0,-5}); world.Spawn(actor); world.SendAllEndOfFrameUpdates();
             FSceneRenderer renderer; renderer.Init();
-            FRenderTarget target=FRenderTarget::TextureViewport(64,64,ContextGeneration());
+            FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
             FRenderFeatures features; FRenderQuality quality;
             auto backend=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
             auto render = [&] { world.SendAllEndOfFrameUpdates(); return renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration()); };
@@ -6364,7 +6366,7 @@ public:
             auto* light=new ALight(new PointLightComponent(glm::vec3(1),glm::vec3(10)));
             light->SetActorLocation({-2,2,-3}); world.Spawn(light);
             FSceneRenderer renderer; renderer.Init();
-            FRenderTarget target=FRenderTarget::TextureViewport(64,64,ContextGeneration());
+            FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
             FRenderFeatures features; FRenderQuality quality; quality.shadowMapResolution=512; quality.temporalFrames=1;
             auto backend=SelectRayTracingBackend(ERayTracingBackend::CompatibleGL33,GraphicsCapabilities());
             const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
@@ -7047,7 +7049,7 @@ static int RunVulkanRHISelfTest() {
         std::printf("[Vulkan RHI selftest] continuous-retired-releases=%llu\n", static_cast<unsigned long long>(releasedDuring));
         const auto oldGeneration = device->ContextGeneration();
         device->Shutdown();
-        const bool initialized = device->Initialize(app.Window(), true, error);
+        const bool initialized = device->Initialize(app.Window(), true, error) == EVulkanInitResult::Ok;
         const bool generationOK = initialized && vb && device->ContextGeneration() != oldGeneration &&
                                   !device->UpdateBuffer(*vb, vertices, sizeof(vertices));
         if (initialized) {
@@ -7135,7 +7137,7 @@ static int RunRHICubeCompare(int argc, char** argv) {
                 if (!app.VulkanDevice()->BeginFrame()) { error = "Vulkan comparison frame unavailable"; return; }
                 commands = std::make_unique<FVulkanCommandList>(*app.VulkanDevice());
             } else {
-                target = FRenderTarget::TextureViewport(320, 240, app.ContextGeneration());
+                target = FRenderTarget::TextureViewport(*device, 320, 240, app.ContextGeneration());
                 if (!target.IsValid()) { error = "GL comparison target failed"; return; }
                 glBindFramebuffer(GL_FRAMEBUFFER, target.Identity()); glViewport(0,0,320,240);
                 glDisable(GL_FRAMEBUFFER_SRGB); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); glDepthMask(GL_TRUE);
@@ -7212,19 +7214,9 @@ static bool WriteGBufferFiles(const std::string& directory, const std::vector<st
     return true;
 }
 
-static bool VulkanDeviceUnavailable(const char* error = nullptr) {
-    if (!error) {
-        if (!glfwVulkanSupported()) return true;
-        if (volkInitialize() != VK_SUCCESS) return true;
-        volkFinalize();
-        return false;
-    }
-    const std::string message=error;
-    return message=="Vulkan initialization failed: requested Vulkan device not found" ||
-           message=="Vulkan initialization failed: no Vulkan physical devices" ||
-           message=="Vulkan initialization failed: GLFW supplied no Vulkan extensions" ||
-           message=="Vulkan initialization failed: Vulkan driver unavailable" ||
-           message=="Vulkan initialization failed: required Vulkan instance extension unavailable";
+static bool VulkanDeviceUnavailable(const Engine& app) {
+    const auto result=app.VulkanInitResult();
+    return result==EVulkanInitResult::Unavailable || result==EVulkanInitResult::RequestedDeviceNotFound;
 }
 
 static int RunRHIGBufferCompare(int argc, char** argv) {
@@ -7245,7 +7237,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
     FVulkanSmokeApp app;
     if (!app.Init(320, 240, "RHI G-buffer comparison")) { std::fprintf(stderr, "window initialization failed\n"); return 1; }
     if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) {
-        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
         std::fprintf(stderr, "G-buffer comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
     }
     FEngineLoop loop; bool started = false;
@@ -7305,7 +7297,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         std::printf("[RHI G-buffer comparison] %s validation=%u %s\n", success ? "PASS" : "FAIL", validation, error.c_str());
         return success ? 0 : 1;
     } catch (const std::exception& e) {
-        if (!started && requestedVulkan && VulkanDeviceUnavailable(e.what())) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
+        if (!started && requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
         std::fprintf(stderr, "G-buffer comparison failed: %s\n", e.what());
         if (started) try { loop.Exit(); } catch (...) {} return 1;
     }
@@ -7374,7 +7366,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     FVulkanGameSmokeApp app(world);
     if(!app.Init(640,480,"Vulkan game smoke")) return 1;
     if(app.RHIBackend()!=ERHIBackend::Vulkan) {
-        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
         std::fprintf(stderr,"[Vulkan game smoke] Vulkan initialization fell back to OpenGL\n"); return 1;
     }
     FEngineLoop loop; bool started=false;
@@ -7396,7 +7388,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
         return ok ? 0 : 1;
     } catch(const std::exception& e) {
-        if (!started && VulkanDeviceUnavailable(e.what())) {
+        if (!started && VulkanDeviceUnavailable(app)) {
             std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0;
         }
         std::fprintf(stderr,"[Vulkan game smoke] %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 1;
@@ -7424,7 +7416,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     FVulkanSmokeApp app;
     if (!app.Init(320,240,"RHI final comparison")) return 1;
     if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
-        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
         std::fprintf(stderr,"final comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
     }
     FEngineLoop loop; bool started=false;
@@ -7517,7 +7509,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         std::printf("[RHI final comparison] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str());
         return success ? 0 : 1;
     } catch(const std::exception& e) {
-        if(!started && requestedVulkan && VulkanDeviceUnavailable(e.what())) { std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0; }
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0; }
         std::fprintf(stderr,"final comparison failed: %s\n",e.what()); if(started) try { loop.Exit(); } catch(...) {} return 1;
     }
 }
