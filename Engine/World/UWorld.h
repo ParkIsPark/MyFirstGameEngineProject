@@ -30,6 +30,7 @@ struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; 
 class UWorld
 {
 public:
+    UWorld();
     ~UWorld();
     void Spawn(AActor* a);     // add an actor (UScene takes ownership / deletes it)
     bool Destroy(AActor* actor);
@@ -55,7 +56,10 @@ public:
     void SendAllEndOfFrameUpdates();
     const FEndOfFrameStats& LastEndOfFrameStats() const { return endOfFrameStats_; }
     FStartPhysicsTickFunction StartPhysicsTickFunction;
+    FEndPhysicsTickFunction EndPhysicsTickFunction;
     void SetupPhysicsTickFunctions(float DeltaSeconds);
+    void StartPhysics(float DeltaSeconds);
+    void EndPhysics();
     void SetPaused(bool paused) { paused_ = paused; }
     bool IsPaused() const { return paused_; }
     float TimeDilation = 1.f;
@@ -91,6 +95,7 @@ private:
     FInputState input_;
     ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
+    std::vector<FPhysicsBodyState> physicsBodies_;
     FTickTaskManager tickTaskManager_;
     FTimerManager timerManager_;
     std::vector<AActor*> deferredDestroy_;

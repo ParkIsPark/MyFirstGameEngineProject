@@ -1,5 +1,7 @@
 #include "USceneComponent.h"
 #include "FArchive.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -75,6 +77,7 @@ glm::vec3 USceneComponent::GetWorldLocation() const
 
 void USceneComponent::UpdateComponentToWorld()
 {
+    assert(IsInGameThread());
     componentToWorld_ = attachParent ? attachParent->GetWorldMatrix() * GetRelativeMatrix() : GetRelativeMatrix();
     ++s_recomputeCount;
     MarkRenderTransformDirty();
@@ -83,6 +86,7 @@ void USceneComponent::UpdateComponentToWorld()
 
 void USceneComponent::SetRelativeTransform(const glm::vec3& loc, const glm::vec3& rotDeg, const glm::vec3& scale)
 {
+    assert(IsInGameThread());
     relLocation = loc; relRotation = rotDeg; relScale = scale;
     UpdateComponentToWorld();
 }

@@ -3,9 +3,12 @@
 #include "UWorld.h"
 #include "AActor.h"
 #include "UActorComponent.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
 
 void FTickFunction::RegisterTickFunction(UWorld* world)
 {
+    assert(IsInGameThread());
     if (world) world->GetTickTaskManager().AddTickFunction(this);
 }
 
@@ -22,5 +25,9 @@ void FActorComponentTickFunction::ExecuteTick(float delta, ELevelTick type)
 }
 void FStartPhysicsTickFunction::ExecuteTick(float delta, ELevelTick)
 {
-    if (Target) Target->GetPhysics().Tick(delta, Target->GetScene());
+    if (Target) Target->StartPhysics(delta);
+}
+void FEndPhysicsTickFunction::ExecuteTick(float, ELevelTick)
+{
+    if (Target) Target->EndPhysics();
 }

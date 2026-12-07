@@ -2,6 +2,8 @@
 #include "FArchive.h"
 #include "AActor.h"
 #include "UWorld.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
 
 UActorComponent::~UActorComponent()
 {
@@ -15,8 +17,8 @@ void UActorComponent::MarkRenderDirty(uint8_t flags)
     else renderDirtyFlags_ |= flags;
     if (owner_ && owner_->GetWorld()) owner_->GetWorld()->MarkActorComponentForNeededEndOfFrameUpdate(this);
 }
-void UActorComponent::MarkRenderStateDirty() { MarkRenderDirty(RD_RenderState); }
-void UActorComponent::MarkRenderTransformDirty() { MarkRenderDirty(RD_Transform); }
+void UActorComponent::MarkRenderStateDirty() { assert(IsInGameThread()); MarkRenderDirty(RD_RenderState); }
+void UActorComponent::MarkRenderTransformDirty() { assert(IsInGameThread()); MarkRenderDirty(RD_Transform); }
 void UActorComponent::MarkRenderDynamicDataDirty() { MarkRenderDirty(RD_DynamicData); }
 void UActorComponent::DoDeferredRenderUpdates()
 {

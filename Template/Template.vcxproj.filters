@@ -107,6 +107,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Threading\FTaskGraph.cpp"><Filter>Engine\Threading</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
@@ -240,6 +241,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\World\UWorld.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Threading\FTaskGraph.h"><Filter>Engine\Threading</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\Vertex.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\Material.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\UMesh.h"><Filter>Engine\Mesh</Filter></ClInclude>

@@ -6,8 +6,13 @@
 #include "../Render/FPrimitiveSceneProxy.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "../Render/RenderingThread.h"
+#include "../Threading/FTaskGraph.h"
+#include "../Core/FConsoleManager.h"
 #include <algorithm>
+#include <cassert>
 #include <stdexcept>
+#include <thread>
 
 namespace
 {
@@ -17,6 +22,12 @@ namespace
         explicit DispatchScope(bool& flag) : active(flag) { active = true; }
         ~DispatchScope() { active = false; }
     };
+}
+
+UWorld::UWorld() {
+    auto* setting = FConsoleManager::Get().RegisterConsoleVariable("t.TaskWorkers", 0, "Task graph worker count (0 = auto)");
+    const int automatic = (std::max)(1, static_cast<int>(std::thread::hardware_concurrency()) - 2);
+    FTaskGraph::Get().Startup(setting && setting->GetInt() > 0 ? setting->GetInt() : automatic);
 }
 
 UWorld::~UWorld() {
@@ -29,6 +40,7 @@ UWorld::~UWorld() {
 
 void UWorld::MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component)
 {
+    assert(IsInGameThread());
     if (!component || component->bRegisteredForEndOfFrameUpdate_) return;
     component->endOfFrameIndex_ = static_cast<int32_t>(endOfFrameUpdates_.size());
     endOfFrameUpdates_.push_back(component);
@@ -227,6 +239,7 @@ void UWorld::FlushDeferredDestroy() noexcept
 void UWorld::FinishTick() noexcept
 {
     tickTaskManager_.EndFrame();
+    physicsBodies_.clear();
     FlushDeferredDestroy();
     ticking_ = false;
     if (pendingEndPlay_) { pendingEndPlay_ = false; EndPlay(); }
@@ -238,6 +251,21 @@ void UWorld::SetupPhysicsTickFunctions(float)
     StartPhysicsTickFunction.TickGroup = TG_StartPhysics;
     StartPhysicsTickFunction.bCanEverTick = true;
     StartPhysicsTickFunction.RegisterTickFunction(this);
+    EndPhysicsTickFunction.Target = this;
+    EndPhysicsTickFunction.TickGroup = TG_EndPhysics;
+    EndPhysicsTickFunction.bCanEverTick = true;
+    EndPhysicsTickFunction.RegisterTickFunction(this);
+}
+
+void UWorld::StartPhysics(float delta)
+{
+    physicsBodies_ = physics_.GatherBodies(scene_);
+    UPhysicsWorld::Step(physicsBodies_, delta, physics_.StepParams());
+    physics_.ApplyResults(scene_, physicsBodies_);
+}
+void UWorld::EndPhysics()
+{
+    physicsBodies_.clear();
 }
 
 void UWorld::EndPlay() noexcept
@@ -246,6 +274,7 @@ void UWorld::EndPlay() noexcept
     if (ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
     StartPhysicsTickFunction.UnRegisterTickFunction();
+    EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);
     for (AActor* a : scene_.Actors) EndActor(a);
     timerManager_.ClearAllTimers();

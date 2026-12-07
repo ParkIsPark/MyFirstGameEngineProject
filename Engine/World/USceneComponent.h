@@ -1,8 +1,10 @@
 #pragma once
 #include <glm/glm.hpp>
+#include <cassert>
 #include <string>
 #include <vector>
 #include "UActorComponent.h"
+#include "../Render/RenderingThread.h"
 
 class AActor;
 class FArchive;
@@ -37,9 +39,9 @@ public:
     const glm::mat4& GetWorldMatrix() const;
     glm::vec3        GetWorldLocation() const;         // world-matrix translation
 
-    void SetRelativeLocation(const glm::vec3& v) { relLocation = v; UpdateComponentToWorld(); }
-    void SetRelativeRotation(const glm::vec3& v) { relRotation = v; UpdateComponentToWorld(); }
-    void SetRelativeScale   (const glm::vec3& v) { relScale    = v; UpdateComponentToWorld(); }
+    void SetRelativeLocation(const glm::vec3& v) { assert(IsInGameThread()); relLocation = v; UpdateComponentToWorld(); }
+    void SetRelativeRotation(const glm::vec3& v) { assert(IsInGameThread()); relRotation = v; UpdateComponentToWorld(); }
+    void SetRelativeScale   (const glm::vec3& v) { assert(IsInGameThread()); relScale    = v; UpdateComponentToWorld(); }
     void SetRelativeTransform(const glm::vec3& loc, const glm::vec3& rotDeg, const glm::vec3& scale);
     void UpdateComponentToWorld();
 

@@ -46,6 +46,7 @@ protected:
         PrimaryComponentTick.bCanEverTick = other.PrimaryComponentTick.bCanEverTick;
         PrimaryComponentTick.bTickEvenWhenPaused = other.PrimaryComponentTick.bTickEvenWhenPaused;
         PrimaryComponentTick.bStartWithTickEnabled = other.PrimaryComponentTick.bStartWithTickEnabled;
+        PrimaryComponentTick.bRunOnAnyThread = other.PrimaryComponentTick.bRunOnAnyThread;
         return *this;
     }
     // Preserve the existing physics constructors' owner hint until adoption.
