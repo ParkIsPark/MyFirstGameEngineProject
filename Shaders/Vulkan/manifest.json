@@ -1,6 +1,56 @@
 {
   "shaders": [
-    { "name": "TestCube", "permutations": [ { "id": 0, "defines": ["DEPTH_AS_COLOR=0"] }, { "id": 1, "defines": ["DEPTH_AS_COLOR=1"] } ] },
-    { "name": "ReflectionProbe", "permutations": [ { "id": 0, "defines": [] } ] }
+    {
+      "name": "TestCube",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": [
+            "DEPTH_AS_COLOR=0"
+          ]
+        },
+        {
+          "id": 1,
+          "defines": [
+            "DEPTH_AS_COLOR=1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ReflectionProbe",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareDepth",
+      "stages": [
+        "vert"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareRaster",
+      "stages": [
+        "vert",
+        "geom",
+        "frag"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    }
   ]
 }

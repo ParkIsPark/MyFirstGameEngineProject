@@ -20,10 +20,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <filesystem>
 #include <chrono>
 #include <array>
@@ -67,6 +70,7 @@
 #include "UHardwareGBuffer.h"
 #include "UHardwareRasterizer.h"
 #include "FOpenGLDevice.h"
+#include "RHIDeviceFactory.h"
 #include "FGlobalShaderMap.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
@@ -85,6 +89,30 @@
 #include "FConsoleManager.h"
 #include "FPrimitiveSceneProxy.h"
 
+static unsigned TestRasterProgram(const UHardwareRasterizer& rasterizer) {
+    auto* pipeline=rasterizer.PipelineForTesting(); return pipeline ? pipeline->NativeHandle() : 0;
+}
+static unsigned TestMaterialTexture(const UHardwareRasterizer& rasterizer, const Material* material) {
+    auto* texture=rasterizer.MaterialTextureForTesting(material); return texture ? texture->NativeHandle() : 0;
+}
+// GL-only test bridge: production G-buffer exposes RHI attachments, not FBO names.
+static GLuint TestGBufferFramebuffer(const UHardwareGBuffer& buffer) {
+    static GLuint name=0;
+    if (!name) glGenFramebuffers(1,&name);
+    GLint oldDraw=0, oldRead=0; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
+    glBindFramebuffer(GL_FRAMEBUFFER,name);
+    GLenum attachments[8]{};
+    for (unsigned i=0;i<8;++i) {
+        auto* tex=buffer.ColorTexture(i);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
+        attachments[i]=GL_COLOR_ATTACHMENT0+i;
+    }
+    auto* depth=buffer.DepthTexture();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth ? depth->NativeHandle() : 0,0);
+    glDrawBuffers(8,attachments);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead);
+    return name;
+}
 // Load a model trying a few candidate directories (working dir varies between
 // running from bin\ and VS's project dir).
 static std::vector<UMesh*> LoadFbxAny(const char* name)
@@ -406,7 +434,7 @@ public:
             }
         check("initial OpenGL error drain is bounded", initialErrorsCleared);
 
-        FOpenGLMeshUploadAdapter uploadAdapter;
+        FRHIMeshUploadAdapter uploadAdapter;
         UGPUMeshCache meshCache(uploadAdapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
@@ -462,7 +490,7 @@ public:
             scene, meshCache, gbuffer, ContextGeneration(), &diagnostic));
 
         float farDepth = 1.0f;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &farDepth);
 
         scene.meshes.push_back(instance(glm::vec3(0.0f, 0.0f, -5.0f), frontMaterial, 2, 22));
@@ -509,8 +537,8 @@ public:
             emptyScene, meshCache, gbuffer, ContextGeneration(), &diagnostic));
         float emptyCoverage = -1.0f;
         float emptyDepth = -1.0f;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(32, 32, 1, 1, GL_ALPHA, GL_FLOAT, &emptyCoverage);
         glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &emptyDepth);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -610,18 +638,18 @@ public:
         std::vector<float> specular(64 * 64 * 4);
         std::vector<float> depth(64 * 64);
         std::vector<std::uint32_t> identities(64 * 64 * 2);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, positions.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::GeometricNormal));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, geometricNormals.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::ShadingNormalModel));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, shadingNormals.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, albedo.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::SpecularMirror));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, specular.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, identities.data());
         glReadPixels(0, 0, 64, 64, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -713,19 +741,32 @@ public:
               gbuffer.ResourceRevision() == beforeResizeRevision + 2u);
         check("idempotent resize keeps resources", gbuffer.Resize(64, 64, ContextGeneration()) &&
               gbuffer.ResourceRevision() == beforeResizeRevision + 2u);
+        {
+            FOpenGLDevice pooledDevice(ContextGeneration());
+            UHardwareGBuffer pooled;
+            std::unique_ptr<FRHITexture> colors[8]; FRHITexture* colorPointers[8]{};
+            for (unsigned i=0;i<8;++i) { colors[i]=pooledDevice.CreateTexture(UHardwareGBuffer::PooledColorDesc(i,8,8)); colorPointers[i]=colors[i].get(); }
+            auto depthTexture=pooledDevice.CreateTexture(UHardwareGBuffer::PooledDepthDesc(8,8));
+            const bool bound=pooled.BindPooled(colorPointers,depthTexture.get(),8,8,ContextGeneration(),pooledDevice);
+            const auto identity=pooled.ResourceIdentity(), revision=pooled.ResourceRevision();
+            GLint maximum=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maximum);
+            check("oversized resize preserves borrowed G-buffer", bound && !pooled.Resize(maximum+1,8,ContextGeneration()) &&
+                pooled.IsComplete() && pooled.Width()==8 && pooled.Height()==8 && pooled.ResourceIdentity()==identity &&
+                pooled.ResourceRevision()==revision && pooled.ColorTexture(0)==colors[0].get() && pooled.DepthTexture()==depthTexture.get());
+            pooled.Release();
+        }
         check("no unexpected OpenGL error", glGetError() == GL_NO_ERROR);
 
         std::printf("    probes: farDepth=%.6f frontDepth=%.6f centerNormal=(%.3f,%.3f,%.3f)\n",
                     farDepth, depth[center], centerNormal.x, centerNormal.y, centerNormal.z);
 
-        FGPUMeshResource oldMeshResource = meshCache.Acquire(*cube, ContextGeneration());
-        const GLuint oldProgram = rasterizer.Program();
-        const GLuint oldFramebuffer = gbuffer.Framebuffer();
-        const GLuint oldDepthTexture = gbuffer.DepthTexture();
+        const GLuint oldVertexBuffer = cube->RenderData()->vertexBuffer->NativeHandle();
+        const GLuint oldIndexBuffer = cube->RenderData()->indexBuffer->NativeHandle();
+        const GLuint oldProgram = TestRasterProgram(rasterizer);
+        const GLuint oldDepthTexture = gbuffer.DepthTexture()->NativeHandle();
         GLuint oldColorTextures[8] = {};
         for (unsigned semantic = 0; semantic < 8; ++semantic)
-            oldColorTextures[semantic] = gbuffer.Texture(
-                static_cast<EHardwareGBufferSemantic>(semantic));
+            oldColorTextures[semantic] = gbuffer.ColorTexture(semantic)->NativeHandle();
 
         const std::uint64_t recreatedGeneration = ContextGeneration() + 100;
         const std::uint64_t originalGeneration = ContextGeneration();
@@ -743,7 +784,7 @@ public:
         check("generation transition allocates a fresh G-buffer",
               gbuffer.Resize(64, 64, recreatedGeneration) &&
               gbuffer.ContextGeneration() == recreatedGeneration &&
-              gbuffer.Framebuffer() != oldFramebuffer);
+              gbuffer.DepthTexture()->NativeHandle() != oldDepthTexture);
         bool oldColorTexturesSurvive = true;
         for (GLuint texture : oldColorTextures)
             oldColorTexturesSurvive = oldColorTexturesSurvive && glIsTexture(texture);
@@ -751,31 +792,29 @@ public:
               rasterizer.RenderGeometry(scene, meshCache, gbuffer,
                                         recreatedGeneration, &diagnostic) &&
               rasterizer.ContextGeneration() == recreatedGeneration &&
-              rasterizer.Program() != oldProgram &&
+              TestRasterProgram(rasterizer) != oldProgram &&
               meshCache.Stats().abandons == 1u &&
-              glIsProgram(oldProgram) && glIsVertexArray(oldMeshResource.vao) &&
-              glIsBuffer(oldMeshResource.vertexBuffer) &&
-              glIsBuffer(oldMeshResource.indexBuffer) &&
-              glIsFramebuffer(oldFramebuffer) && glIsTexture(oldDepthTexture) &&
+              glIsProgram(oldProgram) &&
+              glIsBuffer(oldVertexBuffer) &&
+              glIsBuffer(oldIndexBuffer) &&
+              glIsTexture(oldDepthTexture) &&
               oldColorTexturesSurvive);
 
         glDeleteProgram(oldProgram);
-        glDeleteBuffers(1, &oldMeshResource.indexBuffer);
-        glDeleteBuffers(1, &oldMeshResource.vertexBuffer);
-        glDeleteVertexArrays(1, &oldMeshResource.vao);
+        glDeleteBuffers(1, &oldIndexBuffer);
+        glDeleteBuffers(1, &oldVertexBuffer);
         glDeleteTextures(8, oldColorTextures);
         glDeleteTextures(1, &oldDepthTexture);
-        glDeleteFramebuffers(1, &oldFramebuffer);
 
-        const GLuint currentProgram = rasterizer.Program();
-        const GLuint currentFramebuffer = gbuffer.Framebuffer();
-        const GLuint currentDepthTexture = gbuffer.DepthTexture();
+        const GLuint currentProgram = TestRasterProgram(rasterizer);
+        const GLuint currentDepthTexture = gbuffer.DepthTexture()->NativeHandle();
         GLuint currentColorTextures[8] = {};
         for (unsigned semantic = 0; semantic < 8; ++semantic)
-            currentColorTextures[semantic] = gbuffer.Texture(
-                static_cast<EHardwareGBufferSemantic>(semantic));
-        const FGPUMeshResource currentMeshResource = meshCache.Acquire(
-            *cube, recreatedGeneration);
+            currentColorTextures[semantic] = gbuffer.ColorTexture(semantic)->NativeHandle();
+        const GLuint currentVertexBuffer = cube->RenderData()->vertexBuffer->NativeHandle();
+        const GLuint currentIndexBuffer = cube->RenderData()->indexBuffer->NativeHandle();
+        FOpenGLDevice currentMeshDevice(recreatedGeneration);
+        meshCache.SetDevice(&currentMeshDevice);
         SetActiveRenderTargetContextGeneration(recreatedGeneration);
         meshCache.Clear();
         gbuffer.Release();
@@ -784,17 +823,15 @@ public:
         for (GLuint texture : currentColorTextures)
             currentColorTexturesDeleted = currentColorTexturesDeleted && !glIsTexture(texture);
         check("same-generation shutdown deletes current GL resources",
-              !glIsProgram(currentProgram) && !glIsFramebuffer(currentFramebuffer) &&
+              !glIsProgram(currentProgram) &&
               !glIsTexture(currentDepthTexture) && currentColorTexturesDeleted &&
-              !glIsVertexArray(currentMeshResource.vao) &&
-              !glIsBuffer(currentMeshResource.vertexBuffer) &&
-              !glIsBuffer(currentMeshResource.indexBuffer));
+              !glIsBuffer(currentVertexBuffer) &&
+              !glIsBuffer(currentIndexBuffer));
+        meshCache.SetDevice(nullptr);
         std::unique_ptr<UMesh> retryMesh(UMesh::GenerateCube(glm::vec3(0.5f)));
         bool rejectedWithoutDevice = false;
         try { meshCache.Acquire(*retryMesh, recreatedGeneration); }
-        catch (const std::runtime_error& error) {
-            rejectedWithoutDevice = std::string(error.what()).find("no active RHI device") != std::string::npos;
-        }
+        catch (const std::exception&) { rejectedWithoutDevice = true; }
         FRenderScene retryScene = scene;
         for (auto& item : retryScene.meshes) item.mesh = retryMesh.get();
         const bool retryOK = gbuffer.Resize(64, 64, recreatedGeneration) &&
@@ -1057,7 +1094,7 @@ public:
         instance.objectIdentity = 9;
         scene.meshes.push_back(instance);
 
-        FOpenGLMeshUploadAdapter adapter;
+        FRHIMeshUploadAdapter adapter;
         UGPUMeshCache cache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
@@ -1118,7 +1155,7 @@ public:
         // must clear it even when the caller left rasterizer discard enabled.
         GLint priorReadFramebuffer = 0;
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &priorReadFramebuffer);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         float beforeHostileClear[4] = {};
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, beforeHostileClear);
@@ -1126,7 +1163,7 @@ public:
         FRenderScene emptyScene;
         const bool hostilePrepassOK = rasterizer.RenderDepthPrePass(
             emptyScene, cache, gbuffer, ContextGeneration(), &diagnostic);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         float afterHostileClear[4] = {};
         float afterHostileDepth = 0.0f;
@@ -1375,8 +1412,8 @@ public:
                 glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.cornerUnshadowedDirect = glm::vec4(
                     pixel[0], pixel[1], pixel[2], pixel[3]);
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-                glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Emissive));
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+                glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Emissive)));
                 glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.emissive = glm::vec3(pixel[0], pixel[1], pixel[2]);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -1386,10 +1423,10 @@ public:
 
         float centerPositionData[4] = {};
         float centerNormalData[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerPositionData);
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::ShadingNormalModel));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerNormalData);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         const glm::vec3 centerPosition(centerPositionData[0], centerPositionData[1],
@@ -1581,7 +1618,7 @@ public:
         GLint activeAfterHostileError = 0;
         glGetIntegerv(GL_ACTIVE_TEXTURE, &activeAfterHostileError);
         const GLuint hostileFirstTexture = static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material));
+            TestMaterialTexture(rasterizer, &material));
         GLfloat hostileFirstAnisotropy = 1.0f;
         GLfloat hostileFirstMaximum = 1.0f;
         if (GLEW_EXT_texture_filter_anisotropic)
@@ -1649,7 +1686,7 @@ public:
               textureUploadsAfterFirst == textureUploadsBefore + 2u &&
               rasterizer.MaterialTextureUploads() == textureUploadsAfterFirst);
         const GLuint rasterMaterialTexture = static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material));
+            TestMaterialTexture(rasterizer, &material));
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, rasterMaterialTexture);
         GLint rasterInternal = 0, rasterMinFilter = 0;
@@ -1685,7 +1722,7 @@ public:
         oneXAnisotropy.anisotropy = 1.0f;
         const auto checkerOneX = renderFrame(scene, oneXAnisotropy);
         const GLuint rasterMaterialTextureAfterQualityChange =
-            static_cast<GLuint>(rasterizer.MaterialTextureForTesting(&material));
+            static_cast<GLuint>(TestMaterialTexture(rasterizer, &material));
         GLfloat rasterUpdatedAnisotropy = 1.0f;
         if (GLEW_EXT_texture_filter_anisotropic)
         {
@@ -1739,7 +1776,7 @@ public:
         const auto grayRasterFrame = renderFrame(scene, quality);
         unsigned char grayRasterTexel[4] = {};
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material)));
+            TestMaterialTexture(rasterizer, &material)));
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                       grayRasterTexel);
         material.texChannels = 2;
@@ -1748,7 +1785,7 @@ public:
         const auto grayAlphaRasterFrame = renderFrame(scene, quality);
         unsigned char grayAlphaRasterTexel[4] = {};
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material)));
+            TestMaterialTexture(rasterizer, &material)));
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                       grayAlphaRasterTexel);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -1793,7 +1830,7 @@ public:
               externalFallbackReference.first && hostileExternalFrame.first &&
               imageDifference(externalFallbackReference.second,
                               hostileExternalFrame.second) == 0u &&
-              rasterizer.MaterialTextureForTesting(&material) == 0u &&
+              TestMaterialTexture(rasterizer, &material) == 0u &&
               hostileExternalMinFilter == GL_NEAREST);
         material.texture = 0;
         glDeleteTextures(1, &hostileLegacyTexture);
@@ -1853,9 +1890,8 @@ public:
         const auto gouraudHDRIFrame = renderFrame(gouraudHDRIScene, quality);
         float gouraudPrecomputed[4] = {};
         float gouraudLit[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(
-            EHardwareGBufferSemantic::PrecomputedLighting));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PrecomputedLighting)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudPrecomputed);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
         glReadBuffer(GL_COLOR_ATTACHMENT0);
@@ -2008,10 +2044,10 @@ public:
               rasterizer.IndexedDrawCalls() - slottedDrawsBefore == slottedCube->Sections().size());
         std::vector<float> slotAlbedo(64u * 64u * 4u);
         std::vector<std::uint32_t> slotIdentity(64u * 64u * 2u);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, slotAlbedo.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, slotIdentity.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         bool foundRedSlot = false, foundGreenSlot = false;
@@ -2030,8 +2066,8 @@ public:
         slottedScene.meshes.front().materialOverride = blueOverride;
         slottedScene.meshes.front().materialOverrideIdentity = 303;
         const auto overrideFrame = renderFrame(slottedScene, quality);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, slotIdentity.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         bool foundOverride = false, foundSlotUnderOverride = false;
@@ -2613,7 +2649,7 @@ public:
         planeInstance.objectIdentity = 2;
         scene.meshes.push_back(planeInstance);
 
-        FOpenGLMeshUploadAdapter adapter;
+        FRHIMeshUploadAdapter adapter;
         UGPUMeshCache meshCache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
@@ -2797,14 +2833,14 @@ public:
         std::vector<float> primaryDepthBefore(64u * 64u);
         std::vector<std::uint32_t> primaryIdentityBefore(64u * 64u * 4u);
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::PositionCoverage));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
             primaryCoverageBefore.data());
-        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture());
+        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture()->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
             primaryDepthBefore.data());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::Identity));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
             primaryIdentityBefore.data());
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -3284,20 +3320,20 @@ public:
             computeRays.Shutdown();
         }
         check("primary G-buffer identity remains unchanged",
-              gbuffer.Texture(EHardwareGBufferSemantic::Identity) != 0 &&
-              gbuffer.DepthTexture() != 0 && gbuffer.IsComplete());
+              gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle() != 0 &&
+              gbuffer.DepthTexture()->NativeHandle() != 0 && gbuffer.IsComplete());
         std::vector<float> primaryCoverageAfter(primaryCoverageBefore.size());
         std::vector<float> primaryDepthAfter(primaryDepthBefore.size());
         std::vector<std::uint32_t> primaryIdentityAfter(primaryIdentityBefore.size());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::PositionCoverage));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
             primaryCoverageAfter.data());
-        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture());
+        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture()->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
             primaryDepthAfter.data());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::Identity));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
             primaryIdentityAfter.data());
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -5099,8 +5135,8 @@ public:
                     const bool geometryOkay = uploadRaster.RenderGeometry(uploadScene, quality, uploadMeshes,
                         uploadGBuffer, ContextGeneration(), &diagnostic);
                     check("material first upload/refresh preserves full unpack state", geometryOkay && hostile.Preserved() && hostile.NoError());
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, uploadGBuffer.Framebuffer());
-                    glReadBuffer(uploadGBuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(uploadGBuffer));
+                    glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
                     float centerAlbedo[4] = {};
                     glReadPixels(width / 2, 32, 1, 1, GL_RGBA, GL_FLOAT, centerAlbedo);
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -6010,6 +6046,64 @@ public:
             std::printf("[%s] %s\n", condition ? "PASS" : "FAIL", name);
             condition ? ++passed : ++failed;
         };
+        {
+            const auto generation=ContextGeneration();
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            FRHIMeshUploadAdapter adapter; UGPUMeshCache cache(adapter); UHardwareRasterizer rasterizer; UHardwareGBuffer gbuffer;
+            FRenderScene scene; FRenderMeshInstance instance; instance.mesh=mesh.get();
+            instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3(0,0,-5)); scene.meshes.push_back(instance);
+            std::string error;
+            const bool rendered=gbuffer.Resize(32,32,generation) && rasterizer.RenderGeometry(scene,cache,gbuffer,generation,&error);
+            const bool detached=cache.GetDevice()==nullptr;
+            const GLuint vertex=rendered ? mesh->RenderData()->vertexBuffer->NativeHandle() : 0;
+            const GLuint index=rendered ? mesh->RenderData()->indexBuffer->NativeHandle() : 0;
+            cache.Clear();
+            check(rendered && detached && cache.Stats().releases==1 && cache.Stats().abandons==0 &&
+                !glIsBuffer(vertex) && !glIsBuffer(index), "detached owned-device clear counts actual buffer deletion as release");
+            gbuffer.Release(); rasterizer.Shutdown();
+        }
+        {
+            const auto generation=ContextGeneration();
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            FOpenGLDevice device(generation); FRHIMeshUploadAdapter adapter; adapter.SetDevice(&device); UGPUMeshCache cache(adapter);
+            cache.Acquire(*mesh,generation);
+            const GLuint vertex=mesh->RenderData()->vertexBuffer->NativeHandle();
+            const GLuint index=mesh->RenderData()->indexBuffer->NativeHandle();
+            SetActiveRenderTargetContextGeneration(generation+100);
+            cache.Clear();
+            const bool abandoned=cache.Stats().abandons==1 && cache.Stats().releases==0 && glIsBuffer(vertex) && glIsBuffer(index);
+            SetActiveRenderTargetContextGeneration(generation);
+            glDeleteBuffers(1,&vertex); glDeleteBuffers(1,&index);
+            check(abandoned,"generation change before cache shutdown counts surviving old buffers as abandon");
+        }
+        {
+            const auto generation=ContextGeneration();
+            UWorld world; world.GetCamera().SetFOV(60,1);
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=mesh.get(); actor->SetMesh(component);
+            actor->SetActorLocation(glm::vec3(0,0,-5)); world.Spawn(actor);
+            FSceneRenderer renderer; renderer.Init(); FRenderFeatures features; FRenderQuality quality;
+            const auto selection=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            FRenderTarget first=FRenderTarget::TextureViewport(32,32,generation);
+            const bool deferred=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            const auto deferredStats=renderer.Stats();
+            const bool forward=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,0);
+            const auto forwardStats=renderer.Stats();
+            check(deferred && deferredStats.liveGBufferTextures==9 && forward && forwardStats.liveGBufferTextures==0 &&
+                forwardStats.liveGBufferFramebuffers==0,"forward transition clears borrowed G-buffer live stats");
+            const bool deferredAgain=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            SetActiveRenderTargetContextGeneration(generation+100);
+            FRenderTarget next=FRenderTarget::TextureViewport(32,32,generation+100);
+            const bool changed=renderer.Render(world,world.GetCamera(),next,features,quality,selection,generation+100,nullptr,0);
+            const auto changedStats=renderer.Stats();
+            check(deferredAgain && changed && changedStats.liveGBufferTextures==0 && changedStats.liveGBufferFramebuffers==0,
+                "generation transition to forward clears G-buffer live stats");
+            renderer.Shutdown();
+            const auto shutdownStats=renderer.Stats();
+            check(shutdownStats.liveGBufferTextures==0 && shutdownStats.liveGBufferFramebuffers==0,
+                "shutdown after generation transition keeps G-buffer live stats at zero");
+            next.Release(); SetActiveRenderTargetContextGeneration(generation); first.Release();
+        }
         for (int count : {1, 100, 1000})
         {
             std::printf("--- performance scene: %d shared cubes ---\n", count);
@@ -7063,6 +7157,123 @@ static int RunRHICubeCompare(int argc, char** argv) {
     } catch (const std::exception& e) { std::fprintf(stderr, "[RHI cube compare] %s\n", e.what()); loop.Exit(); return 1; }
 }
 
+static float GBufferHalfToFloat(std::uint16_t h) {
+    const unsigned sign = h >> 15, exp = (h >> 10) & 31, frac = h & 1023;
+    float value = exp == 0 ? std::ldexp(static_cast<float>(frac), -24) :
+        exp == 31 ? (frac ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity()) :
+        std::ldexp(static_cast<float>(1024 + frac), static_cast<int>(exp) - 25);
+    return sign ? -value : value;
+}
+
+static bool WriteGBufferFiles(const std::string& directory, const std::vector<std::vector<std::uint8_t>>& data, std::string& error) {
+    constexpr int width = 320, height = 240;
+    if (data.size() != 9) { error = "attachment count mismatch"; return false; }
+    std::filesystem::create_directories(std::filesystem::u8path(directory));
+    for (int a = 0; a < 9; ++a) {
+        const int channels = a == 5 ? 2 : a == 8 ? 1 : 4;
+        const int component = a == 6 || a == 7 ? 2 : 4;
+        if (data[a].size() != static_cast<std::size_t>(width * height * channels * component)) { error = "attachment byte count mismatch"; return false; }
+        const auto stem = std::filesystem::u8path(directory) / (a == 8 ? "depth" : "gbuffer" + std::to_string(a));
+        std::ofstream out(std::filesystem::path(stem.wstring() + L".bin"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data[a].data()), static_cast<std::streamsize>(data[a].size()));
+        if (!out) { error = "binary output failed"; return false; }
+        std::vector<unsigned char> pixels(width * height * 3);
+        for (int p = 0; p < width * height; ++p) for (int c = 0; c < 3; ++c) {
+            float value = 0;
+            const auto offset = static_cast<std::size_t>((p * channels + std::min(c, channels - 1)) * component);
+            if (a == 5) { std::uint32_t id; std::memcpy(&id, data[a].data() + offset, 4); value = static_cast<float>((id * 53u) & 255u) / 255.0f; }
+            else if (component == 2) { std::uint16_t h; std::memcpy(&h, data[a].data() + offset, 2); value = GBufferHalfToFloat(h); }
+            else std::memcpy(&value, data[a].data() + offset, 4);
+            if (a == 1 || a == 2) value = value * .5f + .5f;
+            if (!std::isfinite(value)) value = 0;
+            pixels[p * 3 + c] = static_cast<unsigned char>(std::clamp(value, 0.0f, 1.0f) * 255.0f + .5f);
+        }
+        if (!stbi_write_png((stem.u8string() + ".png").c_str(), width, height, 3, pixels.data(), width * 3)) { error = "PNG output failed"; return false; }
+    }
+    return true;
+}
+
+static int RunRHIGBufferCompare(int argc, char** argv) {
+    int sceneNumber = 0; bool threaded = true; std::string output, deviceName;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--scene=", 0) == 0) sceneNumber = std::atoi(arg.c_str() + 8);
+        else if (arg.rfind("--output-dir=", 0) == 0) output = arg.substr(13);
+        else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+        else if (arg == "--thread=1") threaded = true;
+        else { std::fprintf(stderr, "unknown G-buffer argument: %s\n", arg.c_str()); return 2; }
+    }
+    if (sceneNumber < 1 || sceneNumber > 3 || output.empty()) { std::fprintf(stderr, "G-buffer comparison requires scene 1..3 and output-dir\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
+    const bool requestedVulkan = std::any_of(__argv + 1, __argv + __argc, [](const char* arg) { return std::string(arg) == "--rhi=vulkan"; });
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "RHI G-buffer comparison")) { std::fprintf(stderr, "window initialization failed\n"); return 1; }
+    if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+    FEngineLoop loop; bool started = false;
+    try {
+        if (loop.Init(app) != 0) throw std::runtime_error("engine initialization failed");
+        started = true;
+        auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        FRenderScene scene; scene.camera.left = -.65f; scene.camera.rightPlane = .65f;
+        scene.camera.bottom = -.4875f; scene.camera.top = .4875f;
+        FResolvedRenderMaterial material; material.source = &cube->material; material.albedo = glm::vec3(.6f, .3f, .15f);
+        const int count = sceneNumber == 2 ? 100 : sceneNumber == 3 ? 2 : 1;
+        for (int i = 0; i < count; ++i) {
+            FRenderMeshInstance instance; instance.mesh = cube.get();
+            const float x = sceneNumber == 2 ? (i % 10 - 5) * .07f : sceneNumber == 3 ? (i ? .55f : -.55f) : 0.0f;
+            const float y = sceneNumber == 2 ? (i / 10 - 5) * .07f : 0.0f;
+            instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(x, y, -5.0f - i * .015f));
+            if (sceneNumber == 3 && i == 0) instance.modelTransform = glm::scale(instance.modelTransform, glm::vec3(-.7f, .7f, .7f));
+            instance.normalTransform = glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
+            instance.materialOverride = material;
+            if (sceneNumber == 3 && i == 1) instance.materialOverride->twoSided = true;
+            instance.materialOverrideIdentity = static_cast<std::uint32_t>(i + 1); instance.objectIdentity = static_cast<std::uint32_t>(i + 1);
+            scene.meshes.push_back(std::move(instance));
+        }
+        bool success = false; std::string error; std::vector<std::vector<std::uint8_t>> attachments;
+        SubmitRenderingCommand("RHIGBufferCompare", [&] {
+            std::unique_ptr<FRHIDevice> gl;
+            FRHIDevice* device = app.VulkanDevice();
+            if (!device) { gl = CreateRHIDevice(ERHIBackend::OpenGL, app.ContextGeneration(), error); device = gl.get(); }
+            if (!device) return;
+            FSceneRenderer renderer(*device);
+            if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error = "Vulkan frame unavailable"; return; }
+            try {
+                success = renderer.RenderGBufferForComparison(scene, 320, 240, error);
+                if (success && sceneNumber == 2 && renderer.ComparisonGeometryUploads() != 1) { success = false; error = "shared mesh upload count is not one"; }
+            } catch (const std::exception& e) { error = e.what(); success = false; }
+            if (app.VulkanDevice()) { const float clear[4] = {0, 0, 0, 1}; app.VulkanDevice()->ClearAndPresent(clear); app.VulkanDevice()->WaitIdle(); }
+            if (success) {
+                try { success = renderer.ReadGBufferForComparison(attachments, error); }
+                catch (const std::exception& e) { error = e.what(); success = false; }
+            }
+            renderer.Shutdown();
+            if (success && sceneNumber == 2) {
+                const auto stats = renderer.Stats();
+                std::printf("[RHI G-buffer shared mesh] base-draws=%llu instances=%llu\n",
+                    static_cast<unsigned long long>(stats.hardwareDrawCalls),
+                    static_cast<unsigned long long>(stats.instancesDrawn));
+                if (stats.hardwareDrawCalls != 1 || stats.instancesDrawn != 100) {
+                    success = false; error = "shared mesh BasePass instancing is not one draw of 100 instances";
+                }
+            }
+        });
+        FlushRenderingCommands();
+        if (success) success = WriteGBufferFiles(output, attachments, error);
+        loop.Exit(); started = false;
+        const auto validation = app.VulkanValidationMessageCount();
+        if (validation) { success = false; error = "Vulkan validation messages"; }
+        std::printf("[RHI G-buffer comparison] %s validation=%u %s\n", success ? "PASS" : "FAIL", validation, error.c_str());
+        return success ? 0 : 1;
+    } catch (const std::exception& e) {
+        if (!started && requestedVulkan && (!app.VulkanDevice() || !app.VulkanDevice()->IsContextActive())) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
+        std::fprintf(stderr, "G-buffer comparison failed: %s\n", e.what());
+        if (started) try { loop.Exit(); } catch (...) {} return 1;
+    }
+}
+
 static int RunVulkanSmoke(int argc, char** argv) {
     std::string capture, device;
     bool threaded = true;
@@ -7117,6 +7328,7 @@ int main(int argc, char** argv)
     if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
     if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
     if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
+    if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();

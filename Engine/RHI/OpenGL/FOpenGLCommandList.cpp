@@ -1,4 +1,5 @@
 #include "FOpenGLCommandList.h"
+#include "FOpenGLDevice.h"
 #include "FOpenGLPipeline.h"
 #include "FRenderTarget.h"
 #include <GL/glew.h>
@@ -7,7 +8,8 @@
 #include <sstream>
 #include <vector>
 
-FOpenGLCommandList::FOpenGLCommandList(std::uint64_t generation) : generation_(generation)
+FOpenGLCommandList::FOpenGLCommandList(std::uint64_t generation) : FOpenGLCommandList(generation,std::make_shared<FOpenGLFramebufferCache>(generation)) {}
+FOpenGLCommandList::FOpenGLCommandList(std::uint64_t generation, std::shared_ptr<FOpenGLFramebufferCache> cache) : generation_(generation), framebufferCache_(std::move(cache))
 {
     glGenVertexArrays(1, &vao_);
 }
@@ -15,27 +17,31 @@ FOpenGLCommandList::~FOpenGLCommandList()
 {
     if (generation_ && generation_ == ActiveRenderTargetContextGeneration()) {
         if (vao_) glDeleteVertexArrays(1, &vao_);
-        if (framebuffer_) glDeleteFramebuffers(1, &framebuffer_);
     }
 }
 void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
 {
     bool attached=!pass.colors.empty() || pass.depth.texture;
-    if (attached && !pass.framebuffer && !framebuffer_) glGenFramebuffers(1, &framebuffer_);
-    glBindFramebuffer(GL_FRAMEBUFFER, attached && !pass.framebuffer ? framebuffer_ : pass.framebuffer);
-    if (attached) {
-        if (pass.colors.size()>8) { error_="too many color attachments"; return; }
-        GLenum buffers[8] = {};
-        for (unsigned i=0;i<8;++i) {
-            auto* tex=i<pass.colors.size() ? pass.colors[i].texture : nullptr;
-            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
-            buffers[i]=tex ? GL_COLOR_ATTACHMENT0+i : GL_NONE;
+    if (attached && !pass.framebuffer) {
+        const unsigned framebuffer=framebufferCache_->Acquire(pass);
+        if (!framebuffer) { error_="incomplete render pass framebuffer"; return; }
+        glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER,pass.framebuffer);
+        if (attached) {
+            if (pass.colors.size()>8) { error_="too many color attachments"; return; }
+            GLenum buffers[8] = {};
+            for (unsigned i=0;i<pass.colors.size();++i) {
+                auto* tex=pass.colors[i].texture;
+                glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
+                buffers[i]=tex ? GL_COLOR_ATTACHMENT0+i : GL_NONE;
+            }
+            const GLenum depthTarget=pass.depth.texture && pass.depth.texture->Desc().cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+pass.depth.cubeFace : GL_TEXTURE_2D;
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depthTarget,pass.depth.texture ? pass.depth.texture->NativeHandle() : 0,0);
+            if (pass.colors.empty()) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
+            else glDrawBuffers(static_cast<GLsizei>(pass.colors.size()),buffers);
+            if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) error_="incomplete render pass framebuffer";
         }
-        const GLenum depthTarget=pass.depth.texture && pass.depth.texture->Desc().cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+pass.depth.cubeFace : GL_TEXTURE_2D;
-        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depthTarget,pass.depth.texture ? pass.depth.texture->NativeHandle() : 0,0);
-        if (pass.colors.empty()) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
-        else glDrawBuffers(static_cast<GLsizei>(pass.colors.size()),buffers);
-        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) error_="incomplete render pass framebuffer";
     }
     glViewport(pass.x,pass.y,pass.width,pass.height);
     glDisable(GL_SCISSOR_TEST);

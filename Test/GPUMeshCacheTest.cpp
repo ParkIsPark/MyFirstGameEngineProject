@@ -43,14 +43,10 @@ public:
         Validate(upload);
         assert(contextGeneration == activeGeneration);
         FGPUMeshResource resource;
-        resource.vao = nextHandle++;
-        resource.vertexBuffer = nextHandle++;
-        resource.indexBuffer = nextHandle++;
+        resource.uploadIdentity = nextHandle++;
         resource.contextGeneration = returnedGenerationOverride
             ? returnedGenerationOverride : contextGeneration;
-        assert(liveHandles.insert(resource.vao).second);
-        assert(liveHandles.insert(resource.vertexBuffer).second);
-        assert(liveHandles.insert(resource.indexBuffer).second);
+        assert(liveHandles.insert(resource.uploadIdentity).second);
         ++createCalls;
         events.push_back('C');
         return resource;
@@ -61,9 +57,7 @@ public:
                   std::string& diagnostic) noexcept override
     {
         Validate(upload);
-        assert(liveHandles.count(resource.vao) == 1);
-        assert(liveHandles.count(resource.vertexBuffer) == 1);
-        assert(liveHandles.count(resource.indexBuffer) == 1);
+        assert(liveHandles.count(resource.uploadIdentity) == 1);
         ++reuploadCalls;
         events.push_back('R');
         if (failNextReupload)
@@ -78,10 +72,8 @@ public:
 
     void Destroy(FGPUMeshResource& resource) noexcept override
     {
-        assert(resource.vao != 0);
-        assert(liveHandles.erase(resource.vao) == 1);
-        assert(liveHandles.erase(resource.vertexBuffer) == 1);
-        assert(liveHandles.erase(resource.indexBuffer) == 1);
+        assert(resource.uploadIdentity != 0);
+        assert(liveHandles.erase(resource.uploadIdentity) == 1);
         resource = {};
         ++destroyCalls;
         events.push_back('D');
@@ -89,10 +81,8 @@ public:
 
     void Abandon(FGPUMeshResource& resource) noexcept override
     {
-        assert(resource.vao != 0);
-        assert(liveHandles.erase(resource.vao) == 1);
-        assert(liveHandles.erase(resource.vertexBuffer) == 1);
-        assert(liveHandles.erase(resource.indexBuffer) == 1);
+        assert(resource.uploadIdentity != 0);
+        assert(liveHandles.erase(resource.uploadIdentity) == 1);
         resource = {};
         ++abandonCalls;
         events.push_back('A');
@@ -240,7 +230,7 @@ void CheckAcquireAndRevisionUploads()
         PopulateTriangle(mesh);
 
         const FGPUMeshResource& first = cache.Acquire(mesh, 7);
-        assert(first.vao != 0);
+        assert(first.uploadIdentity != 0);
         assert(first.uploadedRevision == mesh.GeometryRevision());
         assert(first.indexCount == 3);
         assert(cache.Stats().residentResources == 1);
@@ -248,8 +238,8 @@ void CheckAcquireAndRevisionUploads()
         assert(cache.Stats().reuploads == 0);
         assert(cache.Stats().releases == 0);
 
-        const unsigned firstVao = first.vao;
-        assert(cache.Acquire(mesh, 7).vao == firstVao);
+        const unsigned firstIdentity = first.uploadIdentity;
+        assert(cache.Acquire(mesh, 7).uploadIdentity == firstIdentity);
         assert(cache.Stats().uploads == 1);
 
         const std::uint64_t unchangedRevision = mesh.GeometryRevision();

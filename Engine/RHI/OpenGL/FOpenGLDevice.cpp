@@ -1,9 +1,11 @@
 #include "FOpenGLDevice.h"
+#include "FOpenGLCommandList.h"
 #include "FGlobalShaderMap.h"
 #include "RenderingThread.h"
 #include <cassert>
 #include "FOpenGLPipeline.h"
 #include "FRenderTarget.h"
+#include "FTextureSamplingPolicy.h"
 #include "FPixelUnpackGuard.h"
 #include <GL/glew.h>
 #include <algorithm>
@@ -60,6 +62,7 @@ public:
     FBuffer(GLuint n, std::size_t s, std::uint64_t g, ERHIBufferUsage u) : FRHIBuffer(s), name(n), generation(g), usage(u), capacity(s) {}
     ~FBuffer() override { if (name && Current(generation)) glDeleteBuffers(1, &name); }
     unsigned NativeHandle() const override { return name; }
+    std::uint64_t ActiveContextGeneration() const noexcept override { return Current(generation) ? generation : 0; }
     void SetSize(std::size_t s) { size_ = s; }
     GLuint name; std::uint64_t generation; ERHIBufferUsage usage; std::size_t capacity;
 };
@@ -76,13 +79,53 @@ GLuint Compile(GLenum stage, const char* source, std::string& diagnostic)
     diagnostic = "shader compile failed: " + log; glDeleteShader(shader); return 0;
 }
 }
+FOpenGLFramebufferCache::~FOpenGLFramebufferCache() {
+    if (Current(generation_)) for (const auto& entry : entries_) { GLuint name=entry.second; glDeleteFramebuffers(1,&name); }
+}
+void FOpenGLFramebufferCache::Invalidate(std::uint64_t resourceId) {
+    watchedTextures_.erase(resourceId);
+    for (auto it=entries_.begin(); it!=entries_.end();) {
+        if (std::find(it->first.begin()+1,it->first.end(),resourceId)==it->first.end()) { ++it; continue; }
+        if (Current(generation_)) { GLuint name=it->second; glDeleteFramebuffers(1,&name); ++releases_; }
+        it=entries_.erase(it);
+    }
+}
+unsigned FOpenGLFramebufferCache::Acquire(const FRHIRenderPassDesc& pass) {
+    if (!Current(generation_) || pass.colors.size()>8) return 0;
+    std::vector<std::uint64_t> key{static_cast<std::uint64_t>(pass.depth.cubeFace)};
+    for (const auto& attachment:pass.colors) key.push_back(attachment.texture ? attachment.texture->ResourceId() : 0);
+    key.push_back(0);
+    key.push_back(pass.depth.texture ? pass.depth.texture->ResourceId() : 0);
+    const auto found=entries_.find(key); if (found!=entries_.end()) return found->second;
+    GLuint name=0; glGenFramebuffers(1,&name); if (!name) return 0; ++allocations_;
+    glBindFramebuffer(GL_FRAMEBUFFER,name);
+    GLenum draw[8]{};
+    for (unsigned i=0;i<pass.colors.size();++i) {
+        auto* tex=pass.colors[i].texture;
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
+        draw[i]=tex ? GL_COLOR_ATTACHMENT0+i : GL_NONE;
+    }
+    auto* depth=pass.depth.texture;
+    const GLenum depthTarget=depth && depth->Desc().cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+pass.depth.cubeFace : GL_TEXTURE_2D;
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depthTarget,depth ? depth->NativeHandle() : 0,0);
+    if (pass.colors.empty()) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
+    else glDrawBuffers(static_cast<GLsizei>(pass.colors.size()),draw);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) { glDeleteFramebuffers(1,&name); ++releases_; return 0; }
+    const auto watch = [this, weak=std::weak_ptr<FOpenGLFramebufferCache>(shared_from_this())](FRHITexture* tex) {
+        if (tex && watchedTextures_.insert(tex->ResourceId()).second)
+            tex->OnDestroy([weak](std::uint64_t id) { if (auto cache=weak.lock()) cache->Invalidate(id); });
+    };
+    for (const auto& attachment:pass.colors) watch(attachment.texture);
+    watch(depth);
+    entries_.emplace(std::move(key),name); return name;
+}
 FOpenGLPipeline::FOpenGLPipeline(std::shared_ptr<unsigned> p, std::uint64_t g, const FRHIGraphicsPipelineDesc& d)
     : owner(std::move(p)), program(*owner), generation(g), desc(d), vertex(d.vertexSource ? d.vertexSource : ""), geometry(d.geometrySource ? d.geometrySource : ""), fragment(d.fragmentSource ? d.fragmentSource : "")
 { desc.vertexSource = vertex.c_str(); desc.geometrySource = d.geometrySource ? geometry.c_str() : nullptr; desc.fragmentSource = d.fragmentSource ? fragment.c_str() : nullptr; }
 FOpenGLPipeline::~FOpenGLPipeline() = default;
 int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUniformLocation(program, name); }
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
-FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : generation_(generation) {}
+FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : framebufferCache_(std::make_shared<FOpenGLFramebufferCache>(generation)), generation_(generation) {}
 FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); }
 glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
 {
@@ -91,6 +134,51 @@ glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
     return correction;
 }
 glm::mat4 FOpenGLDevice::ClipSpaceCorrection() const { return ClipSpaceCorrectionMatrix(); }
+bool FOpenGLDevice::IsContextActive() const { return Current(generation_); }
+std::unique_ptr<FRHICommandList> FOpenGLDevice::CreateCommandList() {
+    assert(IsInRenderingThread());
+    if (!Current(generation_)) return {};
+    return std::make_unique<FOpenGLCommandList>(generation_, framebufferCache_);
+}
+bool FOpenGLDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::uint8_t>& out, std::string& error) {
+    assert(IsInRenderingThread());
+    auto* t = dynamic_cast<FTexture*>(&texture);
+    if (!t || !Current(generation_) || t->generation != generation_ || t->Desc().cube) {
+        out.clear(); error = "invalid GL 2D texture or context"; return false;
+    }
+    if (!DrainGLErrors()) { out.clear(); error="could not drain GL errors"; return false; }
+    const auto& desc = t->Desc();
+    const auto fmt = Format(desc.format);
+    GLenum type = fmt.type;
+    std::size_t channels = 4, componentBytes = 1;
+    switch (desc.format) {
+    case ERHIPixelFormat::RGB8: channels=3; break;
+    case ERHIPixelFormat::RGB16F: channels=3; componentBytes=2; type=GL_HALF_FLOAT; break;
+    case ERHIPixelFormat::RGBA16F: componentBytes=2; type=GL_HALF_FLOAT; break;
+    case ERHIPixelFormat::RGBA32F: componentBytes=4; break;
+    case ERHIPixelFormat::RG32UI: channels=2; componentBytes=4; break;
+    case ERHIPixelFormat::Depth24: channels=1; componentBytes=4; type=GL_FLOAT; break;
+    default: break;
+    }
+    const std::size_t stride=static_cast<std::size_t>(desc.width)*channels*componentBytes;
+    out.resize(stride*static_cast<std::size_t>(desc.height));
+    GLint prior=0, pixelBuffer=0;
+    const GLenum names[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_IMAGE_HEIGHT,GL_PACK_SKIP_PIXELS,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_IMAGES,GL_PACK_SWAP_BYTES,GL_PACK_LSB_FIRST};
+    GLint values[8]{};
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,&prior); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pixelBuffer);
+    for (unsigned i=0;i<8;++i) glGetIntegerv(names[i],&values[i]);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,0); glPixelStorei(GL_PACK_ALIGNMENT,1);
+    for (unsigned i=1;i<8;++i) glPixelStorei(names[i],0);
+    glBindTexture(GL_TEXTURE_2D,t->name);
+    glGetTexImage(GL_TEXTURE_2D,0,fmt.external,type,out.data()); const GLenum glError=glGetError();
+    glBindTexture(GL_TEXTURE_2D,prior);
+    for (unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER,pixelBuffer);
+    if (glError!=GL_NO_ERROR) { out.clear(); error="glGetTexImage failed"; return false; }
+    for (int y=0;y<desc.height/2;++y) for (std::size_t x=0;x<stride;++x)
+        std::swap(out[static_cast<std::size_t>(y)*stride+x],out[static_cast<std::size_t>(desc.height-1-y)*stride+x]);
+    error.clear(); return true;
+}
 FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() { assert(IsInRenderingThread());
     if (!shaderMap_) shaderMap_=std::make_unique<FGlobalShaderMap>();
     return shaderMap_.get();
@@ -244,4 +332,17 @@ void FOpenGLDevice::GeometryLimits(int& uniforms, int& textures) const
 { assert(IsInRenderingThread());
     glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS,&uniforms);
     glGetIntegerv(GL_MAX_GEOMETRY_TEXTURE_IMAGE_UNITS,&textures);
+}
+
+void FOpenGLDevice::RenderTargetLimits(int& attachments, int& drawBuffers, int& size) const {
+    assert(IsInRenderingThread());
+    glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS,&attachments);
+    glGetIntegerv(GL_MAX_DRAW_BUFFERS,&drawBuffers);
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE,&size);
+}
+
+void FOpenGLDevice::TextureAnisotropyLimit(bool& supported, float& maximum) const {
+    assert(IsInRenderingThread());
+    const auto policy=TextureSamplingPolicyForContext(generation_,1.0f);
+    supported=policy.anisotropySupported; maximum=policy.maximumAnisotropy;
 }

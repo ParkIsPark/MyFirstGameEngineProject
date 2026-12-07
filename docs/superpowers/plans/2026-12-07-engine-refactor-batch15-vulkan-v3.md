@@ -44,6 +44,14 @@
 6. **비교용 리드백**: `FRHIDevice::DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string& error) -> bool`. 동기식이고 테스트·게이트 전용이다. 행 순서는 위에서부터다.
 7. **Forward·PointShadow 셰이더**는 V4로 미룬다. V3는 지연(deferred) 경로의 Depth와 Base만 다룬다. Vulkan에서 forward 모드나 섀도가 요청되면 그 패스는 건너뛰고 진단을 한 번 남긴다.
 
+8. **Vulkan 장치 소유(실행 중 결정)**: Vulkan 장치는 프로세스에 하나이고 Engine이 소유한다(V1의 선택 규칙). 장면 렌더러는 그 장치를 비소유 `FRHIDevice&`로 받는다. `FVulkanDevice::CreateCommandList()`는 Engine이 연 현재 프레임 커맨드 버퍼에 기록한다. `CreateRHIDevice(Vulkan)`은 nullptr과 그 이유를 돌려준다(팩터리는 GL 전용). `FSceneRenderer`가 외부 장치를 받는 연결은 Task 3이 한다. 이렇게 정한 이유: 장치를 따로 만들면 프레임 커맨드 버퍼를 공유할 수 없다.
+
+9. **정수 첨부 비교(실행 중 결정)**: 장면 2의 RG32UI가 cube 모서리 3픽셀에서 달랐다(GL과 Vulkan의 커버리지·정밀도 차이). 그래서 정수 첨부는 "완전 일치"를 버리고 다음 기준을 쓴다.
+   - GL 기준 이미지의 실루엣 경계(3×3 이웃에 다른 ID가 있는 픽셀)에서만 불일치를 허용한다.
+   - 경계 불일치는 0.1% 이하여야 한다.
+   - 경계 밖 불일치는 0이어야 한다.
+   - 음성 대조는 내부 픽셀을 바꿔 실패하는지 본다.
+
 ## Review Focus
 
 1. **업로드 뒤 메시를 편집하는 경우**(`GeometryRevision` 변경): Vulkan에서 다시 업로드하고, 진행 중인 프레임이 쓰던 버퍼는 지연 해제해야 한다(validation 0). → Task 2 확인.

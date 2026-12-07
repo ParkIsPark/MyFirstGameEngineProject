@@ -264,7 +264,7 @@ public:
     {
         Require(view.vertexCount == 24 && view.indexCount == 36, "cube geometry upload is complete");
         ++uploads; ++live;
-        FGPUMeshResource result; result.vao = uploads; result.contextGeneration = generation; return result;
+        FGPUMeshResource result; result.uploadIdentity = uploads; result.contextGeneration = generation; return result;
     }
     bool Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string&) noexcept override { ++reuploads; return true; }
     void Destroy(FGPUMeshResource& resource) noexcept override { --live; resource = {}; }

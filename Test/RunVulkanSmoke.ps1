@@ -45,3 +45,5 @@ foreach ($device in @('auto', 'AMD')) {
 }
 & (Join-Path $PSScriptRoot 'RunRHICubeComparison.ps1')
 if (!$?) { throw 'RHI cube comparison failed' }
+& (Join-Path $PSScriptRoot 'RunRHIGBufferComparison.ps1')
+if (!$?) { throw 'RHI G-buffer comparison failed' }

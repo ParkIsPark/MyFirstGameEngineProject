@@ -11,13 +11,20 @@ public:
     FVulkanDevice();
     ~FVulkanDevice() override;
     glm::mat4 ClipSpaceCorrection() const override;
+    std::unique_ptr<FRHICommandList> CreateCommandList() override;
+    bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
+    bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
+    FGlobalShaderMap* GlobalShaderMap() override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
+    void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;
     void GeometryLimits(int&, int&) const override;
+    void RenderTargetLimits(int&, int&, int&) const override;
+    bool IsContextActive() const override;
     std::uint64_t ContextGeneration() const override;
     bool Initialize(GLFWwindow* window, bool enableValidation, std::string& error);
     void Shutdown();
@@ -30,6 +37,7 @@ public:
     std::uint32_t ValidationMessageCount() const;
     std::uint32_t MinimizedFrameCount() const;
     std::uint64_t RetiredBufferReleaseCount() const;
+    std::uint64_t RetiredTextureReleaseCount() const;
 private:
     friend class FVulkanCommandList;
     struct FState;
@@ -56,10 +64,13 @@ public:
     void SetUniform(int, const glm::mat3&) override;
     void SetUniform(int, const glm::mat4&) override;
     void SetUniformArray(int, const glm::vec3*, std::uint32_t) override;
+    void SetParameters(const FRHIGraphicsPipeline&, const void*, const FShaderParameterLayout&) override;
     void DrawIndexed(std::uint32_t, std::uint32_t) override;
     void DrawIndexedInstanced(std::uint32_t, std::uint32_t, std::uint32_t) override;
     void Draw(std::uint32_t) override;
     bool CheckError(const char*, std::string&) override;
+    bool SuspendForTransfer();
+    bool ResumeAfterTransfer();
 private:
     void SetUniformBytes(int location, const void* bytes, size_t size);
     void Push();
@@ -68,4 +79,9 @@ private:
     std::vector<unsigned char> constants_;
     std::string error_;
     bool rendering_ = false;
+    bool defaultTarget_ = false;
+    ERHICullMode currentCull_ = ERHICullMode::None;
+    FRHIRenderPassDesc activePass_;
+    struct FBindings;
+    std::unique_ptr<FBindings> bindings_;
 };

@@ -33,23 +33,24 @@ if ($rebuildTool) {
 }
 foreach ($shader in $manifest.shaders) {
     foreach ($permutation in $shader.permutations) {
-        $sources = @("$root/Shaders/Vulkan/$($shader.name).vert.glsl", "$root/Shaders/Vulkan/$($shader.name).frag.glsl")
-        $outputs = @("$OutputDirectory/$($shader.name).p$($permutation.id).vert.spv", "$OutputDirectory/$($shader.name).p$($permutation.id).frag.spv")
+        $stages = @(if ($shader.stages) { $shader.stages } else { 'vert'; 'frag' })
+        $sources = @($stages | ForEach-Object { "$root/Shaders/Vulkan/$($shader.name).$_.glsl" })
+        $outputs = @($stages | ForEach-Object { "$OutputDirectory/$($shader.name).p$($permutation.id).$_.spv" })
         $rebuild = $rebuildTool
         foreach ($output in $outputs) {
             if (-not (Test-Path -LiteralPath $output)) { $rebuild = $true; continue }
             foreach ($input in ($sources + @($manifestPath, $PSCommandPath, $glslc, $tool))) { if ((Get-Item -LiteralPath $input).LastWriteTimeUtc -gt (Get-Item -LiteralPath $output).LastWriteTimeUtc) { $rebuild = $true } }
         }
         if (-not $rebuild) { Write-Host "Vulkan $($shader.name) p$($permutation.id): up to date"; continue }
-        $temporary = @("$work/$($shader.name).p$($permutation.id).vert.spv", "$work/$($shader.name).p$($permutation.id).frag.spv")
-        for ($i = 0; $i -lt 2; ++$i) {
-            $stage = if ($i -eq 0) { 'vert' } else { 'frag' }
+        $temporary = @($stages | ForEach-Object { "$work/$($shader.name).p$($permutation.id).$_.spv" })
+        for ($i = 0; $i -lt $stages.Count; ++$i) {
+            $stage = $stages[$i]
             $defines = @($permutation.defines | ForEach-Object { '-D' + $_ })
             & $glslc "-fshader-stage=$stage" --target-env=vulkan1.3 -fauto-bind-uniforms -fauto-map-locations @defines $sources[$i] -o $temporary[$i]
             if ($LASTEXITCODE -ne 0) { throw "glslc failed: $($shader.name) p$($permutation.id) $stage" }
         }
         & $tool @temporary
         if ($LASTEXITCODE -ne 0) { throw "Vulkan binding remap failed: $($shader.name) p$($permutation.id)" }
-        for ($i = 0; $i -lt 2; ++$i) { Copy-Item -LiteralPath $temporary[$i] -Destination $outputs[$i] -Force }
+        for ($i = 0; $i -lt $stages.Count; ++$i) { Copy-Item -LiteralPath $temporary[$i] -Destination $outputs[$i] -Force }
     }
 }

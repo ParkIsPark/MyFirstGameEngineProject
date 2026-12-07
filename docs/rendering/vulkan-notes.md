@@ -58,3 +58,17 @@ Vulkan capture uses [stb_image_write v1.19](https://github.com/nothings/stb/blob
 Vulkan descriptor remapping assigns stage-specific sets: vertex 0, fragment 1, geometry 2, compute 3; bindings start at zero in SPIRV-Reflect enumeration order within each stage. Sources specify neither set nor binding. A resource used by two stages appears in both stage sets.
 
 V2 cube comparison (320×240, NVIDIA RTX 5060 Ti and AMD Radeon, render thread On/Off): colour mean absolute RGBA difference was 0; linear-depth RGB mean was at most 0.02004/255 and alpha 0, with no pixel differing by more than 8/255. The gate permits mean absolute difference at most 0.05/255 per channel and at most 0.1% of pixels differing by more than 8/255; depth uses a 100-unit display range. The scene includes an asymmetric rotated, negative-scale one-sided cube and a separate two-sided cube.
+# G-buffer comparison (V3)
+
+After the combined Vulkan and OpenGL build, run `Test/RunRHIGBufferComparison.ps1`.
+It captures scenes 1–3 with render threading off and on, selects NVIDIA and AMD
+through `r.Vulkan.Device`, and compares the eight G-buffer attachments and
+linearized depth against OpenGL. Integer ID differences are permitted only at
+GL 3×3 ID boundaries, for at most 0.1% of all pixels; a changed interior pixel
+is the negative control. A missing Vulkan device is reported as SKIP;
+errors after device creation fail the run. Binary attachments and PNGs are
+written under `task3-evidence` in the batch 15 SDD directory. The same gate is
+included in `Test/RunVulkanSmoke.ps1`.
+
+V3 covers only deferred DepthPrePass and BasePass. Forward rendering and
+shadows remain in V4.

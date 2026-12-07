@@ -4,9 +4,8 @@
 #include "FRenderScene.h"
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
-#include "FOpenGLDevice.h"
 #include "FGlobalShaderMap.h"
-#include "FOpenGLCommandList.h"
+#include "RHIDeviceFactory.h"
 #include "FMeshRenderData.h"
 #include "FTransform.h"
 #include "FTextureSamplingPolicy.h"
@@ -18,8 +17,8 @@
 #include "UMesh.h"
 #include "Vertex.h"
 #include "ACamera.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 
-#include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -32,9 +31,22 @@
 #include <stdexcept>
 #include <type_traits>
 #include <tuple>
+#include <iostream>
 
 namespace
 {
+bool SkipVulkanUnsupported(FRHIDevice& device, const char* pass, std::string* diagnostic) {
+    if (!dynamic_cast<FVulkanDevice*>(&device)) return false;
+    static bool reportedForward = false, reportedShadow = false;
+    bool& reported = std::string(pass) == "point shadow" ? reportedShadow : reportedForward;
+    if (!reported) { std::cerr << "[Vulkan] " << pass << " unavailable until V4; skipping\n"; reported = true; }
+    if (diagnostic) diagnostic->clear();
+    return true;
+}
+FTextureSamplingPolicy SamplingPolicy(FRHIDevice& device, float requested) {
+    FTextureSamplingPolicy policy; policy.requestedAnisotropy=requested;
+    device.TextureAnisotropyLimit(policy.anisotropySupported,policy.maximumAnisotropy); return policy;
+}
 bool ValidMesh(const UMesh& mesh)
 {
     return mesh.HasValidGeometry();
@@ -162,17 +174,17 @@ std::uint64_t TextureSignature(const Material& material)
 }
 }
 
-std::uint64_t FOpenGLMeshUploadAdapter::ActiveContextGeneration() const noexcept
+std::uint64_t FRHIMeshUploadAdapter::ActiveContextGeneration() const noexcept
 {
-    return ActiveRenderTargetContextGeneration();
+    return device_ && device_->IsContextActive() ? device_->ContextGeneration() : 0;
 }
 
-FGPUMeshResource FOpenGLMeshUploadAdapter::CreateAndUpload(
+FGPUMeshResource FRHIMeshUploadAdapter::CreateAndUpload(
     const FMeshGPUUploadView& upload, std::uint64_t generation)
 {
     if (!device_)
         throw std::runtime_error("GPU mesh upload has no active RHI device");
-    if (!generation || generation != ActiveRenderTargetContextGeneration() || device_->ContextGeneration()!=generation)
+    if (!generation || !device_->IsContextActive() || device_->ContextGeneration()!=generation)
         throw std::invalid_argument("GPU mesh upload context generation does not match the active context");
     if (!upload.vertices || !upload.indices || !upload.vertexCount || !upload.indexCount)
         throw std::runtime_error("GPU mesh upload rejected empty geometry");
@@ -181,17 +193,11 @@ FGPUMeshResource FOpenGLMeshUploadAdapter::CreateAndUpload(
     pendingIndices_=device_->CreateBuffer(ERHIBufferUsage::Index,upload.indices,upload.indexCount*sizeof(std::uint32_t));
     if (!pendingIndices_) { pendingVertices_.reset(); throw std::runtime_error("GPU index buffer upload failed"); }
     FGPUMeshResource resource; resource.contextGeneration=generation;
-    resource.vertexBuffer=pendingVertices_->NativeHandle(); resource.indexBuffer=pendingIndices_->NativeHandle();
+    resource.uploadIdentity=pendingVertices_->ResourceId();
     resource.indexCount=upload.indexCount;
-    // Preserve the existing native VAO lifecycle contract until Task 4's callers
-    // no longer require it; vertex/index data are allocated solely through RHI.
-    GLint previousVAO=0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&previousVAO);
-    glGenVertexArrays(1,&resource.vao); glBindVertexArray(resource.vao);
-    glBindVertexArray(static_cast<unsigned>(previousVAO));
-    if (!resource.vao) { pendingVertices_.reset(); pendingIndices_.reset(); throw std::runtime_error("GPU mesh VAO allocation failed"); }
     return resource;
 }
-void FOpenGLMeshUploadAdapter::TransferBuffers(FMeshRenderData& data)
+void FRHIMeshUploadAdapter::TransferBuffers(FMeshRenderData& data)
 {
     data.vertexBuffer=std::move(pendingVertices_); data.indexBuffer=std::move(pendingIndices_);
     static_assert(std::is_standard_layout<Vertex>::value, "Vertex must support offsetof");
@@ -200,17 +206,16 @@ void FOpenGLMeshUploadAdapter::TransferBuffers(FMeshRenderData& data)
                             {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
                             {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}};
 }
-bool FOpenGLMeshUploadAdapter::Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string& diagnostic) noexcept
+bool FRHIMeshUploadAdapter::Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string& diagnostic) noexcept
 {
     diagnostic="GPU mesh RHI buffers are required for reupload"; return false;
 }
-bool FOpenGLMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, const FMeshGPUUploadView& upload,
+bool FRHIMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, const FMeshGPUUploadView& upload,
                                                   FMeshRenderData& data, std::string& diagnostic) noexcept
 {
     if (!device_) { diagnostic="GPU mesh reupload has no active RHI device"; return false; }
-    if (!resource.vao || !data.vertexBuffer || !data.indexBuffer || !upload.vertices || !upload.indices ||
-        !upload.vertexCount || !upload.indexCount || resource.contextGeneration!=ActiveRenderTargetContextGeneration() ||
-        device_->ContextGeneration()!=resource.contextGeneration) {
+    if (!data.vertexBuffer || !data.indexBuffer || !upload.vertices || !upload.indices ||
+        !upload.vertexCount || !upload.indexCount || !device_->IsContextActive() || device_->ContextGeneration()!=resource.contextGeneration) {
         diagnostic="GPU mesh reupload rejected invalid resource or context"; return false;
     }
     if (!device_->UpdateBuffer(*data.vertexBuffer,upload.vertices,upload.vertexCount*sizeof(Vertex)) ||
@@ -219,13 +224,11 @@ bool FOpenGLMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, co
     }
     diagnostic.clear(); return true;
 }
-void FOpenGLMeshUploadAdapter::Destroy(FGPUMeshResource& resource) noexcept
+void FRHIMeshUploadAdapter::Destroy(FGPUMeshResource& resource) noexcept
 {
-    if (resource.contextGeneration && resource.contextGeneration==ActiveRenderTargetContextGeneration() && resource.vao)
-        glDeleteVertexArrays(1,&resource.vao);
     resource={};
 }
-void FOpenGLMeshUploadAdapter::Abandon(FGPUMeshResource& resource) noexcept { resource={}; }
+void FRHIMeshUploadAdapter::Abandon(FGPUMeshResource& resource) noexcept { resource={}; }
 
 UHardwareRasterizer::~UHardwareRasterizer() noexcept
 {
@@ -244,26 +247,31 @@ void UHardwareRasterizer::UploadMaterial(const FResolvedRenderMaterial& material
 
 bool UHardwareRasterizer::Init(std::uint64_t generation, std::string* diagnostic)
 {
-    if (generation == 0 || generation != ActiveRenderTargetContextGeneration()) {
+    if (generation == 0) {
         if (diagnostic) *diagnostic = "Hardware raster initialization context generation does not match the active context";
         return false;
     }
-    if (!ownedDevice_ || ownedDevice_->ContextGeneration() != generation)
-        ownedDevice_ = std::make_unique<FOpenGLDevice>(generation);
+    std::string scratch;
+    if (!ownedDevice_ || ownedDevice_->ContextGeneration() != generation) {
+        auto candidate=CreateRHIDevice(ERHIBackend::OpenGL,generation,diagnostic ? *diagnostic : scratch);
+        if (!candidate) return false;
+        if (ownedDevice_) Shutdown();
+        ownedDevice_=std::move(candidate);
+    }
     return Init(*ownedDevice_, generation, diagnostic);
 }
 
 bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std::string* diagnostic)
 {
-    if (!generation || generation != ActiveRenderTargetContextGeneration() || device.ContextGeneration() != generation) {
+    if (!generation || device.ContextGeneration() != generation || !device.IsContextActive()) {
         if (diagnostic) *diagnostic = "Hardware raster initialization context generation does not match the active context";
         return false;
     }
-    if (program_ && contextGeneration_ == generation && device_ == &device) return true;
-    if (program_) {
+    if (opaquePipeline_ && contextGeneration_ == generation && device_ == &device) return true;
+    if (opaquePipeline_) {
         ClearMaterialTextures();
         depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
-        program_ = depthProgram_ = 0;
+        depthPipeline_=opaquePipeline_=nullptr;
     }
     device_ = &device; contextGeneration_ = generation;
     int components=0, textureUnits=0; device.GeometryLimits(components,textureUnits);
@@ -278,7 +286,8 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     TShaderRef<FDepthShader> depth(*map); TShaderRef<FBaseShader> base(*map);
     if (!depth || !base) { if (diagnostic) *diagnostic="Raster shaders unavailable"; contextGeneration_=0; device_=nullptr; return false; }
     TShaderRef<FForwardShader> forward(*map);
-    if (!forward) { if (diagnostic) *diagnostic="Forward shader unavailable"; contextGeneration_=0; device_=nullptr; return false; }
+    const bool vulkan=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
+    if (!forward && !vulkan) { if (diagnostic) *diagnostic="Forward shader unavailable"; contextGeneration_=0; device_=nullptr; return false; }
     const auto variants=[&](FRHIGraphicsPipelineDesc desc, std::array<FRHIGraphicsPipeline*,3>& result) {
         desc.cullMode=ERHICullMode::Back; desc.frontFace=ERHIFrontFace::CCW;
         result[0]=device.GetOrCreatePipeline(desc,error);
@@ -290,16 +299,15 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     auto depthDesc=FDepthShader::Description(); auto forwardDepth=depthDesc; forwardDepth.colorFormats.clear();
     auto baseDesc=FBaseShader::Description(); auto translucent=baseDesc; translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
     auto forwardDesc=FForwardShader::Description(); auto forwardTranslucent=forwardDesc; forwardTranslucent.depthWrite=true; forwardTranslucent.depthCompare=ERHIDepthCompare::Less;
-    if (!variants(depthDesc,depthVariants_) || !variants(forwardDepth,forwardDepthVariants_) ||
-        !variants(FPointShadowShader::Description(),shadowVariants_) ||
+    if (!variants(depthDesc,depthVariants_) || (!vulkan && !variants(forwardDepth,forwardDepthVariants_)) ||
+        (!vulkan && !variants(FPointShadowShader::Description(),shadowVariants_)) ||
         !variants(baseDesc,opaqueVariants_) || !variants(translucent,translucentVariants_) ||
-        !variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)) {
+        (!vulkan && (!variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)))) {
         if (diagnostic) *diagnostic=error; contextGeneration_=0; device_=nullptr; return false;
     }
     depthPipeline_=depthVariants_[0]; forwardDepthPipeline_=forwardDepthVariants_[0];
     opaquePipeline_=opaqueVariants_[0]; translucentPipeline_=translucentVariants_[0];
     forwardOpaquePipeline_=forwardOpaqueVariants_[0]; forwardTranslucentPipeline_=forwardTranslucentVariants_[0];
-    program_=opaquePipeline_->NativeHandle(); depthProgram_=depthPipeline_->NativeHandle();
     if (diagnostic) diagnostic->clear(); return true;
 }
 
@@ -312,7 +320,7 @@ void UHardwareRasterizer::Shutdown() noexcept
     }
     ClearMaterialTextures();
     depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
-    program_=depthProgram_=0; depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
+    depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
     depthVariants_={}; forwardDepthVariants_={}; shadowVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
@@ -333,7 +341,7 @@ bool UHardwareRasterizer::ResolveMaterialTexture(
         it->second.lastUsedFrame=materialTextureFrame_;
         texture=it->second.texture.get();
         if(texture && it->second.signature==signature) {
-            const auto sampling=TextureSamplingPolicyForContext(contextGeneration,requestedAnisotropy);
+            const auto sampling=SamplingPolicy(device,requestedAnisotropy);
             const float effective=sampling.EffectiveAnisotropy();
             if(sampling.anisotropySupported && it->second.effectiveAnisotropy!=effective) {
                 if (!device.UpdateTextureAnisotropy(*texture,effective) || !commands.CheckError("Material texture anisotropy update",diagnostic)) return false;
@@ -343,7 +351,7 @@ bool UHardwareRasterizer::ResolveMaterialTexture(
         }
     }
     if(!device.DrainErrors()) { diagnostic="Material texture upload could not drain the pre-existing error queue"; ++materialTextureUploadFailures_; return false; }
-    const auto sampling=TextureSamplingPolicyForContext(contextGeneration,requestedAnisotropy);
+    const auto sampling=SamplingPolicy(device,requestedAnisotropy);
     const auto canonical=ResampleRGBA8ToLayer(*material,material->texWidth,material->texHeight);
     FRHITextureDesc desc; desc.width=material->texWidth; desc.height=material->texHeight; desc.format=ERHIPixelFormat::SRGBA8;
     desc.initialData=canonical.data(); desc.generateMipmaps=true; desc.minFilter=ERHITextureFilter::LinearMipmapLinear;
@@ -366,24 +374,25 @@ void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
 {
     for(auto it=materialTextures_.begin();it!=materialTextures_.end();) {
         if(it->second.lastUsedFrame==materialTextureFrame_) { ++it; continue; }
-        if(it->second.texture && contextGeneration_==ActiveRenderTargetContextGeneration()) ++releasedResources_;
+        if(it->second.texture && device_ && device_->IsContextActive()) ++releasedResources_;
         it=materialTextures_.erase(it);
     }
 }
 void UHardwareRasterizer::ClearMaterialTextures() noexcept
 {
-    if(contextGeneration_ && contextGeneration_==ActiveRenderTargetContextGeneration())
+    if(contextGeneration_ && device_ && device_->IsContextActive())
         for(auto& p:materialTextures_) if(p.second.texture) ++releasedResources_;
     materialTextures_.clear(); materialSignaturesThisFrame_.clear();
 }
 
 std::uint64_t UHardwareRasterizer::ResourceIdentity() const
 {
-    std::uint64_t value = (1469598103934665603ull ^ program_) * 1099511628211ull;
-    value = (value ^ depthProgram_) * 1099511628211ull;
+    std::uint64_t value = (1469598103934665603ull ^ contextGeneration_) * 1099511628211ull;
+    value = (value ^ (baseInstances_ ? baseInstances_->ResourceId() : 0)) * 1099511628211ull;
+    value = (value ^ (depthInstances_ ? depthInstances_->ResourceId() : 0)) * 1099511628211ull;
     for (const auto& entry : materialTextures_)
     {
-        value = (value ^ (entry.second.texture ? entry.second.texture->NativeHandle() : 0)) * 1099511628211ull;
+        value = (value ^ (entry.second.texture ? entry.second.texture->ResourceId() : 0)) * 1099511628211ull;
         value = (value ^ entry.second.signature) * 1099511628211ull;
     }
     return value;
@@ -397,7 +406,7 @@ void BindMesh(FRHICommandList& commands, const FMeshRenderData& data)
 }
 FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
 {
-    FRHIRenderPassDesc pass; pass.framebuffer=gbuffer.Framebuffer(); pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
+    FRHIRenderPassDesc pass; pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
     const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,2},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
     for(unsigned i=0;i<8;++i) {
         FRHIColorAttachment color; color.texture=gbuffer.TextureResource(static_cast<EHardwareGBufferSemantic>(i));
@@ -429,17 +438,19 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene, const FRende
 {
     if (!Init(generation,diagnostic)) return false;
     FScopedOwnedDevice scopedDevice(meshCache, *device_);
-    FOpenGLCommandList commands(generation);
-    return RenderDepthPrePass(scene,meshCache,gbuffer,generation,*device_,commands,diagnostic)
-        && RenderBasePass(scene,quality,meshCache,gbuffer,generation,*device_,commands,diagnostic);
+    auto commands=device_->CreateCommandList();
+    if (!commands) { if(diagnostic) *diagnostic="Cannot create RHI command list"; return false; }
+    return RenderDepthPrePass(scene,meshCache,gbuffer,generation,*device_,*commands,diagnostic)
+        && RenderBasePass(scene,quality,meshCache,gbuffer,generation,*device_,*commands,diagnostic);
 }
 bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& cache,
                                               UHardwareGBuffer& gbuffer, std::uint64_t generation, std::string* diagnostic)
 {
     if (!Init(generation,diagnostic)) return false;
     FScopedOwnedDevice scopedDevice(cache, *device_);
-    FOpenGLCommandList commands(generation);
-    return RenderDepthPrePass(scene,cache,gbuffer,generation,*device_,commands,diagnostic);
+    auto commands=device_->CreateCommandList();
+    if (!commands) { if(diagnostic) *diagnostic="Cannot create RHI command list"; return false; }
+    return RenderDepthPrePass(scene,cache,gbuffer,generation,*device_,*commands,diagnostic);
 }
 bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRenderQuality& quality,
                                          UGPUMeshCache& cache, UHardwareGBuffer& gbuffer,
@@ -447,8 +458,9 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
 {
     if (!Init(generation,diagnostic)) return false;
     FScopedOwnedDevice scopedDevice(cache, *device_);
-    FOpenGLCommandList commands(generation);
-    return RenderBasePass(scene,quality,cache,gbuffer,generation,*device_,commands,diagnostic);
+    auto commands=device_->CreateCommandList();
+    if (!commands) { if(diagnostic) *diagnostic="Cannot create RHI command list"; return false; }
+    return RenderBasePass(scene,quality,cache,gbuffer,generation,*device_,*commands,diagnostic);
 }
 bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& cache,
                                               UHardwareGBuffer& gbuffer, std::uint64_t generation,
@@ -467,8 +479,9 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
 bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshCache& cache, const FRHIRenderPassDesc& pass,
                                             std::uint64_t generation, FRHIDevice& device, FRHICommandList& commands, bool includeTranslucent, std::string* diagnostic)
 {
-    if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
-    if (!generation || generation!=ActiveRenderTargetContextGeneration()) { if(diagnostic) *diagnostic="Hardware depth context is invalid"; return false; }
+    if (pass.colors.empty() && SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
+    if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
+    if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware depth context is invalid"; return false; }
     cache.SetDevice(&device);
     commands.BeginRenderPass(pass); FEndPass end{commands};
     if (pass.colors.empty()) commands.SetPipeline(*forwardDepthPipeline_);
@@ -482,12 +495,12 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
         for (const auto& batch : list.batches) {
             const auto& item = list.items[batch.first];
             const auto& resource = cache.Acquire(*item.instance->mesh, generation);
-            if (!resource.vao || !resource.indexCount) continue;
+            if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
             BindMesh(commands, *item.instance->mesh->RenderData());
             commands.SetInstanceInput(*depthInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
             auto& variants = pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
             auto& pipeline = *variants[item.variant];
-            commands.SetPipeline(pipeline); commands.SetParameters(pipeline, &params, shader.Layout());
+            commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());
             commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
         }
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware depth geometry failed: ")+error.what(); return false; }
@@ -498,10 +511,10 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                                          FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
     if (!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) { if(diagnostic) *diagnostic="Hardware raster G-buffer or context is invalid"; return false; }
-    return RenderBaseToPass(scene,quality,cache,GeometryPass(gbuffer,false),0,false,generation,device,commands,diagnostic);
+    return RenderBaseToPass(scene,quality,cache,GeometryPass(gbuffer,false),nullptr,false,generation,device,commands,diagnostic);
 }
 bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
-                                                FRHITexture& color, FRHITexture& depth, unsigned sky, std::uint64_t generation,
+                                                FRHITexture& color, FRHITexture& depth, FRHITexture* sky, std::uint64_t generation,
                                                 FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
 {
     FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
@@ -510,11 +523,12 @@ bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const
     return RenderBaseToPass(scene,quality,cache,pass,sky,true,generation,device,commands,diagnostic,shadow);
 }
 bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
-                                           const FRHIRenderPassDesc& pass, unsigned sky, bool forward, std::uint64_t generation,
+                                           const FRHIRenderPassDesc& pass, FRHITexture* sky, bool forward, std::uint64_t generation,
                                            FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
 {
-    if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
-    if (!generation || generation!=ActiveRenderTargetContextGeneration()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
+    if (forward && SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
+    if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
+    if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
     cache.SetDevice(&device);
     commands.BeginRenderPass(pass); FEndPass end{commands};
     if (forward) commands.SetPipeline(*forwardOpaquePipeline_);
@@ -523,8 +537,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
     FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; params.uEye=scene.camera.eye;
     if (shadow) forwardParams.shadow=*shadow;
-    FOpenGLExternalTexture environmentTexture(FRHITextureDesc{},sky);
-    forwardParams.uSky=&environmentTexture; forwardParams.uHasSky=sky ? 1 : 0;
+    forwardParams.uSky=sky; forwardParams.uHasSky=sky ? 1 : 0;
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
     forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
     forwardParams.uAmbientStrength=quality.ambientStrength;
@@ -537,7 +550,6 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
-    FRHITextureDesc emptyDesc; FOpenGLExternalTexture emptyTexture(emptyDesc,0);
     try {
         const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true);
         if (!UploadInstances(device, baseInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
@@ -547,18 +559,17 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             const auto& instance = *item.instance; const auto& material = *item.material;
             params.uShadingModel = static_cast<int>(instance.shadingModel);
             const auto& resource = cache.Acquire(*instance.mesh, generation);
-            if (!resource.vao || !resource.indexCount) continue;
+            if (!resource.indexCount || !instance.mesh->RenderData() || !instance.mesh->RenderData()->vertexBuffer || !instance.mesh->RenderData()->indexBuffer) continue;
             BindMesh(commands, *instance.mesh->RenderData());
             commands.SetInstanceInput(*baseInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
             const bool opaque = !item.command.translucent;
             auto& variants = forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
-            FRHIGraphicsPipeline& pipeline = *variants[item.variant]; commands.SetPipeline(pipeline);
+            FRHIGraphicsPipeline& pipeline = *variants[item.variant]; commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back);
             FRHITexture* texture = nullptr; std::string error;
             if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
             }
             UploadMaterial(material, texture, params);
-            if (!params.uDiffuseTexture) params.uDiffuseTexture = &emptyTexture;
             if (forward) commands.SetParameters(pipeline, &forwardParams, forwardShader.Layout());
             else commands.SetParameters(pipeline, &params, shader.Layout());
             commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
@@ -575,6 +586,7 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
                                             std::uint64_t generation, FRHIDevice& device,
                                             FRHICommandList& commands, std::string* diagnostic)
 {
+    if (SkipVulkanUnsupported(device,"point shadow",diagnostic)) return true;
     auto* map=device.GlobalShaderMap();
     if (!map || !cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
     TShaderRef<FPointShadowShader> shader(*map);
@@ -602,11 +614,11 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
             for (const auto& batch : list.batches) {
                 const auto& item = list.items[batch.first];
                 const auto& resource = cache.Acquire(*item.instance->mesh, generation);
-                if (!resource.vao || !resource.indexCount) continue;
+                if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
                 BindMesh(commands, *item.instance->mesh->RenderData());
                 commands.SetInstanceInput(*shadowInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
                 auto& pipeline = *shadowVariants_[item.variant];
-                commands.SetPipeline(pipeline); commands.SetParameters(pipeline, &params, shader.Layout());
+                commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());
                 commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
                 ++shadowDrawCalls_;
             }
@@ -617,16 +629,17 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
 }
 
 bool UHardwareRasterizer::RenderForwardBackground(const FRenderScene& scene, const FRenderQuality&, FRHITexture& color,
-                                                   FRHITexture& depth, unsigned sky, bool depthView,
+                                                   FRHITexture& depth, FRHITexture* sky, bool depthView,
                                                    FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
+    if (SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
     auto* map=device.GlobalShaderMap(); if (!map) { if(diagnostic) *diagnostic="Forward shader map unavailable"; return false; }
     TShaderRef<FForwardBackgroundShader> shader(*map); if(!shader) { if(diagnostic) *diagnostic="Forward background shader unavailable"; return false; }
     FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
     FRHIColorAttachment attachment; attachment.texture=&color; attachment.load=ERHILoadOp::DontCare; pass.colors.push_back(attachment);
     commands.BeginRenderPass(pass); FEndPass end{commands}; commands.SetPipeline(shader.Pipeline());
-    FOpenGLExternalTexture env(FRHITextureDesc{},sky); FForwardBackgroundShader::FParameters p;
-    p.uSky=&env; p.uDepth=&depth; p.uHasSky=sky ? 1 : 0; p.uDepthView=depthView ? 1 : 0;
+    FForwardBackgroundShader::FParameters p;
+    p.uSky=sky; p.uDepth=&depth; p.uHasSky=sky ? 1 : 0; p.uDepthView=depthView ? 1 : 0;
     p.uCameraRight=scene.camera.right; p.uCameraUp=scene.camera.up; p.uCameraBackward=scene.camera.backward;
     p.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
     p.uNearDistance=std::max(scene.camera.nearDistance,0.0001f); p.uSkyHorizon=scene.environment.horizon;

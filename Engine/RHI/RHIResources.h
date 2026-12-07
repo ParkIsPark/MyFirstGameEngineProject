@@ -1,6 +1,8 @@
 #pragma once
 #include "RHIDefinitions.h"
 #include <array>
+#include <atomic>
+#include <functional>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -23,25 +25,40 @@ struct FRHITextureDesc
     bool generateMipmaps = false;
     float anisotropy = 1.0f;
 };
+inline std::uint64_t NextRHIResourceId() { static std::atomic<std::uint64_t> next{1}; return next.fetch_add(1, std::memory_order_relaxed); }
+
 class FRHITexture
 {
 public:
     explicit FRHITexture(const FRHITextureDesc& desc) : desc_(desc) { desc_.initialData = nullptr; }
-    virtual ~FRHITexture() = default;
+    virtual ~FRHITexture() { for (const auto& callback : onDestroy_) callback(resourceId_); }
+    FRHITexture(const FRHITexture&) = delete;
+    FRHITexture& operator=(const FRHITexture&) = delete;
+    void OnDestroy(std::function<void(std::uint64_t)> callback) { onDestroy_.push_back(std::move(callback)); }
     const FRHITextureDesc& Desc() const { return desc_; }
+    std::uint64_t ResourceId() const { return resourceId_; }
     virtual unsigned NativeHandle() const = 0;
 private:
     FRHITextureDesc desc_;
+    const std::uint64_t resourceId_ = NextRHIResourceId();
+    std::vector<std::function<void(std::uint64_t)>> onDestroy_;
 };
 class FRHIBuffer
 {
 public:
     explicit FRHIBuffer(std::size_t size) : size_(size) {}
     virtual ~FRHIBuffer() = default;
+    FRHIBuffer(const FRHIBuffer&) = delete;
+    FRHIBuffer& operator=(const FRHIBuffer&) = delete;
     virtual unsigned NativeHandle() const = 0;
+    // Zero means the buffer cannot currently be released in its creating context.
+    virtual std::uint64_t ActiveContextGeneration() const noexcept { return 0; }
     std::size_t Size() const { return size_; }
+    std::uint64_t ResourceId() const { return resourceId_; }
 protected:
     std::size_t size_;
+private:
+    const std::uint64_t resourceId_ = NextRHIResourceId();
 };
 struct FRHIVertexAttribute
 {

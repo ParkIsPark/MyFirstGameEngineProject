@@ -35,7 +35,10 @@ void FMeshReleaseQueue::Enqueue(FMeshRenderData& data)
 void FMeshReleaseQueue::Drain() noexcept
 {
     for (auto& item : pending_) {
-        if (item.resource.contextGeneration && item.resource.contextGeneration == adapter_.ActiveContextGeneration()) {
+        const auto bufferGeneration = item.vertices ? item.vertices->ActiveContextGeneration() : 0;
+        const auto activeGeneration = adapter_.ActiveContextGeneration();
+        const auto releaseGeneration = bufferGeneration ? bufferGeneration : activeGeneration;
+        if (item.resource.contextGeneration && item.resource.contextGeneration == releaseGeneration) {
             adapter_.Destroy(item.resource);
             ++stats_.releases;
         } else {

@@ -148,6 +148,7 @@
     <ClCompile Include="Engine\Render\RDG\FRDGBuilder.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
     <ClCompile Include="Engine\Render\RDG\FRDGResourcePool.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\RHIDeviceFactory.cpp"><Filter>Engine\RHI</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -193,6 +194,8 @@
     <ClCompile Include="ThirdParty\volk\volk.c"><Filter>ThirdParty\volk</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanDevice.cpp"><Filter>Engine\RHI</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanShader.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanTexture.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanDescriptors.cpp"><Filter>Engine\RHI</Filter></ClCompile>
     <ClCompile Include="ThirdParty\SPIRV-Reflect\spirv_reflect.c"><Filter>ThirdParty\SPIRV-Reflect</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lapi.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lauxlib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
@@ -327,9 +330,12 @@
     <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanShader.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanTexture.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanDescriptors.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="include\stb_image_write.h"></ClInclude>
     <ClInclude Include="Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIDeviceFactory.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\OpenGL\FOpenGLDevice.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\OpenGL\FOpenGLCommandList.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>

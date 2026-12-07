@@ -30,8 +30,10 @@ int main(int argc, char** argv) {
         bool ok = true;
         for (uint32_t j = 0; j < module.descriptor_binding_count; ++j) {
             auto& binding = module.descriptor_bindings[j];
-            if (!binding.name || !*binding.name) { std::cerr << "unnamed descriptor in " << argv[i] << '\n'; ok = false; break; }
-            std::cout << argv[i] << " set=" << set << " name=" << binding.name << " binding=" << j << '\n';
+            const char* name = binding.name && *binding.name ? binding.name :
+                (binding.type_description ? binding.type_description->type_name : nullptr);
+            if (!name || !*name) { std::cerr << "unnamed descriptor in " << argv[i] << '\n'; ok = false; break; }
+            std::cout << argv[i] << " set=" << set << " name=" << name << " binding=" << j << '\n';
             if (spvReflectChangeDescriptorBindingNumbers(&module, &binding, j, set) != SPV_REFLECT_RESULT_SUCCESS) { ok = false; break; }
         }
         SpvReflectShaderModule verified{};

@@ -3,10 +3,12 @@
 #include "FOpenGLStateScope.h"
 #include <cstdint>
 
+class FOpenGLFramebufferCache;
 class FOpenGLCommandList final : public FRHICommandList
 {
 public:
     explicit FOpenGLCommandList(std::uint64_t generation);
+    FOpenGLCommandList(std::uint64_t generation, std::shared_ptr<FOpenGLFramebufferCache> cache);
     ~FOpenGLCommandList() override;
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;
@@ -31,7 +33,8 @@ public:
 private:
     FOpenGLStateScope state_;
     std::uint64_t generation_;
-    unsigned framebuffer_ = 0, vao_ = 0;
+    std::shared_ptr<FOpenGLFramebufferCache> framebufferCache_;
+    unsigned vao_ = 0;
     std::vector<unsigned> instanceAttributes_;
     std::string error_;
 };

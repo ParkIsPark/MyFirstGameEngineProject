@@ -421,7 +421,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     output.valid=true;
     output.environmentAmbientTarget={static_cast<std::uint64_t>(environmentAmbientTexture_),width_,height_,true};
     output.unshadowedDirectTarget={static_cast<std::uint64_t>(unshadowedDirectTexture_),width_,height_,true};
-    output.emissiveTarget={static_cast<std::uint64_t>(gbuffer.Texture(EHardwareGBufferSemantic::Emissive)),width_,height_,true};
+    output.emissiveTarget={static_cast<std::uint64_t>(gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive)->NativeHandle()),width_,height_,true};
     if (diagnostic) diagnostic->clear();
     return true;
 }

@@ -4,12 +4,18 @@
 #include <memory>
 #include <string>
 class FGlobalShaderMap;
+class FRHICommandList;
+
+struct FRHIFramebufferStats { std::uint64_t allocations=0, releases=0, live=0; };
 
 class FRHIDevice
 {
 public:
     virtual ~FRHIDevice() = default;
     virtual glm::mat4 ClipSpaceCorrection() const = 0;
+    virtual std::unique_ptr<FRHICommandList> CreateCommandList() = 0;
+    // Depth24 readback uses float32 values in [0,1], matching Vulkan D32_SFLOAT. Rows are top-first.
+    virtual bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>& out, std::string& error) = 0;
     virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;
     virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
     virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;
@@ -17,7 +23,11 @@ public:
     virtual bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) { return false; }
     virtual FGlobalShaderMap* GlobalShaderMap() { return nullptr; }
     virtual bool UpdateTextureAnisotropy(FRHITexture&, float) = 0;
+    virtual void TextureAnisotropyLimit(bool& supported, float& maximum) const { supported=false; maximum=1.0f; }
     virtual bool DrainErrors() = 0;
     virtual void GeometryLimits(int& uniformComponents, int& textureUnits) const = 0;
+    virtual void RenderTargetLimits(int& colorAttachments, int& drawBuffers, int& textureSize) const { colorAttachments=0; drawBuffers=0; textureSize=0; }
     virtual std::uint64_t ContextGeneration() const = 0;
+    virtual bool IsContextActive() const { return true; }
+    virtual FRHIFramebufferStats FramebufferStats() const { return {}; }
 };

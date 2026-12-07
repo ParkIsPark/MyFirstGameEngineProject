@@ -617,12 +617,12 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     glUseProgram(program_);
     glBindVertexArray(fullscreenVAO_);
     const GLuint textures2D[] = {
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::PositionCoverage),
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::GeometricNormal),
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::ShadingNormalModel),
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::AlbedoShininess),
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::SpecularMirror),
-        inputs.gbuffer->Texture(EHardwareGBufferSemantic::Identity),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
         static_cast<GLuint>(inputs.rasterLighting->unshadowedDirectTarget.identity),
         inputs.environmentTexture,
     };

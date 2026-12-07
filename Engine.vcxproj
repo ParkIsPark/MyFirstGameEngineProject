@@ -111,6 +111,7 @@
     <ClCompile Include="Engine\Render\RDG\FRDGBuilder.cpp"></ClCompile>
     <ClCompile Include="Engine\Render\RDG\FRDGResourcePool.cpp"></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\RHIDeviceFactory.cpp"></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLCommandList.cpp"></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLStateScope.cpp"></ClCompile>
     <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp" />
@@ -184,6 +185,8 @@
     <ClCompile Include="ThirdParty\volk\volk.c"><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanDevice.cpp"></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanShader.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanTexture.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanDescriptors.cpp"></ClCompile>
     <ClCompile Include="ThirdParty\SPIRV-Reflect\spirv_reflect.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <!-- Third-party: Lua 5.4.9 library (lua.c and luac.c intentionally excluded) -->
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lapi.c" />
@@ -295,9 +298,12 @@
     <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanShader.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanTexture.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanDescriptors.h"></ClInclude>
     <ClInclude Include="include\stb_image_write.h"></ClInclude>
     <ClInclude Include="Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="Engine\RHI\FRHIDevice.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIDeviceFactory.h"></ClInclude>
     <ClInclude Include="Engine\RHI\FRHICommandList.h"></ClInclude>
     <ClInclude Include="Engine\RHI\OpenGL\FOpenGLDevice.h"></ClInclude>
     <ClInclude Include="Engine\RHI\OpenGL\FOpenGLCommandList.h"></ClInclude>

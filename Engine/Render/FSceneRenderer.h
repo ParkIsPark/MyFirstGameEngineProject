@@ -17,7 +17,7 @@ class ACamera;
 class FOpenGLRayTracingBackendFactory;
 class FRayEffectsScheduler;
 class FStderrRayEffectsWarningSink;
-class FOpenGLMeshUploadAdapter;
+class FRHIMeshUploadAdapter;
 class UGPUMeshCache;
 class UHardwareGBuffer;
 class UHardwareRasterizer;
@@ -140,6 +140,7 @@ inline std::string DescribeRayTracingStatus(const FRenderFeatures& requested,
 // Narrow dispatch seam: tests observe one immutable scene extraction and one
 // execution request without OpenGL. Production construction selects the
 // hardware G-buffer, raster-lighting, and composite executor.
+class FRHIDevice;
 class IWorldRenderExecutor
 {
 public:
@@ -148,9 +149,10 @@ public:
     virtual void Shutdown() noexcept {}
     virtual bool RequiresOpenGLTargetBinding() const { return false; }
     virtual bool Execute(const FWorldRenderRequest& request) = 0;
+    virtual bool ExecuteGBufferForComparison(const FRenderScene&, FRHIDevice&, std::string& error) { error = "comparison unavailable on this executor"; return false; }
 };
 
-class FOpenGLDevice;
+class FRHITexture;
 class FRDGResourcePool;
 class FScene;
 
@@ -182,6 +184,8 @@ class FSceneRenderer
 {
 public:
     FSceneRenderer();
+    // The caller owns the device and keeps it alive through Shutdown.
+    explicit FSceneRenderer(FRHIDevice& device);
     explicit FSceneRenderer(std::unique_ptr<IWorldRenderExecutor> executor);
     ~FSceneRenderer();
     FSceneRenderer(const FSceneRenderer&) = delete;
@@ -189,6 +193,9 @@ public:
 
     void Init();
     void Shutdown() noexcept;
+    bool RenderGBufferForComparison(const FRenderScene& scene, int width, int height, std::string& error);
+    bool ReadGBufferForComparison(std::vector<std::vector<std::uint8_t>>& attachments, std::string& error);
+    std::uint64_t ComparisonGeometryUploads() const;
     FSceneRenderFrame BuildFrame(const UWorld& world, const ACamera& camera, const FSceneRenderFrameInputs& inputs);
     void RenderFrame_RenderThread(FScene* scene, const FSceneRenderFrame& frame);
 
@@ -205,11 +212,15 @@ public:
 
 private:
     std::unique_ptr<IWorldRenderExecutor> executor_;
-    std::unique_ptr<FOpenGLDevice> renderDevice_;
+    std::unique_ptr<FRHIDevice> renderDevice_;
+    FRHIDevice* comparisonDevice_ = nullptr;
+    std::unique_ptr<FRHITexture> comparisonColors_[8];
+    std::unique_ptr<FRHITexture> comparisonDepth_;
+    std::uint64_t framebufferAllocationsBeforeDevice_=0, framebufferReleasesBeforeDevice_=0;
     std::unique_ptr<FRDGResourcePool> graphPool_;
     // Shared hardware path resources. The injected-executor constructor leaves
     // these empty so GL-free routing tests retain their narrow seam.
-    std::unique_ptr<FOpenGLMeshUploadAdapter> hardwareUploadAdapter_;
+    std::unique_ptr<FRHIMeshUploadAdapter> hardwareUploadAdapter_;
     std::unique_ptr<UGPUMeshCache> hardwareMeshCache_;
     std::unique_ptr<UHardwareGBuffer> hardwareGBuffer_;
     std::unique_ptr<UHardwareRasterizer> hardwareRasterizer_;

@@ -11,9 +11,7 @@ class FRHIDevice;
 
 struct FGPUMeshResource
 {
-    unsigned vao = 0;
-    unsigned vertexBuffer = 0;
-    unsigned indexBuffer = 0;
+    std::uint64_t uploadIdentity = 0;
     std::uint64_t uploadedRevision = 0;
     std::uint64_t contextGeneration = 0;
     std::size_t indexCount = 0;

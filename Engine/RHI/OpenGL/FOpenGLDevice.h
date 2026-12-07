@@ -1,6 +1,8 @@
 #pragma once
 #include "FRHIDevice.h"
 #include <vector>
+#include <map>
+#include <unordered_set>
 
 // Existing mesh buffers remain owned by the upload adapter until Task 4.
 class FOpenGLExternalBuffer final : public FRHIBuffer
@@ -22,6 +24,20 @@ private:
     unsigned name_;
 };
 
+class FOpenGLFramebufferCache : public std::enable_shared_from_this<FOpenGLFramebufferCache> {
+public:
+    explicit FOpenGLFramebufferCache(std::uint64_t generation) : generation_(generation) {}
+    ~FOpenGLFramebufferCache();
+    unsigned Acquire(const FRHIRenderPassDesc& pass);
+    void Invalidate(std::uint64_t resourceId);
+    FRHIFramebufferStats Stats() const { return {allocations_,releases_,static_cast<std::uint64_t>(entries_.size())}; }
+private:
+    std::uint64_t generation_;
+    std::uint64_t allocations_=0, releases_=0;
+    std::map<std::vector<std::uint64_t>, unsigned> entries_;
+    std::unordered_set<std::uint64_t> watchedTextures_;
+};
+
 class FOpenGLDevice final : public FRHIDevice
 {
 public:
@@ -29,6 +45,8 @@ public:
     ~FOpenGLDevice() override;
     static glm::mat4 ClipSpaceCorrectionMatrix();
     glm::mat4 ClipSpaceCorrection() const override;
+    std::unique_ptr<FRHICommandList> CreateCommandList() override;
+    bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
@@ -36,10 +54,15 @@ public:
     bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
     FGlobalShaderMap* GlobalShaderMap() override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
+    void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;
     void GeometryLimits(int&, int&) const override;
+    void RenderTargetLimits(int&, int&, int&) const override;
     std::uint64_t ContextGeneration() const override { return generation_; }
+    bool IsContextActive() const override;
+    FRHIFramebufferStats FramebufferStats() const override { return framebufferCache_->Stats(); }
 private:
+    std::shared_ptr<FOpenGLFramebufferCache> framebufferCache_;
     std::unique_ptr<FGlobalShaderMap> shaderMap_;
     struct FPipelineEntry;
     std::uint64_t generation_;

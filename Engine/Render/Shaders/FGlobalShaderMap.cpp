@@ -1,4 +1,8 @@
 #include "FGlobalShaderMap.h"
+#include "../../RHI/Vulkan/FVulkanDevice.h"
+#include "../../RHI/Vulkan/FVulkanShader.h"
+#include <iostream>
+#include <set>
 
 namespace {
 bool InjectPermutation(const char* source, const std::vector<const char*>& dimensions,
@@ -28,6 +32,16 @@ bool FGlobalShaderMap::Init(FRHIDevice& device, std::string& diagnostic) {
         for (std::uint32_t id = 0; id < count; ++id) {
             if (!type->shouldCompilePermutation(id)) continue;
             FCompiledGlobalShader shader; auto desc=type->description(); desc.permutationId=id;
+            if (dynamic_cast<FVulkanDevice*>(&device)) {
+                FVulkanShaderModuleSet available;
+                std::string unavailable;
+                if (!desc.shaderName || !*desc.shaderName || !LoadVulkanShader(desc.shaderName, id, available, unavailable)) {
+                    if (!unavailable.empty() && unavailable.find("SPIR-V missing:") != 0) { diagnostic=unavailable; shaders_.clear(); return false; }
+                    static std::set<std::string> reported;
+                    if (reported.insert(type->name).second) std::cerr << "[Vulkan] shader unavailable: " << type->name << '\n';
+                    continue;
+                }
+            }
             std::string vertex, geometry, fragment;
             if (!InjectPermutation(desc.vertexSource,dimensions,id,vertex,diagnostic) ||
                 !InjectPermutation(desc.geometrySource,dimensions,id,geometry,diagnostic) ||

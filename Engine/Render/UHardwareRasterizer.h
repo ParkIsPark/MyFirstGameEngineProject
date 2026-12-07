@@ -19,7 +19,7 @@ struct Material;
 class UGPUMeshCache;
 class UHardwareGBuffer;
 
-class FOpenGLMeshUploadAdapter final : public IMeshGPUUploadAdapter
+class FRHIMeshUploadAdapter final : public IMeshGPUUploadAdapter
 {
 public:
     std::uint64_t ActiveContextGeneration() const noexcept override;
@@ -84,18 +84,18 @@ public:
     bool RenderDepthPrePass(const FRenderScene&, UGPUMeshCache&, FRHITexture& depth,
                             std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string* diagnostic = nullptr);
     bool RenderForwardBasePass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&,
-                               FRHITexture& color, FRHITexture& depth, unsigned sky,
+                               FRHITexture& color, FRHITexture& depth, FRHITexture* sky,
                                std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr,
                                const FPointShadowParameters* shadow = nullptr);
     bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
                            const glm::vec3& light, float nearPlane, float farPlane,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
-                                 FRHITexture& depth, unsigned sky, bool depthView,
+                                 FRHITexture& depth, FRHITexture* sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
 
-    bool IsReady() const { return program_ != 0; }
-    unsigned Program() const { return program_; }
+    bool IsReady() const { return opaquePipeline_ != nullptr; }
+    FRHIGraphicsPipeline* PipelineForTesting() const { return opaquePipeline_; }
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
     std::uint64_t MaterialTextureUploads() const { return materialTextureUploads_; }
     std::uint64_t MaterialTextureUploadFailures() const { return materialTextureUploadFailures_; }
@@ -109,10 +109,10 @@ public:
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
     std::size_t OwnedMaterialTextureCount() const { return materialTextures_.size(); }
-    unsigned MaterialTextureForTesting(const Material* material) const
+    FRHITexture* MaterialTextureForTesting(const Material* material) const
     {
         const auto found = materialTextures_.find(material);
-        return found == materialTextures_.end() ? 0u : found->second.texture ? found->second.texture->NativeHandle() : 0u;
+        return found == materialTextures_.end() ? nullptr : found->second.texture.get();
     }
     void InjectNextMaterialTextureUploadFailureForTesting() {
         failNextMaterialTextureUploadForTesting_ = true;
@@ -122,7 +122,7 @@ private:
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
-                          unsigned sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FPointShadowParameters* shadow = nullptr);
+                          FRHITexture* sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FPointShadowParameters* shadow = nullptr);
     void UploadMaterial(const FResolvedRenderMaterial& material,
                         FRHITexture* texture, FBaseShader::FParameters& params) const;
     bool ResolveMaterialTexture(const Material* material,
@@ -144,8 +144,6 @@ private:
     std::array<FRHIGraphicsPipeline*,3> shadowVariants_{};
     std::array<FRHIGraphicsPipeline*,3> opaqueVariants_{}, translucentVariants_{};
     std::array<FRHIGraphicsPipeline*,3> forwardOpaqueVariants_{}, forwardTranslucentVariants_{};
-    unsigned program_ = 0;
-    unsigned depthProgram_ = 0;
     static constexpr int ShaderPointLightCapacity = 16;
     std::uint64_t contextGeneration_ = 0;
     struct FMaterialTextureResource
