@@ -382,4 +382,5 @@
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\UHybridPass.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile></ItemGroup>
 </Project>

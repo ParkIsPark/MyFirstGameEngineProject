@@ -14,7 +14,7 @@
 #include <vector>
 
 class ACamera;
-class FOpenGLRayTracingBackendFactory;
+class FSceneRayBackendFactory;
 class FRayEffectsScheduler;
 class FStderrRayEffectsWarningSink;
 class FRHIMeshUploadAdapter;
@@ -229,7 +229,7 @@ private:
     std::unique_ptr<UHardwareRasterizer> hardwareRasterizer_;
     std::unique_ptr<URasterLightingPass> rasterLightingPass_;
     std::unique_ptr<UHybridPresentationPass> hybridPresentationPass_;
-    std::unique_ptr<FOpenGLRayTracingBackendFactory> rayBackendFactory_;
+    std::unique_ptr<FSceneRayBackendFactory> rayBackendFactory_;
     std::unique_ptr<FStderrRayEffectsWarningSink> rayWarningSink_;
     std::unique_ptr<FRayEffectsScheduler> rayEffectsScheduler_;
     std::unique_ptr<URayEffectsReconstruction> rayEffectsReconstruction_;

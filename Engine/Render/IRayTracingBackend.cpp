@@ -242,9 +242,6 @@ void FRayEffectsScheduler::Shutdown() noexcept
     automaticFallbackReason_.clear();
 }
 
-#if defined(ENGINE_WITH_GL) && !ENGINE_WITH_GL
-FOpenGLRayTracingBackendFactory::FOpenGLRayTracingBackendFactory() = default;
-#endif
 void FStderrRayEffectsWarningSink::Warn(const std::string& warning)
 {
     std::fprintf(stderr, "[Renderer] warning: %s\n", warning.c_str());

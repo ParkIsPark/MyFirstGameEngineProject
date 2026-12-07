@@ -42,4 +42,3 @@ struct FState
         for(int i=0;i<DrawBuffers;++i){if(blend[i])glEnablei(GL_BLEND,i);else glDisablei(GL_BLEND,i);glColorMaski(i,colorMask[i][0],colorMask[i][1],colorMask[i][2],colorMask[i][3]);}
     }
 };
-

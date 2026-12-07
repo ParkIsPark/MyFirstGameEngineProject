@@ -262,9 +262,12 @@ const FBackendSelection& Engine::ResolveRayTracingBackend(ERayTracingBackend req
             next.selected=ERayTracingBackend::ComputeGL43;
             next.available=next.rayTracingEnabled=true;
         }
-    } else {
+    }
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+    else {
         next=SelectRayTracingBackend(requested, graphicsCapabilities_);
     }
+#endif
     const bool changed = next.requested != backendSelection_.requested ||
         next.selected != backendSelection_.selected ||
         next.available != backendSelection_.available ||

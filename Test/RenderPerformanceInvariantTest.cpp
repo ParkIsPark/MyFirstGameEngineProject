@@ -128,8 +128,9 @@ static void CheckFinalRendererSourceInvariants()
     const std::string gl43Cpp = ReadSource("Engine/Render/OpenGL/UGL43RayTracingBackend.cpp");
     const std::string rayCommon = ReadSource("Engine/Render/OpenGL/FRayEffectsBackendCommon.h");
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
+    const std::string reconstructionState = ReadSource("Engine/Render/OpenGL/FOpenGLReconstructionState.h");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
-        gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
+        gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp + reconstructionState;
     const std::string rhiCommandCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.cpp");
     const std::string rhiStateCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLStateScope.cpp");
     const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
@@ -141,7 +142,7 @@ static void CheckFinalRendererSourceInvariants()
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
         "bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,FRHIDevice& device");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
-    const std::string reconstructionRestore = FunctionBody(ReadSource("Engine/Render/OpenGL/FOpenGLReconstructionState.h"), "~FState()");
+    const std::string reconstructionRestore = FunctionBody(reconstructionState, "~FState()");
     const auto operationalDisablesSRGB = [](const std::string& function) {
         return CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             function.find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos;

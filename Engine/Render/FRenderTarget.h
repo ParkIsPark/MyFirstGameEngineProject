@@ -63,7 +63,8 @@ public:
 
     static FRenderTarget DefaultFramebuffer(int width,
                                             int height,
-                                            std::uint64_t contextGeneration);
+                                            std::uint64_t contextGeneration,
+                                            bool useGLAdapter = true);
     static FRenderTarget TextureViewport(FRHIDevice& device, int width,
                                          int height,
                                          std::uint64_t contextGeneration);
@@ -110,7 +111,7 @@ private:
                   int width,
                   int height,
                   std::uint64_t contextGeneration,
-                  IRenderTargetGLAdapter& adapter);
+                  IRenderTargetGLAdapter* adapter);
     bool AllocateTextureAttachments();
     void MoveFrom(FRenderTarget&& other) noexcept;
 

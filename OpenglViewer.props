@@ -6,7 +6,7 @@
     <!-- Output to the consuming solution's bin\ (project-local), not the engine's. -->
     <OutDir>$(SolutionDir)bin\</OutDir>
     <EngineWithGL Condition="'$(EngineWithGL)' == ''">true</EngineWithGL>
-    <EngineGLEnabled Condition="'$(EngineWithGL)' == 'true' Or '$(MSBuildProjectName)' == 'Test'">1</EngineGLEnabled>
+    <EngineGLEnabled Condition="'$(EngineWithGL)' == 'true' Or '$(EngineGLHarness)' == 'true'">1</EngineGLEnabled>
     <EngineGLEnabled Condition="'$(EngineGLEnabled)' == ''">0</EngineGLEnabled>
   </PropertyGroup>
   <ItemDefinitionGroup>

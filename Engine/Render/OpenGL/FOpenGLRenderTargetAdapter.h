@@ -11,12 +11,7 @@ class FOpenGLRenderTargetAdapter final : public IRenderTargetGLAdapter
 public:
     std::uint64_t ActiveContextGeneration() const noexcept override
     {
-        return activeGeneration_;
-    }
-
-    void SetActiveContextGeneration(std::uint64_t generation) noexcept
-    {
-        activeGeneration_ = generation;
+        return ActiveRenderTargetContextGeneration();
     }
 
     bool AllocateTextureViewport(int width, int height,
@@ -63,9 +58,6 @@ public:
         (void)state;
 #endif
     }
-
-private:
-    std::uint64_t activeGeneration_ = 0;
 };
 
 FOpenGLRenderTargetAdapter& DefaultAdapter()
@@ -74,4 +66,3 @@ FOpenGLRenderTargetAdapter& DefaultAdapter()
     return adapter;
 }
 } // namespace
-

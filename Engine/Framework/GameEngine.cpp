@@ -29,7 +29,7 @@ void GameEngine::OnStartup()
 {
     if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
     worldRenderer_.Init();
-    backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration());
+    backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration(), !VulkanDevice());
     FRenderQualityCVars::Register("Game");
     gGameQuality = &renderQuality_;
     static bool sinkRegistered = false;

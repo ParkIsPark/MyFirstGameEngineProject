@@ -11,8 +11,10 @@
 #include "UHybridPresentationPass.h"
 #include "URasterLightingPass.h"
 #include "URayEffectsReconstruction.h"
-#include "IRayTracingBackend.h"
 #include "UVulkanRayTracingBackend.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+#include "OpenGL/UGL33RayTracingBackend.h"
+#endif
 #include "UGPUMeshCache.h"
 #include "UWorld.h"
 #include "FScene.h"
@@ -30,6 +32,40 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+class FSceneRayBackendFactory final : public IRayTracingBackendFactory
+{
+public:
+    void BindVulkan(FRHIDevice& device) {
+        delegate_.reset();
+        vulkanCreator_ = [&device] { return std::make_unique<UVulkanRayTracingBackend>(device); };
+    }
+    void BindGL() {
+        vulkanCreator_ = {};
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+        delegate_ = std::make_unique<FOpenGLRayTracingBackendFactory>();
+#else
+        delegate_.reset();
+#endif
+    }
+    void Clear() { vulkanCreator_ = {}; delegate_.reset(); }
+    std::unique_ptr<IRayTracingBackend> Create(ERayTracingBackend backend, std::string* diagnostic) override {
+        if (vulkanCreator_) {
+            if (backend == ERayTracingBackend::ComputeGL43) {
+                if (diagnostic) diagnostic->clear();
+                return vulkanCreator_();
+            }
+            if (diagnostic) *diagnostic = "Requested ray-effects backend is unavailable on Vulkan";
+            return {};
+        }
+        if (delegate_) return delegate_->Create(backend, diagnostic);
+        if (diagnostic) *diagnostic = "No ray-effects backend is bound";
+        return {};
+    }
+private:
+    std::function<std::unique_ptr<IRayTracingBackend>()> vulkanCreator_;
+    std::unique_ptr<IRayTracingBackendFactory> delegate_;
+};
 
 namespace
 {
@@ -438,7 +474,7 @@ FSceneRenderer::FSceneRenderer()
       hardwareRasterizer_(std::make_unique<UHardwareRasterizer>()),
       rasterLightingPass_(std::make_unique<URasterLightingPass>()),
       hybridPresentationPass_(std::make_unique<UHybridPresentationPass>()),
-      rayBackendFactory_(std::make_unique<FOpenGLRayTracingBackendFactory>()),
+      rayBackendFactory_(std::make_unique<FSceneRayBackendFactory>()),
       rayWarningSink_(std::make_unique<FStderrRayEffectsWarningSink>()),
       rayEffectsScheduler_(std::make_unique<FRayEffectsScheduler>(
           *rayBackendFactory_, *rayWarningSink_)),
@@ -460,10 +496,10 @@ void FSceneRenderer::SetDevice(FRHIDevice& device)
 {
     assert(!initialized_);
     comparisonDevice_=&device;
-    if (dynamic_cast<FVulkanDevice*>(&device)) {
-        *rayBackendFactory_ = FOpenGLRayTracingBackendFactory({},
-            [&device] { return std::make_unique<UVulkanRayTracingBackend>(device); });
-    } else if (rayBackendFactory_) *rayBackendFactory_ = FOpenGLRayTracingBackendFactory();
+    if (rayBackendFactory_) {
+        if (dynamic_cast<FVulkanDevice*>(&device)) rayBackendFactory_->BindVulkan(device);
+        else rayBackendFactory_->BindGL();
+    }
 }
 
 FSceneRenderer::FSceneRenderer(FRHIDevice& device) : FSceneRenderer()
@@ -552,6 +588,7 @@ void FSceneRenderer::Init()
         return;
     }
     if (initialized_ || !executor_) return;
+    if (rayBackendFactory_ && !comparisonDevice_) rayBackendFactory_->BindGL();
     executor_->Init();
     initialized_ = true;
     PublishStats();
@@ -566,7 +603,7 @@ void FSceneRenderer::Shutdown() noexcept
     }
     if (!executor_) return;
     if (rayEffectsScheduler_) rayEffectsScheduler_->Shutdown();
-    if (rayBackendFactory_) *rayBackendFactory_ = FOpenGLRayTracingBackendFactory();
+    if (rayBackendFactory_) rayBackendFactory_->Clear();
     if (rayEffectsReconstruction_) rayEffectsReconstruction_->Shutdown();
     if (temporalSequence_) temporalSequence_->Reset();
     if (hardwareMeshCache_) hardwareMeshCache_->Clear();

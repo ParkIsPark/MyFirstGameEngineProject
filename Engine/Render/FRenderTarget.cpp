@@ -3,30 +3,33 @@
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLDevice.h"
 #endif
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "OpenGL/FOpenGLRenderTargetAdapter.h"
+#endif
 #include "RenderCommand.h"
 
 
 
 #include <utility>
 
+namespace { std::uint64_t activeContextGeneration = 0; }
 void SetActiveRenderTargetContextGeneration(std::uint64_t generation) noexcept
 {
-    DefaultAdapter().SetActiveContextGeneration(generation);
+    activeContextGeneration = generation;
 }
 
 std::uint64_t ActiveRenderTargetContextGeneration() noexcept
 {
-    return DefaultAdapter().ActiveContextGeneration();
+    return activeContextGeneration;
 }
 
 FRenderTarget::FRenderTarget(ERenderTargetKind kind,
                              int width,
                              int height,
                              std::uint64_t contextGeneration,
-                             IRenderTargetGLAdapter& adapter)
+                             IRenderTargetGLAdapter* adapter)
     : kind_(kind), width_(width), height_(height),
-      contextGeneration_(contextGeneration), adapter_(&adapter)
+      contextGeneration_(contextGeneration), adapter_(adapter)
 {
 }
 
@@ -52,15 +55,22 @@ FRenderTarget& FRenderTarget::operator=(FRenderTarget&& other) noexcept
 
 FRenderTarget FRenderTarget::DefaultFramebuffer(int width,
                                                 int height,
-                                                std::uint64_t contextGeneration)
+                                                std::uint64_t contextGeneration,
+                                                bool useGLAdapter)
 {
+    IRenderTargetGLAdapter* adapter = nullptr;
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+    if (useGLAdapter) adapter = &DefaultAdapter();
+#else
+    (void)useGLAdapter;
+#endif
     return FRenderTarget(ERenderTargetKind::DefaultFramebuffer,
-                         width, height, contextGeneration, DefaultAdapter());
+                         width, height, contextGeneration, adapter);
 }
 
 FRenderTarget FRenderTarget::ExternalTexture(FRHITexture& texture, std::uint64_t contextGeneration)
 {
-    FRenderTarget result(ERenderTargetKind::RHITexture, texture.Desc().width, texture.Desc().height, contextGeneration, DefaultAdapter());
+    FRenderTarget result(ERenderTargetKind::RHITexture, texture.Desc().width, texture.Desc().height, contextGeneration, nullptr);
     result.attachments_.colorResource=std::shared_ptr<FRHITexture>(&texture, [](FRHITexture*) {});
     return result;
 }
@@ -69,11 +79,15 @@ FRenderTarget FRenderTarget::TextureViewport(FRHIDevice& device, int width,
                                              int height,
                                              std::uint64_t contextGeneration)
 {
-    FRenderTarget result(ERenderTargetKind::TextureViewport, width, height, contextGeneration, DefaultAdapter());
-    result.device_ = &device;
+    IRenderTargetGLAdapter* adapter = nullptr;
+    bool usesGL = false;
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
-    result.deviceUsesGL_ = dynamic_cast<FOpenGLDevice*>(&device) != nullptr;
+    usesGL = dynamic_cast<FOpenGLDevice*>(&device) != nullptr;
+    if (usesGL) adapter = &DefaultAdapter();
 #endif
+    FRenderTarget result(ERenderTargetKind::TextureViewport, width, height, contextGeneration, adapter);
+    result.device_ = &device;
+    result.deviceUsesGL_ = usesGL;
     if (!result.AllocateTextureAttachments()) { result.width_ = 0; result.height_ = 0; }
     return result;
 }
@@ -84,7 +98,7 @@ FRenderTarget FRenderTarget::TextureViewport(int width,
                                              IRenderTargetGLAdapter& adapter)
 {
     FRenderTarget result(ERenderTargetKind::TextureViewport,
-                         width, height, contextGeneration, adapter);
+                         width, height, contextGeneration, &adapter);
     if (!result.AllocateTextureAttachments())
     {
         result.width_ = 0;
@@ -174,11 +188,12 @@ void FRenderTarget::Release() noexcept
         return;
     }
     End();
-    if (adapter_ && (device_ && !deviceUsesGL_ ? true : adapter_->ActiveContextGeneration() == contextGeneration_)
-        && (attachments_.framebuffer || attachments_.colorTexture
+    const bool canRelease = device_ && !deviceUsesGL_ ? true :
+        adapter_ && adapter_->ActiveContextGeneration() == contextGeneration_;
+    if (canRelease && (attachments_.framebuffer || attachments_.colorTexture
             || attachments_.depthAttachment || (device_ && attachments_.colorResource)))
     {
-        adapter_->DeleteTextureViewport(attachments_);
+        if (adapter_) adapter_->DeleteTextureViewport(attachments_);
         releasedResources_ += OwnedAttachmentCount();
         ++resourceRevision_;
     }
@@ -197,7 +212,7 @@ bool FRenderTarget::AllocateTextureAttachments()
         FlushRenderingCommands();
         return *result;
     }
-    if (kind_ != ERenderTargetKind::TextureViewport || !adapter_
+    if (kind_ != ERenderTargetKind::TextureViewport || (!device_ && !adapter_)
         || width_ <= 0 || height_ <= 0 || contextGeneration_ == 0
         || (!device_ && adapter_->ActiveContextGeneration() != contextGeneration_))
         return false;

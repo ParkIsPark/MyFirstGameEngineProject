@@ -442,4 +442,5 @@
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLContext.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLReconstructionState.h" /></ItemGroup>
+  <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp" /></ItemGroup>
 </Project>
