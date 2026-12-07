@@ -55,6 +55,7 @@
 #include "../Script/UScriptSubsystem.h"
 
 #include <cstdio>
+#include <cfloat>
 #include <cctype>
 #include <cmath>
 #include <sstream>
@@ -769,7 +770,11 @@ void EditorEngine::Render()
     if (!imguiReady_) return;
     viewportClient_.Draw(worldRenderer_);
     uiFrame_.BeginFrame();
-    if (comparisonMode_) ImGui::GetIO().Framerate=60.f;
+    if (comparisonMode_) {
+        ImGui::GetIO().Framerate=60.f;
+        // NoMouse suppresses ImGui hovering but leaves MousePos available to overlays.
+        ImGui::GetIO().MousePos=ImVec2(-FLT_MAX,-FLT_MAX);
+    }
     DrawUI();
     uiFrame_.EndFrame();
 }
