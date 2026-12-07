@@ -29,6 +29,7 @@
         $(EngineRootDir)Engine\RayTracing;
         $(EngineRootDir)Engine\Render;
         $(EngineRootDir)Engine\Render\RDG;
+        $(EngineRootDir)Engine\Render\Shaders;
         $(EngineRootDir)Engine\RHI;
         $(EngineRootDir)Engine\RHI\OpenGL;
         $(EngineRootDir)Engine\Import;

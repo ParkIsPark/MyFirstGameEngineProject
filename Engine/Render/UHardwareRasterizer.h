@@ -3,6 +3,7 @@
 #include "FGPUMeshResource.h"
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
+#include "FShaderType.h"
 
 #include <array>
 #include <memory>
@@ -105,7 +106,7 @@ public:
 private:
     void UploadMaterial(const FRenderMeshInstance& instance,
                         const FResolvedRenderMaterial& material,
-                        std::uint32_t materialIdentity, const FRHITexture* texture, FRHICommandList& commands) const;
+                        std::uint32_t materialIdentity, FRHITexture* texture, FBaseShader::FParameters& params) const;
     bool ResolveMaterialTexture(const Material* material,
                                 std::uint64_t contextGeneration,
                                 float requestedAnisotropy,
@@ -120,23 +121,7 @@ private:
     FRHIGraphicsPipeline* translucentPipeline_ = nullptr;
     unsigned program_ = 0;
     unsigned depthProgram_ = 0;
-    int depthModel_ = -1, depthView_ = -1, depthProjection_ = -1;
     static constexpr int ShaderPointLightCapacity = 16;
-    struct FUniformLocations
-    {
-        int eye = -1, view = -1, projection = -1, pointLightCount = -1;
-        int model = -1, normalTransform = -1, shadingModel = -1, objectIdentity = -1;
-        int albedo = -1, ambient = -1, specular = -1, emissive = -1;
-        int shininess = -1, mirrorFactor = -1, materialIdentity = -1;
-        int uvTiling = -1, repeatDiffuseTexture = -1, hasDiffuseTexture = -1;
-        int diffuseTexture = -1;
-        struct FPointLight
-        {
-            int position = -1;
-            int source = -1;
-        };
-        std::array<FPointLight, ShaderPointLightCapacity> pointLights{};
-    } uniforms_;
     std::uint64_t contextGeneration_ = 0;
     struct FMaterialTextureResource
     {

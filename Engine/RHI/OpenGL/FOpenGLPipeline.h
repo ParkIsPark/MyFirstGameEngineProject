@@ -2,6 +2,7 @@
 #include "RHIResources.h"
 #include <string>
 #include <memory>
+#include <unordered_set>
 
 class FOpenGLPipeline final : public FRHIGraphicsPipeline
 {
@@ -15,4 +16,5 @@ public:
     std::uint64_t generation;
     FRHIGraphicsPipelineDesc desc;
     std::string vertex, geometry, fragment;
+    std::unordered_set<std::string> warnedInactiveUniforms;
 };

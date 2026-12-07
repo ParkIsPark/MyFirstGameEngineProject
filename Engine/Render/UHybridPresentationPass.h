@@ -69,6 +69,8 @@ private:
 
     std::shared_ptr<FRHIDevice> compatibilityDevice_;
     unsigned presentationProgram_ = 0;
+    int presentationExposure_ = -1;
+    int presentationDepthView_ = -1;
     unsigned fullscreenVAO_ = 0;
     unsigned framebuffer_ = 0;
     unsigned hdrTexture_ = 0;

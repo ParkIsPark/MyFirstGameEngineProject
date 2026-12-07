@@ -7,6 +7,7 @@
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
 #include "FOpenGLDevice.h"
+#include "FGlobalShaderMap.h"
 #include "FOpenGLCommandList.h"
 
 #include <GL/glew.h>
@@ -295,11 +296,8 @@ bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
     if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration) ForgetCurrentResources();
     FStateGuard restore;
     std::string error;
-    FRHIGraphicsPipelineDesc desc;
-    desc.vertexSource = HybridPresentationShaders::FullscreenVertex;
-    desc.fragmentSource = HybridPresentationShaders::CompositeFragment;
-    desc.colorFormats = {ERHIPixelFormat::RGBA16F};
-    if (!device.GetOrCreatePipeline(desc,error)) { if (diagnostic) *diagnostic=error; return false; }
+    auto* map=device.GlobalShaderMap();
+    if (!map || !map->Init(device,error) || !TShaderRef<FCompositeShader>(*map)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader unavailable" : error; return false; }
     GLuint candidatePresentation = 0;
     if (!LinkProgram(HybridPresentationShaders::PresentationFragment, "presentation fragment", candidatePresentation, error)) {
         if (candidatePresentation) glDeleteProgram(candidatePresentation);
@@ -320,6 +318,8 @@ bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
     contextGeneration_ = contextGeneration;
     glUseProgram(presentationProgram_);
     glUniform1i(glGetUniformLocation(presentationProgram_, "uHDRInput"), 0);
+    presentationExposure_=glGetUniformLocation(presentationProgram_, "uExposureEV");
+    presentationDepthView_=glGetUniformLocation(presentationProgram_, "uDepthView");
     if (!CollectError("Hybrid presentation uniforms", diagnostic)) {
         DeleteCurrentResources();
         return false;
@@ -431,13 +431,11 @@ bool UHybridPresentationPass::CompositeHDR(
     const bool hasShadowedDirect = validEffect(rayEffects.shadowedDirectTarget);
     const bool hasGI = validEffect(rayEffects.globalIlluminationTarget);
     const bool hasOptical = validEffect(rayEffects.opticalContributionTarget);
-    FRHIGraphicsPipelineDesc pipelineDesc;
-    pipelineDesc.vertexSource = HybridPresentationShaders::FullscreenVertex;
-    pipelineDesc.fragmentSource = HybridPresentationShaders::CompositeFragment;
-    pipelineDesc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    auto* map=device.GlobalShaderMap();
     std::string error;
-    FRHIGraphicsPipeline* pipeline = device.GetOrCreatePipeline(pipelineDesc, error);
-    if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
+    if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader map unavailable" : error; return false; }
+    TShaderRef<FCompositeShader> shader(*map);
+    if (!shader) { if (diagnostic) *diagnostic="Composite shader unavailable"; return false; }
     FRHITexture* position = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
     if (!position) { if (diagnostic) *diagnostic="Hybrid HDR composite missing position texture"; return false; }
     const FRHITextureDesc textureDesc;
@@ -446,17 +444,13 @@ bool UHybridPresentationPass::CompositeHDR(
     FOpenGLExternalTexture gi(textureDesc,static_cast<unsigned>(hasGI ? rayEffects.globalIlluminationTarget->identity : 0));
     FOpenGLExternalTexture optical(textureDesc,static_cast<unsigned>(hasOptical ? rayEffects.opticalContributionTarget->identity : 0));
     FOpenGLExternalTexture emissive(textureDesc,static_cast<unsigned>(raster.emissiveTarget.identity));
-    const FRHITexture* textures[] = {position,&ambient,&direct,&gi,&optical,&emissive};
-    const char* samplers[] = {"uPositionCoverage", "uEnvironmentAmbient", "uSelectedDirect", "uGIRadiance", "uOpticalContribution", "uEmissive"};
+    FCompositeShader::FParameters params;
+    params.uPositionCoverage=position; params.uEnvironmentAmbient=&ambient; params.uSelectedDirect=&direct;
+    params.uGIRadiance=&gi; params.uOpticalContribution=&optical; params.uEmissive=&emissive;
+    params.uHasGIRadiance=hasGI ? 1 : 0; params.uHasOpticalContribution=hasOptical ? 1 : 0;
     FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
-    commands.BeginRenderPass(pass);
-    commands.SetPipeline(*pipeline);
-    for (unsigned i=0;i<TextureUnitCount;++i) {
-        commands.SetTexture(i,*textures[i]);
-        commands.SetUniform(pipeline->UniformLocation(samplers[i]),static_cast<int>(i));
-    }
-    commands.SetUniform(pipeline->UniformLocation("uHasGIRadiance"),hasGI ? 1 : 0);
-    commands.SetUniform(pipeline->UniformLocation("uHasOpticalContribution"),hasOptical ? 1 : 0);
+    commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
+    commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
     commands.Draw(3);
     commands.EndRenderPass();
     if (!commands.CheckError("Hybrid HDR composite",error)) { if (diagnostic) *diagnostic=error; return false; }
@@ -488,8 +482,8 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(hdrInput.identity));
     glBindSampler(0, 0);
-    glUniform1f(glGetUniformLocation(presentationProgram_, "uExposureEV"), quality.exposureEV);
-    glUniform1i(glGetUniformLocation(presentationProgram_, "uDepthView"), quality.depthView ? 1 : 0);
+    glUniform1f(presentationExposure_, quality.exposureEV);
+    glUniform1i(presentationDepthView_, quality.depthView ? 1 : 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     if (!CollectError("Hybrid presentation", diagnostic)) return false;
     if (diagnostic) diagnostic->clear();
@@ -527,6 +521,7 @@ std::uint64_t UHybridPresentationPass::ResourceIdentity() const
 void UHybridPresentationPass::ForgetCurrentResources() noexcept
 {
     presentationProgram_ = 0;
+    presentationExposure_ = presentationDepthView_ = -1;
     fullscreenVAO_ = 0;
     framebuffer_ = 0;
     hdrTexture_ = 0;

@@ -4,6 +4,7 @@
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
 #include "FOpenGLDevice.h"
+#include "FGlobalShaderMap.h"
 #include "FOpenGLCommandList.h"
 #include "FMeshRenderData.h"
 #include "FTransform.h"
@@ -187,25 +188,17 @@ UHardwareRasterizer::~UHardwareRasterizer() noexcept
 
 void UHardwareRasterizer::UploadMaterial(const FRenderMeshInstance& instance,
                                         const FResolvedRenderMaterial& material,
-                                        std::uint32_t materialIdentity, const FRHITexture* texture,
-                                        FRHICommandList& commands) const
+                                        std::uint32_t materialIdentity, FRHITexture* texture,
+                                        FBaseShader::FParameters& params) const
 {
-    commands.SetUniform(uniforms_.albedo, material.albedo);
-    commands.SetUniform(uniforms_.ambient, material.ambient);
-    commands.SetUniform(uniforms_.specular, material.specularColor);
-    commands.SetUniform(uniforms_.emissive, material.emissive);
-    commands.SetUniform(uniforms_.shininess, material.shininess);
-    commands.SetUniform(uniforms_.mirrorFactor, material.mirrorFactor);
-    commands.SetUniform(uniforms_.materialIdentity, materialIdentity);
-    glm::vec2 tiling = instance.uvTiling;
-    bool repeat = true;
-    if (material.source) { tiling *= material.source->uvTiling; repeat = material.source->wrapMode == EWrapMode::Repeat; }
-    commands.SetUniform(uniforms_.uvTiling, tiling);
-    commands.SetUniform(uniforms_.repeatDiffuseTexture, repeat ? 1 : 0);
-    commands.SetUniform(uniforms_.hasDiffuseTexture, texture ? 1 : 0);
-    FRHITextureDesc emptyDesc;
-    FOpenGLExternalTexture empty(emptyDesc, 0);
-    commands.SetTexture(0, texture ? *texture : static_cast<const FRHITexture&>(empty));
+    params.uAlbedo=material.albedo; params.uAmbient=material.ambient;
+    params.uSpecular=material.specularColor; params.uEmissive=material.emissive;
+    params.uShininess=material.shininess; params.uMirrorFactor=material.mirrorFactor;
+    params.uMaterialIdentity=materialIdentity; params.uUVTiling=instance.uvTiling;
+    bool repeat=true;
+    if (material.source) { params.uUVTiling*=material.source->uvTiling; repeat=material.source->wrapMode==EWrapMode::Repeat; }
+    params.uRepeatDiffuseTexture=repeat ? 1 : 0; params.uHasDiffuseTexture=texture ? 1 : 0;
+    params.uDiffuseTexture=texture;
 }
 
 bool UHardwareRasterizer::Init(std::uint64_t generation, std::string* diagnostic)
@@ -227,7 +220,7 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     }
     if (program_ && contextGeneration_ == generation && device_ == &device) return true;
     if (program_) { ClearMaterialTextures(); program_ = depthProgram_ = 0; }
-    device_ = &device; contextGeneration_ = generation; uniforms_ = {};
+    device_ = &device; contextGeneration_ = generation;
     int components=0, textureUnits=0; device.GeometryLimits(components,textureUnits);
     if (textureUnits < 2 || components < 160) {
         if (diagnostic) *diagnostic = "Hardware raster Gouraud/Flat lighting exceeds geometry-stage GL3.3 limits";
@@ -235,33 +228,15 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     }
     pointLightLimit_ = std::min(ShaderPointLightCapacity, std::max(1, (components-64)/6));
     std::string error;
-    FRHIGraphicsPipelineDesc depth; depth.vertexSource=HardwareRasterShaders::Vertex;
-    depth.depthTest=true; depth.depthWrite=true; depth.depthCompare=ERHIDepthCompare::Less;
-    depth.colorWriteMask.fill(0);
-    depthPipeline_=device.GetOrCreatePipeline(depth,error);
-    const std::string geometrySource=SharedLightingShaderSource::BuildHardwareGeometryShader();
-    FRHIGraphicsPipelineDesc base; base.vertexSource=HardwareRasterShaders::Vertex;
-    base.geometrySource=geometrySource.c_str(); base.fragmentSource=HardwareRasterShaders::Fragment;
-    base.depthTest=true; base.depthWrite=false; base.depthCompare=ERHIDepthCompare::Equal;
-    opaquePipeline_=device.GetOrCreatePipeline(base,error);
-    base.depthWrite=true; base.depthCompare=ERHIDepthCompare::Less;
-    translucentPipeline_=device.GetOrCreatePipeline(base,error);
-    if (!depthPipeline_ || !opaquePipeline_ || !translucentPipeline_) {
-        if (diagnostic) *diagnostic=error; depthPipeline_=opaquePipeline_=translucentPipeline_=nullptr; contextGeneration_=0; device_=nullptr; return false;
-    }
+    auto* map=device.GlobalShaderMap();
+    if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Global shader map unavailable" : error; contextGeneration_=0; device_=nullptr; return false; }
+    TShaderRef<FDepthShader> depth(*map); TShaderRef<FBaseShader> base(*map);
+    if (!depth || !base) { if (diagnostic) *diagnostic="Raster shaders unavailable"; contextGeneration_=0; device_=nullptr; return false; }
+    depthPipeline_=&depth.Pipeline(); opaquePipeline_=&base.Pipeline();
+    auto translucent=FBaseShader::Description(); translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
+    translucentPipeline_=device.GetOrCreatePipeline(translucent,error);
+    if (!translucentPipeline_) { if (diagnostic) *diagnostic=error; depthPipeline_=opaquePipeline_=nullptr; contextGeneration_=0; device_=nullptr; return false; }
     program_=opaquePipeline_->NativeHandle(); depthProgram_=depthPipeline_->NativeHandle();
-    auto location=[&](const char* n){ return opaquePipeline_->UniformLocation(n); };
-    depthModel_=depthPipeline_->UniformLocation("uModel"); depthView_=depthPipeline_->UniformLocation("uView"); depthProjection_=depthPipeline_->UniformLocation("uProjection");
-    uniforms_.eye=location("uEye"); uniforms_.view=location("uView"); uniforms_.projection=location("uProjection");
-    uniforms_.pointLightCount=location("uPointLightCount"); uniforms_.model=location("uModel"); uniforms_.normalTransform=location("uNormalTransform");
-    uniforms_.shadingModel=location("uShadingModel"); uniforms_.objectIdentity=location("uObjectIdentity");
-    uniforms_.albedo=location("uAlbedo"); uniforms_.ambient=location("uAmbient"); uniforms_.specular=location("uSpecular"); uniforms_.emissive=location("uEmissive");
-    uniforms_.shininess=location("uShininess"); uniforms_.mirrorFactor=location("uMirrorFactor"); uniforms_.materialIdentity=location("uMaterialIdentity");
-    uniforms_.uvTiling=location("uUVTiling"); uniforms_.repeatDiffuseTexture=location("uRepeatDiffuseTexture"); uniforms_.hasDiffuseTexture=location("uHasDiffuseTexture"); uniforms_.diffuseTexture=location("uDiffuseTexture");
-    for(int i=0;i<pointLightLimit_;++i) {
-        auto p="uPointLightPositions["+std::to_string(i)+"]"; auto q="uPointLightSources["+std::to_string(i)+"]";
-        uniforms_.pointLights[i].position=location(p.c_str()); uniforms_.pointLights[i].source=location(q.c_str());
-    }
     if (diagnostic) diagnostic->clear(); return true;
 }
 
@@ -269,7 +244,7 @@ void UHardwareRasterizer::Shutdown() noexcept
 {
     ClearMaterialTextures();
     program_=depthProgram_=0; depthPipeline_=opaquePipeline_=translucentPipeline_=nullptr;
-    depthModel_=depthView_=depthProjection_=-1; uniforms_={}; contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
+    contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
 
 bool UHardwareRasterizer::ResolveMaterialTexture(
@@ -415,14 +390,15 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
     }
     cache.SetDevice(&device);
     commands.BeginRenderPass(GeometryPass(gbuffer,true)); FEndPass end{commands}; commands.SetPipeline(*depthPipeline_);
-    glm::mat4 view,projection; SceneMatrices(scene,view,projection);
-    commands.SetUniform(depthView_,view); commands.SetUniform(depthProjection_,projection);
+    FDepthShader::FParameters params; SceneMatrices(scene,params.uView,params.uProjection);
+    TShaderRef<FDepthShader> shader(*device.GlobalShaderMap());
     try {
         for(const auto* instance:FrontToBack(scene)) {
             if(!instance->mesh || !ValidMesh(*instance->mesh)) continue;
             const auto& resource=cache.Acquire(*instance->mesh,generation);
             if(!resource.vao || !resource.indexCount) continue;
-            BindMesh(commands,*instance->mesh->RenderData()); commands.SetUniform(depthModel_,instance->modelTransform);
+            BindMesh(commands,*instance->mesh->RenderData()); params.uModel=instance->modelTransform;
+            commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
             const std::size_t count=resource.indexCount/3;
             const bool mapped=instance->triangleMaterialSlots && instance->triangleMaterialSlotCount>=count;
             for(std::size_t first=0;first<count;) {
@@ -451,16 +427,16 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
     commands.BeginRenderPass(GeometryPass(gbuffer,false)); FEndPass end{commands}; commands.SetPipeline(*opaquePipeline_);
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
-    commands.SetUniform(uniforms_.diffuseTexture,0);
-    commands.SetUniform(uniforms_.eye,scene.camera.eye);
+    FBaseShader::FParameters params; params.uEye=scene.camera.eye;
     const int lights=std::min<int>(pointLightLimit_,static_cast<int>(scene.pointLights.size()));
-    commands.SetUniform(uniforms_.pointLightCount,lights);
+    params.uPointLightCount=lights;
     for(int i=0;i<lights;++i) {
-        commands.SetUniform(uniforms_.pointLights[i].position,scene.pointLights[static_cast<std::size_t>(i)].worldPosition);
-        commands.SetUniform(uniforms_.pointLights[i].source,scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity);
+        params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
+        params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
-    glm::mat4 view,projection; SceneMatrices(scene,view,projection);
-    commands.SetUniform(uniforms_.view,view); commands.SetUniform(uniforms_.projection,projection);
+    SceneMatrices(scene,params.uView,params.uProjection);
+    TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
+    FRHITextureDesc emptyDesc; FOpenGLExternalTexture emptyTexture(emptyDesc,0);
     try {
         const auto sorted=FrontToBack(scene); bool hasTranslucent=false;
         for(int phase=0;phase<2 && (phase==0 || hasTranslucent);++phase)
@@ -469,8 +445,8 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
             if(!instance.mesh || !ValidMesh(*instance.mesh)) continue;
             const auto& resource=cache.Acquire(*instance.mesh,generation); if(!resource.vao || !resource.indexCount) continue;
             BindMesh(commands,*instance.mesh->RenderData());
-            commands.SetUniform(uniforms_.model,instance.modelTransform); commands.SetUniform(uniforms_.normalTransform,instance.normalTransform);
-            commands.SetUniform(uniforms_.shadingModel,static_cast<int>(instance.shadingModel)); commands.SetUniform(uniforms_.objectIdentity,instance.objectIdentity);
+            params.uModel=instance.modelTransform; params.uNormalTransform=instance.normalTransform;
+            params.uShadingModel=static_cast<int>(instance.shadingModel); params.uObjectIdentity=instance.objectIdentity;
             const std::size_t count=resource.indexCount/3;
             for(std::size_t first=0;first<count;) {
                 const bool mapped=instance.triangleMaterialSlots && instance.triangleMaterialSlotCount>=count;
@@ -482,12 +458,15 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                 const bool opaque=material.blendMode==EMaterialBlendMode::Opaque;
                 if(phase==0 && !opaque) hasTranslucent=true;
                 if(opaque!=(phase==0)) { first=endTriangle; continue; }
-                commands.SetPipeline(opaque ? *opaquePipeline_ : *translucentPipeline_);
+                FRHIGraphicsPipeline& pipeline=opaque ? *opaquePipeline_ : *translucentPipeline_;
+                commands.SetPipeline(pipeline);
                 FRHITexture* texture=nullptr; std::string error;
                 if(!ResolveMaterialTexture(material.source,generation,quality.anisotropy,texture,device,commands,error)) {
                     ReleaseUnusedMaterialTextures(); if(diagnostic) *diagnostic=error; return false;
                 }
-                UploadMaterial(instance,material,identity,texture,commands);
+                UploadMaterial(instance,material,identity,texture,params);
+                if (!params.uDiffuseTexture) params.uDiffuseTexture=&emptyTexture;
+                commands.SetParameters(pipeline,&params,shader.Layout());
                 commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
                 ++indexedDrawCalls_; first=endTriangle;
             }

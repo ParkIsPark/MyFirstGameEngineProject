@@ -4,6 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <string>
+
+enum class EShaderParameterType { Texture, Int, UInt, Float, Vec2, Vec3, Vec4, Mat3, Mat4, Vec3Array };
+struct FShaderParameterField { const char* name; std::size_t offset; EShaderParameterType type; std::uint32_t count = 1; };
+struct FShaderParameterBinding { std::size_t offset; EShaderParameterType type; int location; unsigned textureUnit; std::uint32_t count; };
+struct FShaderParameterLayout { std::vector<FShaderParameterBinding> bindings; };
 
 struct FRHITextureDesc
 {

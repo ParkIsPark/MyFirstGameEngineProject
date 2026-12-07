@@ -31,11 +31,14 @@ public:
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
+    bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
+    FGlobalShaderMap* GlobalShaderMap() override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
     bool DrainErrors() override;
     void GeometryLimits(int&, int&) const override;
     std::uint64_t ContextGeneration() const override { return generation_; }
 private:
+    std::unique_ptr<FGlobalShaderMap> shaderMap_;
     struct FPipelineEntry;
     std::uint64_t generation_;
     std::vector<std::unique_ptr<FPipelineEntry>> pipelines_;

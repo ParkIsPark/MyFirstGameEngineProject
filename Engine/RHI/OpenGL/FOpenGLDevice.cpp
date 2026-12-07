@@ -1,10 +1,12 @@
 #include "FOpenGLDevice.h"
+#include "FGlobalShaderMap.h"
 #include "FOpenGLPipeline.h"
 #include "FRenderTarget.h"
 #include "FPixelUnpackGuard.h"
 #include <GL/glew.h>
 #include <algorithm>
 #include <cstring>
+#include <iostream>
 #include <sstream>
 #include <utility>
 
@@ -80,6 +82,61 @@ int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUnifo
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : generation_(generation) {}
 FOpenGLDevice::~FOpenGLDevice() = default;
+FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() {
+    if (!shaderMap_) shaderMap_=std::make_unique<FGlobalShaderMap>();
+    return shaderMap_.get();
+}
+bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, const std::vector<FShaderParameterField>& fields, FShaderParameterLayout& layout, std::string& diagnostic)
+{
+    auto* pipeline=dynamic_cast<FOpenGLPipeline*>(&generic);
+    if (!pipeline || !Current(generation_) || pipeline->generation!=generation_) { diagnostic="invalid shader pipeline or context"; return false; }
+    struct Active { std::string name; GLenum type; GLint count; GLint location; unsigned unit; };
+    std::vector<Active> active; GLint count=0,maxLength=0;
+    glGetProgramiv(pipeline->program,GL_ACTIVE_UNIFORMS,&count);
+    glGetProgramiv(pipeline->program,GL_ACTIVE_UNIFORM_MAX_LENGTH,&maxLength);
+    std::vector<char> name(static_cast<std::size_t>(std::max(maxLength,1)));
+    unsigned nextUnit=0;
+    for (GLint i=0;i<count;++i) {
+        GLsizei length=0; GLint size=0; GLenum type=0;
+        glGetActiveUniform(pipeline->program,static_cast<GLuint>(i),maxLength,&length,&size,&type,name.data());
+        std::string uniform(name.data(),static_cast<std::size_t>(length));
+        const GLint location=glGetUniformLocation(pipeline->program,uniform.c_str());
+        if (uniform.size()>=3 && uniform.compare(uniform.size()-3,3,"[0]")==0) uniform.resize(uniform.size()-3);
+        bool sampler=type==GL_SAMPLER_2D || type==GL_UNSIGNED_INT_SAMPLER_2D || type==GL_INT_SAMPLER_2D;
+        active.push_back({uniform,type,size,location,sampler ? nextUnit++ : 0});
+    }
+    auto compatible=[](EShaderParameterType expected, GLenum actual, GLint size) {
+        switch(expected) {
+        case EShaderParameterType::Texture:return actual==GL_SAMPLER_2D || actual==GL_UNSIGNED_INT_SAMPLER_2D || actual==GL_INT_SAMPLER_2D;
+        case EShaderParameterType::Int:return actual==GL_INT || actual==GL_BOOL;
+        case EShaderParameterType::UInt:return actual==GL_UNSIGNED_INT;
+        case EShaderParameterType::Float:return actual==GL_FLOAT;
+        case EShaderParameterType::Vec2:return actual==GL_FLOAT_VEC2;
+        case EShaderParameterType::Vec3:return actual==GL_FLOAT_VEC3 && size==1;
+        case EShaderParameterType::Vec4:return actual==GL_FLOAT_VEC4;
+        case EShaderParameterType::Mat3:return actual==GL_FLOAT_MAT3;
+        case EShaderParameterType::Mat4:return actual==GL_FLOAT_MAT4;
+        case EShaderParameterType::Vec3Array:return actual==GL_FLOAT_VEC3;
+        } return false;
+    };
+    layout.bindings.clear(); std::string errors, warnings;
+    for (const auto& field:fields) {
+        const auto it=std::find_if(active.begin(),active.end(),[&](const Active& a){return a.name==field.name;});
+        if (it==active.end()) {
+            warnings+=std::string("inactive uniform: ")+field.name+"; ";
+            if (pipeline->warnedInactiveUniforms.insert(field.name).second)
+                std::cerr << "[Shader] warning: inactive uniform: " << field.name << '\n';
+            continue;
+        }
+        if (!compatible(field.type,it->type,it->count) || static_cast<std::uint32_t>(it->count)>field.count) { errors+=std::string("type mismatch: ")+field.name+"; "; continue; }
+        layout.bindings.push_back({field.offset,field.type,it->location,it->unit,static_cast<std::uint32_t>(it->count)});
+    }
+    for (const auto& a:active) if (std::none_of(fields.begin(),fields.end(),[&](const FShaderParameterField& f){return a.name==f.name;})) errors+="missing in parameter struct: "+a.name+"; ";
+    if (!errors.empty()) { layout.bindings.clear(); diagnostic=errors+warnings; return false; }
+    GLint prior=0; glGetIntegerv(GL_CURRENT_PROGRAM,&prior); glUseProgram(pipeline->program);
+    for(const auto& a:active) if(a.type==GL_SAMPLER_2D || a.type==GL_UNSIGNED_INT_SAMPLER_2D || a.type==GL_INT_SAMPLER_2D) glUniform1i(a.location,static_cast<GLint>(a.unit));
+    glUseProgram(static_cast<GLuint>(prior)); diagnostic=warnings; return true;
+}
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
 {
     if (!Current(generation_) || d.width <= 0 || d.height <= 0) return {};

@@ -10,6 +10,7 @@
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
 #include "FOpenGLDevice.h"
+#include "FGlobalShaderMap.h"
 #include "FOpenGLCommandList.h"
 #include "FOpenGLStateScope.h"
 
@@ -141,13 +142,8 @@ bool URasterLightingPass::Init(std::uint64_t contextGeneration,
         if (diagnostic) *diagnostic = "Raster lighting requires 10 fragment texture units and sufficient GL3.3 uniforms";
         return false;
     }
-    static const std::string lightingSource = SharedLightingShaderSource::BuildRasterLightingFragmentShader();
-    FRHIGraphicsPipelineDesc desc;
-    desc.vertexSource = RasterLightingShaders::FullscreenVertex;
-    desc.fragmentSource = lightingSource.c_str();
-    desc.colorFormats = {ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F};
-    std::string error;
-    if (!device.GetOrCreatePipeline(desc,error)) { if (diagnostic) *diagnostic=error; return false; }
+    std::string error; auto* map=device.GlobalShaderMap();
+    if (!map || !map->Init(device,error) || !TShaderRef<FLightingShader>(*map)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader unavailable" : error; return false; }
     pointLightLimit_ = std::min(ShaderPointLightCapacity,
         std::max(1, (std::min(fragmentUniformComponents, geometryUniformComponents) - 64) / 6));
     stats_.pointLightLimit = static_cast<std::size_t>(pointLightLimit_);
@@ -367,45 +363,31 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
         !Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
     if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
 
-    static const std::string lightingSource = SharedLightingShaderSource::BuildRasterLightingFragmentShader();
-    FRHIGraphicsPipelineDesc pipelineDesc;
-    pipelineDesc.vertexSource = RasterLightingShaders::FullscreenVertex;
-    pipelineDesc.fragmentSource = lightingSource.c_str();
-    pipelineDesc.colorFormats = { ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F };
+    auto* map=device.GlobalShaderMap();
     std::string error;
-    FRHIGraphicsPipeline* pipeline = device.GetOrCreatePipeline(pipelineDesc, error);
-    if (!pipeline) { if (diagnostic) *diagnostic = error; return false; }
-    FRHIRenderPassDesc pass;
-    pass.framebuffer = framebuffer_;
-    pass.width = width_; pass.height = height_;
-    commands.BeginRenderPass(pass);
-    commands.SetPipeline(*pipeline);
-    const char* samplers[] = {"uPositionCoverage", "uGeometricNormal", "uShadingNormalModel", "uAlbedoShininess",
-        "uSpecularMirror", "uIdentity", "uPrecomputedLighting", "uEmissive", "uDepth", "uSky"};
-    for (unsigned i=0; i<8; ++i) {
-        FRHITexture* texture=gbuffer.TextureResource(static_cast<EHardwareGBufferSemantic>(i));
-        if (!texture) { commands.EndRenderPass(); if (diagnostic) *diagnostic = "Raster lighting missing G-buffer texture"; return false; }
-        commands.SetTexture(i,*texture);
-    }
-    if (!gbuffer.DepthResource()) { commands.EndRenderPass(); if (diagnostic) *diagnostic = "Raster lighting missing depth texture"; return false; }
-    commands.SetTexture(8,*gbuffer.DepthResource());
-    FOpenGLExternalTexture sky(FRHITextureDesc{}, environmentTexture_);
-    commands.SetTexture(9,sky);
-    for (int i=0; i<TextureUnitCount; ++i) commands.SetUniform(pipeline->UniformLocation(samplers[i]),i);
-    auto set = [&](const char* name, const auto& value) { commands.SetUniform(pipeline->UniformLocation(name),value); };
-    set("uHasSky",environmentTexture_ ? 1 : 0);
-    set("uDepthView",quality.depthView ? 1 : 0);
-    set("uEye",scene.camera.eye);
-    set("uCameraRight",scene.camera.right);
-    set("uCameraUp",scene.camera.up);
-    set("uCameraBackward",scene.camera.backward);
-    set("uFrustum",glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top));
-    set("uNearDistance",std::max(scene.camera.nearDistance,0.0001f));
-    set("uEnvironmentTint",scene.environment.tint);
-    set("uSkyHorizon",scene.environment.horizon);
-    set("uSkyZenith",scene.environment.zenith);
-    set("uSkyExponent",scene.environment.exponent);
-    set("uAmbientStrength",quality.ambientStrength);
+    if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader map unavailable" : error; return false; }
+    TShaderRef<FLightingShader> shader(*map);
+    if (!shader) { if (diagnostic) *diagnostic="Raster lighting shader unavailable"; return false; }
+    FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
+    commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
+    FLightingShader::FParameters params;
+    params.uPositionCoverage=gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
+    params.uGeometricNormal=gbuffer.TextureResource(EHardwareGBufferSemantic::GeometricNormal);
+    params.uShadingNormalModel=gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormalModel);
+    params.uAlbedoShininess=gbuffer.TextureResource(EHardwareGBufferSemantic::AlbedoShininess);
+    params.uSpecularMirror=gbuffer.TextureResource(EHardwareGBufferSemantic::SpecularMirror);
+    params.uIdentity=gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
+    params.uPrecomputedLighting=gbuffer.TextureResource(EHardwareGBufferSemantic::PrecomputedLighting);
+    params.uEmissive=gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive);
+    params.uDepth=gbuffer.DepthResource();
+    if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormalModel || !params.uAlbedoShininess || !params.uSpecularMirror || !params.uPrecomputedLighting || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
+    FOpenGLExternalTexture sky(FRHITextureDesc{},environmentTexture_); params.uSky=&sky;
+    params.uHasSky=environmentTexture_ ? 1 : 0; params.uDepthView=quality.depthView ? 1 : 0;
+    params.uEye=scene.camera.eye; params.uCameraRight=scene.camera.right; params.uCameraUp=scene.camera.up; params.uCameraBackward=scene.camera.backward;
+    params.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
+    params.uNearDistance=std::max(scene.camera.nearDistance,0.0001f); params.uEnvironmentTint=scene.environment.tint;
+    params.uSkyHorizon=scene.environment.horizon; params.uSkyZenith=scene.environment.zenith;
+    params.uSkyExponent=scene.environment.exponent; params.uAmbientStrength=quality.ambientStrength;
     const int lightCount = std::min<int>(pointLightLimit_,
         static_cast<int>(scene.pointLights.size()));
     stats_.uploadedPointLights = static_cast<std::size_t>(lightCount);
@@ -423,13 +405,12 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
             ++stats_.overflowWarnings;
         }
     }
-    set("uPointLightCount",lightCount);
-    for (int i=0; i<lightCount; ++i) {
-        const std::string positionName="uPointLightPositions["+std::to_string(i)+"]";
-        const std::string sourceName="uPointLightSources["+std::to_string(i)+"]";
-        set(positionName.c_str(),scene.pointLights[static_cast<std::size_t>(i)].worldPosition);
-        set(sourceName.c_str(),scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity);
+    params.uPointLightCount=lightCount;
+    for (int i=0;i<lightCount;++i) {
+        params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
+        params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
+    commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
     commands.Draw(3);
     commands.EndRenderPass();
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }

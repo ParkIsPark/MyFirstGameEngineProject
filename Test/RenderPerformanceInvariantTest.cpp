@@ -14,6 +14,7 @@
 #include "FRenderScene.h"
 #include "FRenderPipelinePlan.h"
 #include "IRayTracingBackend.h"
+#include "FShaderType.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include <algorithm>
 #include <cstdlib>
@@ -152,8 +153,8 @@ static void CheckFinalRendererSourceInvariants()
     Require(operationalDisablesSRGB(rhiDraw) &&
         rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
         rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
-        lightingCpp.find("commands.SetPipeline(*pipeline)") != std::string::npos &&
-        presentationCpp.find("commands.SetPipeline(*pipeline)") != std::string::npos &&
+        lightingCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
+        presentationCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         operationalDisablesSRGB(presentationDraw) &&
         operationalDisablesSRGB(gl33Draw) &&
         operationalDisablesSRGB(reconstructionDraw) &&
@@ -170,25 +171,31 @@ static void CheckFinalRendererSourceInvariants()
         renderSources.find("glEnable(GL_LIGHTING)") == std::string::npos,
         "each draw function disables framebuffer sRGB independently of restoration and no fixed-function path returns");
 
-    const std::string hardwareInit = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::Init(FRHIDevice&");
-    const std::string lightingInit = FunctionBody(lightingCpp,
-        "bool URasterLightingPass::Init(std::uint64_t contextGeneration,\n                               FRHIDevice&");
+    const std::string shaderTypes = ReadSource("Engine/Render/Shaders/FShaderType.cpp");
     const std::string gl33Program = FunctionBody(gl33Cpp, "bool BuildProgram(");
     const std::string gl43Program = FunctionBody(gl43Cpp, "bool CompileComputeProgram(");
-    Require(CountText(hardwareInit,
-                "SharedLightingShaderSource::BuildHardwareGeometryShader()") == 1 &&
-        CountText(lightingInit,
-                "SharedLightingShaderSource::BuildRasterLightingFragmentShader()") == 1 &&
-        CountText(gl33Program,
-                "SharedLightingShaderSource::BuildRayEffectsFragmentShader()") == 1 &&
-        CountText(gl43Program,
-                "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
-        CountText(rasterizerCpp, "BuildHardwareGeometryShader()") == 1 &&
-        CountText(lightingCpp, "BuildRasterLightingFragmentShader()") == 2 &&
+    Require(CountText(shaderTypes, "BuildHardwareGeometryShader()") == 1 &&
+        CountText(shaderTypes, "BuildRasterLightingFragmentShader()") == 1 &&
+        CountText(gl33Program, "SharedLightingShaderSource::BuildRayEffectsFragmentShader()") == 1 &&
+        CountText(gl43Program, "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
         CountText(gl33Cpp, "BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Cpp, "BuildRayEffectsComputeShader()") == 1,
         "each production shader initialization calls its one intended shared-lighting builder");
+    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(const FRenderScene& scene,\n                                 const FRenderQuality& quality,\n                                 const UHardwareGBuffer& gbuffer,\n                                 std::uint64_t contextGeneration,\n                                 FRasterLightingOutput& output,\n                                 FRHIDevice& device,");
+    const auto compositeRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::CompositeHDR(\n    const UHardwareGBuffer& gbuffer,\n    const FRasterLightingOutput& raster,\n    const FRayEffectOutputs& rayEffects,\n    const FRenderQuality& quality,\n    FRenderOutputView& hdrOutput,\n    FRHIDevice& device");
+    const auto presentRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(");
+    Require(lightingRender.find("GetOrCreatePipeline")==std::string::npos && lightingRender.find("UniformLocation")==std::string::npos &&
+        compositeRender.find("GetOrCreatePipeline")==std::string::npos && compositeRender.find("UniformLocation")==std::string::npos &&
+        presentRender.find("glGetUniformLocation")==std::string::npos,
+        "render paths reuse initialized pipelines and uniform bindings");
+    EnsureBuiltinShaderTypes();
+    const auto& registered=RegisteredGlobalShaders();
+    Require(registered.size() == 4 &&
+        std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end(),
+        "all global shaders register when linked through Engine.lib");
 
     const std::string outputs = ReadSource("Engine/Render/FRenderOutputs.h");
     const std::string hybrid = ReadSource(
