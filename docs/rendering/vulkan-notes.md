@@ -52,3 +52,5 @@ Each stage was compiled separately as `glslc -fauto-bind-uniforms -fauto-map-loc
 The explicit set numbers were retained. These results describe the tested modules; independently compiled stages still need a shared binding contract when the same descriptor set is used across stages. Probe sources are under `Tools/v13-layer-probes/`; the saved output is `.superpowers/sdd/2026-12-07-engine-refactor-batch13-vulkan-v1/task2-shader-bindings.txt`.
 
 The allowed [KhronosGroup shaderc fork](https://github.com/KhronosGroup/shaderc) has no `vulkan-sdk-1.4.363.0` tag: cloning that tag failed. A 32-bit shaderc static-library build at the requested tag was therefore not assessed under the KhronosGroup-only download constraint.
+
+Vulkan capture uses [stb_image_write v1.19](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image_write.h), vendored in `include/stb_image_write.h` and byte-identical to upstream commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` (80,947 bytes).

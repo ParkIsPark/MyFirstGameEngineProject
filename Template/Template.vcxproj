@@ -307,7 +307,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.h"></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\stb_image_write.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)include\stb_image_write.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHICommandList.h"></ClInclude>

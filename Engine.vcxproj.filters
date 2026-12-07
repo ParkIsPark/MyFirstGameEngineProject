@@ -325,7 +325,7 @@
     <ClInclude Include="Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
-    <ClInclude Include="Engine\RHI\Vulkan\stb_image_write.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="include\stb_image_write.h"></ClInclude>
     <ClInclude Include="Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>

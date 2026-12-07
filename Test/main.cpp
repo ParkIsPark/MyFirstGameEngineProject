@@ -6861,6 +6861,23 @@ public:
     GLFWwindow* Window() const { return window_; }
 };
 
+static int RunVulkanValidationSelfTest() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "Vulkan validation selftest") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        loop.Exit();
+        const auto count = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan validation selftest] validation=%u\n", count);
+        return count > 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan validation selftest] %s\n", e.what());
+        loop.Exit(); return 1;
+    }
+}
+
 static int RunVulkanSmoke(int argc, char** argv) {
     std::string capture, device;
     bool threaded = true;
@@ -6912,6 +6929,7 @@ int main(int argc, char** argv)
     filtered.push_back(nullptr);
     argv = filtered.data();
     const std::string arg = (argc > 1) ? argv[1] : "";
+    if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();

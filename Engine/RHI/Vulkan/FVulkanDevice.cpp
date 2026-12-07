@@ -13,7 +13,7 @@
 #include <vector>
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "stb_image_write.h"
+#include <stb_image_write.h>
 
 struct FVulkanDevice::FState {
     GLFWwindow* window = nullptr;
@@ -149,6 +149,18 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     dc.enabledExtensionCount = 1; dc.ppEnabledExtensionNames = &swapchainExt;
     if (vkCreateDevice(s.physical, &dc, nullptr, &s.device) != VK_SUCCESS) { error = "vkCreateDevice failed"; return false; }
     volkLoadDevice(s.device); vkGetDeviceQueue(s.device, s.family, 0, &s.queue);
+#ifdef _DEBUG
+    bool validationSelfTest = false;
+    for (int i = 1; i < __argc; ++i)
+        if (std::string(__argv[i]) == "--vulkan-validation-selftest") validationSelfTest = true;
+    if (validationSelfTest && validation) {
+        VkSemaphoreCreateInfo invalid{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        invalid.flags = 1; // Deliberately violates the reserved-zero flags VUID.
+        VkSemaphore semaphore = VK_NULL_HANDLE;
+        if (vkCreateSemaphore(s.device, &invalid, nullptr, &semaphore) == VK_SUCCESS && semaphore)
+            vkDestroySemaphore(s.device, semaphore, nullptr);
+    }
+#endif
     for (auto& slot : s.slots) {
         VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.queueFamilyIndex = s.family;
         pool.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;

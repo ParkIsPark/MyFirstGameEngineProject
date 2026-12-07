@@ -7,6 +7,18 @@ $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
 $evidence = '.superpowers/sdd/2026-12-07-engine-refactor-batch13-vulkan-v1/task3-evidence'
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 Add-Type -AssemblyName System.Drawing
+$negativeLog = "$evidence/validation-selftest.log"
+$oldPreference = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+& .\bin\Test.exe --rhi=vulkan --vulkan-validation-selftest *> $negativeLog
+$negativeCode = $LASTEXITCODE
+$ErrorActionPreference = $oldPreference
+$negativeOutput = Get-Content -LiteralPath $negativeLog -Raw
+if ($negativeCode -ne 0 -or $negativeOutput -notmatch 'validation layer enabled' -or
+    $negativeOutput -notmatch '\[Vulkan validation selftest\] validation=([1-9][0-9]*)') {
+    throw "Validation negative control failed; see $negativeLog"
+}
+Write-Host "validation negative control PASS (count=$($Matches[1]))"
 foreach ($device in @('auto', 'AMD')) {
     foreach ($thread in @(0, 1)) {
         $stem = "$device-thread$thread"
