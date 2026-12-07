@@ -35,11 +35,7 @@ namespace
 {
 bool ValidMesh(const UMesh& mesh)
 {
-    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0)
-        return false;
-    for (std::uint32_t index : mesh.indices)
-        if (index >= mesh.vertices.size()) return false;
-    return mesh.indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max());
+    return mesh.HasValidGeometry();
 }
 
 const FResolvedRenderMaterial& MaterialFor(const FRenderMeshInstance& instance,
@@ -436,22 +432,15 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
             const auto& resource=cache.Acquire(*instance->mesh,generation);
             if(!resource.vao || !resource.indexCount) continue;
             BindMesh(commands,*instance->mesh->RenderData()); params.uModel=instance->modelTransform;
-            const std::size_t count=resource.indexCount/3;
-            const bool mapped=instance->triangleMaterialSlots && instance->triangleMaterialSlotCount>=count;
-            for(std::size_t first=0;first<count;) {
-                const auto slot=mapped ? (*instance->triangleMaterialSlots)[first] : 0u;
-                std::size_t endTriangle=first+1;
-                if(mapped) while(endTriangle<count && (*instance->triangleMaterialSlots)[endTriangle]==slot) ++endTriangle;
-                else endTriangle=count;
+            for(const FMeshSection& section : instance->mesh->Sections()) {
                 std::uint32_t identity=0;
-                const auto& material=MaterialFor(*instance,slot,identity);
+                const auto& material=MaterialFor(*instance,section.materialSlot,identity);
                 if(includeTranslucent || material.blendMode==EMaterialBlendMode::Opaque) {
                     auto& variants=pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
                     auto& pipeline=*variants[CullVariant(*instance,material)];
                     commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
-                    commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
+                    commands.DrawIndexed(section.indexCount,section.firstIndex);
                 }
-                first=endTriangle;
             }
         }
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware depth geometry failed: ")+error.what(); return false; }
@@ -512,17 +501,11 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             BindMesh(commands,*instance.mesh->RenderData());
             params.uModel=instance.modelTransform; params.uNormalTransform=instance.normalTransform;
             params.uShadingModel=static_cast<int>(instance.shadingModel); params.uObjectIdentity=instance.objectIdentity;
-            const std::size_t count=resource.indexCount/3;
-            for(std::size_t first=0;first<count;) {
-                const bool mapped=instance.triangleMaterialSlots && instance.triangleMaterialSlotCount>=count;
-                const auto slot=mapped ? (*instance.triangleMaterialSlots)[first] : 0u;
-                std::size_t endTriangle=first+1;
-                if(mapped) while(endTriangle<count && (*instance.triangleMaterialSlots)[endTriangle]==slot) ++endTriangle;
-                else endTriangle=count;
-                std::uint32_t identity=0; const auto& material=MaterialFor(instance,slot,identity);
+            for(const FMeshSection& section : instance.mesh->Sections()) {
+                std::uint32_t identity=0; const auto& material=MaterialFor(instance,section.materialSlot,identity);
                 const bool opaque=material.blendMode==EMaterialBlendMode::Opaque;
                 if(phase==0 && !opaque) hasTranslucent=true;
-                if(opaque!=(phase==0)) { first=endTriangle; continue; }
+                if(opaque!=(phase==0)) continue;
                 auto& variants=forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
                 FRHIGraphicsPipeline& pipeline=*variants[CullVariant(instance,material)];
                 commands.SetPipeline(pipeline);
@@ -534,8 +517,8 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
                 if (!params.uDiffuseTexture) params.uDiffuseTexture=&emptyTexture;
                 if (forward) commands.SetParameters(pipeline,&forwardParams,forwardShader.Layout());
                 else commands.SetParameters(pipeline,&params,shader.Layout());
-                commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
-                ++indexedDrawCalls_; first=endTriangle;
+                commands.DrawIndexed(section.indexCount,section.firstIndex);
+                ++indexedDrawCalls_;
             }
         }
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware raster geometry failed: ")+error.what(); return false; }
@@ -575,17 +558,12 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
                 const auto& resource=cache.Acquire(*instance.mesh,generation);
                 if (!resource.vao || !resource.indexCount) continue;
                 BindMesh(commands,*instance.mesh->RenderData()); params.uModel=instance.modelTransform;
-                const std::size_t count=resource.indexCount/3;
-                const bool mapped=instance.triangleMaterialSlots && instance.triangleMaterialSlotCount>=count;
-                for (std::size_t first=0;first<count;) {
-                    const auto slot=mapped ? (*instance.triangleMaterialSlots)[first] : 0u;
-                    std::size_t last=first+1;
-                    if (mapped) while(last<count && (*instance.triangleMaterialSlots)[last]==slot) ++last; else last=count;
-                    std::uint32_t identity=0; const auto& material=MaterialFor(instance,slot,identity);
+                for (const FMeshSection& section : instance.mesh->Sections()) {
+                    std::uint32_t identity=0; const auto& material=MaterialFor(instance,section.materialSlot,identity);
                     auto& pipeline=*shadowVariants_[CullVariant(instance,material)];
                     commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
-                    commands.DrawIndexed(static_cast<std::uint32_t>((last-first)*3),static_cast<std::uint32_t>(first*3));
-                    ++shadowDrawCalls_; first=last;
+                    commands.DrawIndexed(section.indexCount,section.firstIndex);
+                    ++shadowDrawCalls_;
                 }
             }
         }

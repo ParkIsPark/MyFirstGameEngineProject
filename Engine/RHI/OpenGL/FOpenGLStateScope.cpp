@@ -1,5 +1,6 @@
 #include "FOpenGLStateScope.h"
 #include <GL/glew.h>
+#include <vector>
 
 namespace
 {
@@ -14,6 +15,8 @@ struct FOpenGLSavedState
     GLint program = 0;
     GLint vao = 0;
     GLint arrayBuffer = 0;
+    std::vector<GLint> attributeEnabled;
+    std::vector<GLint> attributeDivisor;
     GLint activeTexture = GL_TEXTURE0;
     GLint textures[TextureUnitCount] = {};
     GLint cubeTextures[TextureUnitCount] = {};
@@ -52,6 +55,15 @@ FOpenGLSavedState CaptureState()
     glGetIntegerv(GL_CURRENT_PROGRAM, &state.program);
     glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &state.vao);
     glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &state.arrayBuffer);
+    GLint profile=0; glGetIntegerv(GL_CONTEXT_PROFILE_MASK,&profile);
+    if (state.vao != 0 || !(profile & GL_CONTEXT_CORE_PROFILE_BIT)) {
+        GLint maxAttributes=0; glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&maxAttributes);
+        state.attributeEnabled.resize(maxAttributes); state.attributeDivisor.resize(maxAttributes);
+        for (GLint i=0;i<maxAttributes;++i) {
+            glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_ENABLED,&state.attributeEnabled[i]);
+            glGetVertexAttribiv(i,GL_VERTEX_ATTRIB_ARRAY_DIVISOR,&state.attributeDivisor[i]);
+        }
+    }
     glGetIntegerv(GL_ACTIVE_TEXTURE, &state.activeTexture);
     for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
         glGetIntegerv(GL_DRAW_BUFFER0 + drawBuffer,
@@ -109,6 +121,11 @@ void RestoreState(const FOpenGLSavedState& state)
     glViewport(state.viewport[0], state.viewport[1], state.viewport[2], state.viewport[3]);
     glUseProgram(static_cast<GLuint>(state.program));
     glBindVertexArray(static_cast<GLuint>(state.vao));
+    for (std::size_t i=0;i<state.attributeEnabled.size();++i) {
+        if (state.attributeEnabled[i]) glEnableVertexAttribArray(static_cast<GLuint>(i));
+        else glDisableVertexAttribArray(static_cast<GLuint>(i));
+        glVertexAttribDivisor(static_cast<GLuint>(i),static_cast<GLuint>(state.attributeDivisor[i]));
+    }
     glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(state.arrayBuffer));
     for (int unit = 0; unit < TextureUnitCount; ++unit)
     {

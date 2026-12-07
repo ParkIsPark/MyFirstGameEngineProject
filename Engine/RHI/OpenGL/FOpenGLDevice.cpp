@@ -17,7 +17,7 @@ bool EqualLayout(const FRHIVertexLayout& a, const FRHIVertexLayout& b)
     if (a.stride != b.stride || a.attributes.size() != b.attributes.size()) return false;
     for (std::size_t i = 0; i < a.attributes.size(); ++i) {
         const auto& x=a.attributes[i]; const auto& y=b.attributes[i];
-        if (x.location!=y.location || x.components!=y.components || x.type!=y.type || x.normalized!=y.normalized || x.offset!=y.offset) return false;
+        if (x.location!=y.location || x.components!=y.components || x.type!=y.type || x.normalized!=y.normalized || x.offset!=y.offset || x.divisor!=y.divisor || x.integer!=y.integer) return false;
     }
     return true;
 }
@@ -55,11 +55,11 @@ public:
 class FBuffer final : public FRHIBuffer
 {
 public:
-    FBuffer(GLuint n, std::size_t s, std::uint64_t g) : FRHIBuffer(s), name(n), generation(g) {}
+    FBuffer(GLuint n, std::size_t s, std::uint64_t g, ERHIBufferUsage u) : FRHIBuffer(s), name(n), generation(g), usage(u), capacity(s) {}
     ~FBuffer() override { if (name && Current(generation)) glDeleteBuffers(1, &name); }
     unsigned NativeHandle() const override { return name; }
     void SetSize(std::size_t s) { size_ = s; }
-    GLuint name; std::uint64_t generation;
+    GLuint name; std::uint64_t generation; ERHIBufferUsage usage; std::size_t capacity;
 };
 GLuint Compile(GLenum stage, const char* source, std::string& diagnostic)
 {
@@ -168,21 +168,25 @@ std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc&
     glBindTexture(target, static_cast<GLuint>(prior));
     return std::unique_ptr<FRHITexture>(new FTexture(d,n,generation_));
 }
-std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage, const void* data, std::size_t bytes)
+std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage usage, const void* data, std::size_t bytes)
 {
-    if (!Current(generation_) || !bytes || !data || !DrainGLErrors()) return {};
+    if (!Current(generation_) || !bytes || (!data && usage!=ERHIBufferUsage::Instance) || !DrainGLErrors()) return {};
     GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prior); GLuint n=0; glGenBuffers(1,&n);
     if (!n) return {};
-    glBindBuffer(GL_ARRAY_BUFFER,n); glBufferData(GL_ARRAY_BUFFER,bytes,data,GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER,prior);
+    glBindBuffer(GL_ARRAY_BUFFER,n); glBufferData(GL_ARRAY_BUFFER,bytes,data,usage==ERHIBufferUsage::Instance ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER,prior);
     if (glGetError() != GL_NO_ERROR) { DrainGLErrors(); glDeleteBuffers(1, &n); return {}; }
-    return std::unique_ptr<FRHIBuffer>(new FBuffer(n,bytes,generation_));
+    return std::unique_ptr<FRHIBuffer>(new FBuffer(n,bytes,generation_,usage));
 }
 bool FOpenGLDevice::UpdateBuffer(FRHIBuffer& b, const void* data, std::size_t bytes)
 {
     auto* buffer=dynamic_cast<FBuffer*>(&b); if (!buffer || !Current(generation_) || buffer->generation != generation_ || !bytes || !data || !DrainGLErrors()) return false;
     GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&prior); glBindBuffer(GL_ARRAY_BUFFER,buffer->name);
-    glBufferData(GL_ARRAY_BUFFER,bytes,data,GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER,prior);
+    const bool reuse=buffer->usage==ERHIBufferUsage::Instance && bytes<=buffer->capacity;
+    if (reuse) glBufferSubData(GL_ARRAY_BUFFER,0,bytes,data);
+    else glBufferData(GL_ARRAY_BUFFER,bytes,data,buffer->usage==ERHIBufferUsage::Instance ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER,prior);
     if (glGetError() != GL_NO_ERROR) { DrainGLErrors(); return false; }
+    if (!reuse) buffer->capacity=bytes;
     buffer->SetSize(bytes); return true;
 }
 FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipelineDesc& d, std::string& diagnostic)

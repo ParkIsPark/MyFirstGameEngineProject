@@ -5,7 +5,7 @@
 enum class ERHIPixelFormat { RGB8, RGBA8, SRGBA8, RGB16F, RGBA16F, RGBA32F, RG32UI, Depth24 };
 enum class ERHITextureFilter { Nearest, Linear, LinearMipmapLinear };
 enum class ERHITextureAddress { ClampToEdge, Repeat };
-enum class ERHIBufferUsage { Vertex, Index };
+enum class ERHIBufferUsage { Vertex, Index, Instance };
 enum class ERHIAttributeType { Float, UnsignedInt, UnsignedByte };
 enum class ERHIDepthCompare { Less, Equal, Always };
 enum class ERHIPolygonMode { Fill, Line };

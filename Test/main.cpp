@@ -1958,6 +1958,7 @@ public:
         slottedCube->triMaterial.resize(12);
         for (std::size_t triangle = 0; triangle < slottedCube->triMaterial.size(); ++triangle)
             slottedCube->triMaterial[triangle] = triangle == 9 ? 1u : 0u;
+        slottedCube->FinalizeGeometry();
         FRenderScene slottedScene = scene;
         slottedScene.meshes.clear();
         FRenderMeshInstance slotted;
@@ -1978,7 +1979,11 @@ public:
         slotted.triangleMaterialSlotCount = slottedCube->triMaterial.size();
         slotted.objectIdentity = 77;
         slottedScene.meshes.push_back(slotted);
+        const auto slottedDrawsBefore = rasterizer.IndexedDrawCalls();
         const auto slottedFrame = renderFrame(slottedScene, quality);
+        check("multi-material cube BasePass draws once per section",
+              slottedFrame.first && slottedCube->Sections().size() == 2 &&
+              rasterizer.IndexedDrawCalls() - slottedDrawsBefore == slottedCube->Sections().size());
         std::vector<float> slotAlbedo(64u * 64u * 4u);
         std::vector<std::uint32_t> slotIdentity(64u * 64u * 2u);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
@@ -2650,6 +2655,7 @@ public:
         materialMesh->materials = {materialSlot0, materialSlot1};
         materialMesh->triMaterial.assign(12, 0u);
         materialMesh->triMaterial[10] = materialMesh->triMaterial[11] = 1u;
+        materialMesh->FinalizeGeometry();
         FRenderMeshInstance materialInstance;
         materialInstance.mesh = materialMesh.get();
         materialInstance.materialSlots = {
@@ -3400,6 +3406,7 @@ public:
         secondaryTextured.texData = {
             0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255,
         };
+        plane->materials = {secondaryPlain, secondaryTextured};
         plane->triMaterial = {0u, 1u};
         const auto savedPlaneOverride = scene.meshes[1].materialOverride;
         scene.meshes[1].materialOverride.reset();

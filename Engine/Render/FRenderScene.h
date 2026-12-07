@@ -15,6 +15,7 @@ struct Material;
 class UMesh;
 class UWorld;
 struct FSceneViewOptions;
+struct FMeshSection;
 
 struct FRenderCamera
 {
@@ -62,6 +63,8 @@ enum class ERenderMaterialOverrideKind
 struct FRenderMeshInstance
 {
     const UMesh* mesh = nullptr;
+    const FMeshSection* sections = nullptr;
+    std::uint32_t sectionCount = 0;
     glm::vec3 boundsMin = glm::vec3(0.0f);
     glm::vec3 boundsMax = glm::vec3(0.0f);
     std::uint64_t boundsRevision = 0;

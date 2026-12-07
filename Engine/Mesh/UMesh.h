@@ -14,6 +14,13 @@ class UGPUMeshCache;
 
 using FMeshAssetId = std::uint64_t;
 
+struct FMeshSection
+{
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t materialSlot = 0;
+};
+
 // ---------------------------------------------------------------------------
 // UMesh — triangle mesh asset (Unreal StaticMesh analogue).
 //
@@ -39,6 +46,8 @@ public:
 
     FMeshAssetId AssetId() const { return assetId_; }
     std::uint64_t GeometryRevision() const { return geometryRevision_; }
+    const std::vector<FMeshSection>& Sections() const { return sections_; }
+    bool HasValidGeometry() const { return validGeometry_; }
     FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
@@ -105,4 +114,6 @@ private:
     mutable std::unique_ptr<FMeshRenderData> renderData_;
     const FMeshAssetId assetId_;
     std::uint64_t geometryRevision_ = 1;
+    std::vector<FMeshSection> sections_;
+    bool validGeometry_ = false;
 };

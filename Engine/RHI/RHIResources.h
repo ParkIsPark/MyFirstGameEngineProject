@@ -49,6 +49,8 @@ struct FRHIVertexAttribute
     ERHIAttributeType type = ERHIAttributeType::Float;
     bool normalized = false;
     std::size_t offset = 0;
+    std::uint32_t divisor = 0;
+    bool integer = false;
 };
 struct FRHIVertexLayout { std::vector<FRHIVertexAttribute> attributes; std::size_t stride = 0; };
 struct FRHIGraphicsPipelineDesc

@@ -112,6 +112,8 @@ FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
     FRenderMeshInstance instance;
     instance.mesh = component.mesh;
     if (!component.mesh) return instance;
+    instance.sections = component.mesh->Sections().data();
+    instance.sectionCount = static_cast<std::uint32_t>(component.mesh->Sections().size());
     UpdateBounds(instance);
     if (const Material* material = component.EffectiveOverride()) {
         instance.materialOverride = ResolveMaterial(*material);
@@ -157,6 +159,10 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
         };
         instance.modelTransform = transform;
         instance.normalTransform = normal;
+        if (instance.mesh) {
+            instance.sections = instance.mesh->Sections().data();
+            instance.sectionCount = static_cast<std::uint32_t>(instance.mesh->Sections().size());
+        }
         if (instance.mesh && instance.boundsRevision != instance.mesh->GeometryRevision()) UpdateBounds(instance);
         if (instance.materialOverride) instance.materialOverrideIdentity = identityFor(*instance.materialOverride);
         instance.materialSlotIdentities.clear();

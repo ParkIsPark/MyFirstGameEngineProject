@@ -12,6 +12,7 @@ public:
     void EndRenderPass() override;
     void SetPipeline(FRHIGraphicsPipeline&) override;
     void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) override;
+    void SetInstanceInput(FRHIBuffer&, const FRHIVertexLayout&, std::uint32_t firstInstanceByteOffset) override;
     void SetTexture(unsigned, const FRHITexture&) override;
     void SetUniform(int, int) override;
     void SetUniform(int, unsigned) override;
@@ -23,11 +24,13 @@ public:
     void SetUniform(int, const glm::mat4&) override;
     void SetUniformArray(int, const glm::vec3*, std::uint32_t) override;
     void DrawIndexed(std::uint32_t, std::uint32_t) override;
+    void DrawIndexedInstanced(std::uint32_t, std::uint32_t, std::uint32_t) override;
     void Draw(std::uint32_t) override;
     bool CheckError(const char*, std::string&) override;
 private:
     FOpenGLStateScope state_;
     std::uint64_t generation_;
     unsigned framebuffer_ = 0, vao_ = 0;
+    std::vector<unsigned> instanceAttributes_;
     std::string error_;
 };

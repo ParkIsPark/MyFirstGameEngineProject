@@ -42,12 +42,14 @@ struct FCommand final : FRHICommandList {
     void EndRenderPass() override { events->push_back("end"); }
     void SetPipeline(FRHIGraphicsPipeline&) override {}
     void SetVertexInput(const FRHIBuffer&,const FRHIVertexLayout&,const FRHIBuffer*) override {}
+    void SetInstanceInput(FRHIBuffer&,const FRHIVertexLayout&,std::uint32_t) override {}
     void SetTexture(unsigned,const FRHITexture&) override {}
     void SetUniform(int,int) override {} void SetUniform(int,unsigned) override {} void SetUniform(int,float) override {}
     void SetUniform(int,const glm::vec2&) override {} void SetUniform(int,const glm::vec3&) override {} void SetUniform(int,const glm::vec4&) override {}
     void SetUniform(int,const glm::mat3&) override {} void SetUniform(int,const glm::mat4&) override {}
     void SetUniformArray(int,const glm::vec3*,std::uint32_t) override {}
     void DrawIndexed(std::uint32_t,std::uint32_t) override {} void Draw(std::uint32_t) override {}
+    void DrawIndexedInstanced(std::uint32_t,std::uint32_t,std::uint32_t) override {}
     bool CheckError(const char*,std::string&) override { return true; }
     std::vector<std::string>* events;
 };

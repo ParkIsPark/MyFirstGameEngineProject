@@ -22,6 +22,7 @@
 #include <unordered_map>
 #include <atomic>
 #include <stdexcept>
+#include <numeric>
 
 namespace
 {
@@ -51,9 +52,39 @@ UMesh::~UMesh() = default;
 
 void UMesh::MarkGeometryDirty()
 {
-    bvh.reset();
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
+    const std::size_t triangles = indices.size() / 3;
+    if (!triMaterial.empty() && triangles) {
+        std::vector<std::size_t> order(triangles);
+        std::iota(order.begin(), order.end(), 0);
+        auto slot = [&](std::size_t i) {
+            const std::uint32_t value = i < triMaterial.size() ? triMaterial[i] : 0;
+            return value < materials.size() ? value : 0u;
+        };
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return slot(a) < slot(b); });
+        std::vector<std::uint32_t> sortedIndices; sortedIndices.reserve(indices.size());
+        std::vector<std::uint32_t> sortedSlots; sortedSlots.reserve(triangles);
+        for (std::size_t i : order) {
+            sortedIndices.insert(sortedIndices.end(), indices.begin() + i * 3, indices.begin() + i * 3 + 3);
+            sortedSlots.push_back(slot(i));
+        }
+        sortedIndices.insert(sortedIndices.end(), indices.begin() + triangles * 3, indices.end());
+        indices.swap(sortedIndices); triMaterial.swap(sortedSlots);
+    }
+    sections_.clear();
+    if (indices.size() % 3 == 0) {
+        for (std::size_t i = 0; i < triangles; ++i) {
+            const std::uint32_t slot = triMaterial.empty() ? 0u : triMaterial[i];
+            if (sections_.empty() || sections_.back().materialSlot != slot)
+                sections_.push_back({static_cast<std::uint32_t>(i * 3), 0, slot});
+            sections_.back().indexCount += 3;
+        }
+    }
+    validGeometry_ = !vertices.empty() && !indices.empty() && indices.size() % 3 == 0 &&
+        indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
+        std::all_of(indices.begin(), indices.end(), [&](std::uint32_t i) { return i < vertices.size(); });
+    bvh.reset();
     ++geometryRevision_;
 }
 
@@ -406,7 +437,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 1)
+// .mesh binary I/O   (magic 'UMSH', version 2; version 1 remains readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -444,7 +475,7 @@ bool UMesh::SaveBinary(const char* path) const
     if (!f) return false;
 
     f.write("UMSH", 4);
-    uint32_t version = 1; wr(f, version);
+    uint32_t version = 2; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
     for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); }
@@ -460,6 +491,11 @@ bool UMesh::SaveBinary(const char* path) const
     uint32_t tn = (uint32_t)triMaterial.size(); wr(f, tn);
     for (uint32_t t : triMaterial) wr(f, t);
 
+    uint32_t sectionCount = static_cast<uint32_t>(sections_.size()); wr(f, sectionCount);
+    for (const FMeshSection& section : sections_) {
+        wr(f, section.firstIndex); wr(f, section.indexCount); wr(f, section.materialSlot);
+    }
+
     return (bool)f;
 }
 
@@ -470,7 +506,7 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || version != 1) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2)) return nullptr;
 
     UMesh* m = new UMesh();
 
@@ -491,6 +527,29 @@ UMesh* UMesh::LoadBinary(const char* path)
     uint32_t tn = 0; if (!rd(f, tn) || tn > (1u << 29)) { delete m; return nullptr; }
     m->triMaterial.resize(tn);
     for (uint32_t i = 0; i < tn; ++i) if (!rd(f, m->triMaterial[i])) { delete m; return nullptr; }
+
+    if (version == 2) {
+        uint32_t count = 0;
+        if (!rd(f, count) || m->indices.size() % 3 != 0 || count > m->indices.size() / 3 ||
+            (!m->triMaterial.empty() && m->triMaterial.size() != m->indices.size() / 3)) { delete m; return nullptr; }
+        std::vector<FMeshSection> stored(count);
+        for (auto& section : stored)
+            if (!rd(f, section.firstIndex) || !rd(f, section.indexCount) || !rd(f, section.materialSlot)) { delete m; return nullptr; }
+        std::size_t cursor = 0;
+        for (std::size_t i = 0; i < stored.size(); ++i) {
+            const auto& section = stored[i];
+            if (section.firstIndex != cursor || section.indexCount == 0 || section.indexCount % 3 ||
+                section.indexCount > m->indices.size() - cursor || section.materialSlot >= m->materials.size() ||
+                (i && stored[i-1].materialSlot >= section.materialSlot)) { delete m; return nullptr; }
+            for (std::size_t j = cursor; j < cursor + section.indexCount; j += 3) {
+                const std::uint32_t slot = m->triMaterial.empty() ? 0u : m->triMaterial[j / 3];
+                if (slot != section.materialSlot) { delete m; return nullptr; }
+            }
+            cursor += section.indexCount;
+        }
+        if (cursor != m->indices.size() ||
+            std::any_of(m->indices.begin(), m->indices.end(), [&](uint32_t i) { return i >= m->vertices.size(); })) { delete m; return nullptr; }
+    }
 
     if (!m->vertices.empty() || !m->indices.empty()) m->FinalizeGeometry();
     return m;

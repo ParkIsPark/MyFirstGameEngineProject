@@ -77,6 +77,7 @@ int main()
         m.indices  = { 0,1,2,  1,3,2 };           // 2 triangles
         Material a; a.kd = {1,0,0}; Material b; b.kd = {0,0,1};
         m.materials = { a, b }; m.triMaterial = { 0, 1 };
+        m.FinalizeGeometry();
         m.SaveBinary(TMP);
         UMesh* l = UMesh::LoadBinary(TMP);
         bool ok = l && l->materials.size() == 2 && l->triMaterial.size() == 2 &&

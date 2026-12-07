@@ -70,9 +70,28 @@ void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
 void FOpenGLCommandList::SetVertexInput(const FRHIBuffer& vertices, const FRHIVertexLayout& layout, const FRHIBuffer* indices)
 {
     glBindVertexArray(vao_); glBindBuffer(GL_ARRAY_BUFFER,vertices.NativeHandle()); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indices ? indices->NativeHandle() : 0);
-    GLint max=0; glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&max); for(GLint i=0;i<max;++i) glDisableVertexAttribArray(i);
+    GLint max=0; glGetIntegerv(GL_MAX_VERTEX_ATTRIBS,&max); for(GLint i=0;i<max;++i) { glDisableVertexAttribArray(i); glVertexAttribDivisor(i,0); }
+    instanceAttributes_.clear();
     for(const auto& a:layout.attributes) { GLenum type=a.type==ERHIAttributeType::UnsignedInt ? GL_UNSIGNED_INT : a.type==ERHIAttributeType::UnsignedByte ? GL_UNSIGNED_BYTE : GL_FLOAT;
-        glEnableVertexAttribArray(a.location); glVertexAttribPointer(a.location,a.components,type,a.normalized?GL_TRUE:GL_FALSE,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(a.offset)); }
+        glEnableVertexAttribArray(a.location);
+        if (a.integer) glVertexAttribIPointer(a.location,a.components,type,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(a.offset));
+        else glVertexAttribPointer(a.location,a.components,type,a.normalized?GL_TRUE:GL_FALSE,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(a.offset));
+        glVertexAttribDivisor(a.location,a.divisor); }
+}
+void FOpenGLCommandList::SetInstanceInput(FRHIBuffer& instances, const FRHIVertexLayout& layout, std::uint32_t firstInstanceByteOffset)
+{
+    glBindVertexArray(vao_);
+    for (unsigned location:instanceAttributes_) { glDisableVertexAttribArray(location); glVertexAttribDivisor(location,0); }
+    instanceAttributes_.clear();
+    glBindBuffer(GL_ARRAY_BUFFER,instances.NativeHandle());
+    for (const auto& a:layout.attributes) {
+        const GLenum type=a.type==ERHIAttributeType::UnsignedInt ? GL_UNSIGNED_INT : a.type==ERHIAttributeType::UnsignedByte ? GL_UNSIGNED_BYTE : GL_FLOAT;
+        const auto offset=static_cast<std::size_t>(firstInstanceByteOffset)+a.offset;
+        glEnableVertexAttribArray(a.location);
+        if (a.integer) glVertexAttribIPointer(a.location,a.components,type,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(offset));
+        else glVertexAttribPointer(a.location,a.components,type,a.normalized?GL_TRUE:GL_FALSE,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(offset));
+        glVertexAttribDivisor(a.location,a.divisor); instanceAttributes_.push_back(a.location);
+    }
 }
 void FOpenGLCommandList::SetTexture(unsigned slot, const FRHITexture& texture) { glActiveTexture(GL_TEXTURE0+slot); glBindTexture(texture.Desc().cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D,texture.NativeHandle()); glBindSampler(slot,0); }
 void FOpenGLCommandList::SetUniform(int l,int v) { glUniform1i(l,v); }
@@ -85,6 +104,7 @@ void FOpenGLCommandList::SetUniform(int l,const glm::mat3& v) { glUniformMatrix3
 void FOpenGLCommandList::SetUniform(int l,const glm::mat4& v) { glUniformMatrix4fv(l,1,GL_FALSE,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniformArray(int l,const glm::vec3* v,std::uint32_t n) { if (n && v) { std::vector<float> packed; packed.reserve(n*3); for(std::uint32_t i=0;i<n;++i) { packed.push_back(v[i].x); packed.push_back(v[i].y); packed.push_back(v[i].z); } glUniform3fv(l,n,packed.data()); } }
 void FOpenGLCommandList::DrawIndexed(std::uint32_t n,std::uint32_t first) { glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t))); }
+void FOpenGLCommandList::DrawIndexedInstanced(std::uint32_t n,std::uint32_t first,std::uint32_t instances) { glDrawElementsInstanced(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t)),instances); }
 void FOpenGLCommandList::Draw(std::uint32_t n) { glBindVertexArray(vao_); glDrawArrays(GL_TRIANGLES,0,n); }
 bool FOpenGLCommandList::CheckError(const char* scope,std::string& diagnostic)
 {
