@@ -180,6 +180,8 @@
 | 2026-12-07 | Vulkan SDK 1.4.363.0 설치 완료(`C:/VulkanSDK/1.4.363.0`, 사용자가 관리자 권한 창 허용). `glslc`(shaderc v2026.4)와 64비트 검증 레이어가 있다. 이 판의 설치 관리자에는 32비트 구성 요소가 없어서, 32비트(Win32) 엔진에 쓸 검증 레이어 DLL은 들어 있지 않다. V1에서 검증 레이어가 필요해지면 Khronos `Vulkan-ValidationLayers`의 같은 SDK 태그를 Win32로 빌드해 쓴다. 이 일은 그때 정한다 → 10 V1 | 확정(설치) / 제 판단(32비트 레이어 처리) |
 | 2026-12-07 | **포워드(Flat·Gouraud)에서는 RT를 켤 수 없다**(사용자 "포워드에서 rt를 켤 수 있음 안되지 않아? 색상 결정을 이미 해둔 상황이잖아 vs나 fs에서"). 포워드 모드에서는 RT 설정을 막고(UI 비활성·저장값은 유지하되 실행 시 RT off로 취급), `BuildForwardGraph`는 RayEffects·PathTracing 패스를 등록하지 않는다. RT off 계약(레이 백엔드 초기화·할당·업로드·드로우·디스패치·동기화 없음)을 그대로 지킨다 → 06 R6c (3) | 확정 / 제 판단(저장값 유지 방식) |
 | 2026-12-07 | **에디터 UI 정리**(사용자 "이 ui 리팩토링도 같이 진행하면서 잘 해보도록"): Figma Proposal A 시안 적용, 기능 보존. Details는 섹션을 한 화면에 쌓기, PBR 버튼 비활성, 포워드면 RT 비활성. 패널을 `Engine/Editor/UI/`로 나눈 뒤 꾸밈, UI-A(R5와 병렬)·UI-B(R6와 병렬)·UI-C(R6 다음). 끝난 뒤 구조도·그래프 보고서 → 11 | 확정(시안·보고) / 제안(방법·순서·글꼴) |
+| 2026-12-07 | **메시 GPU 버퍼는 에셋 수명 동안 유지**(6묶음 Task 4, `FMeshRenderData`): 한 프레임 안 쓰인 메시를 지우던 조기 퇴거를 없애고, `UMesh`가 파괴될 때 지연 해제 큐로 넘겨 다음 프레임에 지운다(GL 없음·세대 변경이면 버림). `residentResources`는 살아 있는 고유 메시 수가 된다. 대가: 안 쓰는 메시도 에셋이 살아 있는 동안 VRAM을 차지한다(언리얼 `FStaticMeshRenderData`와 같은 모델) → 07 | 제 판단 |
+| 2026-12-07 | **R6b의 GL 범위**: GL 3.3 하한이라 반사는 `glGetProgramResource*`(4.3) 대신 `glGetActiveUniform`·`glGetUniformLocation`, GLSL 330에 `set`/`binding`이 없으므로 텍스처 유닛은 엔진이 반사 순서로 배정한다. set 묶음·SPIR-V 반사는 V2. 배리어는 GL에서 RHI 호출 없이 그래프 덤프에만 전이를 남긴다. 레이 패스는 `NoCommandList` 플래그로 그 동안 커맨드 리스트를 닫는다. Flat·Gouraud·Depth View는 R6c까지 기존 경로 → 06 R6b, 7묶음 계획 | 제 판단 |
 | 2026-12-02 | PBR | 미승인 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
