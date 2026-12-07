@@ -23,6 +23,65 @@
 #include <iostream>
 
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
+static bool CheckCompute(FVulkanDevice& device, std::string& error) {
+    const auto require=[&](bool ok,const char* label) { if (!ok) std::cerr << "Compute probe " << label << ": " << error << '\n'; return ok; };
+    auto* shader=device.GetOrCreateComputeShader("ComputeProbe",0,error);
+    if (!require(shader!=nullptr,"shader")) return false;
+    if (!require(device.GetOrCreateComputeShader("ComputeProbe",0,error)==shader,"cache")) return false;
+    FRHIGraphicsPipelineDesc display; display.shaderName="ComputeProbeDisplay"; display.vertexSource=""; display.fragmentSource="";
+    display.colorFormats={ERHIPixelFormat::RGBA32F};
+    auto* pipeline=device.GetOrCreatePipeline(display,error);
+    if (!require(pipeline!=nullptr,"display pipeline")) return false;
+    FShaderParameterLayout layout;
+    struct FParameters { FRHITexture* image; } params{};
+    if (!require(device.BuildShaderParameterLayout(*pipeline,{{"uInput",offsetof(FParameters,image),EShaderParameterType::Texture}},layout,error),"display layout")) return false;
+    float vectors[4]={1.f,2.f,3.f,4.f}; float scalar=.5f;
+    auto vectorBuffer=device.CreateBuffer(ERHIBufferUsage::Storage,vectors,sizeof(vectors));
+    auto scalarBuffer=device.CreateBuffer(ERHIBufferUsage::Storage,&scalar,sizeof(scalar));
+    const std::uint32_t identities[2]={3,0}; FRHITextureDesc identityDesc;
+    identityDesc.width=identityDesc.height=1; identityDesc.format=ERHIPixelFormat::RG32UI; identityDesc.initialData=identities;
+    identityDesc.minFilter=identityDesc.magFilter=ERHITextureFilter::Linear; // compute path must override integer sampling to nearest
+    auto identity=device.CreateTexture(identityDesc);
+    FRHITextureDesc imageDesc; imageDesc.width=imageDesc.height=1; imageDesc.format=ERHIPixelFormat::RGBA16F; imageDesc.storage=true;
+    auto image=device.CreateTexture(imageDesc);
+    FRHITextureDesc targetDesc; targetDesc.width=targetDesc.height=1; targetDesc.format=ERHIPixelFormat::RGBA32F; targetDesc.renderTarget=true;
+    auto target=device.CreateTexture(targetDesc);
+    if (!require(vectorBuffer && scalarBuffer && identity && image && target,"resources")) return false;
+    params.image=image.get();
+    const glm::vec3 offsets[2]={{0.f,.5f,0.f},{0.f,0.f,1.f}};
+    for (int iteration=0;iteration<2;++iteration) {
+        if (!require(device.BeginFrame(),"begin")) return false;
+        auto commands=device.CreateCommandList();
+        if (iteration) {
+            vectors[0]=2.f; vectors[1]=4.f; vectors[2]=6.f; vectors[3]=8.f;
+            if (!require(device.UpdateBuffer(*vectorBuffer,vectors,sizeof(vectors)),"reupload")) return false;
+        }
+        if (!require(commands->SetComputeShader(*shader),"set shader") ||
+            !require(commands->SetStorageBuffer("vectorData",*vectorBuffer),"vector buffer") ||
+            !require(commands->SetStorageBuffer("scalarData",*scalarBuffer),"scalar buffer") ||
+            !require(commands->SetStorageImage("uOutput",*image),"storage image")) return false;
+        const int unit=shader->TextureUnit("uIdentity"); if (!require(unit>=0,"integer sampler")) return false;
+        commands->SetTexture(static_cast<unsigned>(unit),*identity);
+        commands->SetUniformArray(shader->UniformLocation("offsets"),offsets,2);
+        commands->SetUniform(shader->UniformLocation("scale"),2.f);
+        commands->SetUniform(shader->UniformLocation("uDirection"),glm::ivec2(1,2));
+        commands->Transition(*image,iteration ? ERHIAccess::ShaderRead : ERHIAccess::Undefined,ERHIAccess::ShaderWrite);
+        if (!require(commands->Dispatch(1,1,1),"dispatch")) return false;
+        commands->Transition(*image,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
+        FRHIRenderPassDesc pass; pass.width=pass.height=1; FRHIColorAttachment color; color.texture=target.get(); color.load=ERHILoadOp::Clear;
+        pass.colors.push_back(color); commands->BeginRenderPass(pass); commands->SetPipeline(*pipeline); commands->SetParameters(*pipeline,&params,layout);
+        commands->Draw(3); commands->EndRenderPass();
+        if (!require(commands->CheckError("compute probe",error),"commands")) return false;
+        commands.reset(); device.PresentRendered(); device.WaitIdle();
+        std::vector<std::uint8_t> bytes;
+        if (!require(device.DebugReadbackTexture(*target,bytes,error) && bytes.size()==16,"readback")) return false;
+        float result[4]; std::memcpy(result,bytes.data(),sizeof(result));
+        const float expected0[4]={5.5f,4.5f,4.f,6.f}, expected1[4]={6.5f,6.5f,7.f,10.f};
+        const auto* expected=iteration ? expected1 : expected0;
+        for (int i=0;i<4;++i) if (!require(result[i]==expected[i],"pixel mismatch")) { std::cerr << "channel "<<i<<" got "<<result[i]<<" expected "<<expected[i]<<'\n'; return false; }
+    }
+    std::cout << "Compute storage, integer sampler, fragment readback and reupload: PASS\n"; return true;
+}
 int main() {
     FRHIGraphicsPipelineDesc desc;
     desc.shaderName = "TestCube";
@@ -123,6 +182,8 @@ int main() {
         assert(device.ValidationMessageCount()==0);
         std::cout << "ImGui Vulkan init/font/render/shutdown: PASS\n";
     }
+    if (!CheckCompute(device,error)) return 1;
+    for (int i=0;i<3;++i) { const float clear[4]={0,0,0,1}; if (!device.BeginFrame()) return 1; device.ClearAndPresent(clear); }
     UHardwareRasterizer rasterizer;
     if (!rasterizer.Init(device, device.ContextGeneration(), &error)) { std::cerr << "Vulkan raster init: " << error << '\n'; return 1; }
     const std::uint8_t pixels[] = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};

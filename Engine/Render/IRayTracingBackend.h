@@ -23,6 +23,8 @@ struct FRayEffectInputs
     FRenderFeatures features;
     FRenderQuality quality;
     unsigned environmentTexture = 0;
+    FRHITexture* unshadowedDirectResource = nullptr;
+    FRHITexture* environmentResource = nullptr;
     int width = 0;
     int height = 0;
     std::uint64_t historySignature = 0;

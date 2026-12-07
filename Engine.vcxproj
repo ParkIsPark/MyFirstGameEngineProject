@@ -274,8 +274,10 @@
     <ClInclude Include="Engine\Render\UHardwareRasterizer.h" />
     <ClInclude Include="Engine\Render\Shaders\HardwareRasterShaders.h" />
     <ClInclude Include="Engine\Render\Shaders\FShaderType.h" />
+    <ClInclude Include="Engine\Render\Shaders\FRayReconstructionShaders.h" />
     <ClInclude Include="Engine\Render\Shaders\FGlobalShaderMap.h" />
     <ClCompile Include="Engine\Render\Shaders\FShaderType.cpp" />
+    <ClCompile Include="Engine\Render\Shaders\FRayReconstructionShaders.cpp" />
     <ClCompile Include="Engine\Render\Shaders\FGlobalShaderMap.cpp" />
     <ClInclude Include="Engine\Render\Shaders\SharedLightingShaderSource.h" />
     <ClInclude Include="Engine\Render\Shaders\RasterLightingShaders.h" />

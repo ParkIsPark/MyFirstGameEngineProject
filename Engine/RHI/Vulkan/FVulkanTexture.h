@@ -40,5 +40,5 @@ private:
 };
 
 void DestroyImage(VkDevice device, FImageHandles image);
-bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels = 1, bool cube = false);
+bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels = 1, bool cube = false, uint32_t arrayLayers = 0);
 void TransitionImage(VkCommandBuffer command, VkImage image, VkImageAspectFlags aspect, uint32_t baseMip, uint32_t levels, VkImageLayout oldLayout, VkImageLayout newLayout, uint32_t layers = 1);

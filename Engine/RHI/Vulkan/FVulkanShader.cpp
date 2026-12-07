@@ -52,7 +52,7 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
         const std::string name = b.name && *b.name ? b.name : (b.type_description && b.type_description->type_name ? b.type_description->type_name : "");
         if (b.set != expectedSet) { err = "SPIR-V descriptor set does not match shader stage: " + name; ok = false; break; }
         auto existing = std::find_if(out.bindings.begin(), out.bindings.end(), [&](const auto& x) { return x.set == b.set && x.name == name; });
-        if (existing == out.bindings.end()) out.bindings.push_back({name, b.set, b.binding, static_cast<uint32_t>(b.descriptor_type), b.count, b.block.padded_size, b.image.dim == SpvDimCube});
+        if (existing == out.bindings.end()) out.bindings.push_back({name, b.set, b.binding, static_cast<uint32_t>(b.descriptor_type), b.count, b.block.padded_size, b.image.dim == SpvDimCube, b.image.arrayed != 0});
         else if (existing->binding != b.binding || existing->descriptorType != static_cast<uint32_t>(b.descriptor_type) || existing->count != b.count) {
             err = "inconsistent SPIR-V descriptor: " + name; ok = false;
         }
@@ -73,8 +73,11 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
                     else if (numeric.vector.component_count == 4) parameterType = static_cast<int>(EShaderParameterType::Vec4);
                     else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR)) parameterType = static_cast<int>(EShaderParameterType::Float);
                 }
-            } else if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_INT) && !(flags & (SPV_REFLECT_TYPE_FLAG_VECTOR | SPV_REFLECT_TYPE_FLAG_MATRIX | SPV_REFLECT_TYPE_FLAG_ARRAY))) {
-                parameterType = static_cast<int>(numeric.scalar.signedness ? EShaderParameterType::Int : EShaderParameterType::UInt);
+            } else if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_INT) && !(flags & (SPV_REFLECT_TYPE_FLAG_MATRIX | SPV_REFLECT_TYPE_FLAG_ARRAY))) {
+                if ((flags & SPV_REFLECT_TYPE_FLAG_VECTOR) && numeric.vector.component_count==2 && numeric.scalar.signedness)
+                    parameterType = static_cast<int>(EShaderParameterType::IVec2);
+                else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR))
+                    parameterType = static_cast<int>(numeric.scalar.signedness ? EShaderParameterType::Int : EShaderParameterType::UInt);
             }
             out.blockMembers.push_back({member.name ? member.name : "", b.set, b.binding,
                                         member.offset, member.size, member.array.stride,
@@ -114,4 +117,14 @@ bool LoadVulkanShader(const std::string& name, uint32_t permutation, FVulkanShad
         (!next.geometryWords.empty() && !Reflect(next.geometryWords, next.reflection, err)) ||
         (!next.fragmentWords.empty() && !Reflect(next.fragmentWords, next.reflection, err))) return false;
     out = std::move(next); err.clear(); return true;
+}
+bool LoadVulkanComputeShader(const std::string& name, uint32_t permutation, FVulkanShaderModuleSet& out, std::string& err) {
+    std::vector<wchar_t> exe(32768);
+    const DWORD length=GetModuleFileNameW(nullptr,exe.data(),static_cast<DWORD>(exe.size()));
+    if (!length || length >= exe.size()) { err="cannot determine executable path"; return false; }
+    const auto path=std::filesystem::path(exe.data()).parent_path()/"Shaders"/(name+".p"+std::to_string(permutation)+".comp.spv");
+    FVulkanShaderModuleSet next;
+    if (!ReadShader(path,next.computeWords)) { err="SPIR-V missing: "+path.u8string(); return false; }
+    if (!Reflect(next.computeWords,next.reflection,err)) return false;
+    out=std::move(next); err.clear(); return true;
 }

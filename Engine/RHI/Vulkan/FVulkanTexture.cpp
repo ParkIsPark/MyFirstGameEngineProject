@@ -29,9 +29,9 @@ void DestroyImage(VkDevice device, FImageHandles image) {
     if (image.memory) vkFreeMemory(device, image.memory, nullptr);
 }
 bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage,
-                       VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels, bool cube) {
+                       VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels, bool cube, uint32_t arrayLayers) {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = format; info.extent = {extent.width, extent.height, 1}; info.mipLevels = mipLevels; info.arrayLayers = cube ? 6u : 1u;
+    info.format = format; info.extent = {extent.width, extent.height, 1}; info.mipLevels = mipLevels; info.arrayLayers = cube ? 6u : (std::max)(1u,arrayLayers);
     if (cube) info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     info.samples = VK_SAMPLE_COUNT_1_BIT; info.tiling = VK_IMAGE_TILING_OPTIMAL; info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE; info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -45,8 +45,8 @@ bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, 
     VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocate.allocationSize = req.size; allocate.memoryTypeIndex = type;
     if (vkAllocateMemory(owner.device, &allocate, nullptr, &out.memory) != VK_SUCCESS ||
         vkBindImageMemory(owner.device, out.image, out.memory, 0) != VK_SUCCESS) { DestroyImage(owner.device, out); out = {}; return false; }
-    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = out.image; view.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
-    view.format = format; view.subresourceRange = {aspect, 0, mipLevels, 0, cube ? 6u : 1u};
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = out.image; view.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : arrayLayers ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+    view.format = format; view.subresourceRange = {aspect, 0, mipLevels, 0, info.arrayLayers};
     if (vkCreateImageView(owner.device, &view, nullptr, &out.view) != VK_SUCCESS) { DestroyImage(owner.device, out); out = {}; return false; }
     if (cube) for (uint32_t face=0; face<6; ++face) {
         view.viewType=VK_IMAGE_VIEW_TYPE_2D; view.subresourceRange={aspect,0,1,face,1};

@@ -75,6 +75,7 @@
 #include "FOpenGLDevice.h"
 #include "RHIDeviceFactory.h"
 #include "FGlobalShaderMap.h"
+#include "FRayReconstructionShaders.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
 #include "URenderer.h"
@@ -6189,6 +6190,17 @@ public:
                     stats.rayTextureUploadCalls == 0 && stats.liveRayOutputTextures == 0 && stats.liveRayBLAS == 0,
                     "RT-off real route performs zero factory/init/allocation/upload/draw/dispatch/barrier work");
             }
+            if(count==1) {
+                bool offFrames=true;
+                for(int frame=0;frame<120;++frame)
+                    offFrames=renderer.Render(world,world.GetCamera(),target,features,quality,selection,ContextGeneration()) && offFrames;
+                auto* map=renderer.Device()->GlobalShaderMap();
+                const auto off=renderer.Stats();
+                check(offFrames && map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
+                    !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && off.reconstructionResourceAllocations==0 &&
+                    off.rayFactoryCalls==0 && off.rayDispatches==0,
+                    "120 RT-off frames do not compile reconstruction shaders or create ray resources");
+            }
             for (auto requested : {ERayTracingBackend::CompatibleGL33, ERayTracingBackend::Auto})
             {
                 features.rayTracing = true;
@@ -6251,7 +6263,7 @@ public:
                         target.ResourceAllocations() == targetAllocations &&
                         target.ReleasedResources() == targetReleases &&
                         converged.liveReconstructionTextures == 8 &&
-                        converged.liveReconstructionFramebuffers == 1,
+                        converged.liveReconstructionFramebuffers == 0,
                         "100 unchanged frames have zero allocation/upload/delete/recreate churn across every renderer and target resource");
                     check(converged.temporalFrameIndex >= 100,
                         "unchanged stochastic frames advance the exposed temporal sequence");
@@ -6272,7 +6284,7 @@ public:
                             stable.liveEnvironmentTextures == 1 &&
                             stable.liveRayOutputTextures == 3 && stable.liveRayBLAS == 1 &&
                             stable.liveReconstructionTextures == 8 &&
-                            stable.liveReconstructionFramebuffers == 1 &&
+                            stable.liveReconstructionFramebuffers == 0 &&
                             target.OwnedAttachmentCount() == 3,
                             "Play/resize live mesh/G-buffer/material/ray/target ownership remains bounded");
                         check(stable.rayBLASUploads == first.rayBLASUploads,
@@ -7408,9 +7420,17 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         }
         std::string error; const bool captured=app.CaptureVulkan(capture,error);
         const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
+        bool reconstructionShadersAbsent=false;
+        SubmitRenderingCommand("CheckRTOffShaders",[&] {
+            auto* map=app.VulkanDevice()->GlobalShaderMap();
+            reconstructionShadersAbsent=map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
+                !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects");
+        });
+        FlushRenderingCommands();
         loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
-        const bool ok=captured && skipped>0 && !validation && stats.rasterLightingPasses>0 && stats.rayFactoryCalls==0;
+        const bool ok=captured && skipped>0 && !validation && stats.rasterLightingPasses>0 && stats.rayFactoryCalls==0 && reconstructionShadersAbsent;
         std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
+        std::printf("[Vulkan game smoke] RT-off reconstruction shaders absent=%d\n",reconstructionShadersAbsent);
         return ok ? 0 : 1;
     } catch(const std::exception& e) {
         if (!started && VulkanDeviceUnavailable(app)) {
@@ -7418,6 +7438,113 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         }
         std::fprintf(stderr,"[Vulkan game smoke] %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 1;
     }
+}
+
+static int RunRaySceneCapture(int argc, char** argv) {
+    std::string config, output, deviceName; bool threaded=true, hdr=false; int frames=1;
+    for(int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--config=",0)==0) config=arg.substr(9);
+        else if(arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if(arg=="--thread=0") threaded=false;
+        else if(arg=="--thread=1") threaded=true;
+        else if(arg=="--hdr=0") hdr=false;
+        else if(arg=="--hdr=1") hdr=true;
+        else if(arg.rfind("--frames=",0)==0) {
+            const auto value=arg.substr(9); char* end=nullptr;
+            const long parsed=std::strtol(value.c_str(),&end,10);
+            if(value.empty() || *end || parsed<1 || parsed>1000) { std::fprintf(stderr,"invalid frame count\n"); return 2; }
+            frames=static_cast<int>(parsed);
+        } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
+    }
+    if((config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic and --output-dir\n"); return 2;
+    }
+    const bool requestedVulkan=std::any_of(__argv+1,__argv+__argc,[](const char* arg){return std::string(arg)=="--rhi=vulkan";});
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if(!app.Init(320,240,"Ray scene capture")) return 1;
+    if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"ray capture fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        std::filesystem::create_directories(std::filesystem::u8path(output));
+        auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
+        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,32,16));
+        auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(8.f)));
+        FRenderScene scene; scene.camera.nearDistance=.1f;
+        scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
+        auto add=[&](UMesh* mesh,glm::vec3 position,FResolvedRenderMaterial material,unsigned identity) {
+            FRenderMeshInstance instance; instance.mesh=mesh;
+            instance.modelTransform=glm::translate(glm::mat4(1),position);
+            instance.normalTransform=glm::mat3(1); instance.materialOverride=material;
+            instance.materialOverrideIdentity=identity; instance.objectIdentity=identity;
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
+        };
+        FResolvedRenderMaterial mirror; mirror.albedo=glm::vec3(.6f,.24f,.12f); mirror.specularColor=glm::vec3(.8f); mirror.shininess=48.f; mirror.mirrorFactor=.9f;
+        FResolvedRenderMaterial glass; glass.albedo=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
+        FResolvedRenderMaterial floor; floor.albedo=glm::vec3(.3f,.5f,.3f);
+        add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
+        add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
+        add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
+        scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
+        if(hdr) {
+            const auto path=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(path,std::ios::binary);
+            file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
+            const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
+            file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=path.string();
+        }
+        FRenderQuality quality; quality.features.rayTracing=true; quality.features.rayTracingBackend=ERayTracingBackend::ComputeGL43;
+        quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
+        quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
+        bool success=false; std::string error; std::vector<std::uint8_t> pixels;
+        SubmitRenderingCommand("RaySceneCapture",[&] {
+            try {
+                std::unique_ptr<FRHIDevice> glDevice; FRHIDevice* device=app.VulkanDevice();
+                if(!device) {glDevice=CreateRHIDevice(ERHIBackend::OpenGL,app.ContextGeneration(),error); device=glDevice.get();}
+                if(!device) return;
+                FSceneRenderer renderer(*device); renderer.Init();
+                FRHITextureDesc desc; desc.width=320; desc.height=240; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+                auto image=device->CreateTexture(desc); if(!image) {error="target allocation failed"; return;}
+                auto target=FRenderTarget::ExternalTexture(*image,device->ContextGeneration());
+                FSceneRenderFrame frame; frame.scene=scene; frame.target=&target; frame.targetWidth=320; frame.targetHeight=240;
+                frame.features=quality.features; frame.quality=quality;
+                frame.backendSelection=SelectRayTracingBackend(ERayTracingBackend::ComputeGL43,app.GraphicsCapabilities());
+                if(app.VulkanDevice()) {
+                    frame.backendSelection.requested=frame.backendSelection.selected=ERayTracingBackend::ComputeGL43;
+                    frame.backendSelection.available=frame.backendSelection.rayTracingEnabled=true;
+                }
+                if(!frame.backendSelection.available || !frame.backendSelection.rayTracingEnabled) {error="GL compute ray backend unavailable"; return;}
+                frame.result=std::make_shared<bool>(false);
+                for(int i=0;i<frames;++i) {
+                    if(app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) {error="Vulkan frame unavailable"; return;}
+                    renderer.RenderFrame_RenderThread(nullptr,frame);
+                    if(app.VulkanDevice()) {app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle();}
+                    if(!*frame.result) {error="ray frame rendering failed"; return;}
+                }
+                const auto stats=renderer.Stats();
+                if(stats.rayDispatches<static_cast<unsigned>(frames) || stats.reconstructionPasses==0) {error="ray dispatch or reconstruction missing"; return;}
+                success=device->DebugReadbackTexture(*image,pixels,error);
+                std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
+                renderer.Shutdown();
+            } catch(const std::exception& e) {error=e.what(); success=false;}
+        });
+        FlushRenderingCommands();
+        if(success && pixels.size()==320u*240u*4u) {
+            const auto root=std::filesystem::u8path(output); std::ofstream bin(root/"scene.bin",std::ios::binary),ppm(root/"scene.ppm",std::ios::binary);
+            bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()); ppm<<"P6\n320 240\n255\n";
+            for(std::size_t i=0;i<pixels.size();i+=4) ppm.write(reinterpret_cast<const char*>(pixels.data()+i),3);
+            success=bool(bin)&&bool(ppm);
+        } else if(success) {success=false; error="invalid readback size";}
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) {success=false; error="Vulkan validation messages";}
+        std::printf("[Ray capture] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str()); return success ? 0 : 1;
+    } catch(const std::exception& e) {if(started) try{loop.Exit();}catch(...){} std::fprintf(stderr,"ray capture failed: %s\n",e.what()); return 1;}
 }
 
 static int RunRHIFinalCompare(int argc, char** argv) {
@@ -7677,6 +7804,7 @@ int main(int argc, char** argv)
     if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
     if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);
     if (arg == "--rhi-final-compare") return RunRHIFinalCompare(argc, argv);
+    if (arg == "--ray-scene-capture") return RunRaySceneCapture(argc, argv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();

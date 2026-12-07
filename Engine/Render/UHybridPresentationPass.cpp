@@ -130,12 +130,12 @@ bool UHybridPresentationPass::CompositeHDR(
         if (diagnostic) *diagnostic = "Hybrid HDR composite rejected invalid inputs/context";
         return false;
     }
-    auto validEffect = [&](const std::optional<FRenderOutputView>& view) {
-        return view.has_value() && MatchesSize(*view, width_, height_);
+    auto validEffect = [&](FRHITexture* resource, const std::optional<FRenderOutputView>& view) {
+        return resource ? MatchesSize(resource,width_,height_) : view.has_value() && MatchesSize(*view, width_, height_);
     };
-    const bool hasShadowedDirect = validEffect(rayEffects.shadowedDirectTarget);
-    const bool hasGI = validEffect(rayEffects.globalIlluminationTarget);
-    const bool hasOptical = validEffect(rayEffects.opticalContributionTarget);
+    const bool hasShadowedDirect = validEffect(rayEffects.shadowedDirectResource,rayEffects.shadowedDirectTarget);
+    const bool hasGI = validEffect(rayEffects.globalIlluminationResource,rayEffects.globalIlluminationTarget);
+    const bool hasOptical = validEffect(rayEffects.opticalContributionResource,rayEffects.opticalContributionTarget);
     auto* map=device.GlobalShaderMap();
     std::string error;
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader map unavailable" : error; return false; }
@@ -145,18 +145,20 @@ bool UHybridPresentationPass::CompositeHDR(
     if (!position) { if (diagnostic) *diagnostic="Hybrid HDR composite missing position texture"; return false; }
     const FRHITextureDesc textureDesc;
     auto ambient = ambientResource ? nullptr : device.RegisterExternalTexture(textureDesc,raster.environmentAmbientTarget.identity);
-    auto direct = (directResource && !hasShadowedDirect) ? nullptr : device.RegisterExternalTexture(textureDesc,hasShadowedDirect ? rayEffects.shadowedDirectTarget->identity : raster.unshadowedDirectTarget.identity);
-    auto gi = hasGI ? device.RegisterExternalTexture(textureDesc,rayEffects.globalIlluminationTarget->identity) : nullptr;
-    auto optical = hasOptical ? device.RegisterExternalTexture(textureDesc,rayEffects.opticalContributionTarget->identity) : nullptr;
+    auto* selectedDirect = hasShadowedDirect ? rayEffects.shadowedDirectResource : directResource;
+    auto direct = selectedDirect ? nullptr : device.RegisterExternalTexture(textureDesc,hasShadowedDirect ? rayEffects.shadowedDirectTarget->identity : raster.unshadowedDirectTarget.identity);
+    auto gi = hasGI && !rayEffects.globalIlluminationResource ? device.RegisterExternalTexture(textureDesc,rayEffects.globalIlluminationTarget->identity) : nullptr;
+    auto optical = hasOptical && !rayEffects.opticalContributionResource ? device.RegisterExternalTexture(textureDesc,rayEffects.opticalContributionTarget->identity) : nullptr;
     auto emissive = (ambientResource || directResource) ? nullptr : device.RegisterExternalTexture(textureDesc,raster.emissiveTarget.identity);
-    if ((!ambientResource && !ambient) || ((!directResource || hasShadowedDirect) && !direct) ||
-        (hasGI && !gi) || (hasOptical && !optical) || (!(ambientResource || directResource) && !emissive)) {
+    if ((!ambientResource && !ambient) || (!selectedDirect && !direct) ||
+        (hasGI && !rayEffects.globalIlluminationResource && !gi) || (hasOptical && !rayEffects.opticalContributionResource && !optical) || (!(ambientResource || directResource) && !emissive)) {
         if (diagnostic) *diagnostic="Hybrid HDR external texture registration failed"; return false;
     }
     FCompositeShader::FParameters params;
     params.uPositionCoverage=position; params.uEnvironmentAmbient=ambientResource ? ambientResource : ambient.get();
-    params.uSelectedDirect=(!hasShadowedDirect && directResource) ? directResource : direct.get();
-    params.uGIRadiance=gi.get(); params.uOpticalContribution=optical.get(); params.uEmissive=(ambientResource || directResource) ? gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive) : emissive.get();
+    params.uSelectedDirect=selectedDirect ? selectedDirect : direct.get();
+    params.uGIRadiance=hasGI && rayEffects.globalIlluminationResource ? rayEffects.globalIlluminationResource : gi.get();
+    params.uOpticalContribution=hasOptical && rayEffects.opticalContributionResource ? rayEffects.opticalContributionResource : optical.get(); params.uEmissive=(ambientResource || directResource) ? gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive) : emissive.get();
     params.uHasOpticalContribution=hasOptical ? 1 : 0;
     FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
     pass.colors={{hdrTexture_.get(),ERHILoadOp::DontCare}};

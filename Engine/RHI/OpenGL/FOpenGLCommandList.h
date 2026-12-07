@@ -22,6 +22,7 @@ public:
     void SetUniform(int, unsigned) override;
     void SetUniform(int, float) override;
     void SetUniform(int, const glm::vec2&) override;
+    void SetUniform(int, const glm::ivec2&) override;
     void SetUniform(int, const glm::vec3&) override;
     void SetUniform(int, const glm::vec4&) override;
     void SetUniform(int, const glm::mat3&) override;

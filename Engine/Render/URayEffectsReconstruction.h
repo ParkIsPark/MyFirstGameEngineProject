@@ -5,10 +5,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 struct FRenderQuality;
 class UHardwareGBuffer;
+class FRHIDevice;
+class FRHICommandList;
+class FRHITexture;
 
 struct FRayEffectsReconstructionStats
 {
@@ -22,7 +26,7 @@ struct FRayEffectsReconstructionStats
 class URayEffectsReconstruction
 {
 public:
-    URayEffectsReconstruction() = default;
+    URayEffectsReconstruction();
     ~URayEffectsReconstruction() noexcept;
     URayEffectsReconstruction(const URayEffectsReconstruction&) = delete;
     URayEffectsReconstruction& operator=(const URayEffectsReconstruction&) = delete;
@@ -34,23 +38,29 @@ public:
                      std::uint64_t contextGeneration,
                      FRayEffectOutputs& reconstructed,
                      std::string* diagnostic = nullptr);
+    bool Reconstruct(const UHardwareGBuffer& gbuffer,
+                     const FRayEffectOutputs& raw,
+                     const FTemporalFrame& frame,
+                     const FRenderQuality& quality,
+                     std::uint64_t contextGeneration,
+                     FRayEffectOutputs& reconstructed,
+                     FRHIDevice& device, FRHICommandList& commands,
+                     std::string* diagnostic = nullptr);
     void Reset() noexcept;
     void Shutdown() noexcept;
     const FRayEffectsReconstructionStats& Stats() const { return stats_; }
 
 private:
-    bool EnsureResources(int width, int height, std::uint64_t contextGeneration,
+    bool EnsureResources(int width, int height, std::uint64_t contextGeneration, FRHIDevice& device,
                          std::string* diagnostic);
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    unsigned accumulateProgram_ = 0;
-    unsigned filterProgram_ = 0;
-    unsigned fullscreenVAO_ = 0;
-    unsigned framebuffer_ = 0;
-    unsigned shadowHistory_[2] = {};
-    unsigned giHistory_[2] = {};
-    unsigned scratch_[4] = {};
+    std::unique_ptr<FRHIDevice> legacyDevice_;
+    FRHIDevice* device_ = nullptr;
+    std::unique_ptr<FRHITexture> shadowHistory_[2];
+    std::unique_ptr<FRHITexture> giHistory_[2];
+    std::unique_ptr<FRHITexture> scratch_[4];
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;

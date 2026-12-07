@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 
+class FRHITexture;
 // Logical shading meanings shared by all physical renderer implementations.
 // Flat uses a per-primitive geometric normal, Gouraud interpolates vertex-lit
 // color, and Phong performs per-pixel lighting from interpolated attributes.
@@ -68,6 +69,9 @@ struct FRayEffectOutputs
     std::optional<FRenderOutputView> shadowedDirectTarget;
     std::optional<FRenderOutputView> globalIlluminationTarget;
     std::optional<FRenderOutputView> opticalContributionTarget;
+    FRHITexture* shadowedDirectResource = nullptr;
+    FRHITexture* globalIlluminationResource = nullptr;
+    FRHITexture* opticalContributionResource = nullptr;
 };
 
 struct FCompositeInput

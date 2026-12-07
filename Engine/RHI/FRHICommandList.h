@@ -8,6 +8,12 @@ class FRHICommandList
 public:
     virtual ~FRHICommandList() = default;
     virtual void Transition(FRHITexture&, ERHIAccess before, ERHIAccess after) = 0;
+    virtual bool Transition(FRHIBuffer&, ERHIAccess, ERHIAccess) { return RejectCompute(); }
+    virtual bool SetComputeShader(FRHIShader&) { return RejectCompute(); }
+    virtual bool SetStorageBuffer(const char*, FRHIBuffer&) { return RejectCompute(); }
+    virtual bool SetStorageImage(const char*, FRHITexture&) { return RejectCompute(); }
+    virtual bool Dispatch(std::uint32_t, std::uint32_t, std::uint32_t) { return RejectCompute(); }
+    const std::string& ComputeDiagnostic() const { return computeDiagnostic_; }
     virtual void BeginRenderPass(const FRHIRenderPassDesc&) = 0;
     virtual void EndRenderPass() = 0;
     virtual void SetPipeline(FRHIGraphicsPipeline&) = 0;
@@ -19,6 +25,7 @@ public:
     virtual void SetUniform(int, unsigned) = 0;
     virtual void SetUniform(int, float) = 0;
     virtual void SetUniform(int, const glm::vec2&) = 0;
+    virtual void SetUniform(int, const glm::ivec2&) { RejectCompute(); }
     virtual void SetUniform(int, const glm::vec3&) = 0;
     virtual void SetUniform(int, const glm::vec4&) = 0;
     virtual void SetUniform(int, const glm::mat3&) = 0;
@@ -34,6 +41,7 @@ public:
             case EShaderParameterType::UInt: SetUniform(b.location,*reinterpret_cast<const unsigned*>(p)); break;
             case EShaderParameterType::Float: SetUniform(b.location,*reinterpret_cast<const float*>(p)); break;
             case EShaderParameterType::Vec2: SetUniform(b.location,*reinterpret_cast<const glm::vec2*>(p)); break;
+            case EShaderParameterType::IVec2: SetUniform(b.location,*reinterpret_cast<const glm::ivec2*>(p)); break;
             case EShaderParameterType::Vec3: SetUniform(b.location,*reinterpret_cast<const glm::vec3*>(p)); break;
             case EShaderParameterType::Vec4: SetUniform(b.location,*reinterpret_cast<const glm::vec4*>(p)); break;
             case EShaderParameterType::Mat3: SetUniform(b.location,*reinterpret_cast<const glm::mat3*>(p)); break;
@@ -46,4 +54,7 @@ public:
     virtual void DrawIndexedInstanced(std::uint32_t indexCount, std::uint32_t firstIndex, std::uint32_t instanceCount) = 0;
     virtual void Draw(std::uint32_t) = 0;
     virtual bool CheckError(const char*, std::string&) = 0;
+private:
+    bool RejectCompute() { computeDiagnostic_ = "Compute commands are unavailable on this RHI command list"; return false; }
+    std::string computeDiagnostic_;
 };

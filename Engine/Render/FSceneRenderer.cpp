@@ -385,17 +385,21 @@ private:
         glRayRaster.unshadowedDirectTarget.identity=lighting_.UnshadowedDirectTexture();
         rayInputs.rasterLighting = &glRayRaster; rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
+        rayInputs.unshadowedDirectResource = lighting_.UnshadowedDirectResource();
+        rayInputs.environmentResource = lighting_.EnvironmentResource();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
         rayInputs.contextGeneration = frame.generation;
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
         if (rayEffects_.ActiveKind() == ERayTracingBackend::Auto ||
-            (!frame.rayOutputs.shadowedDirectTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget)) {
+            (!frame.rayOutputs.shadowedDirectTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget &&
+             !frame.rayOutputs.shadowedDirectResource && !frame.rayOutputs.globalIlluminationResource && !frame.rayOutputs.opticalContributionResource)) {
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
         } else {
             FRayEffectOutputs reconstructed;
-            if (reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, &frame.diagnostic))
+            auto commands=CurrentDevice()->CreateCommandList();
+            if (commands && reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, *CurrentDevice(), *commands, &frame.diagnostic))
                 frame.rayOutputs = reconstructed;
             else { reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic); }
         }

@@ -139,7 +139,7 @@ static void CheckFinalRendererSourceInvariants()
     const std::string gl33Draw = FunctionBody(gl33Cpp,
         "bool UGL33RayTracingBackend::RenderEffects(");
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
-        "bool URayEffectsReconstruction::Reconstruct(");
+        "bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,FRHIDevice& device");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
     const std::string reconstructionRestore = FunctionBody(reconstructionCpp, "~FState()");
     const auto operationalDisablesSRGB = [](const std::string& function) {
@@ -159,7 +159,8 @@ static void CheckFinalRendererSourceInvariants()
         presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
         rhiCommandHeader.find("FOpenGLStateScope state_") != std::string::npos &&
         operationalDisablesSRGB(gl33Draw) &&
-        operationalDisablesSRGB(reconstructionDraw) &&
+        reconstructionDraw.find("commands.SetPipeline(accumulateShader.Pipeline())") != std::string::npos &&
+        reconstructionDraw.find("commands.SetPipeline(filterShader.Pipeline())") != std::string::npos &&
         restoresSRGBBothWays(rhiRestore) &&
         restoresSRGBBothWays(gl33Restore) &&
         restoresSRGBBothWays(reconstructionRestore) &&

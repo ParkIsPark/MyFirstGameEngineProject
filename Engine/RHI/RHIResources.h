@@ -8,7 +8,7 @@
 #include <vector>
 #include <string>
 
-enum class EShaderParameterType { Texture, Int, UInt, Float, Vec2, Vec3, Vec4, Mat3, Mat4, Vec3Array };
+enum class EShaderParameterType { Texture, Int, UInt, Float, Vec2, Vec3, Vec4, Mat3, Mat4, Vec3Array, IVec2 };
 struct FShaderParameterField { const char* name; std::size_t offset; EShaderParameterType type; std::uint32_t count = 1; };
 struct FShaderParameterBinding { std::size_t offset; EShaderParameterType type; int location; unsigned textureUnit; std::uint32_t count; };
 struct FShaderParameterLayout { std::vector<FShaderParameterBinding> bindings; };
@@ -19,6 +19,9 @@ struct FRHITextureDesc
     ERHIPixelFormat format = ERHIPixelFormat::RGBA8;
     bool renderTarget = false, depthStencil = false, shaderResource = true;
     bool cube = false;
+    bool storage = false;
+    // Zero means a normal 2D texture; positive values create a 2D array view.
+    std::uint32_t arrayLayers = 0;
     ERHITextureFilter minFilter = ERHITextureFilter::Nearest, magFilter = ERHITextureFilter::Nearest;
     ERHITextureAddress addressU = ERHITextureAddress::ClampToEdge, addressV = ERHITextureAddress::ClampToEdge;
     const void* initialData = nullptr;
@@ -94,6 +97,13 @@ public:
     virtual ~FRHIGraphicsPipeline() = default;
     virtual int UniformLocation(const char* name) const = 0;
     virtual unsigned NativeHandle() const = 0;
+};
+class FRHIShader
+{
+public:
+    virtual ~FRHIShader() = default;
+    virtual int UniformLocation(const char* name) const = 0;
+    virtual int TextureUnit(const char* name) const = 0;
 };
 struct FRHIColorAttachment
 {

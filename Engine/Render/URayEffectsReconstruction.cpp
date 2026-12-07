@@ -1,17 +1,15 @@
 #include "URayEffectsReconstruction.h"
-
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
-#include "Shaders/RayEffectsReconstructionShaders.h"
 #include "UHardwareGBuffer.h"
-
+#include "FRHIDevice.h"
+#include "FRHICommandList.h"
+#include "FGlobalShaderMap.h"
+#include "FRayReconstructionShaders.h"
+#include "FOpenGLDevice.h"
 #include <GL/glew.h>
 
-#include <algorithm>
-#include <sstream>
-
-namespace
-{
+namespace {
 constexpr int TextureUnits = 4;
 constexpr int DrawBuffers = 8;
 
@@ -55,84 +53,130 @@ struct FState
     }
 };
 
-bool Compile(GLenum kind,const char* source,GLuint& shader,std::string& diagnostic)
-{
-    shader=glCreateShader(kind);glShaderSource(shader,1,&source,nullptr);glCompileShader(shader);
-    GLint okay=GL_FALSE;glGetShaderiv(shader,GL_COMPILE_STATUS,&okay);if(okay==GL_TRUE)return true;
-    GLint size=0;glGetShaderiv(shader,GL_INFO_LOG_LENGTH,&size);std::string log(std::max(size,1),'\0');GLsizei written=0;glGetShaderInfoLog(shader,size,&written,log.data());log.resize(written);diagnostic="Ray reconstruction shader compile failed: "+log;return false;
-}
-bool Link(const char* fragment,GLuint& program,std::string& diagnostic)
-{
-    GLuint vs=0,fs=0;if(!Compile(GL_VERTEX_SHADER,RayEffectsReconstructionShaders::FullscreenVertex,vs,diagnostic)||!Compile(GL_FRAGMENT_SHADER,fragment,fs,diagnostic)){if(vs)glDeleteShader(vs);if(fs)glDeleteShader(fs);return false;}
-    program=glCreateProgram();glAttachShader(program,vs);glAttachShader(program,fs);glLinkProgram(program);glDeleteShader(vs);glDeleteShader(fs);
-    GLint okay=GL_FALSE;glGetProgramiv(program,GL_LINK_STATUS,&okay);if(okay==GL_TRUE)return true;
-    GLint size=0;glGetProgramiv(program,GL_INFO_LOG_LENGTH,&size);std::string log(std::max(size,1),'\0');GLsizei written=0;glGetProgramInfoLog(program,size,&written,log.data());log.resize(written);diagnostic="Ray reconstruction program link failed: "+log;return false;
-}
-bool Valid(const std::optional<FRenderOutputView>& view,int w,int h)
-{return !view|| (view->valid&&view->identity&&view->width==w&&view->height==h);}
+
 }
 
+URayEffectsReconstruction::URayEffectsReconstruction() = default;
 URayEffectsReconstruction::~URayEffectsReconstruction() noexcept { Shutdown(); }
 
-bool URayEffectsReconstruction::EnsureResources(int width,int height,std::uint64_t generation,std::string* diagnostic)
+bool URayEffectsReconstruction::EnsureResources(int width,int height,std::uint64_t generation,FRHIDevice& device,std::string* diagnostic)
 {
-    if(width<=0||height<=0){if(diagnostic)*diagnostic="Ray reconstruction rejected invalid dimensions";return false;}
-    if(contextGeneration_&&contextGeneration_!=generation) ForgetCurrentResources();
-    if(accumulateProgram_&&width_==width&&height_==height&&contextGeneration_==generation)return true;
-    FState restore;
-    GLuint newAccumulate=accumulateProgram_,newFilter=filterProgram_,newVAO=fullscreenVAO_;
-    GLuint newFbo=0,newTextures[8]={};std::string message;bool newPrograms=!accumulateProgram_;
-    if(newPrograms)
-    {
-        if(!Link(RayEffectsReconstructionShaders::AccumulateFragment,newAccumulate,message)||!Link(RayEffectsReconstructionShaders::EdgeAwareFragment,newFilter,message))goto fail;
-        glGenVertexArrays(1,&newVAO);
+    if(width<=0 || height<=0 || !device.IsContextActive() || device.ContextGeneration()!=generation) {
+        if(diagnostic) *diagnostic="Ray reconstruction rejected invalid dimensions or context"; return false;
     }
-    glActiveTexture(GL_TEXTURE0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT,1);glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
-    glPixelStorei(GL_UNPACK_IMAGE_HEIGHT,0);glPixelStorei(GL_UNPACK_SKIP_PIXELS,0);
-    glPixelStorei(GL_UNPACK_SKIP_ROWS,0);glPixelStorei(GL_UNPACK_SKIP_IMAGES,0);
-    glGenTextures(8,newTextures);
-    for(GLuint texture:newTextures){glBindTexture(GL_TEXTURE_2D,texture);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA16F,width,height,0,GL_RGBA,GL_HALF_FLOAT,nullptr);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);}
-    glGenFramebuffers(1,&newFbo);glBindFramebuffer(GL_FRAMEBUFFER,newFbo);glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,newTextures[0],0);glDrawBuffer(GL_COLOR_ATTACHMENT0);
-    if(!newAccumulate||!newFilter||!newVAO||!newFbo||glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE||glGetError()!=GL_NO_ERROR){message="Ray reconstruction resource allocation failed";goto fail;}
-    if(framebuffer_){glDeleteTextures(2,shadowHistory_);glDeleteTextures(2,giHistory_);glDeleteTextures(4,scratch_);glDeleteFramebuffers(1,&framebuffer_);stats_.releasedResources+=9;}
-    if(newPrograms){accumulateProgram_=newAccumulate;filterProgram_=newFilter;fullscreenVAO_=newVAO;stats_.resourceAllocations+=3;}
-    framebuffer_=newFbo;shadowHistory_[0]=newTextures[0];shadowHistory_[1]=newTextures[1];giHistory_[0]=newTextures[2];giHistory_[1]=newTextures[3];for(int i=0;i<4;++i)scratch_[i]=newTextures[4+i];
-    width_=width;height_=height;contextGeneration_=generation;historyValid_=false;stats_.resourceAllocations+=9;stats_.ownedTextures=8;stats_.ownedFramebuffers=1;if(diagnostic)diagnostic->clear();return true;
-fail:
-    for(GLuint texture:newTextures)if(texture)glDeleteTextures(1,&texture);if(newFbo)glDeleteFramebuffers(1,&newFbo);
-    if(newPrograms){if(newAccumulate)glDeleteProgram(newAccumulate);if(newFilter)glDeleteProgram(newFilter);if(newVAO)glDeleteVertexArrays(1,&newVAO);}
-    if(diagnostic)*diagnostic=message.empty()?"Ray reconstruction initialization failed":message;return false;
+    if(device_==&device && contextGeneration_==generation && width_==width && height_==height && shadowHistory_[0]) return true;
+    FRHITextureDesc desc; desc.width=width; desc.height=height; desc.format=ERHIPixelFormat::RGBA16F; desc.renderTarget=true;
+    std::unique_ptr<FRHITexture> textures[8];
+    for(auto& texture:textures) {
+        texture=device.CreateTexture(desc);
+        if(!texture) {
+            for(auto& allocated:textures) if(allocated) { allocated.reset(); ++stats_.releasedResources; }
+            if(diagnostic) *diagnostic="Ray reconstruction texture allocation failed"; return false;
+        }
+        ++stats_.resourceAllocations;
+    }
+    DeleteCurrentResources();
+    for(int i=0;i<2;++i) {shadowHistory_[i]=std::move(textures[i]); giHistory_[i]=std::move(textures[2+i]);}
+    for(int i=0;i<4;++i) scratch_[i]=std::move(textures[4+i]);
+    device_=&device; width_=width; height_=height; contextGeneration_=generation; historyValid_=false;
+    stats_.ownedTextures=8; stats_.ownedFramebuffers=0; if(diagnostic) diagnostic->clear(); return true;
 }
 
 bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,std::string* diagnostic)
 {
-    out={};if(!gbuffer.IsComplete()||gbuffer.ContextGeneration()!=generation||!Valid(raw.shadowedDirectTarget,gbuffer.Width(),gbuffer.Height())||!Valid(raw.globalIlluminationTarget,gbuffer.Width(),gbuffer.Height())||!Valid(raw.opticalContributionTarget,gbuffer.Width(),gbuffer.Height())){if(diagnostic)*diagnostic="Ray reconstruction rejected invalid inputs";return false;}
-    if(!raw.shadowedDirectTarget&&!raw.globalIlluminationTarget){out=raw;if(diagnostic)diagnostic->clear();return true;}
-    if(!EnsureResources(gbuffer.Width(),gbuffer.Height(),generation,diagnostic))return false;
-    FState restore;glBindFramebuffer(GL_FRAMEBUFFER,framebuffer_);glViewport(0,0,width_,height_);glDrawBuffer(GL_COLOR_ATTACHMENT0);glDisable(GL_DEPTH_TEST);glDepthMask(GL_FALSE);glDisable(GL_CULL_FACE);glDisable(GL_SCISSOR_TEST);glDisable(GL_FRAMEBUFFER_SRGB);glDisable(GL_RASTERIZER_DISCARD);glDisable(GL_STENCIL_TEST);glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);glDisable(GL_SAMPLE_COVERAGE);glDisable(GL_DITHER);glDisable(GL_PRIMITIVE_RESTART);glDisable(GL_DEPTH_CLAMP);glDisable(GL_POLYGON_OFFSET_FILL);glDepthRange(0.0,1.0);glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);glFrontFace(GL_CCW);for(int i=0;i<DrawBuffers;++i){glDisablei(GL_BLEND,i);glColorMaski(i,GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);}glBindVertexArray(fullscreenVAO_);
-    const bool reset=frame.reset||!historyValid_;if(reset){const GLfloat zero[4]={0,0,0,0};for(GLuint texture:{shadowHistory_[0],shadowHistory_[1],giHistory_[0],giHistory_[1]}){glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);glClearBufferfv(GL_COLOR,0,zero);}}
-    const unsigned write=TemporalHistorySlot(frame),read=1u-write;
-    auto bindTexture=[](int unit,GLenum target,GLuint texture){glActiveTexture(GL_TEXTURE0+unit);glBindTexture(target,texture);glBindSampler(unit,0);};
-    auto drawTo=[&](GLuint texture){glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture,0);glDrawArrays(GL_TRIANGLES,0,3);++stats_.reconstructionPasses;};
-    auto accumulate=[&](const FRenderOutputView& current,GLuint previous,GLuint target){glUseProgram(accumulateProgram_);bindTexture(0,GL_TEXTURE_2D,static_cast<GLuint>(current.identity));bindTexture(1,GL_TEXTURE_2D,previous);glUniform1i(glGetUniformLocation(accumulateProgram_,"uCurrent"),0);glUniform1i(glGetUniformLocation(accumulateProgram_,"uHistory"),1);glUniform1f(glGetUniformLocation(accumulateProgram_,"uCurrentWeight"),TemporalCurrentWeight(frame,quality.temporalFrames));glUniform1i(glGetUniformLocation(accumulateProgram_,"uReset"),reset?1:0);drawTo(target);};
-    auto filter=[&](GLuint input,GLuint target,int step,int x,int y,bool atrous){glUseProgram(filterProgram_);bindTexture(0,GL_TEXTURE_2D,input);bindTexture(1,GL_TEXTURE_2D,gbuffer.DepthTexture()->NativeHandle());bindTexture(2,GL_TEXTURE_2D,gbuffer.TextureResource(EHardwareGBufferSemantic::GeometricNormal)->NativeHandle());bindTexture(3,GL_TEXTURE_2D,gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle());glUniform1i(glGetUniformLocation(filterProgram_,"uInput"),0);glUniform1i(glGetUniformLocation(filterProgram_,"uDepth"),1);glUniform1i(glGetUniformLocation(filterProgram_,"uGeometricNormal"),2);glUniform1i(glGetUniformLocation(filterProgram_,"uIdentity"),3);glUniform2i(glGetUniformLocation(filterProgram_,"uDirection"),x,y);glUniform1i(glGetUniformLocation(filterProgram_,"uStep"),step);glUniform1i(glGetUniformLocation(filterProgram_,"uAtrous"),atrous?1:0);drawTo(target);};
-    if(raw.shadowedDirectTarget){accumulate(*raw.shadowedDirectTarget,shadowHistory_[read],shadowHistory_[write]);filter(shadowHistory_[write],scratch_[0],1,1,0,false);filter(scratch_[0],scratch_[1],2,0,1,false);out.shadowedDirectTarget=FRenderOutputView{scratch_[1],width_,height_,true};}
-    if(raw.globalIlluminationTarget){accumulate(*raw.globalIlluminationTarget,giHistory_[read],giHistory_[write]);filter(giHistory_[write],scratch_[2],1,0,0,true);filter(scratch_[2],scratch_[3],2,0,0,true);filter(scratch_[3],scratch_[2],4,0,0,true);out.globalIlluminationTarget=FRenderOutputView{scratch_[2],width_,height_,true};}
-    out.opticalContributionTarget=raw.opticalContributionTarget;historyValid_=true;
-    const GLenum error=glGetError();if(error!=GL_NO_ERROR){Reset();if(diagnostic){std::ostringstream s;s<<"Ray reconstruction produced OpenGL error 0x"<<std::hex<<error;*diagnostic=s.str();}return false;}if(diagnostic)diagnostic->clear();return true;
+    FState restore;
+    if(!legacyDevice_ || legacyDevice_->ContextGeneration()!=generation) {
+        Shutdown(); legacyDevice_=std::make_unique<FOpenGLDevice>(generation);
+    }
+    auto commands=legacyDevice_->CreateCommandList();
+    if(!commands) {if(diagnostic) *diagnostic="Ray reconstruction command list unavailable"; return false;}
+    return Reconstruct(gbuffer,raw,frame,quality,generation,out,*legacyDevice_,*commands,diagnostic);
 }
 
-void URayEffectsReconstruction::Reset() noexcept { historyValid_=false; }
-void URayEffectsReconstruction::Shutdown() noexcept
+bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,FRHIDevice& device,FRHICommandList& commands,std::string* diagnostic)
 {
-    if(contextGeneration_&&contextGeneration_==ActiveRenderTargetContextGeneration())DeleteCurrentResources();else ForgetCurrentResources();
+    out={}; const int width=gbuffer.Width(),height=gbuffer.Height();
+    const auto valid=[&](FRHITexture* resource,const std::optional<FRenderOutputView>& view) {
+        if(resource) return resource->Desc().width==width && resource->Desc().height==height;
+        return !view || (view->valid && view->identity && view->width==width && view->height==height);
+    };
+    if(!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation || !valid(raw.shadowedDirectResource,raw.shadowedDirectTarget) ||
+       !valid(raw.globalIlluminationResource,raw.globalIlluminationTarget) || !valid(raw.opticalContributionResource,raw.opticalContributionTarget)) {
+        if(diagnostic) *diagnostic="Ray reconstruction rejected invalid inputs"; return false;
+    }
+    const bool hasShadow=raw.shadowedDirectResource || raw.shadowedDirectTarget;
+    const bool hasGI=raw.globalIlluminationResource || raw.globalIlluminationTarget;
+    if(!hasShadow && !hasGI) {out=raw; if(diagnostic) diagnostic->clear(); return true;}
+    if(!EnsureResources(width,height,generation,device,diagnostic)) return false;
+    auto* map=device.GlobalShaderMap(); std::string error;
+    if(!map || !map->Init(device,error)) {if(diagnostic) *diagnostic=error; return false;}
+    TShaderRef<FRayAccumulateShader> accumulateShader(*map,0,&error);
+    if(!accumulateShader) {if(diagnostic) *diagnostic=error; return false;}
+    TShaderRef<FRayFilterShader> filterShader(*map,0,&error);
+    if(!filterShader) {if(diagnostic) *diagnostic=error; return false;}
+    FRHITextureDesc externalDesc; externalDesc.width=width; externalDesc.height=height; externalDesc.format=ERHIPixelFormat::RGBA16F;
+    auto shadowExternal=hasShadow && !raw.shadowedDirectResource ? device.RegisterExternalTexture(externalDesc,raw.shadowedDirectTarget->identity) : nullptr;
+    auto giExternal=hasGI && !raw.globalIlluminationResource ? device.RegisterExternalTexture(externalDesc,raw.globalIlluminationTarget->identity) : nullptr;
+    auto* shadow=raw.shadowedDirectResource ? raw.shadowedDirectResource : shadowExternal.get();
+    auto* gi=raw.globalIlluminationResource ? raw.globalIlluminationResource : giExternal.get();
+    if((hasShadow && !shadow) || (hasGI && !gi)) {if(diagnostic) *diagnostic="Ray reconstruction texture registration failed"; return false;}
+    if(raw.shadowedDirectResource) commands.Transition(*shadow,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
+    if(raw.globalIlluminationResource) commands.Transition(*gi,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
+    const bool reset=frame.reset || !historyValid_;
+    auto pass=[&](FRHITexture& target,ERHILoadOp load) {
+        FRHIRenderPassDesc desc; desc.width=width; desc.height=height; desc.colors={{&target,load}};
+        commands.BeginRenderPass(desc);
+    };
+    if(reset) for(FRHITexture* texture:{shadowHistory_[0].get(),shadowHistory_[1].get(),giHistory_[0].get(),giHistory_[1].get()}) {
+        pass(*texture,ERHILoadOp::Clear); commands.EndRenderPass();
+        commands.Transition(*texture,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead);
+    }
+    const unsigned write=TemporalHistorySlot(frame),read=1u-write;
+    auto accumulate=[&](FRHITexture& current,FRHITexture& previous,FRHITexture& target) {
+        FRayAccumulateShader::FParameters params; params.uCurrent=&current; params.uHistory=&previous;
+        params.uCurrentWeight=TemporalCurrentWeight(frame,quality.temporalFrames); params.uReset=reset ? 1 : 0;
+        pass(target,ERHILoadOp::DontCare); commands.SetPipeline(accumulateShader.Pipeline());
+        commands.SetParameters(accumulateShader.Pipeline(),&params,accumulateShader.Layout()); commands.Draw(3); commands.EndRenderPass();
+        commands.Transition(target,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead); ++stats_.reconstructionPasses;
+    };
+    auto filter=[&](FRHITexture& input,FRHITexture& target,int step,int x,int y,bool atrous) {
+        FRayFilterShader::FParameters params; params.uInput=&input; params.uDepth=gbuffer.DepthTexture();
+        params.uGeometricNormal=gbuffer.TextureResource(EHardwareGBufferSemantic::GeometricNormal);
+        params.uIdentity=gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
+        params.uDirection=glm::ivec2(x,y); params.uStep=step; params.uAtrous=atrous ? 1 : 0;
+        pass(target,ERHILoadOp::DontCare); commands.SetPipeline(filterShader.Pipeline());
+        commands.SetParameters(filterShader.Pipeline(),&params,filterShader.Layout()); commands.Draw(3); commands.EndRenderPass();
+        commands.Transition(target,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead); ++stats_.reconstructionPasses;
+    };
+    if(hasShadow) {
+        accumulate(*shadow,*shadowHistory_[read],*shadowHistory_[write]);
+        filter(*shadowHistory_[write],*scratch_[0],1,1,0,false); filter(*scratch_[0],*scratch_[1],2,0,1,false);
+        out.shadowedDirectResource=scratch_[1].get();
+        out.shadowedDirectTarget=FRenderOutputView{scratch_[1]->NativeHandle(),width,height,true};
+    }
+    if(hasGI) {
+        accumulate(*gi,*giHistory_[read],*giHistory_[write]);
+        filter(*giHistory_[write],*scratch_[2],1,0,0,true); filter(*scratch_[2],*scratch_[3],2,0,0,true); filter(*scratch_[3],*scratch_[2],4,0,0,true);
+        out.globalIlluminationResource=scratch_[2].get();
+        out.globalIlluminationTarget=FRenderOutputView{scratch_[2]->NativeHandle(),width,height,true};
+    }
+    out.opticalContributionResource=raw.opticalContributionResource; out.opticalContributionTarget=raw.opticalContributionTarget;
+    if(!commands.CheckError("Ray reconstruction",error)) {Reset(); if(diagnostic) *diagnostic=error; return false;}
+    historyValid_=true; if(diagnostic) diagnostic->clear(); return true;
 }
+
+void URayEffectsReconstruction::Reset() noexcept {historyValid_=false;}
+void URayEffectsReconstruction::Shutdown() noexcept {DeleteCurrentResources(); legacyDevice_.reset();}
 void URayEffectsReconstruction::DeleteCurrentResources() noexcept
 {
-    if(shadowHistory_[0]){glDeleteTextures(2,shadowHistory_);stats_.releasedResources+=2;}if(giHistory_[0]){glDeleteTextures(2,giHistory_);stats_.releasedResources+=2;}if(scratch_[0]){glDeleteTextures(4,scratch_);stats_.releasedResources+=4;}if(framebuffer_){glDeleteFramebuffers(1,&framebuffer_);++stats_.releasedResources;}if(fullscreenVAO_){glDeleteVertexArrays(1,&fullscreenVAO_);++stats_.releasedResources;}if(accumulateProgram_){glDeleteProgram(accumulateProgram_);++stats_.releasedResources;}if(filterProgram_){glDeleteProgram(filterProgram_);++stats_.releasedResources;}ForgetCurrentResources();
+    const bool active=device_ && device_->IsContextActive() && device_->ContextGeneration()==contextGeneration_;
+    for(auto& texture:shadowHistory_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
+    for(auto& texture:giHistory_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
+    for(auto& texture:scratch_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
+    ForgetCurrentResources();
 }
 void URayEffectsReconstruction::ForgetCurrentResources() noexcept
 {
-    accumulateProgram_=filterProgram_=fullscreenVAO_=framebuffer_=0;shadowHistory_[0]=shadowHistory_[1]=giHistory_[0]=giHistory_[1]=0;for(auto& texture:scratch_)texture=0;width_=height_=0;contextGeneration_=0;historyValid_=false;stats_.ownedTextures=0;stats_.ownedFramebuffers=0;
+    device_=nullptr; width_=height_=0; contextGeneration_=0; historyValid_=false;
+    stats_.ownedTextures=0; stats_.ownedFramebuffers=0;
 }

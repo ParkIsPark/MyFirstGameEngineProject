@@ -39,6 +39,7 @@ public:
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
+    FRHIShader* GetOrCreateComputeShader(const char*, std::uint32_t, std::string&) override;
     bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
     FGlobalShaderMap* GlobalShaderMap() override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
@@ -71,6 +72,11 @@ public:
     explicit FVulkanCommandList(FVulkanDevice& device);
     ~FVulkanCommandList() override;
     void Transition(FRHITexture&, ERHIAccess, ERHIAccess) override;
+    bool Transition(FRHIBuffer&, ERHIAccess, ERHIAccess) override;
+    bool SetComputeShader(FRHIShader&) override;
+    bool SetStorageBuffer(const char*, FRHIBuffer&) override;
+    bool SetStorageImage(const char*, FRHITexture&) override;
+    bool Dispatch(std::uint32_t, std::uint32_t, std::uint32_t) override;
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;
     void SetPipeline(FRHIGraphicsPipeline&) override;
@@ -82,6 +88,7 @@ public:
     void SetUniform(int, unsigned) override;
     void SetUniform(int, float) override;
     void SetUniform(int, const glm::vec2&) override;
+    void SetUniform(int, const glm::ivec2&) override;
     void SetUniform(int, const glm::vec3&) override;
     void SetUniform(int, const glm::vec4&) override;
     void SetUniform(int, const glm::mat3&) override;
@@ -97,8 +104,10 @@ public:
 private:
     void SetUniformBytes(int location, const void* bytes, size_t size);
     void Push();
+    bool PushCompute();
     FVulkanDevice& device_;
     void* pipeline_ = nullptr;
+    FRHIShader* computeShader_ = nullptr;
     std::vector<unsigned char> constants_;
     std::string error_;
     bool rendering_ = false;

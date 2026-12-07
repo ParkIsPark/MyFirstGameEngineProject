@@ -124,6 +124,25 @@
           "defines": []
         }
       ]
+    },
+    {
+      "name": "ComputeProbe",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "ComputeProbeDisplay",
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "RayAccumulate",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "RayFilter",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
     }
   ]
 }

@@ -216,6 +216,7 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
         case EShaderParameterType::UInt:return actual==GL_UNSIGNED_INT;
         case EShaderParameterType::Float:return actual==GL_FLOAT;
         case EShaderParameterType::Vec2:return actual==GL_FLOAT_VEC2;
+        case EShaderParameterType::IVec2:return actual==GL_INT_VEC2;
         case EShaderParameterType::Vec3:return actual==GL_FLOAT_VEC3 && size==1;
         case EShaderParameterType::Vec4:return actual==GL_FLOAT_VEC4;
         case EShaderParameterType::Mat3:return actual==GL_FLOAT_MAT3;
@@ -243,6 +244,7 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
 }
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
 { assert(IsInRenderingThread());
+    if (d.storage) { std::cerr << "[RHI] OpenGL storage textures are unsupported by this RHI\n"; return {}; }
     if (!Current(generation_) || d.width <= 0 || d.height <= 0 || !DrainGLErrors()) return {};
     FPixelUnpackGuard unpack;
     const GLenum target=d.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
@@ -274,6 +276,7 @@ std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc&
 }
 std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage usage, const void* data, std::size_t bytes)
 { assert(IsInRenderingThread());
+    if (usage == ERHIBufferUsage::Storage) { std::cerr << "[RHI] OpenGL storage buffers are unsupported by this RHI\n"; return {}; }
     if (!Current(generation_) || !bytes || (!data && usage!=ERHIBufferUsage::Instance) || !DrainGLErrors()) return {};
     GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prior); GLuint n=0; glGenBuffers(1,&n);
     if (!n) return {};

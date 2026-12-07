@@ -109,6 +109,7 @@ void FOpenGLCommandList::SetUniform(int l,int v) { glUniform1i(l,v); }
 void FOpenGLCommandList::SetUniform(int l,unsigned v) { glUniform1ui(l,v); }
 void FOpenGLCommandList::SetUniform(int l,float v) { glUniform1f(l,v); }
 void FOpenGLCommandList::SetUniform(int l,const glm::vec2& v) { glUniform2fv(l,1,glm::value_ptr(v)); }
+void FOpenGLCommandList::SetUniform(int l,const glm::ivec2& v) { glUniform2iv(l,1,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniform(int l,const glm::vec3& v) { glUniform3fv(l,1,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniform(int l,const glm::vec4& v) { glUniform4fv(l,1,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniform(int l,const glm::mat3& v) { glUniformMatrix3fv(l,1,GL_FALSE,glm::value_ptr(v)); }

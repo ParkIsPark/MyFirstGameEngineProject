@@ -84,6 +84,33 @@ public:
     }
     unsigned NativeHandle() const override { return 0; }
 };
+class FVulkanComputeShader final : public FRHIShader {
+public:
+    VkDevice device=VK_NULL_HANDLE;
+    VkPipeline pipeline=VK_NULL_HANDLE;
+    VkPipelineLayout layout=VK_NULL_HANDLE;
+    std::vector<VkDescriptorSetLayout> descriptorLayouts;
+    FVulkanShaderReflection reflection;
+    ~FVulkanComputeShader() override {
+        if (pipeline) vkDestroyPipeline(device,pipeline,nullptr);
+        if (layout) vkDestroyPipelineLayout(device,layout,nullptr);
+        for (auto item:descriptorLayouts) vkDestroyDescriptorSetLayout(device,item,nullptr);
+    }
+    int UniformLocation(const char* name) const override {
+        if (!name) return -1;
+        for (size_t i=0;i<reflection.blockMembers.size();++i) if (reflection.blockMembers[i].name==name) return static_cast<int>(i);
+        for (size_t i=0;i<reflection.pushConstants.size();++i) if (reflection.pushConstants[i].name==name) return static_cast<int>(reflection.blockMembers.size()+i);
+        return -1;
+    }
+    int TextureUnit(const char* name) const override {
+        int unit=0;
+        for (const auto& b:reflection.bindings) if (b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) {
+            if (name && b.name==name) return unit;
+            ++unit;
+        }
+        return -1;
+    }
+};
 }
 
 struct FVulkanDevice::FState {
@@ -99,10 +126,12 @@ struct FVulkanDevice::FState {
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
     std::string pipelineCachePath;
     std::map<std::string, std::unique_ptr<FVulkanGraphicsPipeline>> pipelines;
+    std::map<std::string, std::unique_ptr<FVulkanComputeShader>> computePipelines;
     std::map<std::string, std::shared_ptr<FVulkanGraphicsPipeline::FDestinations>> parameterDestinations;
     FGlobalShaderMap shaderMap;
     std::unique_ptr<FRHITexture> whiteTexture;
     std::unique_ptr<FRHITexture> whiteCube;
+    std::unique_ptr<FRHITexture> whiteArray, dummyStorage;
     std::map<std::string, VkSampler> samplers;
     uint64_t generation = 0;
     uint32_t lastDrainedMessages = 0;
@@ -150,9 +179,13 @@ struct FVulkanDevice::FState {
 
 struct FVulkanCommandList::FBindings {
     struct FBlock { uint32_t set, binding; std::vector<uint8_t> bytes; };
-    struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; bool cube = false; };
+    struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; bool cube = false, array = false; };
+    struct FStorageBuffer { std::string name; uint32_t binding; FVulkanBuffer* buffer=nullptr; };
+    struct FStorageImage { std::string name; uint32_t binding; FVulkanTexture* texture=nullptr; };
     std::vector<FBlock> blocks;
     std::vector<FTexture> textures;
+    std::vector<FStorageBuffer> storageBuffers;
+    std::vector<FStorageImage> storageImages;
 };
 
 namespace {
@@ -284,7 +317,7 @@ glm::mat4 FVulkanDevice::ClipSpaceCorrection() const {
 }
 std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc& desc) {
     auto& s = *state_;
-    if (!s.device || desc.width <= 0 || desc.height <= 0 || (desc.cube && desc.width != desc.height)) return nullptr;
+    if (!s.device || desc.width <= 0 || desc.height <= 0 || (desc.cube && (desc.width != desc.height || desc.arrayLayers))) return nullptr;
     const VkFormat format = VulkanTextureFormat(desc.format);
     const bool depth = desc.format == ERHIPixelFormat::Depth24;
     uint32_t levels = 1;
@@ -293,14 +326,15 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
     if (desc.shaderResource) usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if (desc.renderTarget) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (desc.depthStencil) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (desc.storage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     FImageHandles image{};
     const VkImageAspectFlags aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!CreateNativeImage(*s.bufferOwner, {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)}, format, usage, aspect, image, levels, desc.cube)) return nullptr;
+    if (!CreateNativeImage(*s.bufferOwner, {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)}, format, usage, aspect, image, levels, desc.cube, desc.arrayLayers)) return nullptr;
     auto texture = std::make_unique<FVulkanTexture>(desc, s.bufferOwner, image, levels);
     s.bufferOwner->liveImages.push_back(image);
     UpdateTextureAnisotropy(*texture, desc.anisotropy);
     if (!desc.initialData) return texture;
-    const size_t pixels = static_cast<size_t>(desc.width) * desc.height;
+    const size_t pixels = static_cast<size_t>(desc.width) * desc.height * (std::max)(1u,desc.arrayLayers);
     std::vector<uint8_t> converted;
     if (desc.format == ERHIPixelFormat::RGB8) {
         const auto* source = static_cast<const uint8_t*>(desc.initialData); converted.resize(pixels * 4);
@@ -323,7 +357,7 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
     void* mapped = nullptr;
     if (vkMapMemory(s.device, staging.memory, 0, converted.size(), 0, &mapped) != VK_SUCCESS) { DestroyBuffer(s.device, staging); return nullptr; }
     std::memcpy(mapped, converted.data(), converted.size()); vkUnmapMemory(s.device, staging.memory);
-    const uint32_t layers=desc.cube ? 6u : 1u;
+    const uint32_t layers=desc.cube ? 6u : (std::max)(1u,desc.arrayLayers);
     const auto record = [&](VkCommandBuffer command) {
         TransitionImage(command, image.image, aspect, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,layers);
         VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, layers}; copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
@@ -379,7 +413,7 @@ bool FVulkanDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& pipeline, c
             bool compatible = member.parameterType == static_cast<int>(field.type);
             size_t needed = 4;
             switch (field.type) {
-            case EShaderParameterType::Vec2: needed = 8; break;
+            case EShaderParameterType::Vec2: case EShaderParameterType::IVec2: needed = 8; break;
             case EShaderParameterType::Vec3: needed = 12; break;
             case EShaderParameterType::Vec4: needed = 16; break;
             case EShaderParameterType::Mat3: needed = 44; compatible = compatible && member.matrixStride == 16; break;
@@ -433,7 +467,7 @@ void FVulkanDevice::RenderTargetLimits(int& attachments, int& drawBuffers, int& 
 std::unique_ptr<FRHIBuffer> FVulkanDevice::CreateBuffer(ERHIBufferUsage usage, const void* data, std::size_t bytes) {
     auto& s = *state_; if (!s.device || !bytes) return nullptr;
     VkBufferUsageFlags flags = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    flags |= usage == ERHIBufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    flags |= usage == ERHIBufferUsage::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : usage == ERHIBufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
     FBufferHandles destination{};
     if (!CreateNativeBuffer(*s.bufferOwner, bytes, flags, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, destination)) return nullptr;
     auto result = std::make_unique<FVulkanBuffer>(bytes, usage, s.bufferOwner, destination);
@@ -445,7 +479,7 @@ bool FVulkanDevice::UpdateBuffer(FRHIBuffer& buffer, const void* data, std::size
     auto& s = *state_; auto* native = dynamic_cast<FVulkanBuffer*>(&buffer);
     if (!s.device || !native || !native->IsValidFor(s.bufferOwner) || !data || !bytes) return false;
     if (bytes > native->Capacity()) {
-        VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | (native->Usage() == ERHIBufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | (native->Usage() == ERHIBufferUsage::Storage ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : native->Usage() == ERHIBufferUsage::Index ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
         FBufferHandles replacement{};
         if (!CreateNativeBuffer(*s.bufferOwner, bytes, usage, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, replacement)) return false;
         native->Replace(replacement, bytes);
@@ -469,14 +503,53 @@ bool FVulkanDevice::UpdateBuffer(FRHIBuffer& buffer, const void* data, std::size
         vkCmdPipelineBarrier2(slot.command, &dependency);
         VkBufferCopy copy{0, 0, static_cast<VkDeviceSize>(bytes)}; vkCmdCopyBuffer(slot.command, staging.buffer, native->Handle(), 1, &copy);
         VkBufferMemoryBarrier2 after = before; after.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; after.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        after.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        after.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        after.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        after.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         dependency.pBufferMemoryBarriers = &after; vkCmdPipelineBarrier2(slot.command, &dependency);
         slot.staged.push_back(staging);
         return !active || active->ResumeAfterTransfer();
     }
     s.pendingUploads.push_back({staging, native->Handle(), static_cast<VkDeviceSize>(bytes)});
     ++s.bufferOwner->pendingUploads; return true;
+}
+FRHIShader* FVulkanDevice::GetOrCreateComputeShader(const char* name, std::uint32_t permutation, std::string& error) {
+    auto& s=*state_;
+    if (!s.device || !name || !*name) { error="Vulkan compute shader requires an initialized device and name"; return nullptr; }
+    const auto key=std::string(name)+":"+std::to_string(permutation);
+    const auto found=s.computePipelines.find(key);
+    if (found!=s.computePipelines.end()) { error.clear(); return found->second.get(); }
+    FVulkanShaderModuleSet shader;
+    if (!LoadVulkanComputeShader(name,permutation,shader,error)) return nullptr;
+    auto result=std::make_unique<FVulkanComputeShader>(); result->device=s.device; result->reflection=shader.reflection;
+    // Stage-specific descriptor sets 0..2 remain empty; compute occupies set 3.
+    for (uint32_t set=0;set<4;++set) {
+        std::vector<VkDescriptorSetLayoutBinding> bindings;
+        for (const auto& b:shader.reflection.bindings) if (b.set==set) {
+            VkDescriptorSetLayoutBinding item{}; item.binding=b.binding; item.descriptorType=static_cast<VkDescriptorType>(b.descriptorType);
+            item.descriptorCount=b.count; item.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; bindings.push_back(item);
+        }
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount=static_cast<uint32_t>(bindings.size()); info.pBindings=bindings.data();
+        VkDescriptorSetLayout layout=VK_NULL_HANDLE;
+        if (vkCreateDescriptorSetLayout(s.device,&info,nullptr,&layout)!=VK_SUCCESS) { error="Vulkan compute descriptor layout creation failed"; return nullptr; }
+        result->descriptorLayouts.push_back(layout);
+    }
+    VkPushConstantRange range{}; range.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; range.size=shader.reflection.pushConstantSize;
+    VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layout.setLayoutCount=static_cast<uint32_t>(result->descriptorLayouts.size()); layout.pSetLayouts=result->descriptorLayouts.data();
+    layout.pushConstantRangeCount=range.size ? 1u : 0u; layout.pPushConstantRanges=range.size ? &range : nullptr;
+    if (vkCreatePipelineLayout(s.device,&layout,nullptr,&result->layout)!=VK_SUCCESS) { error="Vulkan compute pipeline layout creation failed"; return nullptr; }
+    VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    moduleInfo.codeSize=shader.computeWords.size()*sizeof(uint32_t); moduleInfo.pCode=shader.computeWords.data();
+    VkShaderModule module=VK_NULL_HANDLE;
+    if (vkCreateShaderModule(s.device,&moduleInfo,nullptr,&module)!=VK_SUCCESS) { error="Vulkan compute shader module creation failed"; return nullptr; }
+    VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    pipeline.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; pipeline.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;
+    pipeline.stage.module=module; pipeline.stage.pName="main"; pipeline.layout=result->layout;
+    const auto status=vkCreateComputePipelines(s.device,s.pipelineCache,1,&pipeline,nullptr,&result->pipeline);
+    vkDestroyShaderModule(s.device,module,nullptr);
+    if (status!=VK_SUCCESS) { error="Vulkan compute pipeline creation failed"; return nullptr; }
+    auto* output=result.get(); s.computePipelines.emplace(key,std::move(result)); error.clear(); return output;
 }
 FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipelineDesc& desc, std::string& error) {
     auto& s = *state_;
@@ -764,7 +837,7 @@ void FVulkanDevice::Shutdown() {
     auto& s = *state_;
     if (s.device) {
         vkDeviceWaitIdle(s.device);
-        s.whiteTexture.reset(); s.whiteCube.reset();
+        s.whiteTexture.reset(); s.whiteCube.reset(); s.whiteArray.reset(); s.dummyStorage.reset();
         for (const auto& sampler : s.samplers) vkDestroySampler(s.device, sampler.second, nullptr);
         s.samplers.clear();
         if (s.pipelineCache) {
@@ -778,6 +851,7 @@ void FVulkanDevice::Shutdown() {
             }
         }
         s.pipelines.clear();
+        s.computePipelines.clear();
         s.parameterDestinations.clear();
         if (s.pipelineCache) vkDestroyPipelineCache(s.device, s.pipelineCache, nullptr);
         s.pipelineCache = VK_NULL_HANDLE;
@@ -989,8 +1063,8 @@ bool FVulkanDevice::BeginFrame() {
         vkCmdCopyBuffer(slot.command, upload.staging.buffer, upload.destination, 1, &copy);
         VkBufferMemoryBarrier2 bufferBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         bufferBarrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; bufferBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        bufferBarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        bufferBarrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        bufferBarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        bufferBarrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         bufferBarrier.srcQueueFamilyIndex = bufferBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         bufferBarrier.buffer = upload.destination; bufferBarrier.size = upload.bytes;
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.bufferMemoryBarrierCount = 1; dependency.pBufferMemoryBarriers = &bufferBarrier;
@@ -1117,6 +1191,27 @@ FVulkanCommandList::FVulkanCommandList(FVulkanDevice& device) : device_(device),
     if (!device_.state_->begun) error_ = "Vulkan command list requires an active frame";
 }
 FVulkanCommandList::~FVulkanCommandList() { if (rendering_) EndRenderPass(); }
+bool FVulkanCommandList::Transition(FRHIBuffer& buffer, ERHIAccess before, ERHIAccess after) {
+    auto& s=*device_.state_; auto* native=dynamic_cast<FVulkanBuffer*>(&buffer);
+    if (!s.begun || rendering_ || !native || !native->IsValidFor(s.bufferOwner) || after==ERHIAccess::Undefined) {
+        error_="invalid Vulkan buffer transition"; return false;
+    }
+    const auto access=[](ERHIAccess value) -> std::pair<VkPipelineStageFlags2,VkAccessFlags2> {
+        switch(value) {
+        case ERHIAccess::ShaderRead: return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+        case ERHIAccess::ShaderWrite: return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_STORAGE_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT};
+        case ERHIAccess::TransferSrc: return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_READ_BIT};
+        case ERHIAccess::TransferDst: return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT};
+        default: return {VK_PIPELINE_STAGE_2_NONE,0};
+        }
+    };
+    const auto src=access(before),dst=access(after);
+    VkBufferMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    barrier.srcStageMask=src.first; barrier.srcAccessMask=src.second; barrier.dstStageMask=dst.first; barrier.dstAccessMask=dst.second;
+    barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED; barrier.buffer=native->Handle(); barrier.size=VK_WHOLE_SIZE;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dep.bufferMemoryBarrierCount=1; dep.pBufferMemoryBarriers=&barrier;
+    vkCmdPipelineBarrier2(s.slots[s.slot].command,&dep); return true;
+}
 void FVulkanCommandList::Transition(FRHITexture& texture, ERHIAccess before, ERHIAccess after) {
     auto& s=*device_.state_; auto* native=dynamic_cast<FVulkanTexture*>(&texture);
     if (!s.begun || rendering_ || !native || !native->IsValidFor(s.bufferOwner)) { error_="invalid Vulkan transition or active render pass"; return; }
@@ -1127,6 +1222,7 @@ void FVulkanCommandList::Transition(FRHITexture& texture, ERHIAccess before, ERH
         case ERHIAccess::DepthWrite:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL};
         case ERHIAccess::DepthRead:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
         case ERHIAccess::ShaderRead:return {VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        case ERHIAccess::ShaderWrite:return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_STORAGE_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,VK_IMAGE_LAYOUT_GENERAL};
         case ERHIAccess::TransferSrc:return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
         case ERHIAccess::TransferDst:return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
         case ERHIAccess::Present:return {VK_PIPELINE_STAGE_2_NONE,0,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
@@ -1144,7 +1240,7 @@ void FVulkanCommandList::Transition(FRHITexture& texture, ERHIAccess before, ERH
     barrier.srcStageMask=src.stage; barrier.srcAccessMask=src.access; barrier.dstStageMask=dst.stage; barrier.dstAccessMask=dst.access;
     barrier.oldLayout=src.layout; barrier.newLayout=dst.layout; barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
     const VkImageAspectFlags aspect=texture.Desc().format==ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    barrier.image=native->handles_.image; barrier.subresourceRange={aspect,0,native->mipLevels,0,texture.Desc().cube ? 6u : 1u};
+    barrier.image=native->handles_.image; barrier.subresourceRange={aspect,0,native->mipLevels,0,texture.Desc().cube ? 6u : (std::max)(1u,texture.Desc().arrayLayers)};
     VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dep.imageMemoryBarrierCount=1; dep.pImageMemoryBarriers=&barrier;
     vkCmdPipelineBarrier2(s.slots[s.slot].command,&dep); native->layout=dst.layout;
 }
@@ -1256,7 +1352,7 @@ bool FVulkanCommandList::ResumeAfterTransfer() {
 void FVulkanCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline) {
     auto* native = dynamic_cast<FVulkanGraphicsPipeline*>(&pipeline);
     if (!native || !rendering_) { error_ = "invalid Vulkan pipeline or render pass"; return; }
-    pipeline_ = native; constants_.assign(native->reflection.pushConstantSize, 0);
+    computeShader_=nullptr; pipeline_ = native; constants_.assign(native->reflection.pushConstantSize, 0);
     bindings_->blocks.clear(); bindings_->textures.clear();
     for (const auto& binding : native->reflection.bindings) {
         if (binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
@@ -1267,6 +1363,37 @@ void FVulkanCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline) {
     vkCmdBindPipeline(device_.state_->slots[device_.state_->slot].command, VK_PIPELINE_BIND_POINT_GRAPHICS, native->pipeline);
     currentCull_ = native->cullMode;
     vkCmdSetCullMode(device_.state_->slots[device_.state_->slot].command, currentCull_ == ERHICullMode::Back ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE);
+}
+bool FVulkanCommandList::SetComputeShader(FRHIShader& shader) {
+    auto* native=dynamic_cast<FVulkanComputeShader*>(&shader);
+    auto& s=*device_.state_;
+    if (!native || !s.begun || rendering_ || native->device!=s.device) { error_="invalid Vulkan compute shader or active render pass"; return false; }
+    pipeline_=nullptr; computeShader_=native; constants_.assign(native->reflection.pushConstantSize,0);
+    bindings_->blocks.clear(); bindings_->textures.clear(); bindings_->storageBuffers.clear(); bindings_->storageImages.clear();
+    for (const auto& b:native->reflection.bindings) {
+        if (b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) bindings_->blocks.push_back({b.set,b.binding,std::vector<uint8_t>(b.blockSize,0)});
+        else if (b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) bindings_->textures.push_back({b.set,b.binding,nullptr,b.cube,b.array});
+        else if (b.descriptorType==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) bindings_->storageBuffers.push_back({b.name,b.binding,nullptr});
+        else if (b.descriptorType==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) bindings_->storageImages.push_back({b.name,b.binding,nullptr});
+        else { error_="unsupported Vulkan compute descriptor: "+b.name; return false; }
+    }
+    vkCmdBindPipeline(s.slots[s.slot].command,VK_PIPELINE_BIND_POINT_COMPUTE,native->pipeline); return true;
+}
+bool FVulkanCommandList::SetStorageBuffer(const char* name, FRHIBuffer& buffer) {
+    auto* native=dynamic_cast<FVulkanBuffer*>(&buffer);
+    auto it=std::find_if(bindings_->storageBuffers.begin(),bindings_->storageBuffers.end(),[&](const auto& b){return name && b.name==name;});
+    if (!computeShader_ || !native || native->Usage()!=ERHIBufferUsage::Storage || !native->IsValidFor(device_.state_->bufferOwner) || it==bindings_->storageBuffers.end()) {
+        error_="invalid Vulkan compute storage buffer"; return false;
+    }
+    it->buffer=native; return true;
+}
+bool FVulkanCommandList::SetStorageImage(const char* name, FRHITexture& image) {
+    auto* native=dynamic_cast<FVulkanTexture*>(&image);
+    auto it=std::find_if(bindings_->storageImages.begin(),bindings_->storageImages.end(),[&](const auto& b){return name && b.name==name;});
+    if (!computeShader_ || !native || !image.Desc().storage || !native->IsValidFor(device_.state_->bufferOwner) || it==bindings_->storageImages.end()) {
+        error_="invalid Vulkan compute storage image"; return false;
+    }
+    it->texture=native; return true;
 }
 void FVulkanCommandList::SetCullMode(ERHICullMode mode) {
     if (!rendering_) { error_ = "Vulkan render pass is not active"; return; }
@@ -1292,6 +1419,20 @@ void FVulkanCommandList::SetTexture(unsigned unit, const FRHITexture& texture) {
 }
 void FVulkanCommandList::SetUniformBytes(int location, const void* bytes, size_t size) {
     if (location < 0) return;
+    if (computeShader_) {
+        const auto* shader=static_cast<FVulkanComputeShader*>(computeShader_);
+        if (static_cast<size_t>(location)<shader->reflection.blockMembers.size()) {
+            const auto& member=shader->reflection.blockMembers[location];
+            auto block=std::find_if(bindings_->blocks.begin(),bindings_->blocks.end(),[&](const auto& b){return b.set==member.set && b.binding==member.binding;});
+            if (block==bindings_->blocks.end() || size>member.size || member.offset+size>block->bytes.size()) { error_="Vulkan compute uniform out of range"; return; }
+            std::memcpy(block->bytes.data()+member.offset,bytes,size); return;
+        }
+        const auto index=static_cast<size_t>(location)-shader->reflection.blockMembers.size();
+        if (index>=shader->reflection.pushConstants.size()) { error_="invalid Vulkan compute uniform location"; return; }
+        const auto& member=shader->reflection.pushConstants[index];
+        if (size>member.size || member.offset+size>constants_.size()) { error_="Vulkan compute push constant out of range"; return; }
+        std::memcpy(constants_.data()+member.offset,bytes,size); return;
+    }
     if (static_cast<size_t>(location) + size > constants_.size()) { error_ = "Vulkan push constant out of range"; return; }
     std::memcpy(constants_.data() + location, bytes, size);
 }
@@ -1299,6 +1440,7 @@ void FVulkanCommandList::SetUniform(int l, int v) { SetUniformBytes(l, &v, sizeo
 void FVulkanCommandList::SetUniform(int l, unsigned v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, float v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, const glm::vec2& v) { SetUniformBytes(l, &v, sizeof(v)); }
+void FVulkanCommandList::SetUniform(int l, const glm::ivec2& v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, const glm::vec3& v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, const glm::vec4& v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, const glm::mat3& v) {
@@ -1308,6 +1450,18 @@ void FVulkanCommandList::SetUniform(int l, const glm::mat3& v) {
 void FVulkanCommandList::SetUniform(int l, const glm::mat4& v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniformArray(int l, const glm::vec3* v, std::uint32_t n) {
     if (!v || !n || l < 0) return;
+    if (computeShader_) {
+        const auto* shader=static_cast<FVulkanComputeShader*>(computeShader_);
+        if (static_cast<size_t>(l)>=shader->reflection.blockMembers.size()) { error_="invalid Vulkan compute uniform array"; return; }
+        const auto& member=shader->reflection.blockMembers[l];
+        auto block=std::find_if(bindings_->blocks.begin(),bindings_->blocks.end(),[&](const auto& b){return b.set==member.set && b.binding==member.binding;});
+        const size_t needed=(static_cast<size_t>(n)-1)*member.arrayStride+sizeof(glm::vec3);
+        if (block==bindings_->blocks.end() || member.arrayCount!=n || member.arrayStride<sizeof(glm::vec3) || needed>member.size || member.offset+needed>block->bytes.size()) {
+            error_="Vulkan compute uniform array out of range"; return;
+        }
+        for (uint32_t i=0;i<n;++i) std::memcpy(block->bytes.data()+member.offset+i*member.arrayStride,&v[i],sizeof(glm::vec3));
+        return;
+    }
     std::vector<float> packed(static_cast<size_t>(n) * 4, 0.0f);
     for (uint32_t i = 0; i < n; ++i) for (size_t j = 0; j < 3; ++j) packed[i * 4 + j] = v[i][j];
     SetUniformBytes(l, packed.data(), packed.size() * sizeof(float));
@@ -1340,7 +1494,7 @@ void FVulkanCommandList::SetParameters(const FRHIGraphicsPipeline& pipeline, con
                 for (size_t column = 0; column < 3; ++column) std::memcpy(target + column * 16, &value[column], sizeof(glm::vec3));
             } else {
                 size_t size = 4;
-                if (binding.type == EShaderParameterType::Vec2) size = 8;
+                if (binding.type == EShaderParameterType::Vec2 || binding.type == EShaderParameterType::IVec2) size = 8;
                 else if (binding.type == EShaderParameterType::Vec3) size = 12;
                 else if (binding.type == EShaderParameterType::Vec4) size = 16;
                 else if (binding.type == EShaderParameterType::Mat4) size = 64;
@@ -1452,5 +1606,107 @@ void FVulkanCommandList::DrawIndexedInstanced(std::uint32_t count, std::uint32_t
 }
 void FVulkanCommandList::Draw(std::uint32_t count) {
     Push(); if (error_.empty()) vkCmdDraw(device_.state_->slots[device_.state_->slot].command, count, 1, 0, 0);
+}
+bool FVulkanCommandList::PushCompute() {
+    auto* shader=dynamic_cast<FVulkanComputeShader*>(computeShader_);
+    auto& s=*device_.state_;
+    if (!shader || !s.begun || rendering_) { error_="Vulkan compute dispatch outside an active frame"; return false; }
+    auto& slot=s.slots[s.slot];
+    if (!s.whiteArray) {
+        const uint8_t white[4]={255,255,255,255}; FRHITextureDesc desc;
+        desc.width=desc.height=1; desc.arrayLayers=1; desc.initialData=white;
+        s.whiteArray=device_.CreateTexture(desc);
+        if (!s.whiteArray) { error_="Vulkan default array texture creation failed"; return false; }
+    }
+    if (!s.dummyStorage) {
+        FRHITextureDesc desc; desc.width=desc.height=1; desc.format=ERHIPixelFormat::RGBA16F; desc.storage=true;
+        s.dummyStorage=device_.CreateTexture(desc);
+        if (!s.dummyStorage) { error_="Vulkan dummy storage image creation failed"; return false; }
+    }
+    for (const auto& item:bindings_->textures) {
+        auto* texture=const_cast<FVulkanTexture*>(item.texture ? item.texture : dynamic_cast<FVulkanTexture*>((item.cube ? s.whiteCube : item.array ? s.whiteArray : s.whiteTexture).get()));
+        if (!texture || !texture->IsValidFor(s.bufferOwner) || texture->Desc().cube!=item.cube || (texture->Desc().arrayLayers!=0)!=item.array) { error_="invalid Vulkan compute sampled texture"; return false; }
+        const bool depth=texture->Desc().format==ERHIPixelFormat::Depth24;
+        if (texture->layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !(depth && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL))
+            Transition(*texture,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
+        if (!error_.empty()) return false;
+    }
+    for (const auto& item:bindings_->storageImages) {
+        auto* texture=item.texture ? item.texture : dynamic_cast<FVulkanTexture*>(s.dummyStorage.get());
+        if (!texture || !texture->IsValidFor(s.bufferOwner) || !texture->Desc().storage) { error_="invalid Vulkan compute storage image"; return false; }
+        if (texture->layout!=VK_IMAGE_LAYOUT_GENERAL) Transition(*texture,ERHIAccess::ShaderRead,ERHIAccess::ShaderWrite);
+        if (!error_.empty()) return false;
+    }
+    VkDescriptorSet descriptor=VK_NULL_HANDLE;
+    const auto allocate=[&](VkDescriptorPool pool) {
+        VkDescriptorSetAllocateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; info.descriptorPool=pool;
+        info.descriptorSetCount=1; info.pSetLayouts=&shader->descriptorLayouts[3];
+        return vkAllocateDescriptorSets(s.device,&info,&descriptor)==VK_SUCCESS;
+    };
+    bool allocated=false; for(auto pool:slot.descriptorPools) if (allocate(pool)) { allocated=true; break; }
+    if (!allocated) {
+        auto pool=CreateVulkanDescriptorPool(s.device); if (!pool) { error_="Vulkan compute descriptor pool creation failed"; return false; }
+        slot.descriptorPools.push_back(pool); if (!allocate(pool)) { error_="Vulkan compute descriptor allocation failed"; return false; }
+    }
+    const size_t total=bindings_->blocks.size()+bindings_->storageBuffers.size()+bindings_->storageImages.size()+bindings_->textures.size();
+    std::vector<VkDescriptorBufferInfo> buffers; buffers.reserve(total);
+    std::vector<VkDescriptorImageInfo> images; images.reserve(total);
+    std::vector<VkWriteDescriptorSet> writes; writes.reserve(total);
+    for (const auto& block:bindings_->blocks) {
+        FVulkanDevice::FState::FSlot::FUniformBlock* target=nullptr; VkDeviceSize offset=0;
+        for (auto& candidate:slot.uniformBlocks) {
+            const auto aligned=(candidate.used+s.uniformAlignment-1)/s.uniformAlignment*s.uniformAlignment;
+            if (aligned+block.bytes.size()<=candidate.capacity) { target=&candidate; offset=aligned; break; }
+        }
+        if (!target) {
+            FVulkanDevice::FState::FSlot::FUniformBlock created; created.capacity=(std::max)(VkDeviceSize(65536),VkDeviceSize(block.bytes.size()));
+            if (!CreateNativeBuffer(*s.bufferOwner,created.capacity,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,created.handles) ||
+                vkMapMemory(s.device,created.handles.memory,0,created.capacity,0,&created.mapped)!=VK_SUCCESS) {
+                DestroyBuffer(s.device,created.handles); error_="Vulkan compute uniform allocation failed"; return false;
+            }
+            slot.uniformBlocks.push_back(created); target=&slot.uniformBlocks.back(); offset=0;
+        }
+        std::memcpy(static_cast<uint8_t*>(target->mapped)+offset,block.bytes.data(),block.bytes.size()); target->used=offset+block.bytes.size();
+        buffers.push_back({target->handles.buffer,offset,block.bytes.size()});
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=descriptor; write.dstBinding=block.binding;
+        write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; write.pBufferInfo=&buffers.back(); writes.push_back(write);
+    }
+    for (const auto& b:bindings_->storageBuffers) {
+        if (!b.buffer || !b.buffer->IsValidFor(s.bufferOwner)) { error_="missing Vulkan compute storage buffer: "+b.name; return false; }
+        buffers.push_back({b.buffer->Handle(),0,b.buffer->Size()});
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=descriptor; write.dstBinding=b.binding;
+        write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; write.pBufferInfo=&buffers.back(); writes.push_back(write);
+    }
+    for (const auto& b:bindings_->storageImages) {
+        const auto* texture=b.texture ? b.texture : dynamic_cast<FVulkanTexture*>(s.dummyStorage.get());
+        images.push_back({VK_NULL_HANDLE,texture->handles_.view,VK_IMAGE_LAYOUT_GENERAL});
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=descriptor; write.dstBinding=b.binding;
+        write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; write.pImageInfo=&images.back(); writes.push_back(write);
+    }
+    for (const auto& b:bindings_->textures) {
+        const auto* texture=b.texture ? b.texture : dynamic_cast<FVulkanTexture*>((b.cube ? s.whiteCube : b.array ? s.whiteArray : s.whiteTexture).get());
+        const auto& desc=texture->Desc(); const bool nearest=desc.format==ERHIPixelFormat::RG32UI || desc.minFilter==ERHITextureFilter::Nearest;
+        std::ostringstream key; key<<"compute:"<<nearest<<':'<<static_cast<int>(desc.addressU)<<':'<<static_cast<int>(desc.addressV);
+        auto found=s.samplers.find(key.str()); VkSampler sampler=found==s.samplers.end() ? VK_NULL_HANDLE : found->second;
+        if (!sampler) {
+            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; info.minFilter=info.magFilter=nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+            info.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST; info.addressModeU=desc.addressU==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            info.addressModeV=desc.addressV==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; info.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            if (vkCreateSampler(s.device,&info,nullptr,&sampler)!=VK_SUCCESS) { error_="Vulkan compute sampler creation failed"; return false; }
+            s.samplers.emplace(key.str(),sampler);
+        }
+        images.push_back({sampler,texture->handles_.view,texture->layout});
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=descriptor; write.dstBinding=b.binding;
+        write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo=&images.back(); writes.push_back(write);
+    }
+    vkUpdateDescriptorSets(s.device,static_cast<uint32_t>(writes.size()),writes.data(),0,nullptr);
+    vkCmdBindDescriptorSets(slot.command,VK_PIPELINE_BIND_POINT_COMPUTE,shader->layout,3,1,&descriptor,0,nullptr);
+    if (!constants_.empty()) vkCmdPushConstants(slot.command,shader->layout,VK_SHADER_STAGE_COMPUTE_BIT,0,static_cast<uint32_t>(constants_.size()),constants_.data());
+    return true;
+}
+bool FVulkanCommandList::Dispatch(std::uint32_t x,std::uint32_t y,std::uint32_t z) {
+    if (!x || !y || !z) { error_="Vulkan compute dispatch dimensions must be nonzero"; return false; }
+    if (!PushCompute()) return false;
+    vkCmdDispatch(device_.state_->slots[device_.state_->slot].command,x,y,z); return true;
 }
 bool FVulkanCommandList::CheckError(const char*, std::string& error) { error = error_; return error_.empty(); }
