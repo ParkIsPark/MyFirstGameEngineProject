@@ -5,6 +5,7 @@
 #include "FGlobalShaderMap.h"
 #include "VulkanInclude.h"
 #include "FConsoleManager.h"
+#include "../../Render/RenderingThread.h"
 #include "../../Editor/FImGuiVulkanRenderer.h"
 #define GLFW_DLL
 #define GLFW_INCLUDE_NONE
@@ -284,12 +285,27 @@ FVulkanDevice::FVulkanDevice() : state_(std::make_unique<FState>()) {}
 FVulkanDevice::~FVulkanDevice() { Shutdown(); }
 std::unique_ptr<FRHICommandList> FVulkanDevice::CreateCommandList() { return std::make_unique<FVulkanCommandList>(*this); }
 FRHIReadbackStats FVulkanDevice::ReadbackStats() const { return state_->readbackStats; }
+std::uint64_t FVulkanDevice::ContiguousCompletedPrefix(std::uint64_t completed,std::uint64_t submitted,const std::vector<std::uint64_t>& incomplete) {
+    auto prefix=submitted;
+    for(auto serial:incomplete) if(serial>completed && serial<=submitted) prefix=(std::min)(prefix,serial-1);
+    return (std::max)(completed,prefix);
+}
+void FVulkanDevice::UpdateCompletedSerial(bool queueIdle) {
+    auto& s=*state_; std::vector<std::uint64_t> incomplete;
+    if(!queueIdle && s.device) {
+        for(const auto& slot:s.slots) if(slot.serial>s.completedSerial && vkGetFenceStatus(s.device,slot.fence)!=VK_SUCCESS) incomplete.push_back(slot.serial);
+        for(const auto& item:s.readbacks) if(item.fence && item.serial>s.completedSerial && vkGetFenceStatus(s.device,item.fence)!=VK_SUCCESS) incomplete.push_back(item.serial);
+    }
+    s.completedSerial=ContiguousCompletedPrefix(s.completedSerial,s.bufferOwner->submittedSerial,incomplete);
+}
 bool FVulkanDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
+    assert(IsInRenderingThread());
     auto& s=*state_; ++s.readbackStats.requests; FState::FReadback item; item.callback=std::move(callback);
     item.result.error="not implemented until Task 3"; s.readbacks.push_back(std::move(item));
     s.readbackStats.pending=s.readbacks.size(); return false;
 }
 bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
+    assert(IsInRenderingThread());
     auto& s=*state_; ++s.readbackStats.requests;
     FState::FReadback item; item.callback=std::move(callback);
     const auto& desc=texture.Desc(); item.result.width=desc.width; item.result.height=desc.height;
@@ -349,14 +365,13 @@ bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     ++s.readbackStats.copies; s.readbacks.push_back(std::move(item)); s.readbackStats.pending=s.readbacks.size(); return true;
 }
 void FVulkanDevice::PumpReadbacks() {
-    auto& s=*state_;
-    if(s.device) for(auto& slot:s.slots) if(slot.serial && vkGetFenceStatus(s.device,slot.fence)==VK_SUCCESS)
-        s.completedSerial=(std::max)(s.completedSerial,slot.serial);
+    assert(IsInRenderingThread()); auto& s=*state_;
+    if(s.readbacks.empty()) return;
+    UpdateCompletedSerial();
     while(!s.readbacks.empty()) {
         auto& first=s.readbacks.front();
         if(first.staging.buffer) {
-            if(first.fence) { if(vkGetFenceStatus(s.device,first.fence)!=VK_SUCCESS) break; s.completedSerial=(std::max)(s.completedSerial,first.serial); }
-            else if(first.serial>s.completedSerial) break;
+            if(first.serial>s.completedSerial) break;
         }
         auto item=std::move(first); s.readbacks.erase(s.readbacks.begin()); s.readbackStats.pending=s.readbacks.size();
         if(item.staging.buffer && item.result.error.empty()) {
@@ -382,7 +397,7 @@ void FVulkanDevice::PumpReadbacks() {
     }
 }
 void FVulkanDevice::FlushReadbacks() {
-    auto& s=*state_; if(s.device && !s.begun) { vkQueueWaitIdle(s.queue); s.completedSerial=s.bufferOwner->submittedSerial; } PumpReadbacks();
+    assert(IsInRenderingThread()); auto& s=*state_; if(s.device && !s.begun) { vkQueueWaitIdle(s.queue); UpdateCompletedSerial(true); } PumpReadbacks();
 }
 glm::mat4 FVulkanDevice::ClipSpaceCorrection() const {
     glm::mat4 correction(1.0f);
@@ -912,16 +927,16 @@ void FVulkanDevice::Shutdown() {
     auto& s = *state_;
     if (s.device) {
         vkDeviceWaitIdle(s.device);
-        s.completedSerial=s.bufferOwner->submittedSerial;
+        UpdateCompletedSerial(true);
         PumpReadbacks();
-        for(auto& item:s.readbacks) {
+        auto pending=std::move(s.readbacks); s.readbacks.clear(); s.readbackStats.pending=0;
+        for(auto& item:pending) {
             if(item.staging.buffer) DestroyBuffer(s.device,item.staging);
             if(item.fence) vkDestroyFence(s.device,item.fence,nullptr);
             if(item.pool) vkDestroyCommandPool(s.device,item.pool,nullptr);
-            item.result.error="Vulkan readback frame was not submitted"; ++s.readbackStats.failed;
+            if(item.result.error.empty()) item.result.error="Vulkan readback frame was not submitted"; ++s.readbackStats.failed;
             if(item.callback) item.callback(std::move(item.result));
         }
-        s.readbacks.clear(); s.readbackStats.pending=0;
         s.whiteTexture.reset(); s.whiteCube.reset(); s.whiteArray.reset(); s.dummyStorage.reset();
         for (const auto& sampler : s.samplers) vkDestroySampler(s.device, sampler.second, nullptr);
         s.samplers.clear();
@@ -1034,7 +1049,7 @@ bool FVulkanDevice::BeginFrame() {
     if (s.requestedWidth <= 0 || s.requestedHeight <= 0) { ++s.minimizedFrames; return false; }
     if (s.resize) {
         vkDeviceWaitIdle(s.device);
-        s.completedSerial=s.bufferOwner->submittedSerial; PumpReadbacks();
+        UpdateCompletedSerial(true); PumpReadbacks();
         VkSurfaceCapabilitiesKHR caps{}; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps);
         uint32_t count = 0;
         VkSurfaceFormatKHR chosen{};
@@ -1125,7 +1140,7 @@ bool FVulkanDevice::BeginFrame() {
     if (vkWaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
     for (auto pool : slot.descriptorPools) vkResetDescriptorPool(s.device, pool, 0);
     for (auto& block : slot.uniformBlocks) block.used = 0;
-    s.completedSerial = (std::max)(s.completedSerial, slot.serial);
+    UpdateCompletedSerial();
     PumpReadbacks();
     for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
     slot.staged.clear();

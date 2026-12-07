@@ -156,6 +156,7 @@ static bool ReadOpenGLTexture(FRHITexture& texture, std::uint64_t generation, st
     }
     if (!DrainGLErrors()) { out.clear(); error="could not drain GL errors"; return false; }
     const auto& desc = texture.Desc();
+    if(desc.width<=0 || desc.height<=0) { out.clear(); error="invalid GL texture dimensions"; return false; }
     const auto fmt = Format(desc.format);
     GLenum type = fmt.type;
     std::size_t channels = 4, componentBytes = 1;
@@ -186,7 +187,7 @@ static bool ReadOpenGLTexture(FRHITexture& texture, std::uint64_t generation, st
     glBindTexture(target,prior);
     for (unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,pixelBuffer);
-    if (glError!=GL_NO_ERROR) { out.clear(); error="glGetTexImage failed"; return false; }
+    if (glError!=GL_NO_ERROR) { DrainGLErrors(); out.clear(); error="glGetTexImage failed"; return false; }
     for (unsigned layer=0;layer<layers;++layer) for (int y=0;y<desc.height/2;++y) for (std::size_t x=0;x<stride;++x)
         std::swap(out[(static_cast<std::size_t>(layer)*desc.height+y)*stride+x],out[(static_cast<std::size_t>(layer)*desc.height+desc.height-1-y)*stride+x]);
     error.clear(); return true;
@@ -201,6 +202,7 @@ bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     return readbacks_.back().second.ok;
 }
 bool FOpenGLDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
+    assert(IsInRenderingThread());
     ++readbackStats_.requests;
     FRHIReadbackResult result; result.error="not implemented until Task 3";
     readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size(); return false;

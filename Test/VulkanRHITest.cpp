@@ -58,6 +58,10 @@ static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
     if(gl) {
         auto external=device.RegisterExternalTexture(desc,texture->NativeHandle()); assert(external);
         assert(ReadAsync(device,*external,packed,error) && packed.size()==sizeof(rgb) && std::memcmp(packed.data(),rgb,sizeof(rgb))==0);
+        auto invalidDesc=desc; invalidDesc.width=-1;
+        auto invalid=device.RegisterExternalTexture(invalidDesc,texture->NativeHandle()); int invalidCalls=0;
+        assert(!device.ReadbackTexture(*invalid,[&](FRHIReadbackResult&& r){++invalidCalls;assert(!r.ok && !r.error.empty());}));
+        device.PumpReadbacks(); assert(invalidCalls==1);
     }
     const float floats[]={1.f,.5f,.25f,2.f,0.f,.125f};
     const std::uint16_t half[]={glm::packHalf1x16(1.f),glm::packHalf1x16(.5f),glm::packHalf1x16(.25f),glm::packHalf1x16(2.f),glm::packHalf1x16(0.f),glm::packHalf1x16(.125f)};
@@ -105,7 +109,24 @@ static void CheckReadbackFrames(FVulkanDevice& device) {
     texture.reset(); device.ClearAndPresent(clear);
     device.WaitIdle(); assert(device.BeginFrame()); assert(calls==1); device.ClearAndPresent(clear);
     device.FlushReadbacks(); assert(calls==1 && result.ok && result.bytes.size()==32);
-    assert(std::abs(int(result.bytes[0])-64)<=1 && std::abs(int(result.bytes[1])-128)<=1 && std::abs(int(result.bytes[2])-191)<=1);
+    assert(std::abs(int(result.bytes[0])-64)<=1 && std::abs(int(result.bytes[1])-128)<=1 && std::abs(int(result.bytes[2])-191)<=1 && result.bytes[3]==255);
+    {
+        const std::uint8_t pixel[]={12,34,56,255}; FRHITextureDesc d; d.width=d.height=1; d.initialData=pixel;
+        auto image=device.CreateTexture(d); assert(image); int count=0;
+        assert(device.ReadbackTexture(*image,[&](FRHIReadbackResult&& r){++count;assert(r.ok && r.bytes.size()==4 && r.bytes[0]==12);}));
+        image.reset(); device.RequestResize(64,64); assert(device.BeginFrame()); assert(count==1); device.ClearAndPresent(clear); device.PumpReadbacks(); assert(count==1);
+    }
+    {
+        FRHITextureDesc d; d.width=4; d.height=2; d.renderTarget=true;
+        auto image=device.CreateTexture(d); assert(image); assert(device.BeginFrame());
+        auto c=device.CreateCommandList(); FRHIRenderPassDesc p; p.width=4; p.height=2;
+        FRHIColorAttachment a; a.texture=image.get(); a.load=ERHILoadOp::Clear; a.clear={.25f,.5f,.75f,1.f}; p.colors.push_back(a);
+        c->BeginRenderPass(p); c->EndRenderPass(); c.reset(); int count=0;
+        assert(device.ReadbackTexture(*image,[&](FRHIReadbackResult&& r){++count;assert(r.ok && r.bytes[3]==255);}));
+        image.reset(); device.ClearAndPresent(clear);
+        assert(device.BeginFrame()); device.ClearAndPresent(clear);
+        device.FlushReadbacks(); assert(count==1); device.PumpReadbacks(); assert(count==1);
+    }
     std::cout << "Vulkan ReadbackMidFrame and ReadbackIdle: PASS\n";
 }
 static bool CheckCompute(FVulkanDevice& device, std::string& error) {
@@ -174,6 +195,9 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
     std::cout << "Compute storage, integer sampler, fragment readback and reupload: PASS\n"; return true;
 }
 int main() {
+    assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{5})==4);
+    assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{6,8})==5);
+    assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{})==8);
     FRHIGraphicsPipelineDesc desc;
     desc.shaderName = "TestCube";
     wchar_t executable[32768] = {};
@@ -407,7 +431,21 @@ int main() {
         cache.Clear(); cache.SetDevice(nullptr);
     }
     rasterizer.Shutdown();
-    device.Shutdown();
+    const std::uint8_t shutdownPixel[]={23,45,67,255}; FRHITextureDesc shutdownDesc;
+    shutdownDesc.width=shutdownDesc.height=1; shutdownDesc.initialData=shutdownPixel;
+    auto shutdownTexture=device.CreateTexture(shutdownDesc); assert(shutdownTexture); int shutdownCalls=0;
+    assert(device.ReadbackTexture(*shutdownTexture,[&](FRHIReadbackResult&& r){++shutdownCalls;assert(r.ok && r.bytes[0]==23);assert(device.ReadbackStats().pending==0);}));
+    shutdownTexture.reset(); device.Shutdown(); assert(shutdownCalls==1);
+    assert(device.Initialize(window,true,error)==EVulkanInitResult::Ok); device.RequestResize(64,64);
+    FRHITextureDesc unfinishedDesc; unfinishedDesc.width=unfinishedDesc.height=2; unfinishedDesc.renderTarget=true;
+    auto unfinished=device.CreateTexture(unfinishedDesc), undefined=device.CreateTexture(unfinishedDesc); assert(unfinished && undefined);
+    assert(device.BeginFrame()); auto unfinishedCommands=device.CreateCommandList(); FRHIRenderPassDesc unfinishedPass; unfinishedPass.width=unfinishedPass.height=2;
+    FRHIColorAttachment unfinishedColor; unfinishedColor.texture=unfinished.get(); unfinishedColor.load=ERHILoadOp::Clear; unfinishedPass.colors.push_back(unfinishedColor);
+    unfinishedCommands->BeginRenderPass(unfinishedPass); unfinishedCommands->EndRenderPass(); unfinishedCommands.reset();
+    int unfinishedCalls=0, failedCalls=0;
+    assert(device.ReadbackTexture(*unfinished,[&](FRHIReadbackResult&& r){++unfinishedCalls;assert(!r.ok && r.error.find("not submitted")!=std::string::npos && device.ReadbackStats().pending==0);}));
+    assert(!device.ReadbackTexture(*undefined,[&](FRHIReadbackResult&& r){++failedCalls;assert(!r.ok && r.error.find("initialized texture")!=std::string::npos && device.ReadbackStats().pending==0);}));
+    unfinished.reset(); undefined.reset(); device.Shutdown(); assert(unfinishedCalls==1 && failedCalls==1);
     assert(device.ValidationMessageCount() == 0);
     glfwDestroyWindow(window);
     glfwDefaultWindowHints(); glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);

@@ -33,6 +33,7 @@ public:
     void InvalidateCachedCommandState();
     std::uint64_t CurrentFrameRetireSerial() const;
     std::uint64_t CompletedFrameSerial() const;
+    static std::uint64_t ContiguousCompletedPrefix(std::uint64_t completed, std::uint64_t submitted, const std::vector<std::uint64_t>& incomplete);
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
     bool RequestBackbufferReadback(FRHIReadbackCallback) override;
@@ -60,12 +61,12 @@ public:
     void PresentRendered();
     void RequestResize(int width, int height);
     void WaitIdle();
-    bool CaptureLastPresented(const std::string& pngPath, std::string& error);
     std::uint32_t ValidationMessageCount() const;
     std::uint32_t MinimizedFrameCount() const;
     std::uint64_t RetiredBufferReleaseCount() const;
     std::uint64_t RetiredTextureReleaseCount() const;
 private:
+    void UpdateCompletedSerial(bool queueIdle = false);
     friend class FVulkanCommandList;
     struct FState;
     std::unique_ptr<FState> state_;
