@@ -3,7 +3,7 @@
 
 namespace
 {
-constexpr int TextureUnitCount = 10;
+constexpr int TextureUnitCount = 16;
 constexpr int DrawBufferCount = 8;
 struct FOpenGLSavedState
 {
@@ -16,6 +16,7 @@ struct FOpenGLSavedState
     GLint arrayBuffer = 0;
     GLint activeTexture = GL_TEXTURE0;
     GLint textures[TextureUnitCount] = {};
+    GLint cubeTextures[TextureUnitCount] = {};
     GLint samplers[TextureUnitCount] = {};
     GLint drawBuffers[DrawBufferCount] = {};
     GLint depthFunction = GL_LESS;
@@ -59,6 +60,7 @@ FOpenGLSavedState CaptureState()
     {
         glActiveTexture(GL_TEXTURE0 + unit);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &state.textures[unit]);
+        glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP, &state.cubeTextures[unit]);
         glGetIntegerv(GL_SAMPLER_BINDING, &state.samplers[unit]);
     }
     glActiveTexture(static_cast<GLenum>(state.activeTexture));
@@ -112,6 +114,7 @@ void RestoreState(const FOpenGLSavedState& state)
     {
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(state.textures[unit]));
+        glBindTexture(GL_TEXTURE_CUBE_MAP, static_cast<GLuint>(state.cubeTextures[unit]));
         glBindSampler(unit, static_cast<GLuint>(state.samplers[unit]));
     }
     glActiveTexture(static_cast<GLenum>(state.activeTexture));

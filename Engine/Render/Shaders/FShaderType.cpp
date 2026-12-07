@@ -7,12 +7,34 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <stdexcept>
 
 std::vector<const FShaderType*>& MutableShaderTypes() { static std::vector<const FShaderType*> types; return types; }
 void RegisterGlobalShader(const FShaderType* type) { MutableShaderTypes().push_back(type); }
 const std::vector<const FShaderType*>& RegisteredGlobalShaders() { return MutableShaderTypes(); }
-void EnsureBuiltinShaderTypes() { (void)FDepthShader::StaticType(); (void)FBaseShader::StaticType(); (void)FLightingShader::StaticType(); (void)FCompositeShader::StaticType(); (void)FForwardShader::StaticType(); (void)FForwardBackgroundShader::StaticType(); }
+void EnsureBuiltinShaderTypes() { (void)FDepthShader::StaticType(); (void)FPointShadowShader::StaticType(); (void)FBaseShader::StaticType(); (void)FLightingShader::StaticType(); (void)FCompositeShader::StaticType(); (void)FForwardShader::StaticType(); (void)FForwardBackgroundShader::StaticType(); }
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}}; return v; }
+static void AppendShadowFields(std::vector<FShaderParameterField>& f, std::size_t base) {
+ using P=FPointShadowParameters;
+ f.push_back({"uShadowCube",base+offsetof(P,uShadowCube),EShaderParameterType::Texture});
+ f.push_back({"uShadowLightPosition",base+offsetof(P,uShadowLightPosition),EShaderParameterType::Vec3});
+ f.push_back({"uShadowNear",base+offsetof(P,uShadowNear),EShaderParameterType::Float});
+ f.push_back({"uShadowFar",base+offsetof(P,uShadowFar),EShaderParameterType::Float});
+ f.push_back({"uShadowTexel",base+offsetof(P,uShadowTexel),EShaderParameterType::Float});
+ f.push_back({"uShadowLightIndex",base+offsetof(P,uShadowLightIndex),EShaderParameterType::Int});
+}
+FRHIGraphicsPipelineDesc FPointShadowShader::Description() {
+ static const char* vertex=R"GLSL(#version 330 core
+ layout(location=0) in vec3 aPosition;
+ uniform mat4 uModel; uniform mat4 uShadowMatrix;
+ void main(){ gl_Position=uShadowMatrix*uModel*vec4(aPosition,1.0); }
+ )GLSL";
+ FRHIGraphicsPipelineDesc d; d.vertexSource=vertex; d.vertexLayout=MeshLayout();
+ d.depthTest=true; d.depthWrite=true; d.cullMode=ERHICullMode::Back; d.colorWriteMask.fill(0); return d;
+}
+std::vector<FShaderParameterField> FPointShadowShader::Fields() { using P=FParameters; return {
+ {"uModel",offsetof(P,uModel),EShaderParameterType::Mat4}, {"uShadowMatrix",offsetof(P,uShadowMatrix),EShaderParameterType::Mat4}}; }
+IMPLEMENT_GLOBAL_SHADER(FPointShadowShader, PointShadow, Vertex)
 FRHIGraphicsPipelineDesc FDepthShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=HardwareRasterShaders::Vertex; d.vertexLayout=MeshLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthWrite=true; d.depthCompare=ERHIDepthCompare::Less; d.cullMode=ERHICullMode::Back; d.colorWriteMask.fill(0); return d; }
 FRHIGraphicsPipelineDesc FBaseShader::Description() { static const std::string g=SharedLightingShaderSource::BuildHardwareGeometryShader(); FRHIGraphicsPipelineDesc d; d.vertexSource=HardwareRasterShaders::Vertex; d.geometrySource=g.c_str(); d.fragmentSource=HardwareRasterShaders::Fragment; d.vertexLayout=MeshLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthCompare=ERHIDepthCompare::Equal; d.cullMode=ERHICullMode::Back; return d; }
 FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
@@ -49,7 +71,7 @@ std::vector<FShaderParameterField> FBaseShader::Fields() { using P=FParameters; 
     {"uDiffuseTexture",offsetof(P,uDiffuseTexture),EShaderParameterType::Texture},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FBaseShader, HardwareRasterShaders, Graphics)
-std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParameters; return {
+std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParameters; std::vector<FShaderParameterField> fields = {
     {"uPositionCoverage",offsetof(P,uPositionCoverage),EShaderParameterType::Texture},
     {"uGeometricNormal",offsetof(P,uGeometricNormal),EShaderParameterType::Texture},
     {"uShadingNormalModel",offsetof(P,uShadingNormalModel),EShaderParameterType::Texture},
@@ -76,7 +98,7 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},
     {"uPointLightSources",offsetof(P,uPointLightSources),EShaderParameterType::Vec3Array,16},
-}; }
+}; AppendShadowFields(fields,offsetof(P,shadow)); return fields; }
 IMPLEMENT_GLOBAL_SHADER(FLightingShader, RasterLightingShaders, Graphics)
 std::vector<FShaderParameterField> FCompositeShader::Fields() { using P=FParameters; return {
     {"uPositionCoverage",offsetof(P,uPositionCoverage),EShaderParameterType::Texture},
@@ -150,7 +172,26 @@ void main() {
 )GLSL"; return f; }(); return text;
 }
 }
-FRHIGraphicsPipelineDesc FForwardShader::Description() { auto d=FBaseShader::Description(); d.fragmentSource=ForwardFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FForwardShader::Description() {
+ static const std::string geometry=[] {
+  std::string source=SharedLightingShaderSource::BuildHardwareGeometryShader();
+  const std::string marker="void directAt(";
+  const auto markerPosition=source.find(marker);
+  if (markerPosition==std::string::npos) throw std::runtime_error("Forward geometry shader is missing directAt");
+  source.insert(markerPosition,SharedLightingShaderSource::PointShadowFunctions());
+  const auto replaceRequired=[&source](const std::string& from,const std::string& to) {
+   const auto position=source.find(from);
+   if (position==std::string::npos) throw std::runtime_error("Forward geometry shader is missing lighting accumulation: "+from);
+   source.replace(position,from.size(),to);
+  };
+  const std::string diffuse="        diffuseIrradiance += diffuse;";
+  replaceRequired(diffuse,"        float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;\n        diffuseIrradiance += diffuse * visibility;");
+  const std::string specular="        specularRadiance += specular;";
+  replaceRequired(specular,"        specularRadiance += specular * visibility;");
+  return source;
+ }();
+ auto d=FBaseShader::Description(); d.geometrySource=geometry.c_str(); d.fragmentSource=ForwardFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d;
+}
 std::vector<FShaderParameterField> FForwardShader::Fields() {
  auto f=FBaseShader::Fields();
  f.erase(std::remove_if(f.begin(),f.end(),[](const FShaderParameterField& e) {
@@ -163,7 +204,8 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  f.push_back({"uSkyHorizon",offsetof(FParameters,uSkyHorizon),EShaderParameterType::Vec3});
  f.push_back({"uSkyZenith",offsetof(FParameters,uSkyZenith),EShaderParameterType::Vec3});
  f.push_back({"uSkyExponent",offsetof(FParameters,uSkyExponent),EShaderParameterType::Float});
- f.push_back({"uAmbientStrength",offsetof(FParameters,uAmbientStrength),EShaderParameterType::Float}); return f;
+ f.push_back({"uAmbientStrength",offsetof(FParameters,uAmbientStrength),EShaderParameterType::Float});
+ AppendShadowFields(f,offsetof(FParameters,shadow)); return f;
 }
 IMPLEMENT_GLOBAL_SHADER(FForwardShader, ForwardFragment, Graphics)
 FRHIGraphicsPipelineDesc FForwardBackgroundShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=ForwardBackgroundFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }

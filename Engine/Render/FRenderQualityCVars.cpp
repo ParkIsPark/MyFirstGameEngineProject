@@ -20,6 +20,7 @@ void FRenderQualityCVars::Register(const char* profile) {
     manager.RegisterConsoleVariable(Name(profile, "ReflStrength").c_str(), q.reflStrength, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "Shininess").c_str(), q.shininess, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "ShadowSamples").c_str(), q.shadowSamples, "Render quality");
+    manager.RegisterConsoleVariable(Name(profile, "ShadowMapResolution").c_str(), q.shadowMapResolution, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "ShadowSoftness").c_str(), q.shadowSoftness, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "ExposureEV").c_str(), q.exposureEV, "Render quality");
     manager.RegisterConsoleVariable(Name(profile, "TemporalFrames").c_str(), q.temporalFrames, "Render quality");
@@ -35,6 +36,7 @@ FRenderQuality FRenderQualityCVars::Read(const char* profile) {
     q.reflStrength = manager.FindConsoleVariable(Name(profile, "ReflStrength").c_str())->GetFloat();
     q.shininess = manager.FindConsoleVariable(Name(profile, "Shininess").c_str())->GetFloat();
     q.shadowSamples = manager.FindConsoleVariable(Name(profile, "ShadowSamples").c_str())->GetInt();
+    q.shadowMapResolution = manager.FindConsoleVariable(Name(profile, "ShadowMapResolution").c_str())->GetInt();
     q.shadowSoftness = manager.FindConsoleVariable(Name(profile, "ShadowSoftness").c_str())->GetFloat();
     q.exposureEV = manager.FindConsoleVariable(Name(profile, "ExposureEV").c_str())->GetFloat();
     q.temporalFrames = manager.FindConsoleVariable(Name(profile, "TemporalFrames").c_str())->GetInt();
@@ -51,6 +53,7 @@ void FRenderQualityCVars::Write(const char* profile, const FRenderQuality& q) {
     manager.FindConsoleVariable(Name(profile, "ReflStrength").c_str())->Set(ToString(q.reflStrength).c_str());
     manager.FindConsoleVariable(Name(profile, "Shininess").c_str())->Set(ToString(q.shininess).c_str());
     manager.FindConsoleVariable(Name(profile, "ShadowSamples").c_str())->Set(ToString(q.shadowSamples).c_str());
+    manager.FindConsoleVariable(Name(profile, "ShadowMapResolution").c_str())->Set(ToString(q.shadowMapResolution).c_str());
     manager.FindConsoleVariable(Name(profile, "ShadowSoftness").c_str())->Set(ToString(q.shadowSoftness).c_str());
     manager.FindConsoleVariable(Name(profile, "ExposureEV").c_str())->Set(ToString(q.exposureEV).c_str());
     manager.FindConsoleVariable(Name(profile, "TemporalFrames").c_str())->Set(ToString(q.temporalFrames).c_str());

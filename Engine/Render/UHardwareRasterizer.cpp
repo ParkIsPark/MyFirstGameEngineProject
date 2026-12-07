@@ -20,6 +20,7 @@
 
 #include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -251,6 +252,7 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     auto baseDesc=FBaseShader::Description(); auto translucent=baseDesc; translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
     auto forwardDesc=FForwardShader::Description(); auto forwardTranslucent=forwardDesc; forwardTranslucent.depthWrite=true; forwardTranslucent.depthCompare=ERHIDepthCompare::Less;
     if (!variants(depthDesc,depthVariants_) || !variants(forwardDepth,forwardDepthVariants_) ||
+        !variants(FPointShadowShader::Description(),shadowVariants_) ||
         !variants(baseDesc,opaqueVariants_) || !variants(translucent,translucentVariants_) ||
         !variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)) {
         if (diagnostic) *diagnostic=error; contextGeneration_=0; device_=nullptr; return false;
@@ -266,7 +268,7 @@ void UHardwareRasterizer::Shutdown() noexcept
 {
     ClearMaterialTextures();
     program_=depthProgram_=0; depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
-    depthVariants_={}; forwardDepthVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
+    depthVariants_={}; forwardDepthVariants_={}; shadowVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
 
@@ -464,16 +466,16 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
 }
 bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
                                                 FRHITexture& color, FRHITexture& depth, unsigned sky, std::uint64_t generation,
-                                                FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+                                                FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
 {
     FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
     FRHIColorAttachment attachment; attachment.texture=&color; attachment.load=ERHILoadOp::Load; pass.colors.push_back(attachment);
     pass.depth.texture=&depth; pass.depth.load=ERHILoadOp::Load;
-    return RenderBaseToPass(scene,quality,cache,pass,sky,true,generation,device,commands,diagnostic);
+    return RenderBaseToPass(scene,quality,cache,pass,sky,true,generation,device,commands,diagnostic,shadow);
 }
 bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
                                            const FRHIRenderPassDesc& pass, unsigned sky, bool forward, std::uint64_t generation,
-                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
 {
     if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
     if (!generation || generation!=ActiveRenderTargetContextGeneration()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
@@ -484,6 +486,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
     FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; params.uEye=scene.camera.eye;
+    if (shadow) forwardParams.shadow=*shadow;
     FOpenGLExternalTexture environmentTexture(FRHITextureDesc{},sky);
     forwardParams.uSky=&environmentTexture; forwardParams.uHasSky=sky ? 1 : 0;
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
@@ -538,6 +541,56 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware raster geometry failed: ")+error.what(); return false; }
     ReleaseUnusedMaterialTextures(); std::string error;
     if(!commands.CheckError("Hardware raster geometry",error)) { if(diagnostic) *diagnostic=error; return false; }
+    if(diagnostic) diagnostic->clear(); return true;
+}
+
+bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshCache& cache, FRHITexture& cube,
+                                            const glm::vec3& light, float nearPlane, float farPlane,
+                                            std::uint64_t generation, FRHIDevice& device,
+                                            FRHICommandList& commands, std::string* diagnostic)
+{
+    auto* map=device.GlobalShaderMap();
+    if (!map || !cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
+    TShaderRef<FPointShadowShader> shader(*map);
+    if (!shader) return false;
+    if (device_!=&device || contextGeneration_!=generation || !shadowVariants_[0] || !shadowVariants_[1] || !shadowVariants_[2]) {
+        if (diagnostic) *diagnostic="Point shadow pipelines unavailable for context";
+        return false;
+    }
+    glm::mat4 projection(0.0f);
+    projection[0][0]=1.0f; projection[1][1]=1.0f;
+    projection[2][2]=-(farPlane+nearPlane)/(farPlane-nearPlane);
+    projection[2][3]=-1.0f; projection[3][2]=-2.0f*farPlane*nearPlane/(farPlane-nearPlane);
+    const glm::vec3 directions[6]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    const glm::vec3 up[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
+    cache.SetDevice(&device);
+    try {
+        for (unsigned face=0;face<6;++face) {
+            FRHIRenderPassDesc pass; pass.width=cube.Desc().width; pass.height=cube.Desc().height;
+            pass.depth.texture=&cube; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
+            commands.BeginRenderPass(pass); FEndPass end{commands};
+            FPointShadowShader::FParameters params; params.uShadowMatrix=projection*glm::lookAt(light,light+directions[face],up[face]);
+            for (const auto& instance:scene.meshes) {
+                if (!instance.mesh || !ValidMesh(*instance.mesh)) continue;
+                const auto& resource=cache.Acquire(*instance.mesh,generation);
+                if (!resource.vao || !resource.indexCount) continue;
+                BindMesh(commands,*instance.mesh->RenderData()); params.uModel=instance.modelTransform;
+                const std::size_t count=resource.indexCount/3;
+                const bool mapped=instance.triangleMaterialSlots && instance.triangleMaterialSlotCount>=count;
+                for (std::size_t first=0;first<count;) {
+                    const auto slot=mapped ? (*instance.triangleMaterialSlots)[first] : 0u;
+                    std::size_t last=first+1;
+                    if (mapped) while(last<count && (*instance.triangleMaterialSlots)[last]==slot) ++last; else last=count;
+                    std::uint32_t identity=0; const auto& material=MaterialFor(instance,slot,identity);
+                    auto& pipeline=*shadowVariants_[CullVariant(instance,material)];
+                    commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
+                    commands.DrawIndexed(static_cast<std::uint32_t>((last-first)*3),static_cast<std::uint32_t>(first*3));
+                    ++shadowDrawCalls_; first=last;
+                }
+            }
+        }
+    } catch(const std::exception& e) { if(diagnostic) *diagnostic=e.what(); return false; }
+    std::string error; if (!commands.CheckError("Point shadow depth",error)) { if(diagnostic) *diagnostic=error; return false; }
     if(diagnostic) diagnostic->clear(); return true;
 }
 

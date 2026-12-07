@@ -39,6 +39,8 @@
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
+#include "ALight.h"
+#include "PointLightComponent.h"
 #include "FTransform.h"
 #include "UFrameBuffer.h"
 #include "UGBuffer.h"
@@ -6166,6 +6168,39 @@ public:
             renderer.Shutdown(); target.Release();
             std::remove(environmentPath);
             check(glGetError() == GL_NO_ERROR, "performance scene ends without GL errors");
+        }
+        {
+            auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            UWorld world; world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
+            actor->SetActorLocation({0,0,-5}); world.Spawn(actor);
+            auto* light=new ALight(new PointLightComponent(glm::vec3(1),glm::vec3(10)));
+            light->SetActorLocation({-2,2,-3}); world.Spawn(light);
+            FSceneRenderer renderer; renderer.Init();
+            FRenderTarget target=FRenderTarget::TextureViewport(64,64,ContextGeneration());
+            FRenderFeatures features; FRenderQuality quality; quality.shadowMapResolution=512; quality.temporalFrames=1;
+            auto backend=SelectRayTracingBackend(ERayTracingBackend::CompatibleGL33,GraphicsCapabilities());
+            const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto first=renderer.Stats();
+            check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1,
+                "point shadow cube draws six faces without changing BasePass or upload counts");
+            features.rayTracing=true; features.rayTracedShadows=true; features.rayTracedGI=false; features.rayTracedReflections=false;
+            const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            check(ray && renderer.Stats().shadowDrawCalls==first.shadowDrawCalls && renderer.Stats().rayBackendCalls>0,
+                "RT shadows cull point shadow draws");
+            auto disabled=backend; disabled.rayTracingEnabled=false; disabled.available=false;
+            const auto beforeDisabled=renderer.Stats();
+            const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,disabled,ContextGeneration());
+            check(disabledFrame && renderer.Stats().shadowDrawCalls==beforeDisabled.shadowDrawCalls+6 &&
+                renderer.Stats().rayBackendCalls==beforeDisabled.rayBackendCalls,
+                "disabled RT selection keeps point shadow fallback");
+            auto unavailable=backend; unavailable.available=false; unavailable.rayTracingEnabled=true;
+            const auto beforeUnavailable=renderer.Stats();
+            const bool unavailableFrame=renderer.Render(world,world.GetCamera(),target,features,quality,unavailable,ContextGeneration());
+            check(unavailableFrame && renderer.Stats().shadowDrawCalls==beforeUnavailable.shadowDrawCalls+6 &&
+                renderer.Stats().rayBackendCalls==beforeUnavailable.rayBackendCalls,
+                "unavailable RT selection keeps point shadow fallback");
+            renderer.Shutdown(); target.Release();
         }
         std::printf("=== render performance gates: %d passed, %d failed ===\n", passed, failed);
         return failed ? 1 : 0;

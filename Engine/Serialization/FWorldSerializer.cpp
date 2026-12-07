@@ -137,6 +137,7 @@ std::string FWorldSerializer::Save(UWorld& world)
     {
         FSaveArchive a;
         bool hardware = true; a.Field("HardwareRaster", hardware);
+        bool rasterShadows = sc.renderFeatures.shadows; a.Field("Shadows", rasterShadows);
         bool rayTracing = sc.renderFeatures.rayTracing; a.Field("RayTracing", rayTracing);
         bool shadows = sc.renderFeatures.rayTracedShadows; a.Field("RayTracedShadows", shadows);
         bool gi = sc.renderFeatures.rayTracedGI; a.Field("RayTracedGI", gi);
@@ -264,6 +265,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                 if (ParseBool(value, parsed)) destination = parsed;
             };
             readBool("HardwareRaster", sc.renderFeatures.hardwareRaster);
+            readBool("Shadows", sc.renderFeatures.shadows);
             readBool("RayTracing", sc.renderFeatures.rayTracing);
             readBool("RayTracedShadows", sc.renderFeatures.rayTracedShadows);
             readBool("RayTracedGI", sc.renderFeatures.rayTracedGI);

@@ -20,6 +20,12 @@ const char* BackendName(ERayTracingBackend backend)
         default: return "Auto";
     }
 }
+std::string RequestKey(const FBackendSelection& selection, std::uint64_t generation)
+{
+    return std::to_string(generation) + ":" + BackendName(selection.requested) + ":" +
+        BackendName(selection.selected) + ":" + (selection.available ? "available" : "unavailable") + ":" +
+        (selection.rayTracingEnabled ? "enabled" : "disabled");
+}
 } // namespace
 
 FRayEffectsScheduler::FRayEffectsScheduler(IRayTracingBackendFactory& factory,
@@ -31,6 +37,12 @@ FRayEffectsScheduler::FRayEffectsScheduler(IRayTracingBackendFactory& factory,
 FRayEffectsScheduler::~FRayEffectsScheduler()
 {
     Shutdown();
+}
+
+bool FRayEffectsScheduler::IsFailureLatched(const FBackendSelection& selection, std::uint64_t contextGeneration) const
+{
+    return contextGeneration == contextGeneration_ && !failureKey_.empty() &&
+           failureKey_ == RequestKey(selection, contextGeneration);
 }
 
 void FRayEffectsScheduler::WarnOnce(const std::string& key,
@@ -128,10 +140,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     if (inputs.contextGeneration != contextGeneration_)
         ResetForContext(inputs.contextGeneration);
 
-    const std::string requestKey = std::to_string(inputs.contextGeneration) + ":" +
-        BackendName(selection.requested) + ":" + BackendName(selection.selected) + ":" +
-        (selection.available ? "available" : "unavailable") + ":" +
-        (selection.rayTracingEnabled ? "enabled" : "disabled");
+    const std::string requestKey = RequestKey(selection, inputs.contextGeneration);
     if (failureKey_ == requestKey)
     {
         backendReason_ = failureReason_;

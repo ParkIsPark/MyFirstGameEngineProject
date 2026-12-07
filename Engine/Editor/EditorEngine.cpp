@@ -902,6 +902,9 @@ void EditorEngine::DrawRenderSettings()
         ImGui::SameLine(); if (ImGui::RadioButton("Editor", rsTab_ == 0)) rsTab_ = 0;
         ImGui::SameLine(); if (ImGui::RadioButton("Game",   rsTab_ == 1)) rsTab_ = 1;
         ImGui::Separator();
+        ImGui::TextUnformatted("World settings");
+        ImGui::Checkbox("Shadows", &ActiveWorld().GetScene().renderFeatures.shadows);
+        ImGui::Separator();
 
         // The Editor profile edits live; the Game profile is frozen mid-play.
         const bool disabled = (rsTab_ == 1) && playing_;
@@ -914,6 +917,9 @@ void EditorEngine::DrawRenderSettings()
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
         {
+            int shadowSize = rs.shadowMapResolution == 512 ? 0 : rs.shadowMapResolution == 2048 ? 2 : 1;
+            const char* shadowSizes[] = { "512", "1024", "2048" };
+            if (ImGui::Combo("Shadow Map Resolution", &shadowSize, shadowSizes, 3)) { rs.shadowMapResolution = shadowSize == 0 ? 512 : shadowSize == 2 ? 2048 : 1024; changed = true; }
             int aaIdx = (rs.ssaa >= 2) ? 1 : 0;
             const char* aaItems[] = { "Off (1x)", "SSAA 2x" };
             if (ImGui::Combo("Anti-Aliasing", &aaIdx, aaItems, 2)) { rs.ssaa = (aaIdx == 1) ? 2 : 1; changed = true; }

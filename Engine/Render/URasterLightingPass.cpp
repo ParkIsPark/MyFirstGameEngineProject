@@ -355,7 +355,8 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
                                  FRasterLightingOutput& output,
                                  FRHIDevice& device,
                                  FRHICommandList& commands,
-                                 std::string* diagnostic)
+                                 std::string* diagnostic,
+                                 const FPointShadowParameters* shadow)
 {
     output = {};
     if (device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
@@ -371,6 +372,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
     commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
     FLightingShader::FParameters params;
+    if (shadow) params.shadow=*shadow;
     params.uPositionCoverage=gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
     params.uGeometricNormal=gbuffer.TextureResource(EHardwareGBufferSemantic::GeometricNormal);
     params.uShadingNormalModel=gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormalModel);

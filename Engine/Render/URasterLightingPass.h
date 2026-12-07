@@ -14,6 +14,7 @@ class FRenderTarget;
 class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
+struct FPointShadowParameters;
 
 struct FRasterLightingPassStats
 {
@@ -53,7 +54,8 @@ public:
     bool Render(const FRenderScene& scene, const FRenderQuality& quality,
                 const UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
                 FRasterLightingOutput& output, FRHIDevice& device,
-                FRHICommandList& commands, std::string* diagnostic = nullptr);
+                FRHICommandList& commands, std::string* diagnostic = nullptr,
+                const FPointShadowParameters* shadow = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return initialized_; }

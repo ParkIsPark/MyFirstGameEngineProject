@@ -97,6 +97,20 @@ int main()
 
     std::string text2 = FWorldSerializer::Save(*w2);
     ck("T8", "save->load->save is identical", text == text2);
+    ck("shadow", "missing Shadows defaults on and disabled value round-trips", [&] {
+        const bool defaultOn=sc.renderFeatures.shadows;
+        sc.renderFeatures.shadows=false;
+        UWorld* disabled=FWorldSerializer::Load(FWorldSerializer::Save(*w2));
+        const bool saved=disabled && !disabled->GetScene().renderFeatures.shadows;
+        delete disabled;
+        const auto key=text.find("Shadows = ");
+        std::string legacy=text;
+        if (key!=std::string::npos) legacy.erase(key,legacy.find('\n',key)-key+1);
+        UWorld* missing=FWorldSerializer::Load(legacy);
+        const bool fallback=missing && missing->GetScene().renderFeatures.shadows;
+        delete missing; sc.renderFeatures.shadows=true;
+        return defaultOn && saved && fallback;
+    }());
 
     ck("T9", "light component type is PointLight", L && L->lightComp && std::string(L->lightComp->TypeName()) == "PointLight");
 

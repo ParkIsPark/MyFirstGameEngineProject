@@ -68,6 +68,8 @@ namespace
             features.hardwareRaster = true; // mandatory, even when a project writes 0
         if (ini.Has(section, "RayTracing") && parseBool(ini.GetString(section, "RayTracing"), value))
             features.rayTracing = value;
+        if (ini.Has(section, "Shadows") && parseBool(ini.GetString(section, "Shadows"), value))
+            features.shadows = value;
         if (ini.Has(section, "RayTracedShadows") && parseBool(ini.GetString(section, "RayTracedShadows"), value))
             features.rayTracedShadows = value;
         if (ini.Has(section, "RayTracedGI") && parseBool(ini.GetString(section, "RayTracedGI"), value))
@@ -234,6 +236,7 @@ bool FProjectDescriptor::SaveProjectSettings(const char* iniPath,
     };
     updateSection("Render", {
         {"HardwareRaster", "1"},
+        {"Shadows", features.shadows ? "1" : "0"},
         {"RayTracing", features.rayTracing ? "1" : "0"},
         {"RayTracedShadows", features.rayTracedShadows ? "1" : "0"},
         {"RayTracedGI", features.rayTracedGI ? "1" : "0"},

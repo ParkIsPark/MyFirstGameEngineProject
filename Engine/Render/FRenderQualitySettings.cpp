@@ -17,6 +17,7 @@ FRenderQuality ReadRenderQuality(
     quality.reflStrength = ini.GetFloat(section, "ReflectionStrength", quality.reflStrength);
     quality.shininess = ini.GetFloat(section, "Shininess", quality.shininess);
     quality.shadowSamples = ini.GetInt(section, "ShadowSamples", quality.shadowSamples);
+    quality.shadowMapResolution = ini.GetInt(section, "ShadowMapResolution", quality.shadowMapResolution);
     quality.shadowSoftness = ini.GetFloat(section, "ShadowSoftness", quality.shadowSoftness);
     quality.exposureEV = ini.GetFloat(section, "ExposureEV", quality.exposureEV);
     quality.temporalFrames = ini.GetInt(section, "TemporalFrames", quality.temporalFrames);
@@ -36,6 +37,7 @@ void WriteRenderQuality(
            << "ReflectionStrength = " << quality.reflStrength << '\n'
            << "Shininess = " << quality.shininess << '\n'
            << "ShadowSamples = " << quality.shadowSamples << '\n'
+           << "ShadowMapResolution = " << quality.shadowMapResolution << '\n'
            << "ShadowSoftness = " << quality.shadowSoftness << '\n'
            << "ExposureEV = " << quality.exposureEV << '\n'
            << "TemporalFrames = " << quality.temporalFrames << '\n'

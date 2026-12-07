@@ -16,6 +16,7 @@ struct FRenderQuality
     float reflStrength    = 1.0f;  // global mirror-reflection multiplier
     float shininess       = 32.0f; // RT specular Phong exponent
     int   shadowSamples   = 4;     // soft-shadow rays per light (1 = hard)
+    int   shadowMapResolution = 1024;
     float shadowSoftness  = 0.05f; // penumbra radius
     float exposureEV      = 0.0f;  // presentation exposure in stops
     int   temporalFrames  = 32;    // maximum temporal accumulation frames

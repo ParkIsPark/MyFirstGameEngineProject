@@ -60,6 +60,14 @@ static void Run(FRDGBuilder& graph, std::vector<std::string>& events) {
 int main() {
     FDevice device; std::vector<std::string> events;
     {
+        FDevice d; FRDGResourcePool pool; pool.BeginFrame(1);
+        auto flat=Desc(); auto cube=flat; cube.cube=true;
+        auto* first=pool.Acquire(d,flat); const auto firstName=first->NativeHandle(); pool.Release(first);
+        auto* second=pool.Acquire(d,cube);
+        Check(second->NativeHandle()!=firstName && d.creates==2,"cube and 2D descriptors cannot alias");
+        pool.Release(second);
+    }
+    {
         FRDGResourcePool pool; FRDGBuilder graph(device,pool,1); FTexture external(Desc(),999);
         auto out=graph.RegisterExternalTexture(&external,"output");
         Check(graph.RegisterExternalTexture(&external,"again").index==out.index && graph.FindExternalTexture(&external).index==out.index,"external dedup");

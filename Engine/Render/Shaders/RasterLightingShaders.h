@@ -85,7 +85,8 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
         evaluatePointLight(position, N, V, albedo, specularColor, shininess,
                            uPointLightPositions[i], uPointLightSources[i],
                            diffuse, specular);
-        direct += diffuse + specular;
+        float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;
+        direct += (diffuse + specular) * visibility;
     }
     return direct;
 }

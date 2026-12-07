@@ -16,6 +16,7 @@ struct FRHITextureDesc
     int width = 0, height = 0;
     ERHIPixelFormat format = ERHIPixelFormat::RGBA8;
     bool renderTarget = false, depthStencil = false, shaderResource = true;
+    bool cube = false;
     ERHITextureFilter minFilter = ERHITextureFilter::Nearest, magFilter = ERHITextureFilter::Nearest;
     ERHITextureAddress addressU = ERHITextureAddress::ClampToEdge, addressV = ERHITextureAddress::ClampToEdge;
     const void* initialData = nullptr;
@@ -83,6 +84,7 @@ struct FRHIColorAttachment
 struct FRHIDepthAttachment
 {
     FRHITexture* texture = nullptr;
+    unsigned cubeFace = 0;
     ERHILoadOp load = ERHILoadOp::Load;
     ERHIStoreOp store = ERHIStoreOp::Store;
     float clearDepth = 1.0f;

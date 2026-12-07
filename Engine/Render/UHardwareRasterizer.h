@@ -85,7 +85,11 @@ public:
                             std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string* diagnostic = nullptr);
     bool RenderForwardBasePass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&,
                                FRHITexture& color, FRHITexture& depth, unsigned sky,
-                               std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
+                               std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr,
+                               const FPointShadowParameters* shadow = nullptr);
+    bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
+                           const glm::vec3& light, float nearPlane, float farPlane,
+                           std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
                                  FRHITexture& depth, unsigned sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
@@ -98,6 +102,7 @@ public:
     std::uint64_t MaterialTextureHashComputations() const { return materialTextureHashComputations_; }
     // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
+    std::uint64_t ShadowDrawCalls() const { return shadowDrawCalls_; }
     std::uint64_t ResourceAllocations() const { return resourceAllocations_; }
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
@@ -115,7 +120,7 @@ private:
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
-                          unsigned sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
+                          unsigned sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FPointShadowParameters* shadow = nullptr);
     void UploadMaterial(const FRenderMeshInstance& instance,
                         const FResolvedRenderMaterial& material,
                         std::uint32_t materialIdentity, FRHITexture* texture, FBaseShader::FParameters& params) const;
@@ -135,6 +140,7 @@ private:
     FRHIGraphicsPipeline* forwardOpaquePipeline_ = nullptr;
     FRHIGraphicsPipeline* forwardTranslucentPipeline_ = nullptr;
     std::array<FRHIGraphicsPipeline*,3> depthVariants_{}, forwardDepthVariants_{};
+    std::array<FRHIGraphicsPipeline*,3> shadowVariants_{};
     std::array<FRHIGraphicsPipeline*,3> opaqueVariants_{}, translucentVariants_{};
     std::array<FRHIGraphicsPipeline*,3> forwardOpaqueVariants_{}, forwardTranslucentVariants_{};
     unsigned program_ = 0;
@@ -153,6 +159,7 @@ private:
     std::uint64_t materialTextureFrame_ = 0;
     std::uint64_t materialTextureUploads_ = 0;
     std::uint64_t indexedDrawCalls_ = 0;
+    std::uint64_t shadowDrawCalls_ = 0;
     std::uint64_t materialTextureUploadFailures_ = 0;
     std::uint64_t materialTextureHashComputations_ = 0;
     std::uint64_t resourceAllocations_ = 0;

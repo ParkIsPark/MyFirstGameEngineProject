@@ -231,6 +231,7 @@ void EditorEngine::DrawToolbar()
         if (i == 3 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Not implemented yet");
     }
     FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
+    ImGui::SameLine(); ImGui::Checkbox("Shadows", &features.shadows);
     ImGui::SameLine();
     char rtLabel[80]; std::snprintf(rtLabel, sizeof(rtLabel), "Ray Tracing \xc2\xb7 %s", features.rayTracing ? kBackends[BackendIndex(features.rayTracingBackend)] : "Off");
     ImGui::BeginDisabled(sm < 2);

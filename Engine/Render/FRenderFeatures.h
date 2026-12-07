@@ -17,6 +17,7 @@ enum class ELegacyRendererOverride
 struct FRenderFeatures
 {
     bool hardwareRaster = true;
+    bool shadows = true;
     bool rayTracing = false;
     bool rayTracedShadows = true;
     bool rayTracedGI = true;

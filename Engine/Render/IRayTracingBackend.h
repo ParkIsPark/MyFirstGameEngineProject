@@ -132,6 +132,7 @@ public:
     void Shutdown() noexcept;
     const FRayEffectsSchedulerStats& Stats() const { return stats_; }
     const std::string& BackendReason() const { return backendReason_; }
+    bool IsFailureLatched(const FBackendSelection& selection, std::uint64_t contextGeneration) const;
     IRayTracingBackend* ActiveBackend() const { return backend_.get(); }
     ERayTracingBackend ActiveKind() const
     {

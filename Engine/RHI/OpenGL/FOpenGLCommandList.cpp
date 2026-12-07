@@ -31,7 +31,8 @@ void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
             glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
             buffers[i]=tex ? GL_COLOR_ATTACHMENT0+i : GL_NONE;
         }
-        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,pass.depth.texture ? pass.depth.texture->NativeHandle() : 0,0);
+        const GLenum depthTarget=pass.depth.texture && pass.depth.texture->Desc().cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+pass.depth.cubeFace : GL_TEXTURE_2D;
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depthTarget,pass.depth.texture ? pass.depth.texture->NativeHandle() : 0,0);
         if (pass.colors.empty()) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
         else glDrawBuffers(static_cast<GLsizei>(pass.colors.size()),buffers);
         if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) error_="incomplete render pass framebuffer";
@@ -73,7 +74,7 @@ void FOpenGLCommandList::SetVertexInput(const FRHIBuffer& vertices, const FRHIVe
     for(const auto& a:layout.attributes) { GLenum type=a.type==ERHIAttributeType::UnsignedInt ? GL_UNSIGNED_INT : a.type==ERHIAttributeType::UnsignedByte ? GL_UNSIGNED_BYTE : GL_FLOAT;
         glEnableVertexAttribArray(a.location); glVertexAttribPointer(a.location,a.components,type,a.normalized?GL_TRUE:GL_FALSE,static_cast<GLsizei>(layout.stride),reinterpret_cast<const void*>(a.offset)); }
 }
-void FOpenGLCommandList::SetTexture(unsigned slot, const FRHITexture& texture) { glActiveTexture(GL_TEXTURE0+slot); glBindTexture(GL_TEXTURE_2D,texture.NativeHandle()); glBindSampler(slot,0); }
+void FOpenGLCommandList::SetTexture(unsigned slot, const FRHITexture& texture) { glActiveTexture(GL_TEXTURE0+slot); glBindTexture(texture.Desc().cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D,texture.NativeHandle()); glBindSampler(slot,0); }
 void FOpenGLCommandList::SetUniform(int l,int v) { glUniform1i(l,v); }
 void FOpenGLCommandList::SetUniform(int l,unsigned v) { glUniform1ui(l,v); }
 void FOpenGLCommandList::SetUniform(int l,float v) { glUniform1f(l,v); }

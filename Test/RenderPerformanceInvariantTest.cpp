@@ -90,7 +90,7 @@ static void CheckFinalRendererSourceInvariants()
     Require(generatedHardware == std::string(HardwareRasterShaders::GeometryBeforePointLight) +
             evaluator + HardwareRasterShaders::GeometryAfterPointLight &&
         generatedRaster == std::string(RasterLightingShaders::LightingBeforePointLight) +
-            evaluator + RasterLightingShaders::LightingAfterPointLight &&
+            evaluator + SharedLightingShaderSource::PointShadowFunctions() + RasterLightingShaders::LightingAfterPointLight &&
         generatedFragment == std::string(RayEffectsFragmentShaders::EffectsBeforePointLight) +
             evaluator + RayEffectsFragmentShaders::EffectsAfterPointLight &&
         generatedCompute == std::string(RayEffectsComputeShaders::EffectsBeforePointLight) +
@@ -174,7 +174,7 @@ static void CheckFinalRendererSourceInvariants()
     const std::string shaderTypes = ReadSource("Engine/Render/Shaders/FShaderType.cpp");
     const std::string gl33Program = FunctionBody(gl33Cpp, "bool BuildProgram(");
     const std::string gl43Program = FunctionBody(gl43Cpp, "bool CompileComputeProgram(");
-    Require(CountText(shaderTypes, "BuildHardwareGeometryShader()") == 1 &&
+    Require(CountText(shaderTypes, "BuildHardwareGeometryShader()") == 2 &&
         CountText(shaderTypes, "BuildRasterLightingFragmentShader()") == 1 &&
         CountText(gl33Program, "SharedLightingShaderSource::BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Program, "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
@@ -190,7 +190,8 @@ static void CheckFinalRendererSourceInvariants()
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
-    Require(registered.size() == 6 &&
+    Require(registered.size() == 7 &&
+        std::find(registered.begin(),registered.end(),&FPointShadowShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&

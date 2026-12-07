@@ -74,6 +74,9 @@ int main()
     requireChange([](FRenderScene& s) { s.environment.tint.x += 0.1f; });
     assert(BuildRenderHistorySignature(scene, FRenderFeatures{}, quality, 80, 60,
         ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
+    auto changedShadows = features; changedShadows.shadows = !features.shadows;
+    assert(BuildRenderHistorySignature(scene, changedShadows, quality, 80, 60,
+        ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
     auto changedQuality = quality; ++changedQuality.shadowSamples;
     assert(BuildRenderHistorySignature(scene, features, changedQuality, 80, 60,
         ERayTracingBackend::CompatibleGL33, 11, 13) != signature());

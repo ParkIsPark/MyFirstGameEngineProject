@@ -102,12 +102,12 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
         std::string uniform(name.data(),static_cast<std::size_t>(length));
         const GLint location=glGetUniformLocation(pipeline->program,uniform.c_str());
         if (uniform.size()>=3 && uniform.compare(uniform.size()-3,3,"[0]")==0) uniform.resize(uniform.size()-3);
-        bool sampler=type==GL_SAMPLER_2D || type==GL_UNSIGNED_INT_SAMPLER_2D || type==GL_INT_SAMPLER_2D;
+        bool sampler=type==GL_SAMPLER_2D || type==GL_UNSIGNED_INT_SAMPLER_2D || type==GL_INT_SAMPLER_2D || type==GL_SAMPLER_CUBE;
         active.push_back({uniform,type,size,location,sampler ? nextUnit++ : 0});
     }
     auto compatible=[](EShaderParameterType expected, GLenum actual, GLint size) {
         switch(expected) {
-        case EShaderParameterType::Texture:return actual==GL_SAMPLER_2D || actual==GL_UNSIGNED_INT_SAMPLER_2D || actual==GL_INT_SAMPLER_2D;
+        case EShaderParameterType::Texture:return actual==GL_SAMPLER_2D || actual==GL_UNSIGNED_INT_SAMPLER_2D || actual==GL_INT_SAMPLER_2D || actual==GL_SAMPLER_CUBE;
         case EShaderParameterType::Int:return actual==GL_INT || actual==GL_BOOL;
         case EShaderParameterType::UInt:return actual==GL_UNSIGNED_INT;
         case EShaderParameterType::Float:return actual==GL_FLOAT;
@@ -134,35 +134,38 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
     for (const auto& a:active) if (std::none_of(fields.begin(),fields.end(),[&](const FShaderParameterField& f){return a.name==f.name;})) errors+="missing in parameter struct: "+a.name+"; ";
     if (!errors.empty()) { layout.bindings.clear(); diagnostic=errors+warnings; return false; }
     GLint prior=0; glGetIntegerv(GL_CURRENT_PROGRAM,&prior); glUseProgram(pipeline->program);
-    for(const auto& a:active) if(a.type==GL_SAMPLER_2D || a.type==GL_UNSIGNED_INT_SAMPLER_2D || a.type==GL_INT_SAMPLER_2D) glUniform1i(a.location,static_cast<GLint>(a.unit));
+    for(const auto& a:active) if(a.type==GL_SAMPLER_2D || a.type==GL_UNSIGNED_INT_SAMPLER_2D || a.type==GL_INT_SAMPLER_2D || a.type==GL_SAMPLER_CUBE) glUniform1i(a.location,static_cast<GLint>(a.unit));
     glUseProgram(static_cast<GLuint>(prior)); diagnostic=warnings; return true;
 }
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
 {
     if (!Current(generation_) || d.width <= 0 || d.height <= 0 || !DrainGLErrors()) return {};
     FPixelUnpackGuard unpack;
-    GLint prior=0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &prior);
+    const GLenum target=d.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+    GLint prior=0; glGetIntegerv(d.cube ? GL_TEXTURE_BINDING_CUBE_MAP : GL_TEXTURE_BINDING_2D, &prior);
     GLuint n=0; glGenTextures(1, &n);
     if (!n) return {};
-    glBindTexture(GL_TEXTURE_2D, n); const auto f=Format(d.format);
-    glTexImage2D(GL_TEXTURE_2D, 0, f.internal, d.width, d.height, 0, f.external, f.type, d.initialData);
+    glBindTexture(target, n); const auto f=Format(d.format);
+    for (int face=0;face<(d.cube ? 6 : 1);++face)
+        glTexImage2D(d.cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+face : target, 0, f.internal, d.width, d.height, 0, f.external, f.type, d.initialData);
     const GLenum error=glGetError();
     if (error != GL_NO_ERROR) {
-        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prior));
+        glBindTexture(target, static_cast<GLuint>(prior));
         glDeleteTextures(1, &n);
         DrainGLErrors();
         std::cerr << "[OpenGL] texture allocation failed " << d.width << 'x' << d.height
                   << " (GL error " << error << ")\n";
         return {};
     }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, Filter(d.minFilter));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, Filter(d.magFilter));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Address(d.addressU));
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Address(d.addressV));
-    if (d.format == ERHIPixelFormat::Depth24) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-    if (d.anisotropy > 1.0f && GLEW_EXT_texture_filter_anisotropic) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, d.anisotropy);
-    if (d.generateMipmaps) glGenerateMipmap(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prior));
+    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, Filter(d.minFilter));
+    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, Filter(d.magFilter));
+    glTexParameteri(target, GL_TEXTURE_WRAP_S, Address(d.addressU));
+    glTexParameteri(target, GL_TEXTURE_WRAP_T, Address(d.addressV));
+    if (d.cube) glTexParameteri(target, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+    if (d.format == ERHIPixelFormat::Depth24) glTexParameteri(target, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+    if (d.anisotropy > 1.0f && GLEW_EXT_texture_filter_anisotropic) glTexParameterf(target, GL_TEXTURE_MAX_ANISOTROPY_EXT, d.anisotropy);
+    if (d.generateMipmaps) glGenerateMipmap(target);
+    glBindTexture(target, static_cast<GLuint>(prior));
     return std::unique_ptr<FRHITexture>(new FTexture(d,n,generation_));
 }
 std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage, const void* data, std::size_t bytes)

@@ -12,6 +12,7 @@
 FRenderQuality SanitizeRenderQuality(FRenderQuality value)
 {
     value.ssaa = value.ssaa <= 1 ? 1 : 2;
+    if (value.shadowMapResolution != 512 && value.shadowMapResolution != 1024 && value.shadowMapResolution != 2048) value.shadowMapResolution = 1024;
     value.shadowSamples = std::clamp(value.shadowSamples, 1, 16);
     value.giSamples = std::clamp(value.giSamples, 0, 32);
     value.giBounces = std::clamp(value.giBounces, 0, 4);

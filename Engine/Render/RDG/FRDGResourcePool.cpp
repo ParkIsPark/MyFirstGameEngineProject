@@ -6,7 +6,7 @@ namespace {
 bool SameDesc(const FRHITextureDesc& a, const FRHITextureDesc& b)
 {
     return a.width==b.width && a.height==b.height && a.format==b.format &&
-        a.renderTarget==b.renderTarget && a.depthStencil==b.depthStencil && a.shaderResource==b.shaderResource &&
+        a.renderTarget==b.renderTarget && a.depthStencil==b.depthStencil && a.shaderResource==b.shaderResource && a.cube==b.cube &&
         a.minFilter==b.minFilter && a.magFilter==b.magFilter && a.addressU==b.addressU && a.addressV==b.addressV &&
         a.generateMipmaps==b.generateMipmaps && a.anisotropy==b.anisotropy;
 }

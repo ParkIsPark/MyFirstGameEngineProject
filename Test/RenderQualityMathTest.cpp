@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 
 namespace
 {
@@ -23,6 +24,7 @@ int main()
     FRenderQuality invalid;
     invalid.ssaa = 7;
     invalid.shadowSamples = 0;
+    invalid.shadowMapResolution = 123;
     invalid.giSamples = 99;
     invalid.giBounces = -2;
     invalid.temporalFrames = 1000;
@@ -30,6 +32,8 @@ int main()
     const FRenderQuality q = SanitizeRenderQuality(invalid);
     assert(q.ssaa == 2);
     assert(q.shadowSamples == 1);
+    assert(q.shadowMapResolution == 1024);
+    for (int size : {512,1024,2048}) { FRenderQuality value; value.shadowMapResolution=size; assert(SanitizeRenderQuality(value).shadowMapResolution==size); }
     assert(q.giSamples == 32);
     assert(q.giBounces == 0);
     assert(q.temporalFrames == 32);
