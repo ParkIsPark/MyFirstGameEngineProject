@@ -8036,18 +8036,27 @@ int main(int argc, char** argv)
         if(i==0 || (value.rfind("--capture=",0)!=0 && value.rfind("--vk-capture=",0)!=0)) ordinaryArgs.push_back(argv[i]);
     }
     const std::string arg = ordinaryArgs.size()>1 ? ordinaryArgs[1] : "";
+    const auto positionalCount=ordinaryArgs.size();
+    // Keep capture options available to special-mode parsers, after the mode and positional arguments.
+    for(int i=1;i<argc;++i) {
+        const std::string value(argv[i]);
+        if(value.rfind("--capture=",0)==0 || value.rfind("--vk-capture=",0)==0) ordinaryArgs.push_back(argv[i]);
+    }
+    const int modeArgc=static_cast<int>(ordinaryArgs.size());
+    ordinaryArgs.push_back(nullptr);
+    char** const modeArgv=ordinaryArgs.data();
     if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
     if (arg == "--vulkan-sync-validation-probe") return RunVulkanSyncValidationProbe();
     if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
-    if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
-    if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);
-    if (arg == "--rhi-final-compare") return RunRHIFinalCompare(argc, argv);
-    if (arg == "--ray-scene-capture") return RunRaySceneCapture(argc, argv);
-    if (arg == "--vulkan-ray-counters") return RunVulkanRayCounters(argc, argv);
-    if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
+    if (arg == "--rhi-cube-compare") return RunRHICubeCompare(modeArgc, modeArgv);
+    if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(modeArgc, modeArgv);
+    if (arg == "--rhi-final-compare") return RunRHIFinalCompare(modeArgc, modeArgv);
+    if (arg == "--ray-scene-capture") return RunRaySceneCapture(modeArgc, modeArgv);
+    if (arg == "--vulkan-ray-counters") return RunVulkanRayCounters(modeArgc, modeArgv);
+    if (arg == "--vulkan-smoke") return RunVulkanSmoke(modeArgc, modeArgv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
-    if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(argc, argv);
+    if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(modeArgc, modeArgv);
     if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
     if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();
     if (arg == "--hw6" || arg == "--demo" || arg == "--render-performance-selftest" || arg == "--ray-compute-init-selftest" ||
@@ -8123,9 +8132,9 @@ int main(int argc, char** argv)
 
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
     {
-        const std::string worldPath = (ordinaryArgs.size() > 2) ? ordinaryArgs[2] : "Content/EditorWorld.world";
-        if (argc > 3 && std::any_of(argv+3,argv+argc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
-            return RunVulkanGameSmoke(worldPath,argc,argv);
+        const std::string worldPath = (positionalCount > 2 && std::string(modeArgv[2]).rfind("--",0)!=0) ? modeArgv[2] : "Content/EditorWorld.world";
+        if (modeArgc > 3 && std::any_of(modeArgv+3,modeArgv+modeArgc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
+            return RunVulkanGameSmoke(worldPath,modeArgc,modeArgv);
         GameEngine game(worldPath);
         if (!game.Init(1280, 800, "Game")) return -1;
         return GuardedMain(game, argc, argv);

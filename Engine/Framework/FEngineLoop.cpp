@@ -164,10 +164,16 @@ int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* proje
     }
 
     if (result == 0) {
-        for (int i = 1; i < __argc; ++i) {
-            const std::string arg(__argv[i]);
-            if (arg.rfind("--capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(10))) result=1;
-            else if (arg.rfind("--vk-capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(13))) result=1;
+        try {
+            for (int i = 1; i < __argc; ++i) {
+                const std::string arg(__argv[i]);
+                if (arg.rfind("--capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(10))) result=1;
+                else if (arg.rfind("--vk-capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(13))) result=1;
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "[Screenshot] failed: " << error.what() << '\n'; result=1;
+        } catch (...) {
+            std::cerr << "[Screenshot] failed: unexpected exception\n"; result=1;
         }
     }
     try { loop.Exit(); }

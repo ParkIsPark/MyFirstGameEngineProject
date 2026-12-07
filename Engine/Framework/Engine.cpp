@@ -518,10 +518,20 @@ void Engine::Stop()
 
 std::shared_ptr<Engine::FScreenshotResult> Engine::RequestScreenshot(const std::string& path) {
     auto status=std::make_shared<FScreenshotResult>();
-    std::error_code removalError;
-    std::filesystem::remove(std::filesystem::u8path(path),removalError);
-    if(removalError) {
-        status->complete=true; status->error="cannot remove existing capture: "+removalError.message();
+    try {
+        const std::filesystem::path output(path);
+        std::error_code error;
+        const bool exists=std::filesystem::exists(output,error);
+        if(error) throw std::filesystem::filesystem_error("cannot inspect capture",output,error);
+        if(exists) {
+            const bool regular=std::filesystem::is_regular_file(output,error);
+            if(error) throw std::filesystem::filesystem_error("cannot inspect capture",output,error);
+            if(!regular) throw std::runtime_error("capture path is not a regular file");
+            std::filesystem::remove(output,error);
+            if(error) throw std::filesystem::filesystem_error("cannot remove existing capture",output,error);
+        }
+    } catch(const std::exception& error) {
+        status->complete=true; status->error=error.what();
         std::cerr << "[Screenshot] failed: " << path << " " << status->error << '\n';
         return status;
     }
