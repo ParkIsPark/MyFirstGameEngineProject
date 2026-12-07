@@ -64,6 +64,7 @@
 #include "UHybridPresentationPass.h"
 #include "USkyHDRI.h"
 #include "FSceneRenderer.h"
+#include "FScene.h"
 #include "FRenderTarget.h"
 #include "FRenderQuality.h"
 #include "FRenderMath.h"
@@ -472,6 +473,8 @@ public:
         glBindVertexArray(sentinelVAO);
         glGenBuffers(1, &sentinelBuffer);
         glBindBuffer(GL_ARRAY_BUFFER, sentinelBuffer);
+        glEnableVertexAttribArray(3); glVertexAttribDivisor(3, 7);
+        glDisableVertexAttribArray(4); glVertexAttribDivisor(4, 5);
         glViewport(3, 4, 17, 19);
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
@@ -517,6 +520,11 @@ public:
         GLboolean restoredColorMasks[2][4] = {};
         GLdouble restoredDepthRange[2] = {};
         GLboolean restoredDepthMask = GL_TRUE;
+        GLint attribute3Enabled = 0, attribute3Divisor = 0, attribute4Enabled = 0, attribute4Divisor = 0;
+        glGetVertexAttribiv(3, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attribute3Enabled);
+        glGetVertexAttribiv(3, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &attribute3Divisor);
+        glGetVertexAttribiv(4, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attribute4Enabled);
+        glGetVertexAttribiv(4, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &attribute4Divisor);
         glGetIntegerv(GL_VIEWPORT, restoredViewport);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &restoredVAO);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &restoredBuffer);
@@ -537,6 +545,8 @@ public:
               restoredViewport[0] == 3 && restoredViewport[1] == 4 &&
               restoredViewport[2] == 17 && restoredViewport[3] == 19 &&
               restoredVAO == static_cast<GLint>(sentinelVAO) &&
+              attribute3Enabled == GL_TRUE && attribute3Divisor == 7 &&
+              attribute4Enabled == GL_FALSE && attribute4Divisor == 5 &&
               restoredBuffer == static_cast<GLint>(sentinelBuffer) &&
               restoredActiveTexture == GL_TEXTURE3 &&
               restoredActiveBinding == static_cast<GLint>(sentinelTextures[1]) &&
@@ -6007,8 +6017,9 @@ public:
                 const bool ok = renderer.Render(world, world.GetCamera(), target,
                     features, quality, selection, ContextGeneration());
                 const auto after = renderer.Stats();
-                check(ok && after.hardwareDrawCalls - before.hardwareDrawCalls == std::uint64_t(count),
-                    "successful primary frame submits exactly one indexed draw per cube");
+                check(ok && after.hardwareDrawCalls - before.hardwareDrawCalls == 1 &&
+                    after.instancesDrawn - before.instancesDrawn == std::uint64_t(count),
+                    "successful primary frame batches shared cubes into one indexed draw");
                 check(after.cpuFramebufferGenerations == 0 && after.cpuReadbacks == 0 &&
                     after.cpuFramebufferUploads == 0, "normal frame has zero CPU bridge work");
                 return after;
@@ -6175,6 +6186,31 @@ public:
             renderer.Shutdown(); target.Release();
             std::remove(environmentPath);
             check(glGetError() == GL_NO_ERROR, "performance scene ends without GL errors");
+        }
+        {
+            auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            UWorld world; FScene scene; world.SetRenderScene(&scene);
+            world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
+            actor->SetActorLocation({0,0,-5}); world.Spawn(actor); world.SendAllEndOfFrameUpdates();
+            FSceneRenderer renderer; renderer.Init();
+            FRenderTarget target=FRenderTarget::TextureViewport(64,64,ContextGeneration());
+            FRenderFeatures features; FRenderQuality quality;
+            auto backend=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            auto render = [&] { world.SendAllEndOfFrameUpdates(); return renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration()); };
+            const bool first=render(); auto before=renderer.Stats().drawCommandRebuilds;
+            const bool still=render(); const auto stationary=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
+            actor->SetActorLocation({.1f,0,-5}); const bool moved=render(); const auto transformed=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
+            component->hasMaterialOverride=true; component->materialOverride.kd={.3f,.5f,.7f}; component->MarkRenderStateDirty();
+            const bool changed=render(); const auto material=renderer.Stats().drawCommandRebuilds-before;
+            check(first && still && moved && changed && stationary==0 && transformed==0 && material==1,
+                "persistent scene command rebuilds are 0 for still and moved, 1 for material change");
+            before=renderer.Stats().drawCommandRebuilds;
+            cube->vertices[0].position.x += .001f; cube->MarkGeometryDirty();
+            const bool revised=render();
+            check(revised && renderer.Stats().drawCommandRebuilds-before==1,
+                "persistent scene rebuilds commands after geometry revision");
+            renderer.Shutdown(); target.Release(); world.SetRenderScene(nullptr);
         }
         {
             auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));

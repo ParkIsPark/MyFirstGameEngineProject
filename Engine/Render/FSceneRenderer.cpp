@@ -462,6 +462,8 @@ const FWorldRendererStats& FSceneRenderer::Stats() const
         stats_.geometryReuploads = hardwareMeshCache_->Stats().reuploads;
         stats_.residentGeometryResources = hardwareMeshCache_->Stats().residentResources;
         stats_.hardwareDrawCalls = hardwareRasterizer_->IndexedDrawCalls();
+        stats_.instancesDrawn = hardwareRasterizer_->InstancesDrawn();
+        stats_.instanceBufferUploads = hardwareRasterizer_->InstanceBufferUploads();
         stats_.primaryResourceAllocations = hardwareRasterizer_->ResourceAllocations() +
             hardwareGBuffer_->ResourceAllocations() + graphPool_->AllocationCount() + rasterLightingPass_->Stats().resourceAllocations;
         stats_.shadowDrawCalls = hardwareRasterizer_->ShadowDrawCalls();
@@ -535,6 +537,7 @@ bool FSceneRenderer::Render(UWorld& world,
     if (!executor_ || !target.IsValidForContext(generation)) return false;
 
     const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions);
+    stats_.drawCommandRebuilds += scene.drawCommandRebuilds;
     stats_.culledInstances = scene.culledInstances;
     FRenderFeatures normalized = features;
     normalized.hardwareRaster = true;

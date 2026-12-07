@@ -30,6 +30,7 @@
 #include <limits>
 #include <stdexcept>
 #include <type_traits>
+#include <tuple>
 
 namespace
 {
@@ -75,6 +76,70 @@ std::size_t CullVariant(const FRenderMeshInstance& instance, const FResolvedRend
 {
     if (material.twoSided) return 2;
     return glm::determinant(glm::mat3(instance.modelTransform)) < 0.0f ? 1u : 0u;
+}
+struct FDrawItem {
+    const FRenderMeshInstance* instance;
+    FMeshDrawCommand command;
+    const FResolvedRenderMaterial* material;
+    std::uint32_t materialIdentity;
+    std::size_t variant;
+    float distance;
+};
+struct FDrawBatch { std::size_t first, count; };
+struct FDrawList {
+    std::vector<FDrawItem> items;
+    std::vector<FMeshInstanceData> instances;
+    std::vector<FDrawBatch> batches;
+};
+FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent)
+{
+    FDrawList list;
+    for (const auto& instance : scene.meshes) {
+        if (!instance.mesh || !ValidMesh(*instance.mesh) || (pass != EMeshDrawPass::Shadow && !instance.rasterVisible)) continue;
+        const auto built = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : instance.drawCommands;
+        for (const auto& command : built) {
+            if (command.pass != pass || (!includeTranslucent && command.translucent)) continue;
+            std::uint32_t identity = 0;
+            const auto& material = MaterialFor(instance, command.section.materialSlot, identity);
+            const glm::vec3 delta = glm::vec3(instance.modelTransform[3]) - scene.camera.eye;
+            list.items.push_back({&instance, command, &material, identity, CullVariant(instance, material), glm::dot(delta, delta)});
+        }
+    }
+    auto key = [](const FDrawItem& item) {
+        const Material* source = item.material->source;
+        const bool hasTexture = source && source->texWidth > 0 && source->texHeight > 0 && !source->texData.empty();
+        return std::make_tuple(item.variant, item.instance->shadingModel, item.command.assetId, item.command.section.firstIndex,
+            reinterpret_cast<std::uintptr_t>(hasTexture ? source : nullptr));
+    };
+    std::stable_sort(list.items.begin(), list.items.end(), [&](const FDrawItem& a, const FDrawItem& b) {
+        if (a.command.translucent != b.command.translucent) return !a.command.translucent;
+        if (a.command.translucent) return a.distance > b.distance;
+        return key(a) < key(b);
+    });
+    for (std::size_t i = 0; i < list.items.size(); ++i) {
+        const auto& item = list.items[i]; const auto& material = *item.material;
+        glm::vec2 tiling = item.instance->uvTiling;
+        if (material.source) tiling *= material.source->uvTiling;
+        list.instances.push_back({item.instance->modelTransform, item.instance->normalTransform,
+            {item.instance->objectIdentity, item.materialIdentity},
+            {material.albedo, material.shininess}, {material.ambient, material.mirrorFactor},
+            {material.specularColor, tiling.x}, {material.emissive, tiling.y}});
+        if (i && !item.command.translucent && !list.items[i - 1].command.translucent && key(item) == key(list.items[i - 1]))
+            ++list.batches.back().count;
+        else list.batches.push_back({i, 1});
+    }
+    return list;
+}
+bool UploadInstances(FRHIDevice& device, std::unique_ptr<FRHIBuffer>& buffer,
+                     const FDrawList& list, std::uint64_t& uploads)
+{
+    if (list.instances.empty()) return true;
+    const auto bytes = list.instances.size() * sizeof(FMeshInstanceData);
+    if (!buffer) buffer = device.CreateBuffer(ERHIBufferUsage::Instance, list.instances.data(), bytes);
+    else if (!device.UpdateBuffer(*buffer, list.instances.data(), bytes)) return false;
+    if (!buffer) return false;
+    ++uploads;
+    return true;
 }
 void SceneMatrices(const FRenderScene& scene, glm::mat4& view, glm::mat4& projection)
 {
@@ -221,7 +286,11 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
         return false;
     }
     if (program_ && contextGeneration_ == generation && device_ == &device) return true;
-    if (program_) { ClearMaterialTextures(); program_ = depthProgram_ = 0; }
+    if (program_) {
+        ClearMaterialTextures();
+        depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
+        program_ = depthProgram_ = 0;
+    }
     device_ = &device; contextGeneration_ = generation;
     int components=0, textureUnits=0; device.GeometryLimits(components,textureUnits);
     if (textureUnits < 2 || components < 160) {
@@ -263,6 +332,7 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
 void UHardwareRasterizer::Shutdown() noexcept
 {
     ClearMaterialTextures();
+    depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
     program_=depthProgram_=0; depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
     depthVariants_={}; forwardDepthVariants_={}; shadowVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
@@ -427,21 +497,19 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
     FDepthShader::FParameters params; SceneMatrices(scene,params.uView,params.uProjection);
     TShaderRef<FDepthShader> shader(*device.GlobalShaderMap());
     try {
-        for(const auto* instance:FrontToBack(scene)) {
-            if(!instance->mesh || !ValidMesh(*instance->mesh)) continue;
-            const auto& resource=cache.Acquire(*instance->mesh,generation);
-            if(!resource.vao || !resource.indexCount) continue;
-            BindMesh(commands,*instance->mesh->RenderData()); params.uModel=instance->modelTransform;
-            for(const FMeshSection& section : instance->mesh->Sections()) {
-                std::uint32_t identity=0;
-                const auto& material=MaterialFor(*instance,section.materialSlot,identity);
-                if(includeTranslucent || material.blendMode==EMaterialBlendMode::Opaque) {
-                    auto& variants=pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
-                    auto& pipeline=*variants[CullVariant(*instance,material)];
-                    commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
-                    commands.DrawIndexed(section.indexCount,section.firstIndex);
-                }
-            }
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Depth, includeTranslucent);
+        if (!UploadInstances(device, depthInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Depth instance upload failed");
+        const auto layout = MeshInstanceLayout();
+        for (const auto& batch : list.batches) {
+            const auto& item = list.items[batch.first];
+            const auto& resource = cache.Acquire(*item.instance->mesh, generation);
+            if (!resource.vao || !resource.indexCount) continue;
+            BindMesh(commands, *item.instance->mesh->RenderData());
+            commands.SetInstanceInput(*depthInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+            auto& variants = pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
+            auto& pipeline = *variants[item.variant];
+            commands.SetPipeline(pipeline); commands.SetParameters(pipeline, &params, shader.Layout());
+            commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
         }
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware depth geometry failed: ")+error.what(); return false; }
     if(diagnostic) diagnostic->clear(); return true;
@@ -492,34 +560,30 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
     FRHITextureDesc emptyDesc; FOpenGLExternalTexture emptyTexture(emptyDesc,0);
     try {
-        const auto sorted=FrontToBack(scene); bool hasTranslucent=false;
-        for(int phase=0;phase<2 && (phase==0 || hasTranslucent);++phase)
-        for(std::size_t index=0;index<(phase==0 ? sorted.size() : scene.meshes.size());++index) {
-            const auto& instance=phase==0 ? *sorted[index] : scene.meshes[index];
-            if(!instance.rasterVisible || !instance.mesh || !ValidMesh(*instance.mesh)) continue;
-            const auto& resource=cache.Acquire(*instance.mesh,generation); if(!resource.vao || !resource.indexCount) continue;
-            BindMesh(commands,*instance.mesh->RenderData());
-            params.uModel=instance.modelTransform; params.uNormalTransform=instance.normalTransform;
-            params.uShadingModel=static_cast<int>(instance.shadingModel); params.uObjectIdentity=instance.objectIdentity;
-            for(const FMeshSection& section : instance.mesh->Sections()) {
-                std::uint32_t identity=0; const auto& material=MaterialFor(instance,section.materialSlot,identity);
-                const bool opaque=material.blendMode==EMaterialBlendMode::Opaque;
-                if(phase==0 && !opaque) hasTranslucent=true;
-                if(opaque!=(phase==0)) continue;
-                auto& variants=forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
-                FRHIGraphicsPipeline& pipeline=*variants[CullVariant(instance,material)];
-                commands.SetPipeline(pipeline);
-                FRHITexture* texture=nullptr; std::string error;
-                if(!ResolveMaterialTexture(material.source,generation,quality.anisotropy,texture,device,commands,error)) {
-                    ReleaseUnusedMaterialTextures(); if(diagnostic) *diagnostic=error; return false;
-                }
-                UploadMaterial(instance,material,identity,texture,params);
-                if (!params.uDiffuseTexture) params.uDiffuseTexture=&emptyTexture;
-                if (forward) commands.SetParameters(pipeline,&forwardParams,forwardShader.Layout());
-                else commands.SetParameters(pipeline,&params,shader.Layout());
-                commands.DrawIndexed(section.indexCount,section.firstIndex);
-                ++indexedDrawCalls_;
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true);
+        if (!UploadInstances(device, baseInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
+        const auto layout = MeshInstanceLayout();
+        for (const auto& batch : list.batches) {
+            const auto& item = list.items[batch.first];
+            const auto& instance = *item.instance; const auto& material = *item.material;
+            params.uShadingModel = static_cast<int>(instance.shadingModel);
+            const auto& resource = cache.Acquire(*instance.mesh, generation);
+            if (!resource.vao || !resource.indexCount) continue;
+            BindMesh(commands, *instance.mesh->RenderData());
+            commands.SetInstanceInput(*baseInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+            const bool opaque = !item.command.translucent;
+            auto& variants = forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
+            FRHIGraphicsPipeline& pipeline = *variants[item.variant]; commands.SetPipeline(pipeline);
+            FRHITexture* texture = nullptr; std::string error;
+            if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
+                ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
             }
+            UploadMaterial(instance, material, item.materialIdentity, texture, params);
+            if (!params.uDiffuseTexture) params.uDiffuseTexture = &emptyTexture;
+            if (forward) commands.SetParameters(pipeline, &forwardParams, forwardShader.Layout());
+            else commands.SetParameters(pipeline, &params, shader.Layout());
+            commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
+            ++indexedDrawCalls_; instancesDrawn_ += batch.count;
         }
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware raster geometry failed: ")+error.what(); return false; }
     ReleaseUnusedMaterialTextures(); std::string error;
@@ -548,23 +612,24 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     const glm::vec3 up[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
     cache.SetDevice(&device);
     try {
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true);
+        if (!UploadInstances(device, shadowInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
+        const auto layout = MeshInstanceLayout();
         for (unsigned face=0;face<6;++face) {
             FRHIRenderPassDesc pass; pass.width=cube.Desc().width; pass.height=cube.Desc().height;
             pass.depth.texture=&cube; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
             commands.BeginRenderPass(pass); FEndPass end{commands};
             FPointShadowShader::FParameters params; params.uShadowMatrix=projection*glm::lookAt(light,light+directions[face],up[face]);
-            for (const auto& instance:scene.meshes) {
-                if (!instance.mesh || !ValidMesh(*instance.mesh)) continue;
-                const auto& resource=cache.Acquire(*instance.mesh,generation);
+            for (const auto& batch : list.batches) {
+                const auto& item = list.items[batch.first];
+                const auto& resource = cache.Acquire(*item.instance->mesh, generation);
                 if (!resource.vao || !resource.indexCount) continue;
-                BindMesh(commands,*instance.mesh->RenderData()); params.uModel=instance.modelTransform;
-                for (const FMeshSection& section : instance.mesh->Sections()) {
-                    std::uint32_t identity=0; const auto& material=MaterialFor(instance,section.materialSlot,identity);
-                    auto& pipeline=*shadowVariants_[CullVariant(instance,material)];
-                    commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
-                    commands.DrawIndexed(section.indexCount,section.firstIndex);
-                    ++shadowDrawCalls_;
-                }
+                BindMesh(commands, *item.instance->mesh->RenderData());
+                commands.SetInstanceInput(*shadowInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+                auto& pipeline = *shadowVariants_[item.variant];
+                commands.SetPipeline(pipeline); commands.SetParameters(pipeline, &params, shader.Layout());
+                commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
+                ++shadowDrawCalls_;
             }
         }
     } catch(const std::exception& e) { if(diagnostic) *diagnostic=e.what(); return false; }

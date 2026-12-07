@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FRenderOutputs.h"
+#include "FMeshDrawCommand.h"
 
 #include <glm/glm.hpp>
 
@@ -90,6 +91,7 @@ struct FRenderMeshInstance
     glm::vec2 uvTiling = glm::vec2(1.0f);
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::uint32_t objectIdentity = 0;
+    std::vector<FMeshDrawCommand> drawCommands;
 };
 
 struct FRenderPointLight
@@ -116,6 +118,7 @@ struct FRenderScene
     // Raster-only visibility; meshes retains the complete ray input.
     std::vector<std::size_t> visibleMeshIndices;
     std::size_t culledInstances = 0;
+    std::uint64_t drawCommandRebuilds = 0;
     // Dense scalar-only material table. Identity N is stored at index N-1.
     std::vector<FResolvedRenderMaterial> materialsByIdentity;
     std::vector<FRenderPointLight> pointLights;

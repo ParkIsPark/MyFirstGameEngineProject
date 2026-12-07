@@ -197,7 +197,7 @@ FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
         if (p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry == d.geometrySource) && bool(q.fragmentSource)==bool(d.fragmentSource) && (!d.fragmentSource || p.fragment == d.fragmentSource)
             && q.depthTest==d.depthTest && q.depthWrite==d.depthWrite && q.blend==d.blend && q.depthCompare==d.depthCompare
             && q.colorWriteMask==d.colorWriteMask && q.polygonMode==d.polygonMode && q.cullMode==d.cullMode && q.frontFace==d.frontFace
-            && EqualLayout(q.vertexLayout,d.vertexLayout) && q.colorFormats==d.colorFormats && q.depthFormat==d.depthFormat) return &p;
+            && EqualLayout(q.vertexLayout,d.vertexLayout) && EqualLayout(q.instanceLayout,d.instanceLayout) && q.colorFormats==d.colorFormats && q.depthFormat==d.depthFormat) return &p;
     }
     for (auto& e : pipelines_) {
         auto& p=*e->pipeline; auto& q=p.desc;

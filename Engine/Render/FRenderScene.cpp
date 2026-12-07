@@ -151,7 +151,8 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
     bool environmentPropertiesResolved = false;
     bool actorSkyResolved = false;
 
-    auto appendMesh = [&](FRenderMeshInstance instance, const glm::mat4& transform, const glm::mat3& normal) {
+    auto appendMesh = [&](FRenderMeshInstance instance, const glm::mat4& transform, const glm::mat3& normal,
+                          const FMeshSceneProxy* proxy, std::uint32_t packedIndex) {
         auto identityFor = [&](const FResolvedRenderMaterial& material) {
             auto inserted = materialIdentities.emplace(material.source, nextMaterialIdentity);
             if (inserted.second) { result.materialsByIdentity.push_back(material); ++nextMaterialIdentity; }
@@ -162,8 +163,23 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
         if (instance.mesh) {
             instance.sections = instance.mesh->Sections().data();
             instance.sectionCount = static_cast<std::uint32_t>(instance.mesh->Sections().size());
+            instance.triangleMaterialSlots = &instance.mesh->triMaterial;
+            instance.triangleMaterialSlotCount = instance.mesh->triMaterial.size();
         }
         if (instance.mesh && instance.boundsRevision != instance.mesh->GeometryRevision()) UpdateBounds(instance);
+        if (proxy && instance.mesh) {
+            if (!proxy->DrawCommandsInitialized || proxy->DrawCommandGeometryRevision != instance.mesh->GeometryRevision()) {
+                proxy->DrawCommands = FMeshDrawCommandBuilder::Build(instance, packedIndex);
+                proxy->DrawCommandGeometryRevision = instance.mesh->GeometryRevision();
+                proxy->DrawCommandsInitialized = true;
+                ++result.drawCommandRebuilds;
+            }
+            instance.drawCommands = proxy->DrawCommands;
+            for (auto& command : instance.drawCommands) command.instanceSlot = packedIndex;
+        } else {
+            instance.drawCommands = FMeshDrawCommandBuilder::Build(instance, packedIndex);
+            ++result.drawCommandRebuilds;
+        }
         if (instance.materialOverride) instance.materialOverrideIdentity = identityFor(*instance.materialOverride);
         instance.materialSlotIdentities.clear();
         for (const auto& slot : instance.materialSlots) instance.materialSlotIdentities.push_back(identityFor(slot));
@@ -178,7 +194,7 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
         for (size_t i = 0; i < renderScene->Proxies.size(); ++i) {
             const auto* proxy = static_cast<const FMeshSceneProxy*>(renderScene->Proxies[i]);
             if (!viewOptions || !viewOptions->hiddenActors.count(proxy->Owner))
-                appendMesh(proxy->Snapshot, renderScene->PrimitiveTransforms[i], renderScene->NormalTransforms[i]);
+                appendMesh(proxy->Snapshot, renderScene->PrimitiveTransforms[i], renderScene->NormalTransforms[i], proxy, static_cast<std::uint32_t>(i));
         }
     }
     for (const AActor* actor : scene.Actors)
@@ -191,7 +207,7 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
             const glm::mat3 model3(transform);
             const float determinant = glm::determinant(model3);
             appendMesh(MakeRenderMeshSnapshot(*component), transform,
-                std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f));
+                std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f), nullptr, static_cast<std::uint32_t>(result.meshes.size()));
         }
 
         if (viewOptions && viewOptions->hiddenActors.count(actor)) continue;

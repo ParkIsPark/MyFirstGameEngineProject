@@ -90,6 +90,7 @@
     <ClCompile Include="Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="Engine\Render\FScene.cpp" />
     <ClCompile Include="Engine\Render\FPrimitiveSceneProxy.cpp" />
+    <ClCompile Include="Engine\Render\FMeshDrawCommand.cpp" />
     <ClCompile Include="Engine\Render\FRenderHistory.cpp" />
     <ClCompile Include="Engine\Render\URayEffectsReconstruction.cpp" />
     <ClCompile Include="Engine\Render\UHardwareGBuffer.cpp" />
@@ -244,6 +245,7 @@
     <ClInclude Include="Engine\Render\FScene.h" />
     <ClInclude Include="Engine\Render\FSceneView.h" />
     <ClInclude Include="Engine\Render\FPrimitiveSceneProxy.h" />
+    <ClInclude Include="Engine\Render\FMeshDrawCommand.h" />
     <ClInclude Include="Engine\Render\RenderCommand.h" />
     <ClInclude Include="Engine\Render\FRenderHistory.h" />
     <ClInclude Include="Engine\Render\URayEffectsReconstruction.h" />

@@ -209,6 +209,13 @@ static void CheckFinalRendererSourceInvariants()
         "shadows cannot regress to a whole-raster visibility multiply");
 
     const std::string geometry = FunctionBody(shaderTypes, "std::vector<FShaderParameterField> FBaseShader::Fields()");
+    Require(hardware.find("layout(location = 10) in uvec2 aIdentities") != std::string::npos &&
+        hardware.find("flat uvec2 identities") != std::string::npos &&
+        hardware.find("oIdentity = fsIn.identities") != std::string::npos &&
+        geometry.find("uObjectIdentity") == std::string::npos &&
+        geometry.find("uMaterialIdentity") == std::string::npos &&
+        rasterizerCpp.find("commands.DrawIndexedInstanced(") != std::string::npos,
+        "instanced identity remains integer and flat through geometry to the G-buffer");
     Require(geometry.find("uEnvironmentTint") == std::string::npos &&
         geometry.find("uSkyHorizon") == std::string::npos &&
         geometry.find("uSkyZenith") == std::string::npos &&

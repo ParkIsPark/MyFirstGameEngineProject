@@ -59,6 +59,7 @@ struct FRHIGraphicsPipelineDesc
     const char* geometrySource = nullptr;
     const char* fragmentSource = nullptr;
     FRHIVertexLayout vertexLayout;
+    FRHIVertexLayout instanceLayout;
     std::vector<ERHIPixelFormat> colorFormats;
     ERHIPixelFormat depthFormat = ERHIPixelFormat::Depth24;
     bool depthTest = false, depthWrite = false, blend = false;

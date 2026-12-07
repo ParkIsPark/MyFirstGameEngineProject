@@ -103,6 +103,8 @@ public:
     // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
     std::uint64_t ShadowDrawCalls() const { return shadowDrawCalls_; }
+    std::uint64_t InstancesDrawn() const { return instancesDrawn_; }
+    std::uint64_t InstanceBufferUploads() const { return instanceBufferUploads_; }
     std::uint64_t ResourceAllocations() const { return resourceAllocations_; }
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
@@ -160,6 +162,9 @@ private:
     std::uint64_t materialTextureUploads_ = 0;
     std::uint64_t indexedDrawCalls_ = 0;
     std::uint64_t shadowDrawCalls_ = 0;
+    std::uint64_t instancesDrawn_ = 0;
+    std::uint64_t instanceBufferUploads_ = 0;
+    std::unique_ptr<FRHIBuffer> depthInstances_, baseInstances_, shadowInstances_;
     std::uint64_t materialTextureUploadFailures_ = 0;
     std::uint64_t materialTextureHashComputations_ = 0;
     std::uint64_t resourceAllocations_ = 0;

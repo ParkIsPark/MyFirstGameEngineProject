@@ -43,6 +43,9 @@ struct FWorldRendererStats
     // Cumulative for this renderer's lifetime, including Shutdown/Init cycles.
     // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t hardwareDrawCalls = 0;
+    std::uint64_t instancesDrawn = 0;
+    std::uint64_t instanceBufferUploads = 0;
+    std::uint64_t drawCommandRebuilds = 0;
     std::uint64_t shadowDrawCalls = 0;
     std::uint64_t geometryUploads = 0;
     std::uint64_t geometryReuploads = 0;

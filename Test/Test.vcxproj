@@ -101,6 +101,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp" />
@@ -284,6 +285,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FScene.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneView.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\RenderCommand.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.h" />

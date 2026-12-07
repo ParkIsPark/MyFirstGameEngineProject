@@ -21,4 +21,7 @@ public:
     FRenderMeshInstance Snapshot;
     const Material* SharedMaterial = nullptr;
     std::uint64_t SharedRevision = 0;
+    mutable std::uint64_t DrawCommandGeometryRevision = 0;
+    mutable bool DrawCommandsInitialized = false;
+    mutable std::vector<FMeshDrawCommand> DrawCommands;
 };

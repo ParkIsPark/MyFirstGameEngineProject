@@ -32,6 +32,8 @@ void FScene::RemovePrimitive(UPrimitiveComponent* component) {
         const auto last = Proxies.size() - 1;
         if (index != last) {
             Proxies[index] = Proxies[last]; Proxies[index]->GetPrimitiveSceneInfo()->PackedIndex = static_cast<int32_t>(index);
+            if (auto* mesh = dynamic_cast<FMeshSceneProxy*>(Proxies[index]))
+                for (auto& command : mesh->DrawCommands) command.instanceSlot = static_cast<std::uint32_t>(index);
             PrimitiveTransforms[index] = PrimitiveTransforms[last]; PrevPrimitiveTransforms[index] = PrevPrimitiveTransforms[last]; NormalTransforms[index] = NormalTransforms[last];
         }
         Proxies.pop_back(); PrimitiveTransforms.pop_back(); PrevPrimitiveTransforms.pop_back(); NormalTransforms.pop_back();
