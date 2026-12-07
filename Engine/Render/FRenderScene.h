@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 class ACamera;
 struct Material;
@@ -127,6 +128,9 @@ struct FRenderScene
 };
 
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr, int shadingModel = 2);
+FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel);
+class FScene;
+void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::unordered_set<std::uintptr_t>& hiddenActors);
 
 class UMeshComponent;
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);

@@ -57,6 +57,7 @@ void FEngineLoop::Tick()
     }
     engine_->Tick(dt);
     ui->EndFrame();
+    frameSync_.Sync();
     glfwSwapBuffers(engine_->window_);
 }
 

@@ -107,6 +107,7 @@
     <ClCompile Include="Engine\Render\UGPUMeshCache.cpp" />
     <ClCompile Include="Engine\Render\URenderer.cpp" />
     <ClCompile Include="Engine\Render\FSceneRenderer.cpp" />
+    <ClCompile Include="Engine\Render\RenderingThread.cpp" />
     <ClCompile Include="Engine\Render\RDG\FRDGBuilder.cpp"></ClCompile>
     <ClCompile Include="Engine\Render\RDG\FRDGResourcePool.cpp"></ClCompile>
     <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
@@ -279,6 +280,7 @@
     <ClInclude Include="Engine\Render\UGPUMeshCache.h" />
     <ClInclude Include="Engine\Render\URenderer.h" />
     <ClInclude Include="Engine\Render\FSceneRenderer.h" />
+    <ClInclude Include="Engine\Render\RenderingThread.h" />
     <ClInclude Include="Engine\Render\RDG\RenderGraphDefinitions.h"></ClInclude>
     <ClInclude Include="Engine\Render\RDG\RenderGraphResources.h"></ClInclude>
     <ClInclude Include="Engine\Render\RDG\RenderGraphPass.h"></ClInclude>

@@ -12,6 +12,7 @@ std::string Name(const char* profile, const char* field) { return std::string("r
 void FRenderQualityCVars::Register(const char* profile) {
     FRenderQuality q;
     auto& manager = FConsoleManager::Get();
+    manager.RegisterConsoleVariable("r.RenderThread", 0, "Render thread mode");
     manager.RegisterConsoleVariable(Name(profile, "ShadingModel").c_str(), q.shadingModel, "Shading model: 0 Flat, 1 Gouraud, 2 Phong");
     manager.RegisterConsoleVariable(Name(profile, "Shadows").c_str(), q.features.shadows, "Raster shadows");
     manager.RegisterConsoleVariable(Name(profile, "RayTracing").c_str(), q.features.rayTracing, "Ray effects");

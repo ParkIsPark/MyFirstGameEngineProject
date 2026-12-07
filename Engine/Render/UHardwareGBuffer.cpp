@@ -1,3 +1,4 @@
+#include "RenderCommand.h"
 #include "UHardwareGBuffer.h"
 #include "FRenderTarget.h"
 #include "FPixelUnpackGuard.h"
@@ -200,6 +201,11 @@ void UHardwareGBuffer::Clear()
 
 void UHardwareGBuffer::Release() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseGBuffer", [this] { Release(); });
+        FlushRenderingCommands();
+        return;
+    }
     EndGeometry();
     if (contextGeneration_ != 0 &&
         contextGeneration_ == ActiveRenderTargetContextGeneration())

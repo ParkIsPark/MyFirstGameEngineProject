@@ -7,6 +7,8 @@
 #include "FWorldSerializer.h"
 #include "../Script/UScriptSubsystem.h"
 #include "FRenderTarget.h"
+#include "FIniFile.h"
+#include "../Render/RenderingThread.h"
 
 #include <iostream>
 #include <exception>
@@ -87,6 +89,8 @@ Engine::Engine(Role role) : role_(role)
 
 Engine::~Engine()
 {
+    FlushRenderingCommands();
+    StopRenderingThread();
     DetachRenderScene();
     delete world_;
     cleanupGraphics();
@@ -168,6 +172,7 @@ bool Engine::Init(int width, int height, const char* title)
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 0, "Render thread mode");
 
     // member resize callback via user-pointer trampoline (no global state)
     glfwSetWindowUserPointer(window_, this);
@@ -177,6 +182,8 @@ bool Engine::Init(int width, int height, const char* title)
 
 void Engine::cleanupGraphics()
 {
+    FlushRenderingCommands();
+    StopRenderingThread();
     SetActiveRenderTargetContextGeneration(0);
     if (window_)
     {
@@ -236,6 +243,7 @@ void Engine::resizeTrampoline(GLFWwindow* win, int w, int h)
 
 void Engine::handleResize(int w, int h)
 {
+    FlushRenderingCommands();
     width_  = w;
     height_ = h;
     glViewport(0, 0, w, h);
@@ -271,6 +279,12 @@ void Engine::Start(const char* projPath)
         namespace fs = std::filesystem;
         proj_.LoadProject(projPath);                       // identity (manifest)
         projDir = fs::path(projPath).parent_path().string();
+        FIniFile renderIni;
+        const auto renderPath = fs::path(projDir) / "Setting/DefaultEngine.ini";
+        if (renderIni.LoadFromFile(renderPath.string().c_str())) {
+            auto* cvar=FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+            if(cvar) cvar->Set(renderIni.GetInt("Render","RenderThread",0) ? "1" : "0");
+        }
 
         const std::string settingIni =
             (fs::path(projDir) / "Setting" / "DefaultEngine.ini").string();
@@ -296,6 +310,8 @@ void Engine::Start(const char* projPath)
         else std::cout << "[Engine] project load failed -> defaults\n";
     }
 
+    // TODO: Bundle N enables On after thread-on verification.
+    StartRenderingThread(ERenderThreadMode::Off, [] {});
     resolveRayTracingBackend();
 
     startupBegun_ = true;
@@ -308,6 +324,8 @@ void Engine::Start(const char* projPath)
 
 void Engine::Stop()
 {
+    FlushRenderingCommands();
+    StopRenderingThread();
     if (world_) world_->EndPlay();
     std::exception_ptr firstError;
     if (startupBegun_)

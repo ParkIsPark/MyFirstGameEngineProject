@@ -1,3 +1,4 @@
+#include "RenderCommand.h"
 #include "URasterLightingPass.h"
 
 #include "FRenderQuality.h"
@@ -427,6 +428,11 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
 
 void URasterLightingPass::Shutdown() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseRasterLighting", [this] { Shutdown(); });
+        FlushRenderingCommands();
+        return;
+    }
     if (contextGeneration_ != 0 &&
         contextGeneration_ == ActiveRenderTargetContextGeneration())
         DeleteCurrentResources();

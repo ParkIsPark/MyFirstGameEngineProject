@@ -4,6 +4,7 @@
 #include "../EditorEngine.h"
 #include "FEditorPanels.h"
 #include "FEditorWidgets.h"
+#include "../../Render/RenderingThread.h"
 #include "../DeveloperSettingsPanel.h"
 #include "../TickableEditorObject.h"
 
@@ -594,7 +595,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
         const FRenderFeatures features = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
             playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides).features;
         const bool available = features.rayTracing && features.rayTracedTranslucency &&
-            worldRenderer_.Stats().activeRayBackend != ERayTracingBackend::Auto;
+            uiStats_.activeRayBackend != ERayTracingBackend::Auto;
         if (!available && MatchesDetail("Ray-traced translucency"))
             ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1.0f),
                 "Ray-traced translucency unavailable: using safe opaque/local fallback.");
@@ -705,6 +706,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
 
             if (changed)
             {
+                FlushRenderingCommands();
                 char buf[128];
                 if (kind == "Sphere") std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
                 else if (kind == "Cube") std::snprintf(buf, sizeof(buf), "Cube %g %g %g", cube.x, cube.y, cube.z);
@@ -876,15 +878,15 @@ void EditorEngine::DrawLightDetails(ALight& light)
         if (ImGui::BeginDragDropTarget())
         {
             if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_TEX"))
-            { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { PushUndo(); el->skyTexPath = CopyToContent(path); content_.clear(); ScanContent(); } }
+            { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { FlushRenderingCommands(); PushUndo(); el->skyTexPath = CopyToContent(path); content_.clear(); ScanContent(); } }
             ImGui::EndDragDropTarget();
         }
         if (ImGui::IsItemClicked())
         {
             std::string p = FFileDialog::OpenAsset();
-            if (!p.empty()) { PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
+            if (!p.empty()) { FlushRenderingCommands(); PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
         }
-        if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { PushUndo(); el->skyTexPath.clear(); }
+        if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { FlushRenderingCommands(); PushUndo(); el->skyTexPath.clear(); }
         ImGui::Separator();
 
         }
@@ -1234,8 +1236,8 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
         }
         else {
         ImGui::SameLine(); ImGui::TextDisabled("|  %s",
-            DescribeRayTracingStatus(features, worldRenderer_.Stats()).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", worldRenderer_.Stats().backendReason.c_str());
+            DescribeRayTracingStatus(features, uiStats_).c_str());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", uiStats_.backendReason.c_str());
         }
         ImGui::SameLine();
         ImGui::TextDisabled("| Build: %s", buildMgr_.IsRunning() ? "Running" : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "OK" : "FAIL") : "Idle");

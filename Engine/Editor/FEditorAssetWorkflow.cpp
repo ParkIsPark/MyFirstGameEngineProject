@@ -4,6 +4,7 @@
 #include "Material.h"
 #include "UMaterial.h"
 #include "UMeshComponent.h"
+#include "../Render/RenderingThread.h"
 
 #include <algorithm>
 #include <cctype>
@@ -153,6 +154,7 @@ namespace
     void ApplyEditorMaterialDraft(Material& target, const FEditorMaterialDraft& edited,
                                   bool reloadTexture)
     {
+        FlushRenderingCommands();
         target.ka = edited.ka;
         target.kd = edited.kd;
         target.ks = edited.ks;

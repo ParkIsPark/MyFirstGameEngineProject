@@ -9,6 +9,8 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <unordered_set>
 #include <vector>
 
 class ACamera;
@@ -148,6 +150,33 @@ public:
 
 class FOpenGLDevice;
 class FRDGResourcePool;
+class FScene;
+
+struct FSceneRenderFrameInputs {
+    FRenderTarget* target = nullptr;
+    FRenderFeatures features;
+    FRenderQuality quality;
+    FBackendSelection backendSelection;
+    std::uint64_t expectedContextGeneration = 0;
+    const FSceneViewOptions* viewOptions = nullptr;
+    int shadingModel = 2;
+    ELegacyRendererOverride developerRoute = ELegacyRendererOverride::None;
+};
+struct FSceneRenderFrame {
+    FRenderScene scene;
+    glm::mat4 viewMatrix = glm::mat4(1.0f);
+    glm::mat4 projectionMatrix = glm::mat4(1.0f);
+    FRenderTarget* target = nullptr;
+    int targetWidth = 0, targetHeight = 0;
+    FRenderFeatures features;
+    FRenderQuality quality;
+    FBackendSelection backendSelection;
+    std::uint64_t expectedContextGeneration = 0;
+    std::unordered_set<std::uintptr_t> hiddenActors;
+    std::vector<std::shared_ptr<Material>> ownedOverrides;
+    ELegacyRendererOverride developerRoute = ELegacyRendererOverride::None;
+    std::shared_ptr<bool> result;
+};
 
 class FSceneRenderer
 {
@@ -160,6 +189,8 @@ public:
 
     void Init();
     void Shutdown() noexcept;
+    FSceneRenderFrame BuildFrame(const UWorld& world, const ACamera& camera, const FSceneRenderFrameInputs& inputs);
+    void RenderFrame_RenderThread(FScene* scene, const FSceneRenderFrame& frame);
 
     bool Render(UWorld& world,
                 const ACamera& camera,
@@ -170,7 +201,7 @@ public:
                 std::uint64_t expectedContextGeneration = 0,
                 const FSceneViewOptions* viewOptions = nullptr,
                 int shadingModel = 2);
-    const FWorldRendererStats& Stats() const;
+    FWorldRendererStats Stats() const;
 
 private:
     std::unique_ptr<IWorldRenderExecutor> executor_;
@@ -191,4 +222,7 @@ private:
     std::unique_ptr<FTemporalSequence> temporalSequence_;
     bool initialized_ = false;
     mutable FWorldRendererStats stats_;
+    mutable std::mutex publishedStatsMutex_;
+    FWorldRendererStats publishedStats_;
+    void PublishStats();
 };

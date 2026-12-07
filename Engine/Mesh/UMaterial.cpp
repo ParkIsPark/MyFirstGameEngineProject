@@ -1,5 +1,6 @@
 #include "UMaterial.h"
 #include "Material.h"
+#include "../Render/RenderingThread.h"
 #include "FArchive.h"
 #include "stb_image.h"          // declarations only; impl lives in USkyHDRI.cpp
 
@@ -53,6 +54,7 @@ namespace
 
 void UMaterial::LoadTexture(Material& m)
 {
+    FlushRenderingCommands();
     m.texData.clear(); m.texWidth = m.texHeight = m.texChannels = 0;
     m.MarkRuntimeDirty();
     if (m.diffuseTexPath.empty()) return;
@@ -90,6 +92,7 @@ Material* UMaterial::Resolve(const std::string& path)
 
 bool UMaterial::Save(const std::string& path, const Material& m)
 {
+    FlushRenderingCommands();
     std::ofstream f(path);
     if (!f) return false;
     FSaveArchive ar;

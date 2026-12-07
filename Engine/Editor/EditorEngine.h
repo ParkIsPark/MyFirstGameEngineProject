@@ -32,7 +32,7 @@ class EditorEngine : public Engine
 public:
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
-    const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
+    FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
     std::uint64_t ViewportCallsOutsideUI() const { return viewportCallsOutsideUI_; }
     std::uint64_t ViewportCallsInsideUI() const { return viewportCallsInsideUI_; }
 
@@ -149,6 +149,7 @@ private:
     FRenderQuality gameRS_;
     int            rsTab_ = 0;    // Render Settings window: 0 = Editor, 1 = Game
     FRenderQuality& activeRS() { return playing_ ? gameRS_ : editorRS_; }
+    FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
     bool viewportMaximized_ = false;

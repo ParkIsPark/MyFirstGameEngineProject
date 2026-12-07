@@ -1,3 +1,4 @@
+#include "RenderCommand.h"
 #include "UGPUMeshCache.h"
 #include <limits>
 #include <stdexcept>
@@ -84,6 +85,11 @@ void UGPUMeshCache::ReleaseUnused() noexcept
 }
 void UGPUMeshCache::Clear() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseMeshCache", [this] { Clear(); });
+        FlushRenderingCommands();
+        return;
+    }
     for (auto& pair:entries_) if (!pair.second.lifetime.expired()) {
         auto owner=pair.second.data->releaseQueue.lock();
         if (owner.get()==releaseQueue_.get()) pair.second.data->QueueRelease();

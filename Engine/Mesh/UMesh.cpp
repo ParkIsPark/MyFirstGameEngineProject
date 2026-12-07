@@ -1,4 +1,5 @@
 #include "FMeshRenderData.h"
+#include "../Render/RenderingThread.h"
 #include "UMesh.h"
 #include "URay.h"
 #include "BVH.h"
@@ -48,10 +49,14 @@ UMesh::UMesh()
     : assetId_(NextMeshAssetId())
 {
 }
-UMesh::~UMesh() = default;
+UMesh::~UMesh()
+{
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) FlushRenderingCommands();
+}
 
 void UMesh::MarkGeometryDirty()
 {
+    FlushRenderingCommands();
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
     const std::size_t triangles = indices.size() / 3;

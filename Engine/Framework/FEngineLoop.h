@@ -1,5 +1,6 @@
 #pragma once
 #include "../Input/FInputState.h"
+#include "../Render/RenderingThread.h"
 
 class Engine;
 
@@ -27,6 +28,7 @@ private:
     Engine* engine_ = nullptr;
     double lastTime_ = 0.0;
     FInputState input_;
+    FFrameEndSync frameSync_;
 };
 
 int GuardedMain(Engine& engine, int argc, char** argv);

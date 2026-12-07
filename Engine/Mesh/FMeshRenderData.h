@@ -28,7 +28,7 @@ private:
     std::shared_ptr<void> lifetime_;
 };
 
-class FMeshReleaseQueue
+class FMeshReleaseQueue : public std::enable_shared_from_this<FMeshReleaseQueue>
 {
 public:
     FMeshReleaseQueue(IMeshGPUUploadAdapter& adapter, FMeshGPUCacheStats& stats);

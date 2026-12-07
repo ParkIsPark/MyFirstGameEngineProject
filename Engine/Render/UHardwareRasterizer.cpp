@@ -1,3 +1,4 @@
+#include "RenderCommand.h"
 #include "UHardwareRasterizer.h"
 
 #include "FRenderScene.h"
@@ -315,6 +316,11 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
 
 void UHardwareRasterizer::Shutdown() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseRasterizer", [this] { Shutdown(); });
+        FlushRenderingCommands();
+        return;
+    }
     ClearMaterialTextures();
     depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
     program_=depthProgram_=0; depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;

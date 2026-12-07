@@ -1,3 +1,4 @@
+#include "RenderCommand.h"
 #include "UHybridPresentationPass.h"
 
 #include "FRenderQuality.h"
@@ -502,6 +503,11 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
 
 void UHybridPresentationPass::Shutdown() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleasePresentation", [this] { Shutdown(); });
+        FlushRenderingCommands();
+        return;
+    }
     if (contextGeneration_ != 0 &&
         contextGeneration_ == ActiveRenderTargetContextGeneration())
         DeleteCurrentResources();

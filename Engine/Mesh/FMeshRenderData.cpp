@@ -1,10 +1,16 @@
 #include "FMeshRenderData.h"
+#include "RenderCommand.h"
 #include <utility>
 
 FMeshRenderData::FMeshRenderData() : lifetime_(std::make_shared<int>(0)) {}
 FMeshRenderData::~FMeshRenderData() { QueueRelease(); }
 void FMeshRenderData::QueueRelease() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("QueueMeshRelease", [this] { QueueRelease(); });
+        FlushRenderingCommands();
+        return;
+    }
     if (!resource.contextGeneration) return;
     if (auto queue = releaseQueue.lock()) {
         queue->Enqueue(*this);
@@ -14,15 +20,17 @@ FMeshReleaseQueue::FMeshReleaseQueue(IMeshGPUUploadAdapter& adapter, FMeshGPUCac
     : adapter_(adapter), stats_(stats) {}
 void FMeshReleaseQueue::Enqueue(FMeshRenderData& data)
 {
-    pending_.emplace_back();
-    auto& item = pending_.back();
-    item.resource = data.resource;
-    item.vertices = std::move(data.vertexBuffer);
-    item.indices = std::move(data.indexBuffer);
+    auto item = std::make_shared<FPending>();
+    item->resource = data.resource;
+    item->vertices = std::move(data.vertexBuffer);
+    item->indices = std::move(data.indexBuffer);
     data.resource = {};
     data.contextGeneration = 0;
     data.uploadedRevision = 0;
     data.indexCount = 0;
+    auto queue = shared_from_this();
+    if (IsRenderingThreadRunning() && IsInRenderingThread()) pending_.push_back(std::move(*item));
+    else EnqueueRenderCommand("ReleaseMesh", [queue, item] { queue->pending_.push_back(std::move(*item)); });
 }
 void FMeshReleaseQueue::Drain() noexcept
 {

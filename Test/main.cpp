@@ -6036,8 +6036,9 @@ public:
                     features, quality, selection, ContextGeneration());
                 const auto after = renderer.Stats();
                 check(ok && after.hardwareDrawCalls - before.hardwareDrawCalls == 1 &&
-                    after.instancesDrawn - before.instancesDrawn == std::uint64_t(count),
-                    "successful primary frame batches shared cubes into one indexed draw");
+                    after.instancesDrawn - before.instancesDrawn == std::uint64_t(count) &&
+                    after.instanceBufferUploads - before.instanceBufferUploads == 2,
+                    "shared cubes batch into one indexed draw with two per-pass instance uploads");
                 check(after.cpuFramebufferGenerations == 0 && after.cpuReadbacks == 0 &&
                     after.cpuFramebufferUploads == 0, "normal frame has zero CPU bridge work");
                 return after;
@@ -6243,7 +6244,8 @@ public:
             auto backend=SelectRayTracingBackend(ERayTracingBackend::CompatibleGL33,GraphicsCapabilities());
             const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto first=renderer.Stats();
-            check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1,
+            check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
+                first.instanceBufferUploads==3,
                 "point shadow cube draws six faces without changing BasePass or upload counts");
             features.rayTracing=true; features.rayTracedShadows=true; features.rayTracedGI=false; features.rayTracedReflections=false;
             const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());

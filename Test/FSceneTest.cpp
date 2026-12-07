@@ -40,6 +40,17 @@ int main() {
     auto* e=make(5); world.Destroy(c); world.Destroy(d); auto* f=make(6); world.SendAllEndOfFrameUpdates();
     bool valid=true; for(auto* actor : {a,e,f}) { int i=index(actor); valid=valid && i>=0 && same(scene.PrimitiveTransforms[i],actor->mesh->GetWorldMatrix()); }
     check(valid && scene.Proxies.size()==3,"f mixed spawn destroy");
+    e->mesh->hasMaterialOverride = true;
+    e->mesh->MarkRenderStateDirty(); world.SendAllEndOfFrameUpdates();
+    before=scene.Stats();
+    e->mesh->materialOverride.texWidth=1; e->mesh->materialOverride.texHeight=1;
+    e->mesh->materialOverride.texChannels=3; e->mesh->materialOverride.texData={255,0,0};
+    e->mesh->materialOverride.MarkRuntimeDirty(); world.SendAllEndOfFrameUpdates(); after=scene.Stats();
+    const auto* updated=static_cast<FMeshSceneProxy*>(e->mesh->SceneProxy);
+    check(after.renderStateRecreates==before.renderStateRecreates+1 && updated->Snapshot.materialOverride &&
+          updated->Snapshot.materialOverride->source != &e->mesh->materialOverride &&
+          updated->Snapshot.materialOverride->source->texData == std::vector<unsigned char>({255,0,0}),
+          "g live override revision refreshes render-owned texture snapshot");
     world.SetRenderScene(nullptr);
     std::printf("FSceneTest: %d/%d passed\n",checks-failures,checks); return failures ? 1 : 0;
 }

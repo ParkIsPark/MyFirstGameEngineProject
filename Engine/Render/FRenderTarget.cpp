@@ -1,5 +1,6 @@
 #include "FRenderTarget.h"
 #include "FOpenGLDevice.h"
+#include "RenderCommand.h"
 
 #include <GL/glew.h>
 
@@ -168,6 +169,15 @@ FRenderTarget FRenderTarget::TextureViewport(int width,
 
 bool FRenderTarget::Resize(int width, int height, std::uint64_t contextGeneration)
 {
+    if (width == width_ && height == height_ && contextGeneration == contextGeneration_ && IsValid()) return true;
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        auto result = std::make_shared<bool>(false);
+        EnqueueRenderCommand("ResizeRenderTarget", [this, width, height, contextGeneration, result] {
+            *result = Resize(width, height, contextGeneration);
+        });
+        FlushRenderingCommands();
+        return *result;
+    }
     if (width <= 0 || height <= 0 || contextGeneration == 0) return false;
     if (width == width_ && height == height_ && contextGeneration == contextGeneration_)
         return IsValid();
@@ -228,6 +238,11 @@ void FRenderTarget::End() noexcept
 
 void FRenderTarget::Release() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseRenderTarget", [this] { Release(); });
+        FlushRenderingCommands();
+        return;
+    }
     End();
     if (adapter_ && adapter_->ActiveContextGeneration() == contextGeneration_
         && (attachments_.framebuffer || attachments_.colorTexture
@@ -245,6 +260,12 @@ void FRenderTarget::Release() noexcept
 
 bool FRenderTarget::AllocateTextureAttachments()
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        auto result = std::make_shared<bool>(false);
+        EnqueueRenderCommand("AllocateRenderTarget", [this, result] { *result = AllocateTextureAttachments(); });
+        FlushRenderingCommands();
+        return *result;
+    }
     if (kind_ != ERenderTargetKind::TextureViewport || !adapter_
         || width_ <= 0 || height_ <= 0 || contextGeneration_ == 0
         || adapter_->ActiveContextGeneration() != contextGeneration_)

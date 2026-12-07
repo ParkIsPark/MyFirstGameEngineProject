@@ -15,6 +15,12 @@
 #include "UGL33RayTracingBackend.h"
 #include "UGPUMeshCache.h"
 #include "UWorld.h"
+#include "FScene.h"
+#include "FSceneView.h"
+#include "FTransform.h"
+#include "Material.h"
+#include "RenderCommand.h"
+#include <cassert>
 
 #include <GL/glew.h>
 #include <algorithm>
@@ -429,13 +435,26 @@ FSceneRenderer::~FSceneRenderer()
 
 void FSceneRenderer::Init()
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        auto error = std::make_shared<std::exception_ptr>();
+        EnqueueRenderCommand("InitSceneRenderer", [this, error] { try { Init(); } catch (...) { *error = std::current_exception(); } });
+        FlushRenderingCommands();
+        if (*error) std::rethrow_exception(*error);
+        return;
+    }
     if (initialized_ || !executor_) return;
     executor_->Init();
     initialized_ = true;
+    PublishStats();
 }
 
 void FSceneRenderer::Shutdown() noexcept
 {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
+        EnqueueRenderCommand("ReleaseSceneRenderer", [this] { Shutdown(); });
+        FlushRenderingCommands();
+        return;
+    }
     if (!executor_) return;
     if (rayEffectsScheduler_) rayEffectsScheduler_->Shutdown();
     if (rayEffectsReconstruction_) rayEffectsReconstruction_->Shutdown();
@@ -452,9 +471,10 @@ void FSceneRenderer::Shutdown() noexcept
     initialized_ = false;
     stats_.activeRayBackend = ERayTracingBackend::Auto;
     stats_.backendReason.clear();
+    PublishStats();
 }
 
-const FWorldRendererStats& FSceneRenderer::Stats() const
+void FSceneRenderer::PublishStats()
 {
     if (hardwareMeshCache_)
     {
@@ -520,27 +540,62 @@ const FWorldRendererStats& FSceneRenderer::Stats() const
         stats_.liveReconstructionTextures = reconstruction.ownedTextures;
         stats_.liveReconstructionFramebuffers = reconstruction.ownedFramebuffers;
     }
-    return stats_;
+    std::lock_guard<std::mutex> lock(publishedStatsMutex_);
+    publishedStats_ = stats_;
 }
 
-bool FSceneRenderer::Render(UWorld& world,
-                            const ACamera& camera,
-                            FRenderTarget& target,
-                            const FRenderFeatures& features,
-                            const FRenderQuality& quality,
-                            const FBackendSelection& backendSelection,
-                            std::uint64_t expectedContextGeneration,
-                            const FSceneViewOptions* viewOptions,
-                            int shadingModel)
+FWorldRendererStats FSceneRenderer::Stats() const
 {
-    const std::uint64_t generation = expectedContextGeneration == 0
-        ? target.ContextGeneration() : expectedContextGeneration;
-    if (!executor_ || !target.IsValidForContext(generation)) return false;
+    std::lock_guard<std::mutex> lock(publishedStatsMutex_);
+    return publishedStats_;
+}
 
-    const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions, shadingModel);
+FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera& camera, const FSceneRenderFrameInputs& inputs)
+{
+    assert(IsInGameThread());
+    FSceneRenderFrame frame;
+    frame.scene = ExtractRenderSceneGameThread(world, camera, inputs.viewOptions, inputs.shadingModel);
+    frame.viewMatrix = FTransform::MakeView(camera);
+    const float nearDistance = camera.d > 0.0f ? camera.d : 0.1f;
+    frame.projectionMatrix = FTransform::MakeProjFCG(camera.l, camera.r, camera.b, camera.t, -nearDistance, -1000.0f);
+    if (IsRenderingThreadRunning() && !world.GetRenderScene()) {
+        for (auto& instance : frame.scene.meshes) {
+            if (instance.materialOverrideKind != ERenderMaterialOverrideKind::ComponentOverride ||
+                !instance.materialOverride || !instance.materialOverride->source) continue;
+            const Material* original = instance.materialOverride->source;
+            auto copy = std::make_shared<Material>(*original);
+            instance.materialOverride->source = copy.get();
+            for (auto& command : instance.drawCommands) if (command.material == original) command.material = copy.get();
+            for (auto& material : frame.scene.materialsByIdentity) if (material.source == original) material.source = copy.get();
+            frame.ownedOverrides.push_back(std::move(copy));
+        }
+    }
+    frame.target = inputs.target; frame.features = inputs.features; frame.quality = inputs.quality;
+    if (inputs.target) { frame.targetWidth = inputs.target->Width(); frame.targetHeight = inputs.target->Height(); }
+    frame.backendSelection = inputs.backendSelection;
+    frame.expectedContextGeneration = inputs.expectedContextGeneration ? inputs.expectedContextGeneration :
+        (inputs.target ? inputs.target->ContextGeneration() : 0);
+    frame.developerRoute = inputs.developerRoute;
+    if (inputs.viewOptions) for (const auto* actor : inputs.viewOptions->hiddenActors)
+        frame.hiddenActors.insert(reinterpret_cast<std::uintptr_t>(actor));
+    return frame;
+}
+
+void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSceneRenderFrame& frame)
+{
+    assert(IsInRenderingThread());
+    const auto finish = [&](bool result) { if (frame.result) *frame.result = result; PublishStats(); };
+    if (!frame.target) { finish(false); return; }
+    FRenderTarget& target = *frame.target;
+    const auto& quality = frame.quality; const auto& backendSelection = frame.backendSelection;
+    const std::uint64_t generation = frame.expectedContextGeneration == 0
+        ? target.ContextGeneration() : frame.expectedContextGeneration;
+    if (!executor_ || !target.IsValidForContext(generation)) { finish(false); return; }
+    FRenderScene scene = frame.scene;
+    if (persistentScene) AppendRenderSceneProxies(scene, *persistentScene, frame.hiddenActors);
     stats_.drawCommandRebuilds += scene.drawCommandRebuilds;
     stats_.culledInstances = scene.culledInstances;
-    FRenderFeatures normalized = features;
+    FRenderFeatures normalized = frame.features;
     normalized.hardwareRaster = true;
     if (scene.shadingModel != ERenderShadingModel::Phong || quality.depthView) normalized.rayTracing = false;
     FRenderFeatures effective = normalized;
@@ -548,24 +603,28 @@ bool FSceneRenderer::Render(UWorld& world,
     const std::vector<ERenderPass> passPlan = BuildRenderPipelinePlan(effective);
     stats_.activeRayBackend = ERayTracingBackend::Auto;
     stats_.backendReason = !normalized.rayTracing ? "Ray tracing master is off" :
-        (!backendSelection.fallbackReason.empty() ? backendSelection.fallbackReason :
-         "No secondary ray effects requested");
+        (!backendSelection.fallbackReason.empty() ? backendSelection.fallbackReason : "No secondary ray effects requested");
     const FRenderQuality sanitizedQuality = SanitizeRenderQuality(quality);
-    const FInternalRenderSize internalSize = ResolveInternalRenderSize(
-        target.Width(), target.Height(), sanitizedQuality.ssaa,
-        std::numeric_limits<int>::max());
-    if (internalSize.width == 0 || internalSize.height == 0) return false;
-    stats_.outputWidth = target.Width();
-    stats_.outputHeight = target.Height();
-    stats_.internalWidth = internalSize.width;
-    stats_.internalHeight = internalSize.height;
-    FWorldRenderRequest request{
-        scene, target, normalized, sanitizedQuality,
-        internalSize.width, internalSize.height, backendSelection, passPlan,
-    };
+    const FInternalRenderSize internalSize = ResolveInternalRenderSize(frame.targetWidth, frame.targetHeight, sanitizedQuality.ssaa, std::numeric_limits<int>::max());
+    if (internalSize.width == 0 || internalSize.height == 0) { finish(false); return; }
+    stats_.outputWidth = frame.targetWidth; stats_.outputHeight = frame.targetHeight;
+    stats_.internalWidth = internalSize.width; stats_.internalHeight = internalSize.height;
+    FWorldRenderRequest request{scene, target, normalized, sanitizedQuality, internalSize.width, internalSize.height, backendSelection, passPlan};
+    if (!executor_->RequiresOpenGLTargetBinding()) { finish(executor_->Execute(request)); return; }
+    if (!target.Begin()) { finish(false); return; }
+    { FTargetRestoreGuard restore(target); const bool result = executor_->Execute(request); finish(result); }
+}
 
-    if (!executor_->RequiresOpenGLTargetBinding()) return executor_->Execute(request);
-    if (!target.Begin()) return false;
-    FTargetRestoreGuard restore(target);
-    return executor_->Execute(request);
+bool FSceneRenderer::Render(UWorld& world, const ACamera& camera, FRenderTarget& target,
+                            const FRenderFeatures& features, const FRenderQuality& quality,
+                            const FBackendSelection& backendSelection, std::uint64_t expectedContextGeneration,
+                            const FSceneViewOptions* viewOptions, int shadingModel)
+{
+    FSceneRenderFrameInputs inputs; inputs.target = &target; inputs.features = features; inputs.quality = quality;
+    inputs.backendSelection = backendSelection; inputs.expectedContextGeneration = expectedContextGeneration;
+    inputs.viewOptions = viewOptions; inputs.shadingModel = shadingModel;
+    auto frame = BuildFrame(world, camera, inputs); frame.result = std::make_shared<bool>(false);
+    const auto result = frame.result; FScene* scene = world.GetRenderScene();
+    EnqueueRenderCommand("DrawScene", [this, scene, frame = std::move(frame)] { RenderFrame_RenderThread(scene, frame); });
+    return IsRenderingThreadRunning() ? true : *result;
 }

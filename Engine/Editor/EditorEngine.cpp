@@ -46,6 +46,7 @@
 #include "FProcess.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
+#include "../Render/RenderingThread.h"
 #include "FRenderQualityCVars.h"
 #include "FConsoleManager.h"
 #include "../Script/UScriptComponent.h"
@@ -92,6 +93,7 @@ namespace {
     // raster's SampleDiffuse). stb impl is in USkyHDRI.cpp.
     bool LoadMaterialTexture(Material& m, const std::string& path)
     {
+        FlushRenderingCommands();
         int w = 0, h = 0, n = 0;
         stbi_set_flip_vertically_on_load(0);
         unsigned char* d = stbi_load(path.c_str(), &w, &h, &n, 0);
@@ -108,6 +110,7 @@ namespace {
 
 EditorEngine::~EditorEngine()
 {
+    StopRenderingThread();
     FinalizeShapePreview();
     OnStop();
     if (gQualityEditor == this) gQualityEditor = nullptr;
@@ -151,6 +154,7 @@ void EditorEngine::RebuildActorNames()
 void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
 {
     if (!w) return;
+    FlushRenderingCommands();
     FinalizeShapePreview();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
@@ -524,6 +528,7 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
 void EditorEngine::OnPlay()
 {
     if (playing_ || !editorWorld_) return;
+    FlushRenderingCommands();
     FinalizeShapePreview();
     std::unique_ptr<UWorld> candidate(CopyWorld(*editorWorld_, /*resetPhysics=*/true));
     // No forced floor: bodies fall freely unless the world enables one (a Plane
@@ -548,6 +553,7 @@ void EditorEngine::OnShutdown()
 
 void EditorEngine::OnStop()
 {
+    FlushRenderingCommands();
     if (pieWorld_) {
         pieWorld_->EndPlay();
         DetachRenderScene();
@@ -769,6 +775,7 @@ void EditorEngine::FilterWorldInput(FInputState& input)
 // ---------------------------------------------------------------------------
 void EditorEngine::DrawUI()
 {
+    uiStats_ = worldRenderer_.Stats();
     FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
 
     // Keyboard shortcuts (editor only; ignore while typing in a text field).
@@ -866,7 +873,7 @@ void EditorEngine::DrawUI()
         const auto description = DescribeDeveloperSettings(developerSettings_,
             ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
                 playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
-                ActiveWorld().GetScene().renderOverrides).features, worldRenderer_.Stats().activeRayBackend);
+                ActiveWorld().GetScene().renderOverrides).features, uiStats_.activeRayBackend);
         if (DrawDeveloperSettingsPanel(showDeveloperSettings_, developerSettings_, description))
         {
             if (!developerOverride_.Apply(developerSettings_.legacyOverride))
@@ -1110,9 +1117,9 @@ void EditorEngine::DrawProjectSettings()
         ImGui::TextWrapped("Current viewport: %s", DescribeRayTracingStatus(
             ResolveRenderFeatures(activeRS().features,activeRS().shadingModel,
                 playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
-                ActiveWorld().GetScene().renderOverrides).features, worldRenderer_.Stats()).c_str());
-        if (!worldRenderer_.Stats().backendReason.empty())
-            ImGui::TextWrapped("Backend note: %s", worldRenderer_.Stats().backendReason.c_str());
+                ActiveWorld().GetScene().renderOverrides).features, uiStats_).c_str());
+        if (!uiStats_.backendReason.empty())
+            ImGui::TextWrapped("Backend note: %s", uiStats_.backendReason.c_str());
         ImGui::Separator();
         if (ImGui::Button("Save"))
         {
@@ -1276,7 +1283,7 @@ void EditorEngine::DrawViewport()
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const float fps = ImGui::GetIO().Framerate;
     char fpsText[64]; std::snprintf(fpsText, sizeof(fpsText), u8"%.0f FPS  \u00b7  %.2f ms", fps, fps > 0.f ? 1000.f / fps : 0.f);
-    const std::string rtText = DescribeRayTracingStatus(viewportFeatures, worldRenderer_.Stats());
+    const std::string rtText = DescribeRayTracingStatus(viewportFeatures, uiStats_);
     const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
     const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
     draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
@@ -1300,9 +1307,9 @@ void EditorEngine::DrawViewport()
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (ImGui::Button(u8"\ue115")) ImGui::OpenPopup("ViewportMenu");
     if (ImGui::BeginPopup("ViewportMenu")) {
-        DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_, viewportFeatures, worldRenderer_.Stats().activeRayBackend));
+        DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_, viewportFeatures, uiStats_.activeRayBackend));
         if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride())) ImGui::TextDisabled("%s", legacy->displayName.c_str());
-        ImGui::TextWrapped("RT status: %s", worldRenderer_.Stats().backendReason.empty() ? "Awaiting first rendered frame" : worldRenderer_.Stats().backendReason.c_str());
+        ImGui::TextWrapped("RT status: %s", uiStats_.backendReason.empty() ? "Awaiting first rendered frame" : uiStats_.backendReason.c_str());
         ImGui::EndPopup();
     }
     ImGui::SameLine();

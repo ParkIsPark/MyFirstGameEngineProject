@@ -79,7 +79,7 @@ void UWorld::SendAllEndOfFrameUpdates()
         for (const auto& component : actor->Components())
             if (auto* mesh = dynamic_cast<UMeshComponent*>(component.get()))
                 if (auto* proxy = static_cast<FMeshSceneProxy*>(mesh->SceneProxy))
-                    if (!(mesh->GetRenderDirtyFlags() & RD_RenderState) && proxy->MaterialChanged())
+                    if (!(mesh->GetRenderDirtyFlags() & RD_RenderState) && proxy->MaterialChanged(*mesh))
                         mesh->MarkRenderStateDirty();
     endOfFrameStats_ = {};
     auto processing = std::move(endOfFrameUpdates_);

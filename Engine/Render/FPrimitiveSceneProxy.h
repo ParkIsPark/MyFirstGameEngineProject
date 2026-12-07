@@ -1,6 +1,8 @@
 #pragma once
 #include "FRenderScene.h"
+#include "Material.h"
 #include <cstdint>
+#include <optional>
 class UMeshComponent;
 class AActor;
 class FPrimitiveSceneProxy;
@@ -16,12 +18,14 @@ private:
 class FMeshSceneProxy : public FPrimitiveSceneProxy {
 public:
     explicit FMeshSceneProxy(const UMeshComponent& component);
-    bool MaterialChanged() const;
-    const AActor* Owner = nullptr;
+    bool MaterialChanged(const UMeshComponent& component) const;
+    std::uintptr_t Owner = 0;
+    std::optional<Material> OwnedOverride;
     FRenderMeshInstance Snapshot;
     const Material* SharedMaterial = nullptr;
     std::uint64_t SharedRevision = 0;
     mutable std::uint64_t DrawCommandGeometryRevision = 0;
     mutable bool DrawCommandsInitialized = false;
+    mutable bool DrawCommandRebuildUnreported = false;
     mutable std::vector<FMeshDrawCommand> DrawCommands;
 };

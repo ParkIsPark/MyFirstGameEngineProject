@@ -1,5 +1,7 @@
 #include "FOpenGLDevice.h"
 #include "FGlobalShaderMap.h"
+#include "RenderingThread.h"
+#include <cassert>
 #include "FOpenGLPipeline.h"
 #include "FRenderTarget.h"
 #include "FPixelUnpackGuard.h"
@@ -81,13 +83,13 @@ FOpenGLPipeline::~FOpenGLPipeline() = default;
 int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUniformLocation(program, name); }
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : generation_(generation) {}
-FOpenGLDevice::~FOpenGLDevice() = default;
-FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() {
+FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); }
+FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() { assert(IsInRenderingThread());
     if (!shaderMap_) shaderMap_=std::make_unique<FGlobalShaderMap>();
     return shaderMap_.get();
 }
 bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, const std::vector<FShaderParameterField>& fields, FShaderParameterLayout& layout, std::string& diagnostic)
-{
+{ assert(IsInRenderingThread());
     auto* pipeline=dynamic_cast<FOpenGLPipeline*>(&generic);
     if (!pipeline || !Current(generation_) || pipeline->generation!=generation_) { diagnostic="invalid shader pipeline or context"; return false; }
     struct Active { std::string name; GLenum type; GLint count; GLint location; unsigned unit; };
@@ -138,7 +140,7 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
     glUseProgram(static_cast<GLuint>(prior)); diagnostic=warnings; return true;
 }
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
-{
+{ assert(IsInRenderingThread());
     if (!Current(generation_) || d.width <= 0 || d.height <= 0 || !DrainGLErrors()) return {};
     FPixelUnpackGuard unpack;
     const GLenum target=d.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
@@ -169,7 +171,7 @@ std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc&
     return std::unique_ptr<FRHITexture>(new FTexture(d,n,generation_));
 }
 std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage usage, const void* data, std::size_t bytes)
-{
+{ assert(IsInRenderingThread());
     if (!Current(generation_) || !bytes || (!data && usage!=ERHIBufferUsage::Instance) || !DrainGLErrors()) return {};
     GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prior); GLuint n=0; glGenBuffers(1,&n);
     if (!n) return {};
@@ -178,7 +180,7 @@ std::unique_ptr<FRHIBuffer> FOpenGLDevice::CreateBuffer(ERHIBufferUsage usage, c
     return std::unique_ptr<FRHIBuffer>(new FBuffer(n,bytes,generation_,usage));
 }
 bool FOpenGLDevice::UpdateBuffer(FRHIBuffer& b, const void* data, std::size_t bytes)
-{
+{ assert(IsInRenderingThread());
     auto* buffer=dynamic_cast<FBuffer*>(&b); if (!buffer || !Current(generation_) || buffer->generation != generation_ || !bytes || !data || !DrainGLErrors()) return false;
     GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&prior); glBindBuffer(GL_ARRAY_BUFFER,buffer->name);
     const bool reuse=buffer->usage==ERHIBufferUsage::Instance && bytes<=buffer->capacity;
@@ -190,7 +192,7 @@ bool FOpenGLDevice::UpdateBuffer(FRHIBuffer& b, const void* data, std::size_t by
     buffer->SetSize(bytes); return true;
 }
 FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipelineDesc& d, std::string& diagnostic)
-{
+{ assert(IsInRenderingThread());
     if (!Current(generation_) || !d.vertexSource) { diagnostic="invalid context or vertex source"; return nullptr; }
     for (auto& e : pipelines_) {
         auto& p=*e->pipeline; auto& q=p.desc;
@@ -220,7 +222,7 @@ FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
 }
 
 bool FOpenGLDevice::UpdateTextureAnisotropy(FRHITexture& texture, float value)
-{
+{ assert(IsInRenderingThread());
     auto* t=dynamic_cast<FTexture*>(&texture);
     if (!t || t->generation != generation_ || !Current(generation_) ||
         !GLEW_EXT_texture_filter_anisotropic) return false;
@@ -230,9 +232,9 @@ bool FOpenGLDevice::UpdateTextureAnisotropy(FRHITexture& texture, float value)
     glBindTexture(GL_TEXTURE_2D,previous);
     return true;
 }
-bool FOpenGLDevice::DrainErrors() { return DrainGLErrors(); }
+bool FOpenGLDevice::DrainErrors() { assert(IsInRenderingThread()); return DrainGLErrors(); }
 void FOpenGLDevice::GeometryLimits(int& uniforms, int& textures) const
-{
+{ assert(IsInRenderingThread());
     glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS,&uniforms);
     glGetIntegerv(GL_MAX_GEOMETRY_TEXTURE_IMAGE_UNITS,&textures);
 }
