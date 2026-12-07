@@ -49,7 +49,13 @@
 - [ ] 툴바(셰이딩 → 뷰포트, RT·Shadows → Editor 프로필 또는 덮어쓰기 표시), World settings의 덮어쓰기 편집, Render Settings 프로필 탭에 새 CVar.
 - 확인: 빌드, 독립 테스트, GL 게이트 4종, 예전 월드 3개(RT on/off, Flat) 열기 전후 이미지 동일, Review Focus 1~4 수동 경로를 스크립트·증거 생성기로, 에디터 스크린샷(툴바·World settings).
 
-### Task 2: GI·ambient 이중 합산 수정 (W-R)
+### Task 2: GI·ambient 이중 합산 수정 — 셰이더 퍼뮤테이션 (W-R)
 
-- [ ] GI radiance가 있으면 ambient 제외(Compute·Compatible 둘 다).
+사용자 결정(2026-12-07 "3번 ㄱㄱ"): 유니폼 분기(1)·specialization constant(2)가 아니라 **셰이더 퍼뮤테이션(3)**으로 한다. 언리얼 `FShaderPermutationDomain`·`ShouldCompilePermutation` 방식.
+
+- [ ] 셰이더 시스템(7묶음 `FShaderType`/`FGlobalShaderMap`/`TShaderRef`)에 퍼뮤테이션 도메인 추가: 셰이더 타입이 bool 차원 목록(이번엔 `GI_ON` 하나)을 선언하고, 퍼뮤테이션 번호 = 차원 비트 조합. `ShouldCompilePermutation(id)`로 거를 수 있게(이번엔 둘 다 컴파일). 맵 키 = (타입, 퍼뮤테이션 번호). 소스는 `#version` 줄 바로 뒤에 `#define GI_ON 0/1`을 넣어 만든다.
+- [ ] 합성 셰이더(`HybridPresentationShaders.h` CompositeHDR)를 `#if GI_ON` (emissive + optical.a·(direct + gi) + optical.rgb) / `#else` (emissive + optical.a·(environmentAmbient + direct) + optical.rgb)로 나눈다. `uHasGIRadiance` 유니폼 분기는 지운다. 반사 검사는 퍼뮤테이션마다 돌고, GI 끔 퍼뮤테이션에 `uGIRadiance` 샘플러가 없는 것을 오류가 아니라 그 퍼뮤테이션의 정상으로 다룬다.
+- [ ] GL 단계: 두 프로그램을 미리 컴파일하고, 프레임에 GI radiance가 실제로 있는지(GI 켬 + 레이 효과가 그 프레임에 GI를 냈는지)로 고른다. 파이프라인 캐시 키에 퍼뮤테이션 번호가 들어간다.
+- [ ] Vulkan 연결(문서만): V2에서 빌드 시 퍼뮤테이션마다 SPIR-V 하나(`glslc -DGI_ON=0/1`), PSO 캐시 키에 같은 번호. 이 연결을 `07-rhi.md`·`10-vulkan-migration.md`의 셰이더 절에 한 단락으로 적는다.
+- [ ] GL33 Compatible 경로가 같은 합성을 쓰는지 확인하고 같게.
 - 확인: RT off·GI off 5모드 픽셀 차이 0, GI on 전후 이미지(기본 큐브 장면, 점광원+바닥 장면) 직접 보고 report에, 레이 효과 게이트 기대값 변경은 이유와 함께.
