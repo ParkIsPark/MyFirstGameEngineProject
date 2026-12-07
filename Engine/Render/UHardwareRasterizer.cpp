@@ -300,7 +300,7 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     auto baseDesc=FBaseShader::Description(); auto translucent=baseDesc; translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
     auto forwardDesc=FForwardShader::Description(); auto forwardTranslucent=forwardDesc; forwardTranslucent.depthWrite=true; forwardTranslucent.depthCompare=ERHIDepthCompare::Less;
     if (!variants(depthDesc,depthVariants_) || (!vulkan && !variants(forwardDepth,forwardDepthVariants_)) ||
-        (!vulkan && !variants(FPointShadowShader::Description(),shadowVariants_)) ||
+        !variants(FPointShadowShader::Description(),shadowVariants_) ||
         !variants(baseDesc,opaqueVariants_) || !variants(translucent,translucentVariants_) ||
         (!vulkan && (!variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)))) {
         if (diagnostic) *diagnostic=error; contextGeneration_=0; device_=nullptr; return false;
@@ -586,7 +586,6 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
                                             std::uint64_t generation, FRHIDevice& device,
                                             FRHICommandList& commands, std::string* diagnostic)
 {
-    if (SkipVulkanUnsupported(device,"point shadow",diagnostic)) return true;
     auto* map=device.GlobalShaderMap();
     if (!map || !cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
     TShaderRef<FPointShadowShader> shader(*map);
@@ -599,6 +598,11 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     projection[0][0]=1.0f; projection[1][1]=1.0f;
     projection[2][2]=-(farPlane+nearPlane)/(farPlane-nearPlane);
     projection[2][3]=-1.0f; projection[3][2]=-2.0f*farPlane*nearPlane/(farPlane-nearPlane);
+    const bool vulkan=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
+    if (vulkan) {
+        glm::mat4 depthCorrection(1.0f); depthCorrection[2][2]=0.5f; depthCorrection[3][2]=0.5f;
+        projection=depthCorrection*projection;
+    }
     const glm::vec3 directions[6]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     const glm::vec3 up[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
     cache.SetDevice(&device);
@@ -617,7 +621,8 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
                 if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
                 BindMesh(commands, *item.instance->mesh->RenderData());
                 commands.SetInstanceInput(*shadowInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
-                auto& pipeline = *shadowVariants_[item.variant];
+                const auto variant = vulkan && item.variant != 2 ? 1u - item.variant : item.variant;
+                auto& pipeline = *shadowVariants_[variant];
                 commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());
                 commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
                 ++shadowDrawCalls_;

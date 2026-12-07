@@ -4,7 +4,6 @@
 #include "IRayTracingBackend.h"
 #include "FRenderHistory.h"
 #include "FRenderMath.h"
-#include "FOpenGLDevice.h"
 #include "RHIDeviceFactory.h"
 #include "FRDGBuilder.h"
 #include "UHardwareGBuffer.h"
@@ -43,6 +42,8 @@ struct FSceneTextures {
     FRDGTextureHandle GBuffer[8];
     FRDGTextureHandle SceneDepth;
     FRDGTextureHandle SceneColorHDR;
+    FRDGTextureHandle LightingAmbient;
+    FRDGTextureHandle LightingDirect;
 };
 class FHardwareWorldRenderExecutor final : public IWorldRenderExecutor
 {
@@ -92,8 +93,6 @@ public:
         }
     }
 
-    bool RequiresOpenGLTargetBinding() const override { return true; }
-
     bool ExecuteGBufferForComparison(const FRenderScene& scene, FRHIDevice& device, std::string& error) override
     {
         const auto generation = device.ContextGeneration();
@@ -103,7 +102,11 @@ public:
         if (!commands) { error = "comparison command list creation failed"; return false; }
         meshCache_.BeginFrame();
         FRenderQuality quality;
-        return rasterizer_.RenderDepthPrePass(scene, meshCache_, gbuffer_, generation, device, *commands, &error) &&
+        if (!rasterizer_.RenderDepthPrePass(scene, meshCache_, gbuffer_, generation, device, *commands, &error)) return false;
+        for (unsigned i=0; i<8; ++i)
+            commands->Transition(*gbuffer_.ColorTexture(i), ERHIAccess::RenderTarget, ERHIAccess::RenderTarget);
+        commands->Transition(*gbuffer_.DepthTexture(), ERHIAccess::DepthWrite, ERHIAccess::DepthWrite);
+        return commands->CheckError("comparison attachment barriers", error) &&
                rasterizer_.RenderBasePass(scene, quality, meshCache_, gbuffer_, generation, device, *commands, &error) &&
                commands->CheckError("comparison passes", error);
     }
@@ -213,7 +216,8 @@ private:
     void AddBasePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
         FRDGPassParameters base;
         for (auto handle:scene.GBuffer) base.accesses.push_back({handle,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
-        base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthRead});
+        // The translucent BasePass variant writes depth.
+        base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("BasePass",&base,ERDGPassFlags::None,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunBasePass(*f)) throw std::runtime_error("BasePass failed"); });
     }
@@ -222,6 +226,8 @@ private:
         for (auto handle:scene.GBuffer) lighting.accesses.push_back({handle,ERDGAccess::Read});
         lighting.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
         if (shadow.IsValid()) lighting.accesses.push_back({shadow,ERDGAccess::Read});
+        lighting.accesses.push_back({scene.LightingAmbient,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+        lighting.accesses.push_back({scene.LightingDirect,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("RasterLighting",&lighting,ERDGPassFlags::NeverCull,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunLighting(*f)) throw std::runtime_error("RasterLighting failed"); });
     }
@@ -229,18 +235,22 @@ private:
         FRDGPassParameters ray;
         for (auto handle:scene.GBuffer) ray.accesses.push_back({handle,ERDGAccess::Read});
         ray.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
+        ray.accesses.push_back({scene.LightingAmbient,ERDGAccess::Read});
+        ray.accesses.push_back({scene.LightingDirect,ERDGAccess::Read});
         auto* f=&frame;
         graph.AddPass("RayEffects",&ray,ERDGPassFlags::NoCommandList|ERDGPassFlags::NeverCull,[this,f]() { f->commands=nullptr; if(!RunRayEffects(*f)) throw std::runtime_error("RayEffects failed"); });
     }
     void AddCompositePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle output) {
         FRDGPassParameters composite;
         composite.accesses.push_back({scene.GBuffer[0],ERDGAccess::Read});
+        composite.accesses.push_back({scene.LightingAmbient,ERDGAccess::Read});
+        composite.accesses.push_back({scene.LightingDirect,ERDGAccess::Read});
         // Raster lighting's emissive output aliases this G-buffer texture.
         composite.accesses.push_back({scene.GBuffer[7],ERDGAccess::Read});
         composite.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("Composite",&composite,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
-            if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
+            if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*device_,commands,&f->diagnostic,lighting_.EnvironmentAmbientResource(),lighting_.UnshadowedDirectResource())) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
         });
         AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
     }
@@ -250,10 +260,10 @@ private:
         present.accesses.push_back({output,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame; auto* g=&graph;
         graph.AddPass(forward ? "Composite" : "Present",&present,ERDGPassFlags::NoCommandList,[this,f,g,hdr,forward]() {
-            if (forward) { auto* texture=g->GetTexture(hdr); f->presentationInput={texture->NativeHandle(),texture->Desc().width,texture->Desc().height,true}; }
+            if (forward) { auto* texture=g->GetTexture(hdr); f->presentationInput={0,texture->Desc().width,texture->Desc().height,true}; }
             const bool ok = forward
-                ? presentation_.Present(f->presentationInput,f->request.target,f->request.quality,f->request.internalWidth,f->request.internalHeight,&f->diagnostic)
-                : presentation_.Present(f->presentationInput,f->request.target,f->request.quality,&f->diagnostic);
+                ? presentation_.Present(f->presentationInput,f->request.target,f->request.quality,f->request.internalWidth,f->request.internalHeight,&f->diagnostic,g->GetTexture(hdr))
+                : presentation_.Present(f->presentationInput,f->request.target,f->request.quality,f->request.internalWidth,f->request.internalHeight,&f->diagnostic,g->GetTexture(hdr));
             if (!ok) { LogFailure(f->diagnostic); throw std::runtime_error("Present failed"); }
             ++stats_.compositePasses;
         });
@@ -261,13 +271,13 @@ private:
     bool BuildDeferredPhongGraph(FPassContext& frame) {
         const auto& request=frame.request;
         try {
-            if (!presentation_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic)) { LogFailure(frame.diagnostic); return false; }
+            if (!presentation_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic) ||
+                !lighting_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic)) { LogFailure(frame.diagnostic); return false; }
             FRDGBuilder graph(*device_,pool_,frame.generation);
             FRHITextureDesc defaultDesc; defaultDesc.width=request.target.Width(); defaultDesc.height=request.target.Height();
-            FOpenGLExternalTexture defaultTarget(defaultDesc,0);
-            FRHITextureDesc hdrDesc; hdrDesc.width=request.internalWidth; hdrDesc.height=request.internalHeight; hdrDesc.format=ERHIPixelFormat::RGBA16F;
-            FOpenGLExternalTexture hdrTarget(hdrDesc,presentation_.HDRTexture());
-            auto* target=request.target.ColorResource() ? request.target.ColorResource() : &defaultTarget;
+            auto defaultTarget=device_->RegisterExternalTexture(defaultDesc,0);
+            auto* target=request.target.ColorResource() ? request.target.ColorResource() : defaultTarget.get();
+            if (!target) throw std::runtime_error("Viewport texture registration failed");
             auto output=graph.RegisterExternalTexture(target,"Viewport");
             auto shadow=AddShadowDepthPass(graph,frame);
             const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
@@ -275,7 +285,9 @@ private:
                 request.features.rayTracedShadows && !rayEffects_.IsFailureLatched(request.backendSelection,frame.generation);
             if (rayShadows) shadow={};
             auto scene=AddDepthPrePass(graph,frame);
-            scene.SceneColorHDR=graph.RegisterExternalTexture(&hdrTarget,"SceneColorHDR");
+            scene.SceneColorHDR=graph.RegisterExternalTexture(presentation_.HDRResource(),"SceneColorHDR");
+            scene.LightingAmbient=graph.RegisterExternalTexture(lighting_.EnvironmentAmbientResource(),"LightingAmbient");
+            scene.LightingDirect=graph.RegisterExternalTexture(lighting_.UnshadowedDirectResource(),"LightingDirect");
             AddBasePass(graph,frame,scene);
             AddRasterLightingPass(graph,frame,scene,shadow);
             if (hasRayEffects) AddRayEffectsPass(graph,frame,scene);
@@ -304,7 +316,9 @@ private:
             FRHITextureDesc depthDesc; depthDesc.width=request.internalWidth; depthDesc.height=request.internalHeight; depthDesc.format=ERHIPixelFormat::Depth24; depthDesc.depthStencil=true;
             FForwardSceneTextures scene{graph.CreateTexture(color,"ForwardSceneColorHDR"),graph.CreateTexture(depthDesc,"SceneDepth")};
             FRHITextureDesc defaultDesc; defaultDesc.width=request.target.Width(); defaultDesc.height=request.target.Height();
-            FOpenGLExternalTexture defaultTarget(defaultDesc,0); auto* target=request.target.ColorResource() ? request.target.ColorResource() : &defaultTarget;
+            auto defaultTarget=device_->RegisterExternalTexture(defaultDesc,0);
+            auto* target=request.target.ColorResource() ? request.target.ColorResource() : defaultTarget.get();
+            if (!target) throw std::runtime_error("Viewport texture registration failed");
             auto output=graph.RegisterExternalTexture(target,"Viewport");
             FRDGPassParameters depth,background,base,debug;
             depth.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Clear,ERHIStoreOp::Store});
@@ -326,18 +340,15 @@ private:
             });
             if (!request.quality.depthView) {
             graph.AddPass("ForwardBackground",&background,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
-                FOpenGLExternalTexture sky(FRHITextureDesc{},lighting_.EnvironmentTexture());
-                if (!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture() ? &sky : nullptr,false,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Forward background failed"); }
+                if (!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),false,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Forward background failed"); }
             });
             graph.AddPass("ForwardBasePass",&base,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
-                FOpenGLExternalTexture sky(FRHITextureDesc{},lighting_.EnvironmentTexture());
-                bool ok=rasterizer_.RenderForwardBasePass(f->request.scene,f->request.quality,meshCache_,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture() ? &sky : nullptr,f->generation,*device_,commands,&f->diagnostic,&f->shadow);
+                bool ok=rasterizer_.RenderForwardBasePass(f->request.scene,f->request.quality,meshCache_,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),f->generation,*device_,commands,&f->diagnostic,&f->shadow);
                 meshCache_.ReleaseUnused(); if(!ok) { LogFailure(f->diagnostic); throw std::runtime_error("Forward base failed"); }
             });
             }
             if(request.quality.depthView) graph.AddPass("DepthView",&debug,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
-                FOpenGLExternalTexture sky(FRHITextureDesc{},lighting_.EnvironmentTexture());
-                if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture() ? &sky : nullptr,true,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }
+                if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),true,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }
             });
             AddPresentPass(graph,frame,scene.SceneColorHDR,output,true);
             const auto dump=graph.Dump(); if(dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
@@ -392,7 +403,9 @@ private:
         stats_.temporalFrameIndex = temporal.frameIndex;
         FRayEffectInputs rayInputs;
         rayInputs.gbuffer = &gbuffer_; rayInputs.scene = &request.scene;
-        rayInputs.rasterLighting = &frame.rasterOutput; rayInputs.features = request.features;
+        FRasterLightingOutput glRayRaster=frame.rasterOutput;
+        glRayRaster.unshadowedDirectTarget.identity=lighting_.UnshadowedDirectTexture();
+        rayInputs.rasterLighting = &glRayRaster; rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
@@ -427,14 +440,6 @@ private:
     FWorldRendererStats& stats_;
 };
 
-class FTargetRestoreGuard
-{
-public:
-    explicit FTargetRestoreGuard(FRenderTarget& target) : target_(target) {}
-    ~FTargetRestoreGuard() { target_.End(); }
-private:
-    FRenderTarget& target_;
-};
 } // namespace
 
 FSceneRenderer::FSceneRenderer()
@@ -494,6 +499,11 @@ bool FSceneRenderer::ReadGBufferForComparison(std::vector<std::vector<std::uint8
     for (unsigned i = 0; i < 8; ++i)
         if (!comparisonColors_[i] || !comparisonDevice_->DebugReadbackTexture(*comparisonColors_[i], attachments[i], error)) return false;
     return comparisonDevice_->DebugReadbackTexture(*comparisonDepth_, attachments[8], error);
+}
+
+std::uint64_t FSceneRenderer::GetUITextureHandle(FRHITexture& texture) const
+{
+    return renderDevice_ ? renderDevice_->GetUITextureHandle(texture) : 0;
 }
 
 std::uint64_t FSceneRenderer::ComparisonGeometryUploads() const
@@ -581,11 +591,11 @@ void FSceneRenderer::PublishStats()
         stats_.liveMaterialTextures = hardwareRasterizer_->OwnedMaterialTextureCount();
         stats_.liveGBufferTextures = hardwareGBuffer_->OwnedTextureCount();
         stats_.liveGBufferFramebuffers = hardwareGBuffer_->IsComplete() ? 1u : 0u;
-        stats_.liveEnvironmentTextures = rasterLightingPass_->EnvironmentTexture() ? 1u : 0u;
+        stats_.liveEnvironmentTextures = rasterLightingPass_->EnvironmentResource() ? 1u : 0u;
         stats_.liveRasterOutputTextures = rasterLightingPass_->OwnedTextureCount();
-        stats_.liveRasterFramebuffers = rasterLightingPass_->Framebuffer() ? 1u : 0u;
-        stats_.liveHybridHDRTextures = hybridPresentationPass_->HDRTexture() ? 1u : 0u;
-        stats_.liveHybridFramebuffers = hybridPresentationPass_->Framebuffer() ? 1u : 0u;
+        stats_.liveRasterFramebuffers = rasterLightingPass_->OwnedTextureCount() == 2 ? 1u : 0u;
+        stats_.liveHybridHDRTextures = hybridPresentationPass_->HDRResource() ? 1u : 0u;
+        stats_.liveHybridFramebuffers = hybridPresentationPass_->HDRResource() ? 1u : 0u;
         const auto& ray = rayEffectsScheduler_->Stats();
         stats_.rayResourceAllocations = ray.resourceAllocations;
         stats_.rayReleasedResources = ray.releasedResources;
@@ -689,9 +699,7 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     stats_.outputWidth = frame.targetWidth; stats_.outputHeight = frame.targetHeight;
     stats_.internalWidth = internalSize.width; stats_.internalHeight = internalSize.height;
     FWorldRenderRequest request{scene, target, normalized, sanitizedQuality, internalSize.width, internalSize.height, backendSelection, passPlan};
-    if (!executor_->RequiresOpenGLTargetBinding()) { finish(executor_->Execute(request)); return; }
-    if (!target.Begin()) { finish(false); return; }
-    { FTargetRestoreGuard restore(target); const bool result = executor_->Execute(request); finish(result); }
+    finish(executor_->Execute(request));
 }
 
 bool FSceneRenderer::Render(UWorld& world, const ACamera& camera, FRenderTarget& target,

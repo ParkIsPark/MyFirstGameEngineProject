@@ -12,11 +12,15 @@ class FRHIDevice
 {
 public:
     virtual ~FRHIDevice() = default;
+    // Backbuffer ownership remains with the device; valid only for its current frame.
+    virtual FRHITexture* BackbufferTexture() { return nullptr; }
+    virtual std::uint64_t GetUITextureHandle(FRHITexture&) { return 0; }
     virtual glm::mat4 ClipSpaceCorrection() const = 0;
     virtual std::unique_ptr<FRHICommandList> CreateCommandList() = 0;
     // Depth24 readback uses float32 values in [0,1], matching Vulkan D32_SFLOAT. Rows are top-first.
     virtual bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>& out, std::string& error) = 0;
     virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;
+    virtual std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc&, std::uint64_t) { return {}; }
     virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
     virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;
     virtual FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) = 0;
@@ -26,6 +30,7 @@ public:
     virtual void TextureAnisotropyLimit(bool& supported, float& maximum) const { supported=false; maximum=1.0f; }
     virtual bool DrainErrors() = 0;
     virtual void GeometryLimits(int& uniformComponents, int& textureUnits) const = 0;
+    virtual void RasterLightingLimits(int& uniforms, int& textures) const { GeometryLimits(uniforms, textures); }
     virtual void RenderTargetLimits(int& colorAttachments, int& drawBuffers, int& textureSize) const { colorAttachments=0; drawBuffers=0; textureSize=0; }
     virtual std::uint64_t ContextGeneration() const = 0;
     virtual bool IsContextActive() const { return true; }

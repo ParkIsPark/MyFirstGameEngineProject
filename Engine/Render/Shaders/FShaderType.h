@@ -98,6 +98,14 @@ struct FCompositeShader {
     };
     DECLARE_GLOBAL_SHADER(FCompositeShader)
 };
+struct FPresentShader {
+    struct FParameters {
+        FRHITexture* uHDRInput{};
+        float uExposureEV{};
+        int uDepthView{};
+    };
+    DECLARE_GLOBAL_SHADER(FPresentShader)
+};
 template<> struct TShaderPermutationDomain<FCompositeShader> {
     static std::vector<const char*> Dimensions() { return {"GI_ON"}; }
     static bool ShouldCompilePermutation(std::uint32_t id) { return id < 2; }

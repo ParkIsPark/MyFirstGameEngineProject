@@ -134,12 +134,12 @@ static void CheckFinalRendererSourceInvariants()
     const std::string rhiStateCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLStateScope.cpp");
     const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
     const std::string rhiRestore = FunctionBody(rhiStateCpp, "void RestoreState(");
-    const std::string presentationDraw = FunctionBody(presentationCpp, "void ConfigureFullscreenState()");
+    const std::string presentationDraw = FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,\n                                      FRenderTarget& outputTarget,\n                                      const FRenderQuality& quality,\n                                      int expectedWidth");
+    const std::string rhiCommandHeader = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.h");
     const std::string gl33Draw = FunctionBody(gl33Cpp,
         "bool UGL33RayTracingBackend::RenderEffects(");
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
         "bool URayEffectsReconstruction::Reconstruct(");
-    const std::string presentationRestore = FunctionBody(presentationCpp, "void RestoreState(");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
     const std::string reconstructionRestore = FunctionBody(reconstructionCpp, "~FState()");
     const auto operationalDisablesSRGB = [](const std::string& function) {
@@ -155,11 +155,12 @@ static void CheckFinalRendererSourceInvariants()
         rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
         lightingCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
-        operationalDisablesSRGB(presentationDraw) &&
+        presentationDraw.find("commands->SetPipeline(shader.Pipeline())") != std::string::npos &&
+        presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
+        rhiCommandHeader.find("FOpenGLStateScope state_") != std::string::npos &&
         operationalDisablesSRGB(gl33Draw) &&
         operationalDisablesSRGB(reconstructionDraw) &&
         restoresSRGBBothWays(rhiRestore) &&
-        restoresSRGBBothWays(presentationRestore) &&
         restoresSRGBBothWays(gl33Restore) &&
         restoresSRGBBothWays(reconstructionRestore) &&
         (gl43Cpp + rayCommon).find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
@@ -190,7 +191,9 @@ static void CheckFinalRendererSourceInvariants()
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
-    Require(registered.size() == 7 &&
+    // FPresentShader adds presentation to the registered global shaders.
+    Require(registered.size() == 8 &&
+        std::find(registered.begin(),registered.end(),&FPresentShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FPointShadowShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&

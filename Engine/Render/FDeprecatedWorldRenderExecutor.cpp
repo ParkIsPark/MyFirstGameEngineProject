@@ -4,6 +4,7 @@
 
 #include "ACamera.h"
 #include "FRenderShowFlag.h"
+#include "FRenderTarget.h"
 #include "Material.h"
 #include "UMeshRayTracer.h"
 #include "URenderer.h"
@@ -88,7 +89,6 @@ public:
         ++stats_.shutdowns;
     }
 
-    bool RequiresOpenGLTargetBinding() const override { return true; }
     bool Ready() const noexcept override { return initialized_; }
     ELegacyRendererOverride OverrideKind() const noexcept override
     {
@@ -100,7 +100,7 @@ public:
         return stats_;
     }
 
-    bool Execute(const FWorldRenderRequest& request) override
+    bool ExecuteBound(const FWorldRenderRequest& request) override
     {
         if (!initialized_) return false;
         ++stats_.executions;
@@ -156,7 +156,6 @@ public:
         ++stats_.shutdowns;
     }
 
-    bool RequiresOpenGLTargetBinding() const override { return true; }
     bool Ready() const noexcept override { return ready_ && rayTracer_.ready(); }
     ELegacyRendererOverride OverrideKind() const noexcept override
     {
@@ -168,7 +167,7 @@ public:
         return stats_;
     }
 
-    bool Execute(const FWorldRenderRequest& request) override
+    bool ExecuteBound(const FWorldRenderRequest& request) override
     {
         if (!ready_) return false;
         ++stats_.executions;
@@ -245,6 +244,13 @@ private:
     bool initializationStarted_ = false;
 };
 } // namespace
+
+bool IDeprecatedWorldRenderExecutor::Execute(const FWorldRenderRequest& request)
+{
+    if (!request.target.Begin()) return false;
+    struct FRestore { FRenderTarget& target; ~FRestore() { target.End(); } } restore{request.target};
+    return ExecuteBound(request);
+}
 
 std::unique_ptr<IDeprecatedWorldRenderExecutor> CreateDeprecatedWorldRenderExecutor(
     ELegacyRendererOverride overrideKind)

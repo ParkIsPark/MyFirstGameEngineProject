@@ -101,6 +101,41 @@ int main() {
     assert(device.RetiredBufferReleaseCount() == initial + 1);
     device.ClearAndPresent(clear);
     {
+        FRHITextureDesc cubeDesc; cubeDesc.width=cubeDesc.height=4; cubeDesc.cube=true;
+        cubeDesc.format=ERHIPixelFormat::Depth24; cubeDesc.depthStencil=true;
+        auto cube=device.CreateTexture(cubeDesc); assert(cube);
+        assert(device.BeginFrame()); auto commands=device.CreateCommandList(); assert(commands);
+        const Vertex triangle[]={{{-1,-1,0},{0,0,1},{0,0}},{{3,-1,0},{0,0,1},{0,0}},{{-1,3,0},{0,0,1},{0,0}}};
+        const uint32_t indices[]={0,1,2}; FMeshInstanceData instance{}; instance.model=glm::mat4(1);
+        auto vb=device.CreateBuffer(ERHIBufferUsage::Vertex,triangle,sizeof(triangle));
+        auto ib=device.CreateBuffer(ERHIBufferUsage::Index,indices,sizeof(indices));
+        auto instances=device.CreateBuffer(ERHIBufferUsage::Instance,&instance,sizeof(instance));
+        assert(vb && ib && instances);
+        auto desc=FPointShadowShader::Description(); desc.cullMode=ERHICullMode::Back; desc.frontFace=ERHIFrontFace::CW;
+        auto* pipeline=device.GetOrCreatePipeline(desc,error); assert(pipeline);
+        FShaderParameterLayout layout; assert(device.BuildShaderParameterLayout(*pipeline,FPointShadowShader::Fields(),layout,error));
+        commands->Transition(*cube,ERHIAccess::Undefined,ERHIAccess::DepthWrite);
+        for (unsigned face=0;face<6;++face) {
+            FRHIRenderPassDesc pass; pass.width=pass.height=4; pass.depth.texture=cube.get();
+            pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear; pass.depth.clearDepth=1.0f;
+            commands->BeginRenderPass(pass); commands->SetPipeline(*pipeline); commands->SetCullMode(ERHICullMode::Back);
+            commands->SetVertexInput(*vb,desc.vertexLayout,ib.get()); commands->SetInstanceInput(*instances,desc.instanceLayout,0);
+            FPointShadowShader::FParameters params{}; params.uShadowMatrix=glm::mat4(1);
+            params.uShadowMatrix[1][1]=0.5f; params.uShadowMatrix[3][1]=-0.5f; params.uShadowMatrix[3][2]=0.1f*(face+1);
+            commands->SetParameters(*pipeline,&params,layout); commands->DrawIndexedInstanced(3,0,1);
+            params.uShadowMatrix[3][1]=0.5f; params.uShadowMatrix[3][2]=0.05f*(face+1);
+            commands->SetParameters(*pipeline,&params,layout); commands->DrawIndexedInstanced(3,0,1); commands->EndRenderPass();
+        }
+        commands->Transition(*cube,ERHIAccess::DepthWrite,ERHIAccess::ShaderRead);
+        assert(commands->CheckError("cube",error)); commands.reset(); device.PresentRendered(); device.WaitIdle();
+        std::vector<uint8_t> data; assert(device.DebugReadbackTexture(*cube,data,error)); assert(data.size()==6*16*sizeof(float));
+        for (unsigned face=0;face<6;++face) for (unsigned pixel=0;pixel<16;++pixel) {
+            float value=0; std::memcpy(&value,data.data()+(face*16+pixel)*sizeof(float),sizeof(value));
+            const float expected=(pixel/4<2 ? 0.1f : 0.05f)*(face+1);
+            assert(std::abs(value-expected)<0.00001f);
+        }
+    }
+    {
         std::array<std::unique_ptr<FRHITexture>, 8> colors;
         FRHIRenderPassDesc pass; pass.width = pass.height = 32;
         for (unsigned i = 0; i < colors.size(); ++i) {
@@ -111,6 +146,8 @@ int main() {
         auto depth = device.CreateTexture(UHardwareGBuffer::PooledDepthDesc(32, 32)); assert(depth);
         pass.depth.texture = depth.get(); pass.depth.load = ERHILoadOp::Clear;
         assert(device.BeginFrame());
+        const std::uint8_t materialPixel[]={64,128,192,255};
+        FRHITextureDesc materialDesc; materialDesc.width=materialDesc.height=1; materialDesc.initialData=materialPixel;
         const Vertex triangle[] = {{{-0.8f,-0.8f,0.5f},{0,0,1},{0,0}}, {{0.8f,-0.8f,0.5f},{0,0,1},{1,0}}, {{0,0.8f,0.5f},{0,0,1},{0.5f,1}}};
         const uint32_t indices[] = {0,1,2};
         FMeshInstanceData instance{}; instance.model = glm::mat4(1); instance.normal = glm::mat3(1);
@@ -124,9 +161,11 @@ int main() {
         FShaderParameterLayout layout; assert(device.BuildShaderParameterLayout(*pipeline, FBaseShader::Fields(), layout, error));
         auto commands = device.CreateCommandList(); assert(commands);
         commands->BeginRenderPass(pass); commands->SetPipeline(*pipeline);
+        auto materialTexture=device.CreateTexture(materialDesc); assert(materialTexture);
         commands->SetVertexInput(*verticesBuffer, desc.vertexLayout, indicesBuffer.get());
         commands->SetInstanceInput(*instanceBuffer, desc.instanceLayout, 0);
         FBaseShader::FParameters params{}; params.uViewProjection = glm::mat4(1); params.uShadingModel = 2;
+        params.uHasDiffuseTexture=1; params.uDiffuseTexture=materialTexture.get();
         commands->SetParameters(*pipeline, &params, layout); commands->DrawIndexedInstanced(3, 0, 1);
         FMeshInstanceData updated[] = {instance, instance}; updated[0].identities.x = 38;
         assert(device.UpdateBuffer(*instanceBuffer, updated, sizeof(updated)));
@@ -139,13 +178,17 @@ int main() {
         bool found = false;
         for (size_t i = 0; i + 8 <= identity.size(); i += 8) { uint32_t id; std::memcpy(&id, identity.data() + i, sizeof(id)); if (id == 38) found = true; }
         assert(found);
+        std::vector<uint8_t> albedo; assert(device.DebugReadbackTexture(*colors[3],albedo,error));
+        bool sampled=false;
+        for (size_t i=0;i+16<=albedo.size();i+=16) { float red=0; std::memcpy(&red,albedo.data()+i,sizeof(red)); if (std::abs(red-64.0f/255.0f)<0.001f) { sampled=true; break; } }
+        assert(sampled);
     }
     {
         FRHIMeshUploadAdapter adapter; UGPUMeshCache cache(adapter); cache.SetDevice(&device);
         auto mesh = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(0.5f))); assert(mesh);
         auto oldTarget = device.CreateTexture(UHardwareGBuffer::PooledColorDesc(0, 32, 32)); assert(oldTarget);
-        const auto previousReleases = device.RetiredTextureReleaseCount();
         assert(device.BeginFrame());
+        const auto previousReleases = device.RetiredTextureReleaseCount();
         cache.Acquire(*mesh, device.ContextGeneration());
         mesh->vertices[0].position.x += 0.1f; mesh->MarkGeometryDirty();
         cache.Acquire(*mesh, device.ContextGeneration());

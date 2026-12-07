@@ -45,9 +45,11 @@ public:
     ~FOpenGLDevice() override;
     static glm::mat4 ClipSpaceCorrectionMatrix();
     glm::mat4 ClipSpaceCorrection() const override;
+    std::uint64_t GetUITextureHandle(FRHITexture& texture) override { return texture.NativeHandle(); }
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
+    std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc& desc, std::uint64_t handle) override { return std::make_unique<FOpenGLExternalTexture>(desc, static_cast<unsigned>(handle)); }
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
@@ -57,10 +59,13 @@ public:
     void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;
     void GeometryLimits(int&, int&) const override;
+    void RasterLightingLimits(int&, int&) const override;
     void RenderTargetLimits(int&, int&, int&) const override;
     std::uint64_t ContextGeneration() const override { return generation_; }
     bool IsContextActive() const override;
     FRHIFramebufferStats FramebufferStats() const override { return framebufferCache_->Stats(); }
+    unsigned AcquireFramebuffer(const FRHIRenderPassDesc& pass);
+    std::shared_ptr<FOpenGLFramebufferCache> FramebufferCache() const { return framebufferCache_; }
 private:
     std::shared_ptr<FOpenGLFramebufferCache> framebufferCache_;
     std::unique_ptr<FGlobalShaderMap> shaderMap_;

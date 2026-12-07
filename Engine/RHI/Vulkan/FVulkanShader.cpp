@@ -18,6 +18,7 @@ FShaderStages ShaderStages(const std::string& name) {
         {"ReflectionProbe", {false, true}},
         {"HardwareDepth", {false, false}},
         {"HardwareRaster", {true, true}},
+        {"PointShadow", {false, false}},
     };
     for (const auto& description : descriptions)
         if (name == description.name) return description.stages;
@@ -50,7 +51,7 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
         const std::string name = b.name && *b.name ? b.name : (b.type_description && b.type_description->type_name ? b.type_description->type_name : "");
         if (b.set != expectedSet) { err = "SPIR-V descriptor set does not match shader stage: " + name; ok = false; break; }
         auto existing = std::find_if(out.bindings.begin(), out.bindings.end(), [&](const auto& x) { return x.set == b.set && x.name == name; });
-        if (existing == out.bindings.end()) out.bindings.push_back({name, b.set, b.binding, static_cast<uint32_t>(b.descriptor_type), b.count, b.block.padded_size});
+        if (existing == out.bindings.end()) out.bindings.push_back({name, b.set, b.binding, static_cast<uint32_t>(b.descriptor_type), b.count, b.block.padded_size, b.image.dim == SpvDimCube});
         else if (existing->binding != b.binding || existing->descriptorType != static_cast<uint32_t>(b.descriptor_type) || existing->count != b.count) {
             err = "inconsistent SPIR-V descriptor: " + name; ok = false;
         }

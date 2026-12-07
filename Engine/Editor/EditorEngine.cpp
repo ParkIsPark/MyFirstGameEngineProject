@@ -1261,7 +1261,7 @@ void EditorEngine::DrawViewport()
     UWorld& world = ActiveWorld();
     const ACamera& cam = renderedCamera_;
     const bool shown = viewportShown_ && renderedWorld_ == &world;
-    if (shown) ImGui::Image((ImTextureID)(intptr_t)viewportTarget_.ColorTexture(), avail, ImVec2(0, 1), ImVec2(1, 0));
+    if (shown && viewportTarget_.ColorResource()) ImGui::Image((ImTextureID)(intptr_t)worldRenderer_.GetUITextureHandle(*viewportTarget_.ColorResource()), avail, ImVec2(0, 1), ImVec2(1, 0));
     else { flying_ = false; return; }
     const ImVec2 imageMin = ImGui::GetItemRectMin();
     viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;

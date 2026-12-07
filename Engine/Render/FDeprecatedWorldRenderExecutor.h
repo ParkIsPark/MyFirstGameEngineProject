@@ -17,10 +17,13 @@ struct FDeprecatedWorldRenderExecutorStats
 class IDeprecatedWorldRenderExecutor : public IWorldRenderExecutor
 {
 public:
+    bool Execute(const FWorldRenderRequest& request) final;
     virtual bool Ready() const noexcept = 0;
     virtual ELegacyRendererOverride OverrideKind() const noexcept = 0;
     virtual const FDeprecatedWorldRenderExecutorStats& LifecycleStats()
         const noexcept = 0;
+protected:
+    virtual bool ExecuteBound(const FWorldRenderRequest& request) = 0;
 };
 
 // Developer-only seam for the retained educational whole-frame renderers.

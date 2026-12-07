@@ -12,6 +12,7 @@ enum class ERHITextureAddress { ClampToEdge, Repeat };
 enum class ERHIBufferUsage { Vertex, Index, Instance };
 enum class ERHIAttributeType { Float, UnsignedInt, UnsignedByte };
 enum class ERHIDepthCompare { Less, Equal, Always };
+enum class ERHIAccess { Undefined, RenderTarget, DepthWrite, DepthRead, ShaderRead, TransferSrc, TransferDst, Present };
 enum class ERHIPolygonMode { Fill, Line };
 enum class ERHICullMode { None, Back };
 enum class ERHIFrontFace { CCW, CW };

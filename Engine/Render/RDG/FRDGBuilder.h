@@ -12,7 +12,8 @@ class FRDGBuilder {
 public:
     FRDGBuilder(FRHIDevice& device, FRDGResourcePool& pool, std::uint64_t contextGeneration);
     FRDGTextureHandle CreateTexture(const FRHITextureDesc& desc, const char* name);
-    FRDGTextureHandle RegisterExternalTexture(FRHITexture* texture, const char* name);
+    FRDGTextureHandle RegisterExternalTexture(FRHITexture* texture, const char* name,
+        ERHIAccess initial = ERHIAccess::Undefined, ERHIAccess final = ERHIAccess::Undefined);
     FRDGTextureHandle FindExternalTexture(FRHITexture* texture) const;
     void QueueTextureExtraction(FRDGTextureHandle, FRHITexture** out);
     template<class P, class L> FRDGPass* AddPass(const char* name, const P* params, ERDGPassFlags flags, L&& lambda) {
@@ -36,14 +37,17 @@ private:
     struct FTexture {
         FRHITextureDesc desc; std::string name; FRHITexture* texture = nullptr;
         bool external = false, extracted = false, acquired = false, pinned = false;
+        ERHIAccess initial = ERHIAccess::Undefined, final = ERHIAccess::Undefined;
         int first = -1, last = -1;
     };
     struct FExtraction { FRDGTextureHandle handle; FRHITexture** output; };
+    struct FTransition { std::uint32_t texture; ERHIAccess before, after; };
     void Validate(FRDGTextureHandle) const;
     void Compile();
     FRHIDevice& device_; FRDGResourcePool& pool_; std::uint64_t generation_;
     std::vector<FTexture> textures_; std::vector<std::unique_ptr<FRDGPass>> passes_;
     std::unordered_map<FRHITexture*,FRDGTextureHandle> external_;
     std::vector<FExtraction> extractions_; std::vector<bool> live_;
+    std::vector<std::vector<FTransition>> transitions_, finalTransitions_;
     std::string dump_; bool compiled_=false, executed_=false;
 };

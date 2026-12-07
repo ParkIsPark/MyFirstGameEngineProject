@@ -5,7 +5,7 @@
 #include "VulkanInclude.h"
 VkFormat VulkanTextureFormat(ERHIPixelFormat format);
 struct FBufferHandles { VkBuffer buffer = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; };
-struct FImageHandles { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; };
+struct FImageHandles { VkImage image = VK_NULL_HANDLE; VkDeviceMemory memory = VK_NULL_HANDLE; VkImageView view = VK_NULL_HANDLE; VkImageView faces[6]{}; };
 struct FBufferOwner {
     VkDevice device = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -39,5 +39,5 @@ private:
 };
 
 void DestroyImage(VkDevice device, FImageHandles image);
-bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels = 1);
-void TransitionImage(VkCommandBuffer command, VkImage image, VkImageAspectFlags aspect, uint32_t baseMip, uint32_t levels, VkImageLayout oldLayout, VkImageLayout newLayout);
+bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels = 1, bool cube = false);
+void TransitionImage(VkCommandBuffer command, VkImage image, VkImageAspectFlags aspect, uint32_t baseMip, uint32_t levels, VkImageLayout oldLayout, VkImageLayout newLayout, uint32_t layers = 1);

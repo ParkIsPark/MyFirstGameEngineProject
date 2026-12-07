@@ -22,14 +22,16 @@ FVulkanTexture::~FVulkanTexture() {
     }
 }
 void DestroyImage(VkDevice device, FImageHandles image) {
+    for (auto face : image.faces) if (face) vkDestroyImageView(device, face, nullptr);
     if (image.view) vkDestroyImageView(device, image.view, nullptr);
     if (image.image) vkDestroyImage(device, image.image, nullptr);
     if (image.memory) vkFreeMemory(device, image.memory, nullptr);
 }
 bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, VkImageUsageFlags usage,
-                       VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels) {
+                       VkImageAspectFlags aspect, FImageHandles& out, uint32_t mipLevels, bool cube) {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO}; info.imageType = VK_IMAGE_TYPE_2D;
-    info.format = format; info.extent = {extent.width, extent.height, 1}; info.mipLevels = mipLevels; info.arrayLayers = 1;
+    info.format = format; info.extent = {extent.width, extent.height, 1}; info.mipLevels = mipLevels; info.arrayLayers = cube ? 6u : 1u;
+    if (cube) info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     info.samples = VK_SAMPLE_COUNT_1_BIT; info.tiling = VK_IMAGE_TILING_OPTIMAL; info.usage = usage;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE; info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     if (vkCreateImage(owner.device, &info, nullptr, &out.image) != VK_SUCCESS) return false;
@@ -42,14 +44,18 @@ bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, 
     VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocate.allocationSize = req.size; allocate.memoryTypeIndex = type;
     if (vkAllocateMemory(owner.device, &allocate, nullptr, &out.memory) != VK_SUCCESS ||
         vkBindImageMemory(owner.device, out.image, out.memory, 0) != VK_SUCCESS) { DestroyImage(owner.device, out); out = {}; return false; }
-    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = out.image; view.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    view.format = format; view.subresourceRange = {aspect, 0, mipLevels, 0, 1};
+    VkImageViewCreateInfo view{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO}; view.image = out.image; view.viewType = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+    view.format = format; view.subresourceRange = {aspect, 0, mipLevels, 0, cube ? 6u : 1u};
     if (vkCreateImageView(owner.device, &view, nullptr, &out.view) != VK_SUCCESS) { DestroyImage(owner.device, out); out = {}; return false; }
+    if (cube) for (uint32_t face=0; face<6; ++face) {
+        view.viewType=VK_IMAGE_VIEW_TYPE_2D; view.subresourceRange={aspect,0,1,face,1};
+        if (vkCreateImageView(owner.device,&view,nullptr,&out.faces[face]) != VK_SUCCESS) { DestroyImage(owner.device,out); out={}; return false; }
+    }
     return true;
 }
 
 void TransitionImage(VkCommandBuffer command, VkImage image, VkImageAspectFlags aspect, uint32_t baseMip, uint32_t levels,
-                     VkImageLayout oldLayout, VkImageLayout newLayout) {
+                     VkImageLayout oldLayout, VkImageLayout newLayout, uint32_t layers) {
     VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     barrier.srcStageMask = oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     barrier.srcAccessMask = oldLayout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -57,7 +63,7 @@ void TransitionImage(VkCommandBuffer command, VkImage image, VkImageAspectFlags 
     barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
     barrier.oldLayout = oldLayout; barrier.newLayout = newLayout;
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    barrier.image = image; barrier.subresourceRange = {aspect, baseMip, levels, 0, 1};
+    barrier.image = image; barrier.subresourceRange = {aspect, baseMip, levels, 0, layers};
     VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.imageMemoryBarrierCount = 1; dependency.pImageMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(command, &dependency);
 }

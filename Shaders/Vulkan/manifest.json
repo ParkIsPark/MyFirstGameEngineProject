@@ -51,6 +51,18 @@
           "defines": []
         }
       ]
+    },
+    {
+      "name": "PointShadow",
+      "stages": [
+        "vert"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     }
   ]
 }

@@ -7,6 +7,7 @@ class FRHICommandList
 {
 public:
     virtual ~FRHICommandList() = default;
+    virtual void Transition(FRHITexture&, ERHIAccess before, ERHIAccess after) = 0;
     virtual void BeginRenderPass(const FRHIRenderPassDesc&) = 0;
     virtual void EndRenderPass() = 0;
     virtual void SetPipeline(FRHIGraphicsPipeline&) = 0;

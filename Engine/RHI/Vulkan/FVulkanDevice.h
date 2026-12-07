@@ -48,6 +48,7 @@ class FVulkanCommandList final : public FRHICommandList {
 public:
     explicit FVulkanCommandList(FVulkanDevice& device);
     ~FVulkanCommandList() override;
+    void Transition(FRHITexture&, ERHIAccess, ERHIAccess) override;
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;
     void SetPipeline(FRHIGraphicsPipeline&) override;

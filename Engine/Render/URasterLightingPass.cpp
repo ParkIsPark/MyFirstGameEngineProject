@@ -4,31 +4,24 @@
 #include "FRenderQuality.h"
 #include "FRenderScene.h"
 #include "FRenderTarget.h"
-#include "FPixelUnpackGuard.h"
 #include "Shaders/RasterLightingShaders.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include "UHardwareGBuffer.h"
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
-#include "FOpenGLDevice.h"
 #include "FGlobalShaderMap.h"
-#include "FOpenGLCommandList.h"
-#include "FOpenGLStateScope.h"
 
-#include <GL/glew.h>
 
 #include "stb_image.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <sstream>
 
 namespace
 {
 constexpr int TextureUnitCount = 10;
 constexpr int ShaderPointLightCapacity = 16;
-constexpr int OpenGLErrorDrainLimit = 16;
 
 std::uint64_t EnvironmentStamp(const std::string& path)
 {
@@ -60,53 +53,6 @@ std::uint64_t LightOverflowSignature(const FRenderScene& scene,
     return hash;
 }
 
-bool CollectError(const char* operation, std::string* diagnostic)
-{
-    const GLenum error = glGetError();
-    if (error == GL_NO_ERROR) return true;
-    if (diagnostic)
-    {
-        std::ostringstream stream;
-        stream << operation << " produced OpenGL error 0x" << std::hex << error;
-        *diagnostic = stream.str();
-    }
-    return false;
-}
-
-bool DrainPreexistingErrors(std::string* diagnostic)
-{
-    for (int attempt = 0; attempt < OpenGLErrorDrainLimit; ++attempt)
-        if (glGetError() == GL_NO_ERROR) return true;
-    if (diagnostic)
-        *diagnostic = "HDRI upload could not drain the pre-existing OpenGL error queue";
-    return false;
-}
-
-bool CollectUploadErrors(const char* operation, std::string* diagnostic)
-{
-    GLenum first = GL_NO_ERROR;
-    bool drained = false;
-    for (int attempt = 0; attempt < OpenGLErrorDrainLimit; ++attempt)
-    {
-        const GLenum error = glGetError();
-        if (error == GL_NO_ERROR)
-        {
-            drained = true;
-            break;
-        }
-        if (first == GL_NO_ERROR) first = error;
-    }
-    if (first == GL_NO_ERROR) return true;
-    if (diagnostic)
-    {
-        std::ostringstream stream;
-        stream << operation << " produced OpenGL error 0x" << std::hex << first;
-        if (!drained) stream << " (error queue did not drain within "
-                             << std::dec << OpenGLErrorDrainLimit << " reads)";
-        *diagnostic = stream.str();
-    }
-    return false;
-}
 } // namespace
 
 URasterLightingPass::~URasterLightingPass() noexcept
@@ -115,40 +61,28 @@ URasterLightingPass::~URasterLightingPass() noexcept
 }
 
 bool URasterLightingPass::Init(std::uint64_t contextGeneration,
-                               std::string* diagnostic)
-{
-    if (IsReady() && contextGeneration_ == contextGeneration &&
-        contextGeneration == ActiveRenderTargetContextGeneration()) return true;
-    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration)
-        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration);
-    return Init(contextGeneration, *compatibilityDevice_, diagnostic);
-}
-
-bool URasterLightingPass::Init(std::uint64_t contextGeneration,
                                FRHIDevice& device, std::string* diagnostic)
 {
-    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration() ||
+    if (contextGeneration == 0 || !device.IsContextActive() ||
         device.ContextGeneration() != contextGeneration) {
         if (diagnostic) *diagnostic = "Raster lighting context generation does not match the active context";
         return false;
     }
-    if (IsReady() && contextGeneration_ == contextGeneration) return true;
+    if (IsReady() && contextGeneration_ == contextGeneration && device_ == &device) return true;
+    if (IsReady()) Shutdown();
     if (contextGeneration_ != 0 && contextGeneration_ != contextGeneration) ForgetCurrentResources();
-    FOpenGLStateScope restore;
-    GLint fragmentUniformComponents = 0, geometryUniformComponents = 0, fragmentTextureUnits = 0;
-    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &fragmentUniformComponents);
-    glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS, &geometryUniformComponents);
-    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &fragmentTextureUnits);
-    if (fragmentTextureUnits < TextureUnitCount || fragmentUniformComponents < 160 || geometryUniformComponents < 160) {
-        if (diagnostic) *diagnostic = "Raster lighting requires 10 fragment texture units and sufficient GL3.3 uniforms";
+    int uniformComponents = 0, textureUnits = 0;
+    device.RasterLightingLimits(uniformComponents, textureUnits);
+    if (textureUnits < TextureUnitCount || uniformComponents < 160) {
+        if (diagnostic) *diagnostic = "Raster lighting requires 10 fragment texture units and sufficient uniforms";
         return false;
     }
     std::string error; auto* map=device.GlobalShaderMap();
     if (!map || !map->Init(device,error) || !TShaderRef<FLightingShader>(*map)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader unavailable" : error; return false; }
-    pointLightLimit_ = std::min(ShaderPointLightCapacity,
-        std::max(1, (std::min(fragmentUniformComponents, geometryUniformComponents) - 64) / 6));
+    pointLightLimit_ = std::min(ShaderPointLightCapacity, std::max(1, (uniformComponents - 64) / 6));
     stats_.pointLightLimit = static_cast<std::size_t>(pointLightLimit_);
     contextGeneration_ = contextGeneration;
+    device_ = &device;
     initialized_ = true;
     if (diagnostic) diagnostic->clear();
     return true;
@@ -158,78 +92,33 @@ bool URasterLightingPass::Resize(int width, int height,
                                  std::uint64_t contextGeneration,
                                  std::string* diagnostic)
 {
-    if (width <= 0 || height <= 0 || contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
+    if (width <= 0 || height <= 0 || !device_ || !device_->IsContextActive() ||
+        contextGeneration != contextGeneration_ || device_->ContextGeneration() != contextGeneration)
     {
         if (diagnostic) *diagnostic = "Raster lighting rejected invalid output size/context";
         return false;
     }
-    if (!Init(contextGeneration, diagnostic)) return false;
-    if (framebuffer_ && width_ == width && height_ == height &&
-        contextGeneration_ == contextGeneration)
+    if (environmentAmbientTexture_ && unshadowedDirectTexture_ && width_ == width && height_ == height)
         return true;
-
-    FOpenGLStateScope restore;
-    GLint maxTextureSize = 0;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
-    if (width > maxTextureSize || height > maxTextureSize)
-    {
-        if (diagnostic) *diagnostic = "Raster lighting output exceeds GL_MAX_TEXTURE_SIZE";
+    int attachments=0, drawBuffers=0, maxTextureSize=0;
+    device_->RenderTargetLimits(attachments, drawBuffers, maxTextureSize);
+    if (width > maxTextureSize || height > maxTextureSize || attachments < 2 || drawBuffers < 2) {
+        if (diagnostic) *diagnostic = "Raster lighting output exceeds device limits";
         return false;
     }
-    FPixelUnpackGuard unpack;
-    glActiveTexture(GL_TEXTURE0); // Captured by FOpenGLStateScope; never touch caller unit 10+.
-    unsigned candidateFramebuffer = 0;
-    unsigned candidateTextures[2] = {};
-    glGenFramebuffers(1, &candidateFramebuffer);
-    glGenTextures(2, candidateTextures);
-    stats_.resourceAllocations += (candidateFramebuffer ? 1u : 0u) +
-        (candidateTextures[0] ? 1u : 0u) + (candidateTextures[1] ? 1u : 0u);
-    for (unsigned texture : candidateTextures)
-    {
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0,
-                     GL_RGBA, GL_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, candidateFramebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
-                           GL_TEXTURE_2D, candidateTextures[0], 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1,
-                           GL_TEXTURE_2D, candidateTextures[1], 0);
-    const GLenum candidateDrawBuffers[2] = {
-        GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, candidateDrawBuffers);
-    const bool complete = candidateFramebuffer && candidateTextures[0] &&
-        candidateTextures[1] &&
-        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    if (!complete)
-    {
-        glDeleteTextures(2, candidateTextures);
-        stats_.releasedResources += (candidateTextures[0] ? 1u : 0u) +
-            (candidateTextures[1] ? 1u : 0u);
-        if (candidateFramebuffer) { glDeleteFramebuffers(1, &candidateFramebuffer); ++stats_.releasedResources; }
-        if (diagnostic) *diagnostic = "Raster lighting HDR framebuffer is incomplete";
+    FRHITextureDesc desc;
+    desc.width=width; desc.height=height; desc.format=ERHIPixelFormat::RGBA16F; desc.renderTarget=true;
+    auto ambient=device_->CreateTexture(desc);
+    auto direct=device_->CreateTexture(desc);
+    stats_.resourceAllocations += (ambient ? 1u : 0u) + (direct ? 1u : 0u);
+    if (!ambient || !direct) {
+        stats_.releasedResources += (ambient ? 1u : 0u) + (direct ? 1u : 0u);
+        if (diagnostic) *diagnostic = "Raster lighting output allocation failed";
         return false;
     }
-    if (!CollectError("Raster lighting resize", diagnostic))
-    {
-        glDeleteTextures(2, candidateTextures);
-        stats_.releasedResources += (candidateTextures[0] ? 1u : 0u) +
-            (candidateTextures[1] ? 1u : 0u);
-        glDeleteFramebuffers(1, &candidateFramebuffer);
-        stats_.releasedResources += candidateFramebuffer ? 1u : 0u;
-        return false;
-    }
-    if (environmentAmbientTexture_) { glDeleteTextures(1, &environmentAmbientTexture_); ++stats_.releasedResources; }
-    if (unshadowedDirectTexture_) { glDeleteTextures(1, &unshadowedDirectTexture_); ++stats_.releasedResources; }
-    if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++stats_.releasedResources; }
-    framebuffer_ = candidateFramebuffer;
-    environmentAmbientTexture_ = candidateTextures[0];
-    unshadowedDirectTexture_ = candidateTextures[1];
+    stats_.releasedResources += (environmentAmbientTexture_ ? 1u : 0u) + (unshadowedDirectTexture_ ? 1u : 0u);
+    environmentAmbientTexture_=std::move(ambient);
+    unshadowedDirectTexture_=std::move(direct);
     width_ = width;
     height_ = height;
     ++resourceRevision_;
@@ -247,9 +136,8 @@ bool URasterLightingPass::LoadEnvironmentTexture(
         return true;
     if (path.empty())
     {
-        const bool changed = environmentTexture_ != 0;
-        if (environmentTexture_) { glDeleteTextures(1, &environmentTexture_); ++stats_.releasedResources; }
-        environmentTexture_ = 0;
+        const bool changed = bool(environmentTexture_);
+        if (environmentTexture_) { environmentTexture_.reset(); ++stats_.releasedResources; }
         environmentPath_.clear();
         environmentStamp_ = 0;
         if (changed) ++environmentRevision_;
@@ -262,13 +150,12 @@ bool URasterLightingPass::LoadEnvironmentTexture(
     float* pixels = stbi_loadf(path.c_str(), &width, &height, &channels, 3);
     if (!pixels)
     {
-        const bool changed = environmentTexture_ != 0;
+        const bool changed = bool(environmentTexture_);
         const std::string warning = std::string("Raster lighting could not load HDRI '") +
             path + "': " + stbi_failure_reason();
         std::fprintf(stderr, "[Renderer] warning: %s; using the procedural sky\n",
                      warning.c_str());
-        if (environmentTexture_) { glDeleteTextures(1, &environmentTexture_); ++stats_.releasedResources; }
-        environmentTexture_ = 0;
+        if (environmentTexture_) { environmentTexture_.reset(); ++stats_.releasedResources; }
         environmentPath_ = path;
         environmentStamp_ = stamp;
         if (changed) ++environmentRevision_;
@@ -276,44 +163,29 @@ bool URasterLightingPass::LoadEnvironmentTexture(
         return true; // invalid environment image selects the procedural gradient
     }
 
-    if (!DrainPreexistingErrors(diagnostic))
-    {
-        stbi_image_free(pixels);
-        ++stats_.environmentTextureUploadFailures;
-        return false;
-    }
-    FPixelUnpackGuard unpack;
-    glActiveTexture(GL_TEXTURE0);
-    unsigned candidate = 0;
-    glGenTextures(1, &candidate);
-    stats_.resourceAllocations += candidate ? 1u : 0u;
-    glBindTexture(GL_TEXTURE_2D, candidate);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, width, height, 0,
-                 GL_RGB, GL_FLOAT, pixels);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    FRHITextureDesc desc;
+    desc.width = width; desc.height = height; desc.format = ERHIPixelFormat::RGB16F;
+    desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
+    desc.addressU = ERHITextureAddress::Repeat;
+    desc.addressV = ERHITextureAddress::ClampToEdge;
+    desc.initialData = pixels;
+    auto candidate = device_->CreateTexture(desc);
     stbi_image_free(pixels);
-
+    stats_.resourceAllocations += candidate ? 1u : 0u;
     const bool injectedFailure = failNextEnvironmentTextureUploadForTesting_;
     failNextEnvironmentTextureUploadForTesting_ = false;
-    if (injectedFailure || !candidate ||
-        !CollectUploadErrors("HDRI texture upload", diagnostic))
+    if (injectedFailure || !candidate)
     {
-        if (candidate) { glDeleteTextures(1, &candidate); ++stats_.releasedResources; }
-        if (injectedFailure && diagnostic)
-            *diagnostic = "Injected HDRI texture upload failure";
+        if (candidate) { candidate.reset(); ++stats_.releasedResources; }
+        if (diagnostic) *diagnostic = injectedFailure ? "Injected HDRI texture upload failure" : "HDRI texture upload failed";
         ++stats_.environmentTextureUploadFailures;
         return false;
     }
-
-    const unsigned previous = environmentTexture_;
-    environmentTexture_ = candidate;
+    if (environmentTexture_) { environmentTexture_.reset(); ++stats_.releasedResources; }
+    environmentTexture_ = std::move(candidate);
     environmentPath_ = path;
     environmentStamp_ = stamp;
     ++environmentRevision_;
-    if (previous) { glDeleteTextures(1, &previous); ++stats_.releasedResources; }
     ++stats_.environmentTextureUploads;
     (void)contextGeneration;
     if (diagnostic) diagnostic->clear();
@@ -324,8 +196,10 @@ bool URasterLightingPass::PrepareEnvironment(
     const FRenderScene& scene, std::uint64_t contextGeneration,
     std::string* diagnostic)
 {
-    if (!Init(contextGeneration, diagnostic)) return false;
-    FOpenGLStateScope restore;
+    if (!device_ || !device_->IsContextActive() || contextGeneration_ != contextGeneration) {
+        if (diagnostic) *diagnostic = "Raster lighting is not initialized for this context";
+        return false;
+    }
     return LoadEnvironmentTexture(scene.environment.skyPath,
                                   contextGeneration, diagnostic);
 }
@@ -337,16 +211,20 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
                                  FRasterLightingOutput& output,
                                  std::string* diagnostic)
 {
-    if (contextGeneration == 0 || contextGeneration != ActiveRenderTargetContextGeneration()) {
+    if (!device_ || !device_->IsContextActive() || contextGeneration_ != contextGeneration) {
         output = {};
-        if (diagnostic) *diagnostic = "Raster lighting context generation does not match the active context";
+        if (diagnostic) *diagnostic = "Raster lighting is not initialized for this context";
         return false;
     }
-    if (!Init(contextGeneration, diagnostic)) { output = {}; return false; }
-    if (!compatibilityDevice_ || compatibilityDevice_->ContextGeneration() != contextGeneration)
-        compatibilityDevice_ = std::make_shared<FOpenGLDevice>(contextGeneration);
-    FOpenGLCommandList commands(contextGeneration);
-    return Render(scene, quality, gbuffer, contextGeneration, output, *compatibilityDevice_, commands, diagnostic);
+    auto commands=device_->CreateCommandList();
+    if (!commands) { output = {}; if (diagnostic) *diagnostic = "Raster lighting command list unavailable"; return false; }
+    const bool ok=Render(scene, quality, gbuffer, contextGeneration, output, *device_, *commands, diagnostic);
+    if (ok) { // Legacy GL callers and ray tests consume native texture names.
+        output.environmentAmbientTarget.identity=EnvironmentAmbientTexture();
+        output.unshadowedDirectTarget.identity=UnshadowedDirectTexture();
+        output.emissiveTarget.identity=gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive)->NativeHandle();
+    }
+    return ok;
 }
 
 bool URasterLightingPass::Render(const FRenderScene& scene,
@@ -360,7 +238,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
                                  const FPointShadowParameters* shadow)
 {
     output = {};
-    if (device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
+    if (device_ != &device || device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
         gbuffer.ContextGeneration() != contextGeneration ||
         !Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
     if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
@@ -370,7 +248,8 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader map unavailable" : error; return false; }
     TShaderRef<FLightingShader> shader(*map);
     if (!shader) { if (diagnostic) *diagnostic="Raster lighting shader unavailable"; return false; }
-    FRHIRenderPassDesc pass; pass.framebuffer=framebuffer_; pass.width=width_; pass.height=height_;
+    FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
+    pass.colors={{environmentAmbientTexture_.get(),ERHILoadOp::DontCare},{unshadowedDirectTexture_.get(),ERHILoadOp::DontCare}};
     commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
@@ -384,7 +263,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     params.uEmissive=gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive);
     params.uDepth=gbuffer.DepthResource();
     if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormalModel || !params.uAlbedoShininess || !params.uSpecularMirror || !params.uPrecomputedLighting || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
-    FOpenGLExternalTexture sky(FRHITextureDesc{},environmentTexture_); params.uSky=&sky;
+    params.uSky=environmentTexture_.get();
     params.uHasSky=environmentTexture_ ? 1 : 0; params.uDepthView=quality.depthView ? 1 : 0;
     params.uEye=scene.camera.eye; params.uCameraRight=scene.camera.right; params.uCameraUp=scene.camera.up; params.uCameraBackward=scene.camera.backward;
     params.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
@@ -419,9 +298,9 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }
     ++stats_.lightingPasses;
     output.valid=true;
-    output.environmentAmbientTarget={static_cast<std::uint64_t>(environmentAmbientTexture_),width_,height_,true};
-    output.unshadowedDirectTarget={static_cast<std::uint64_t>(unshadowedDirectTexture_),width_,height_,true};
-    output.emissiveTarget={static_cast<std::uint64_t>(gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive)->NativeHandle()),width_,height_,true};
+    output.environmentAmbientTarget={0,width_,height_,true};
+    output.unshadowedDirectTarget={0,width_,height_,true};
+    output.emissiveTarget={0,width_,height_,true};
     if (diagnostic) diagnostic->clear();
     return true;
 }
@@ -433,40 +312,36 @@ void URasterLightingPass::Shutdown() noexcept
         FlushRenderingCommands();
         return;
     }
-    if (contextGeneration_ != 0 &&
-        contextGeneration_ == ActiveRenderTargetContextGeneration())
+    if (contextGeneration_ != 0 && device_ && device_->IsContextActive() &&
+        contextGeneration_ == device_->ContextGeneration())
         DeleteCurrentResources();
     else
         ForgetCurrentResources();
-    compatibilityDevice_.reset();
 }
 
 void URasterLightingPass::DeleteCurrentResources() noexcept
 {
-    if (environmentTexture_) { glDeleteTextures(1, &environmentTexture_); ++stats_.releasedResources; }
-    if (environmentAmbientTexture_) { glDeleteTextures(1, &environmentAmbientTexture_); ++stats_.releasedResources; }
-    if (unshadowedDirectTexture_) { glDeleteTextures(1, &unshadowedDirectTexture_); ++stats_.releasedResources; }
-    if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++stats_.releasedResources; }
+    if (environmentTexture_) { environmentTexture_.reset(); ++stats_.releasedResources; }
+    if (environmentAmbientTexture_) { environmentAmbientTexture_.reset(); ++stats_.releasedResources; }
+    if (unshadowedDirectTexture_) { unshadowedDirectTexture_.reset(); ++stats_.releasedResources; }
     ForgetCurrentResources();
 }
 
 std::uint64_t URasterLightingPass::ResourceIdentity() const
 {
     std::uint64_t value = 1469598103934665603ull;
-    for (unsigned name : {framebuffer_,
-                          environmentAmbientTexture_, unshadowedDirectTexture_,
-                          environmentTexture_})
-        value = (value ^ name) * 1099511628211ull;
+    for (const FRHITexture* texture : {environmentAmbientTexture_.get(), unshadowedDirectTexture_.get(), environmentTexture_.get()})
+        value = (value ^ (texture ? texture->ResourceId() : 0)) * 1099511628211ull;
     return value;
 }
 
 void URasterLightingPass::ForgetCurrentResources() noexcept
 {
     initialized_ = false;
-    framebuffer_ = 0;
-    environmentAmbientTexture_ = 0;
-    unshadowedDirectTexture_ = 0;
-    environmentTexture_ = 0;
+    environmentAmbientTexture_.reset();
+    unshadowedDirectTexture_.reset();
+    environmentTexture_.reset();
+    device_ = nullptr;
     width_ = height_ = 0;
     contextGeneration_ = 0;
     environmentPath_.clear();

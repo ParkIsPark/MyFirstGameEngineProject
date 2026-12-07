@@ -96,6 +96,19 @@ static unsigned TestMaterialTexture(const UHardwareRasterizer& rasterizer, const
     auto* texture=rasterizer.MaterialTextureForTesting(material); return texture ? texture->NativeHandle() : 0;
 }
 // GL-only test bridge: production G-buffer exposes RHI attachments, not FBO names.
+static GLuint TestLightingFramebuffer(const URasterLightingPass& lighting) {
+    static GLuint name=0;
+    if (!name) glGenFramebuffers(1,&name);
+    GLint oldDraw=0, oldRead=0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
+    glBindFramebuffer(GL_FRAMEBUFFER,name);
+    auto* ambient=lighting.EnvironmentAmbientResource(); auto* direct=lighting.UnshadowedDirectResource();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ambient ? ambient->NativeHandle() : 0,0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,direct ? direct->NativeHandle() : 0,0);
+    const GLenum attachments[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,attachments);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead);
+    return name;
+}
 static GLuint TestGBufferFramebuffer(const UHardwareGBuffer& buffer) {
     static GLuint name=0;
     if (!name) glGenFramebuffers(1,&name);
@@ -1098,13 +1111,14 @@ public:
         UGPUMeshCache cache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
+        FOpenGLDevice lightingDevice(ContextGeneration());
         URasterLightingPass lighting;
         UHybridPresentationPass presentation;
         FRenderQuality quality;
         std::string diagnostic;
         check("lighting shaders compile and link",
-              lighting.Init(ContextGeneration(), &diagnostic) &&
-              presentation.Init(ContextGeneration(), &diagnostic) &&
+              lighting.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
+              presentation.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Resize(64, 64, ContextGeneration(), &diagnostic));
         check("lighting output allocation",
               lighting.Resize(64, 64, ContextGeneration(), &diagnostic));
@@ -1181,7 +1195,7 @@ public:
         const bool hostileLightingOK = restoredHostileGeometry && lighting.Render(
             scene, quality, gbuffer, ContextGeneration(), hostileLit, &diagnostic);
         float hostileLightingPixel[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, hostileLightingPixel);
         float hostileDirectPixel[4] = {};
@@ -1399,7 +1413,7 @@ public:
             if (probe.valid)
             {
                 float pixel[4] = {};
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
                 glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.environmentAmbient = glm::vec3(pixel[0], pixel[1], pixel[2]);
@@ -1893,7 +1907,7 @@ public:
         glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PrecomputedLighting)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudPrecomputed);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudLit);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -2653,6 +2667,7 @@ public:
         UGPUMeshCache meshCache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
+        FOpenGLDevice lightingDevice(ContextGeneration());
         URasterLightingPass lighting;
         UHybridPresentationPass presentation;
         UGL33RayTracingBackend rays;
@@ -2662,8 +2677,9 @@ public:
         quality.shadowSamples = 2;
         quality.shadowSoftness = 0.03f;
         std::string diagnostic;
+        check("ray-effects lighting initializes", lighting.Init(ContextGeneration(), lightingDevice, &diagnostic));
         check("ray-effects presentation initializes",
-              presentation.Init(ContextGeneration(), &diagnostic) &&
+              presentation.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Resize(64, 64, ContextGeneration(), &diagnostic));
         auto invalidRayMesh = [&](UMesh& mesh)
         {
@@ -5087,7 +5103,9 @@ public:
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 UHardwareGBuffer uploadGBuffer;
                 UHardwareRasterizer uploadRaster;
+                FOpenGLDevice uploadLightingDevice(ContextGeneration());
                 URasterLightingPass uploadLighting;
+                check("upload lighting initializes", uploadLighting.Init(ContextGeneration(), uploadLightingDevice, &diagnostic));
                 UGL33RayTracingBackend uploadRays;
                 UGPUMeshCache uploadMeshes(adapter);
                 Material textured = cubeMaterial;

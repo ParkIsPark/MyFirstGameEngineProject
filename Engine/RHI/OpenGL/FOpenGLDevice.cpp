@@ -1,5 +1,6 @@
 #include "FOpenGLDevice.h"
 #include "FOpenGLCommandList.h"
+#include "FOpenGLStateScope.h"
 #include "FGlobalShaderMap.h"
 #include "RenderingThread.h"
 #include <cassert>
@@ -135,6 +136,11 @@ glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
 }
 glm::mat4 FOpenGLDevice::ClipSpaceCorrection() const { return ClipSpaceCorrectionMatrix(); }
 bool FOpenGLDevice::IsContextActive() const { return Current(generation_); }
+unsigned FOpenGLDevice::AcquireFramebuffer(const FRHIRenderPassDesc& pass) {
+    assert(IsInRenderingThread());
+    FOpenGLStateScope restore;
+    return framebufferCache_->Acquire(pass);
+}
 std::unique_ptr<FRHICommandList> FOpenGLDevice::CreateCommandList() {
     assert(IsInRenderingThread());
     if (!Current(generation_)) return {};
@@ -332,6 +338,15 @@ void FOpenGLDevice::GeometryLimits(int& uniforms, int& textures) const
 { assert(IsInRenderingThread());
     glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS,&uniforms);
     glGetIntegerv(GL_MAX_GEOMETRY_TEXTURE_IMAGE_UNITS,&textures);
+}
+
+void FOpenGLDevice::RasterLightingLimits(int& uniforms, int& textures) const {
+    assert(IsInRenderingThread());
+    GLint fragment=0, geometry=0;
+    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &fragment);
+    glGetIntegerv(GL_MAX_GEOMETRY_UNIFORM_COMPONENTS, &geometry);
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &textures);
+    uniforms=std::min(fragment, geometry);
 }
 
 void FOpenGLDevice::RenderTargetLimits(int& attachments, int& drawBuffers, int& size) const {

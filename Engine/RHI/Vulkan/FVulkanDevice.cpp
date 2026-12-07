@@ -101,6 +101,7 @@ struct FVulkanDevice::FState {
     std::map<std::string, std::shared_ptr<FVulkanGraphicsPipeline::FDestinations>> parameterDestinations;
     FGlobalShaderMap shaderMap;
     std::unique_ptr<FRHITexture> whiteTexture;
+    std::unique_ptr<FRHITexture> whiteCube;
     std::map<std::string, VkSampler> samplers;
     uint64_t generation = 0;
     uint32_t lastDrainedMessages = 0;
@@ -147,7 +148,7 @@ struct FVulkanDevice::FState {
 
 struct FVulkanCommandList::FBindings {
     struct FBlock { uint32_t set, binding; std::vector<uint8_t> bytes; };
-    struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; };
+    struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; bool cube = false; };
     std::vector<FBlock> blocks;
     std::vector<FTexture> textures;
 };
@@ -241,18 +242,19 @@ bool FVulkanDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::
     const auto& desc = texture.Desc();
     const size_t stride = desc.format == ERHIPixelFormat::RGBA32F ? 16 :
         desc.format == ERHIPixelFormat::RGB16F || desc.format == ERHIPixelFormat::RGBA16F || desc.format == ERHIPixelFormat::RG32UI ? 8 : 4;
-    const size_t bytes = static_cast<size_t>(desc.width) * desc.height * stride;
+    const uint32_t layers=desc.cube ? 6u : 1u;
+    const size_t bytes = static_cast<size_t>(desc.width) * desc.height * stride * layers;
     FBufferHandles buffer{};
     if (!CreateNativeBuffer(*s.bufferOwner, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) { error = "Vulkan readback buffer allocation failed"; return false; }
     const VkImageAspectFlags aspect = desc.format == ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     const auto previous = native->layout;
     const bool ok = SubmitImmediate(s.device, s.queue, s.family, [&](VkCommandBuffer command) {
-        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, previous, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, 1};
+        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, previous, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layers);
+        VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, layers};
         copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
         vkCmdCopyImageToBuffer(command, native->handles_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, 1, &copy);
-        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, previous);
+        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, previous,layers);
     });
     void* mapped = nullptr;
     if (!ok || vkMapMemory(s.device, buffer.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
@@ -262,7 +264,7 @@ bool FVulkanDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::
     vkUnmapMemory(s.device, buffer.memory); DestroyBuffer(s.device, buffer);
     if (desc.format == ERHIPixelFormat::RGB8 || desc.format == ERHIPixelFormat::RGB16F) {
         const size_t component = desc.format == ERHIPixelFormat::RGB8 ? 1 : 2;
-        const size_t pixels = static_cast<size_t>(desc.width) * desc.height;
+        const size_t pixels = static_cast<size_t>(desc.width) * desc.height * layers;
         std::vector<uint8_t> packed(pixels * 3 * component);
         for (size_t i = 0; i < pixels; ++i) std::memcpy(packed.data() + i * 3 * component, out.data() + i * 4 * component, 3 * component);
         out = std::move(packed);
@@ -277,7 +279,7 @@ glm::mat4 FVulkanDevice::ClipSpaceCorrection() const {
 }
 std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc& desc) {
     auto& s = *state_;
-    if (!s.device || desc.width <= 0 || desc.height <= 0 || desc.cube) return nullptr;
+    if (!s.device || desc.width <= 0 || desc.height <= 0 || (desc.cube && desc.width != desc.height)) return nullptr;
     const VkFormat format = VulkanTextureFormat(desc.format);
     const bool depth = desc.format == ERHIPixelFormat::Depth24;
     uint32_t levels = 1;
@@ -288,7 +290,7 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
     if (desc.depthStencil) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     FImageHandles image{};
     const VkImageAspectFlags aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!CreateNativeImage(*s.bufferOwner, {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)}, format, usage, aspect, image, levels)) return nullptr;
+    if (!CreateNativeImage(*s.bufferOwner, {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)}, format, usage, aspect, image, levels, desc.cube)) return nullptr;
     auto texture = std::make_unique<FVulkanTexture>(desc, s.bufferOwner, image, levels);
     s.bufferOwner->liveImages.push_back(image);
     UpdateTextureAnisotropy(*texture, desc.anisotropy);
@@ -309,27 +311,35 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
         const size_t stride = desc.format == ERHIPixelFormat::RGBA32F ? 16 : desc.format == ERHIPixelFormat::RG32UI ? 8 : 4;
         const auto* source = static_cast<const uint8_t*>(desc.initialData); converted.assign(source, source + pixels * stride);
     }
+    if (desc.cube) { const auto face=converted; converted.reserve(face.size()*6); for (int i=1;i<6;++i) converted.insert(converted.end(),face.begin(),face.end()); }
     FBufferHandles staging{};
     if (!CreateNativeBuffer(*s.bufferOwner, converted.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging)) return nullptr;
     void* mapped = nullptr;
     if (vkMapMemory(s.device, staging.memory, 0, converted.size(), 0, &mapped) != VK_SUCCESS) { DestroyBuffer(s.device, staging); return nullptr; }
     std::memcpy(mapped, converted.data(), converted.size()); vkUnmapMemory(s.device, staging.memory);
-    const bool ok = SubmitImmediate(s.device, s.queue, s.family, [&](VkCommandBuffer command) {
-        TransitionImage(command, image.image, aspect, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, 1}; copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
+    const uint32_t layers=desc.cube ? 6u : 1u;
+    const auto record = [&](VkCommandBuffer command) {
+        TransitionImage(command, image.image, aspect, 0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,layers);
+        VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, layers}; copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
         vkCmdCopyBufferToImage(command, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         int width = desc.width, height = desc.height;
         for (uint32_t level = 1; level < levels; ++level) {
-            TransitionImage(command, image.image, aspect, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkImageBlit blit{}; blit.srcSubresource = {aspect, level - 1, 0, 1}; blit.dstSubresource = {aspect, level, 0, 1};
+            TransitionImage(command, image.image, aspect, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layers);
+            VkImageBlit blit{}; blit.srcSubresource = {aspect, level - 1, 0, layers}; blit.dstSubresource = {aspect, level, 0, layers};
             blit.srcOffsets[1] = {width, height, 1}; width = (std::max)(1, width / 2); height = (std::max)(1, height / 2); blit.dstOffsets[1] = {width, height, 1};
             vkCmdBlitImage(command, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
-            TransitionImage(command, image.image, aspect, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            TransitionImage(command, image.image, aspect, level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,layers);
         }
-        TransitionImage(command, image.image, aspect, levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    });
-    DestroyBuffer(s.device, staging);
+        TransitionImage(command, image.image, aspect, levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,layers);
+    };
+    bool ok=false;
+    if (s.begun) {
+        auto* active=s.activeCommands;
+        if (active && !active->SuspendForTransfer()) { DestroyBuffer(s.device,staging); return nullptr; }
+        record(s.slots[s.slot].command); s.slots[s.slot].staged.push_back(staging);
+        ok=!active || active->ResumeAfterTransfer();
+    } else { ok=SubmitImmediate(s.device,s.queue,s.family,record); DestroyBuffer(s.device,staging); }
     if (!ok) return nullptr;
     texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     return texture;
@@ -714,6 +724,11 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     FRHITextureDesc whiteDesc; whiteDesc.width = whiteDesc.height = 1; whiteDesc.initialData = white;
     s.whiteTexture = CreateTexture(whiteDesc);
     if (!s.whiteTexture) { error = "default white texture creation failed"; return false; }
+    const float farDepth=1.0f;
+    FRHITextureDesc cubeDesc; cubeDesc.width=cubeDesc.height=1; cubeDesc.cube=true;
+    cubeDesc.format=ERHIPixelFormat::Depth24; cubeDesc.depthStencil=true; cubeDesc.initialData=&farDepth;
+    s.whiteCube=CreateTexture(cubeDesc);
+    if (!s.whiteCube) { error="default depth cube creation failed"; return false; }
     return true;
 }
 void FVulkanDevice::WaitIdle() { if (state_->device) vkDeviceWaitIdle(state_->device); }
@@ -721,7 +736,7 @@ void FVulkanDevice::Shutdown() {
     auto& s = *state_;
     if (s.device) {
         vkDeviceWaitIdle(s.device);
-        s.whiteTexture.reset();
+        s.whiteTexture.reset(); s.whiteCube.reset();
         for (const auto& sampler : s.samplers) vkDestroySampler(s.device, sampler.second, nullptr);
         s.samplers.clear();
         if (s.pipelineCache) {
@@ -1031,6 +1046,37 @@ FVulkanCommandList::FVulkanCommandList(FVulkanDevice& device) : device_(device),
     if (!device_.state_->begun) error_ = "Vulkan command list requires an active frame";
 }
 FVulkanCommandList::~FVulkanCommandList() { if (rendering_) EndRenderPass(); }
+void FVulkanCommandList::Transition(FRHITexture& texture, ERHIAccess before, ERHIAccess after) {
+    auto& s=*device_.state_; auto* native=dynamic_cast<FVulkanTexture*>(&texture);
+    if (!s.begun || rendering_ || !native || !native->IsValidFor(s.bufferOwner)) { error_="invalid Vulkan transition or active render pass"; return; }
+    struct FAccess { VkPipelineStageFlags2 stage; VkAccessFlags2 access; VkImageLayout layout; };
+    const auto mapping=[](ERHIAccess access) -> FAccess {
+        switch(access) {
+        case ERHIAccess::RenderTarget:return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        case ERHIAccess::DepthWrite:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL};
+        case ERHIAccess::DepthRead:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
+        case ERHIAccess::ShaderRead:return {VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        case ERHIAccess::TransferSrc:return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
+        case ERHIAccess::TransferDst:return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_WRITE_BIT,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
+        case ERHIAccess::Present:return {VK_PIPELINE_STAGE_2_NONE,0,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR};
+        default:return {VK_PIPELINE_STAGE_2_NONE,0,VK_IMAGE_LAYOUT_UNDEFINED};
+        }
+    };
+    auto src=mapping(before), dst=mapping(after);
+    if (after==ERHIAccess::Undefined) { error_="cannot transition to undefined Vulkan access"; return; }
+    if (src.layout!=native->layout) {
+        src.layout=native->layout;
+        if (src.layout!=VK_IMAGE_LAYOUT_UNDEFINED) { src.stage=VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; src.access=VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT; }
+        else { src.stage=VK_PIPELINE_STAGE_2_NONE; src.access=0; }
+    }
+    VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    barrier.srcStageMask=src.stage; barrier.srcAccessMask=src.access; barrier.dstStageMask=dst.stage; barrier.dstAccessMask=dst.access;
+    barrier.oldLayout=src.layout; barrier.newLayout=dst.layout; barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    const VkImageAspectFlags aspect=texture.Desc().format==ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    barrier.image=native->handles_.image; barrier.subresourceRange={aspect,0,native->mipLevels,0,texture.Desc().cube ? 6u : 1u};
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dep.imageMemoryBarrierCount=1; dep.pImageMemoryBarriers=&barrier;
+    vkCmdPipelineBarrier2(s.slots[s.slot].command,&dep); native->layout=dst.layout;
+}
 void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
     auto& s = *device_.state_;
     if (!s.begun || rendering_) {
@@ -1058,8 +1104,10 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
         if (desc.depth.texture) {
             auto* target = dynamic_cast<FVulkanTexture*>(desc.depth.texture);
             if (!target || !target->IsValidFor(s.bufferOwner)) { error_ = "invalid Vulkan depth attachment"; return; }
-            TransitionImage(command, target->handles_.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, target->mipLevels, target->layout, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL);
-            target->layout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL; depth.imageView = target->handles_.view; depth.imageLayout = target->layout;
+            const auto depthLayout=target->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL ? target->layout : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            if (target->Desc().cube && desc.depth.cubeFace >= 6) { error_="invalid Vulkan cube face"; return; }
+            TransitionImage(command, target->handles_.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, target->mipLevels, target->layout, depthLayout,target->Desc().cube ? 6u : 1u);
+            target->layout = depthLayout; depth.imageView = target->Desc().cube ? target->handles_.faces[desc.depth.cubeFace] : target->handles_.view; depth.imageLayout = target->layout;
             depth.loadOp = load(desc.depth.load); depth.storeOp = desc.depth.store == ERHIStoreOp::Store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
             depth.clearValue.depthStencil = {desc.depth.clearDepth, 0};
         }
@@ -1067,7 +1115,8 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
         info.renderArea = {{desc.x, desc.y}, {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height)}};
         info.layerCount = 1; info.colorAttachmentCount = static_cast<uint32_t>(colors.size()); info.pColorAttachments = colors.data();
         info.pDepthAttachment = desc.depth.texture ? &depth : nullptr; vkCmdBeginRendering(command, &info);
-        VkViewport viewport{static_cast<float>(desc.x), static_cast<float>(desc.y + desc.height), static_cast<float>(desc.width), -static_cast<float>(desc.height), 0.0f, 1.0f};
+        const bool cubeDepth=desc.depth.texture && desc.depth.texture->Desc().cube;
+        VkViewport viewport{static_cast<float>(desc.x), static_cast<float>(cubeDepth ? desc.y : desc.y + desc.height), static_cast<float>(desc.width), static_cast<float>(cubeDepth ? desc.height : -desc.height), 0.0f, 1.0f};
         VkRect2D scissor = info.renderArea; vkCmdSetViewport(command, 0, 1, &viewport); vkCmdSetScissor(command, 0, 1, &scissor);
         vkCmdSetCullMode(command, VK_CULL_MODE_NONE); rendering_ = true; defaultTarget_ = false; activePass_ = desc; s.activeCommands = this; return;
     }
@@ -1142,7 +1191,7 @@ void FVulkanCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline) {
         if (binding.descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
             bindings_->blocks.push_back({binding.set, binding.binding, std::vector<uint8_t>(binding.blockSize, 0)});
         else if (binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-            bindings_->textures.push_back({binding.set, binding.binding, nullptr});
+            bindings_->textures.push_back({binding.set, binding.binding, nullptr, binding.cube});
     }
     vkCmdBindPipeline(device_.state_->slots[device_.state_->slot].command, VK_PIPELINE_BIND_POINT_GRAPHICS, native->pipeline);
     currentCull_ = native->cullMode;
@@ -1203,7 +1252,7 @@ void FVulkanCommandList::SetParameters(const FRHIGraphicsPipeline& pipeline, con
             if (destination.sampler) {
                 auto found = std::find_if(bindings_->textures.begin(), bindings_->textures.end(), [&](const auto& t) { return t.set == destination.set && t.binding == destination.binding; });
                 auto* texture = *reinterpret_cast<FRHITexture* const*>(source);
-                if (found == bindings_->textures.end() || (texture && !dynamic_cast<FVulkanTexture*>(texture))) { error_ = "invalid Vulkan texture parameter"; return; }
+                if (found == bindings_->textures.end() || (texture && (!dynamic_cast<FVulkanTexture*>(texture) || texture->Desc().cube != found->cube))) { error_ = "invalid Vulkan texture parameter"; return; }
                 found->texture = static_cast<FVulkanTexture*>(texture); continue;
             }
             auto found = std::find_if(bindings_->blocks.begin(), bindings_->blocks.end(), [&](const auto& b) { return b.set == destination.set && b.binding == destination.binding; });
@@ -1236,16 +1285,18 @@ void FVulkanCommandList::Push() {
     auto& s = *device_.state_; auto& slot = s.slots[s.slot];
     std::vector<FVulkanTexture*> transitions;
     for (const auto& binding : bindings_->textures) {
-        auto* texture = const_cast<FVulkanTexture*>(binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>(s.whiteTexture.get()));
+        auto* texture = const_cast<FVulkanTexture*>(binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>((binding.cube ? s.whiteCube : s.whiteTexture).get()));
         if (!texture || !texture->IsValidFor(s.bufferOwner)) { error_ = "invalid Vulkan sampled texture"; return; }
-        if (texture->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+        const bool readable=texture->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+            (texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
+        if (!readable &&
             std::find(transitions.begin(), transitions.end(), texture) == transitions.end()) transitions.push_back(texture);
     }
     if (!transitions.empty()) {
         if (!SuspendForTransfer()) { error_ = "cannot transition texture in this render pass"; return; }
         for (auto* texture : transitions) {
             const auto aspect = texture->Desc().format == ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-            TransitionImage(slot.command, texture->handles_.image, aspect, 0, texture->mipLevels, texture->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            TransitionImage(slot.command, texture->handles_.image, aspect, 0, texture->mipLevels, texture->layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,texture->Desc().cube ? 6u : 1u);
             texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         }
         if (!ResumeAfterTransfer()) return;
@@ -1307,10 +1358,12 @@ void FVulkanCommandList::Push() {
             write.descriptorCount = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; write.pBufferInfo = &buffers.back(); writes.push_back(write);
         }
         for (const auto& binding : bindings_->textures) if (binding.set == set) {
-            const auto* texture = binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>(s.whiteTexture.get());
-            if (!texture || !texture->IsValidFor(s.bufferOwner) || texture->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) { error_ = "Vulkan sampled texture is not shader-readable"; return; }
+            const auto* texture = binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>((binding.cube ? s.whiteCube : s.whiteTexture).get());
+            if (!texture || !texture->IsValidFor(s.bufferOwner) ||
+                (texture->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+                 !(texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL))) { error_ = "Vulkan sampled texture is not shader-readable"; return; }
             const auto sampler = samplerFor(*texture); if (!sampler) { error_ = "Vulkan sampler creation failed"; return; }
-            images.push_back({sampler, texture->handles_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            images.push_back({sampler, texture->handles_.view, texture->layout});
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet = descriptor; write.dstBinding = binding.binding;
             write.descriptorCount = 1; write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo = &images.back(); writes.push_back(write);
         }

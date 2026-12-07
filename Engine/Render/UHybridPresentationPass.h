@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FRenderOutputs.h"
+#include "RHIResources.h"
 
 #include <cstdint>
 #include <memory>
@@ -11,6 +12,7 @@ class FRenderTarget;
 class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
+class FRHITexture;
 
 struct FInternalRenderSize
 {
@@ -29,7 +31,6 @@ public:
     UHybridPresentationPass(const UHybridPresentationPass&) = delete;
     UHybridPresentationPass& operator=(const UHybridPresentationPass&) = delete;
 
-    bool Init(std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
     bool Init(std::uint64_t contextGeneration, FRHIDevice& device,
               std::string* diagnostic = nullptr);
     bool Resize(int internalWidth, int internalHeight,
@@ -46,7 +47,8 @@ public:
                       const FRenderQuality& quality,
                       FRenderOutputView& hdrOutput,
                       FRHIDevice& device, FRHICommandList& commands,
-                      std::string* diagnostic = nullptr);
+                      std::string* diagnostic = nullptr,
+                      FRHITexture* ambientResource = nullptr, FRHITexture* directResource = nullptr);
     bool Present(const FRenderOutputView& hdrInput,
                  FRenderTarget& outputTarget,
                  const FRenderQuality& quality,
@@ -55,12 +57,12 @@ public:
                  FRenderTarget& outputTarget,
                  const FRenderQuality& quality,
                  int expectedWidth, int expectedHeight,
-                 std::string* diagnostic = nullptr);
+                 std::string* diagnostic = nullptr, FRHITexture* inputResource = nullptr);
     void Shutdown() noexcept;
 
-    bool IsReady() const { return presentationProgram_ != 0; }
-    unsigned HDRTexture() const { return hdrTexture_; }
-    unsigned Framebuffer() const { return framebuffer_; }
+    bool IsReady() const { return device_ != nullptr; }
+    unsigned HDRTexture() const { return hdrTexture_ ? hdrTexture_->NativeHandle() : 0; }
+    FRHITexture* HDRResource() const { return hdrTexture_.get(); }
     int Width() const { return width_; }
     int Height() const { return height_; }
     std::uint64_t ResourceRevision() const { return resourceRevision_; }
@@ -72,13 +74,8 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    std::shared_ptr<FRHIDevice> compatibilityDevice_;
-    unsigned presentationProgram_ = 0;
-    int presentationExposure_ = -1;
-    int presentationDepthView_ = -1;
-    unsigned fullscreenVAO_ = 0;
-    unsigned framebuffer_ = 0;
-    unsigned hdrTexture_ = 0;
+    FRHIDevice* device_ = nullptr;
+    std::unique_ptr<FRHITexture> hdrTexture_;
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;

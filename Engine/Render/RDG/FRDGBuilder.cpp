@@ -7,6 +7,11 @@
 namespace {
 bool IsWrite(ERDGAccess a) { return a==ERDGAccess::Write || a==ERDGAccess::DepthWrite; }
 bool IsRead(ERDGAccess a) { return a==ERDGAccess::Read || a==ERDGAccess::DepthRead; }
+ERHIAccess RHIAccess(ERDGAccess a) {
+    switch (a) { case ERDGAccess::Read: return ERHIAccess::ShaderRead; case ERDGAccess::Write: return ERHIAccess::RenderTarget;
+    case ERDGAccess::DepthRead: return ERHIAccess::DepthRead; case ERDGAccess::DepthWrite: return ERHIAccess::DepthWrite; }
+    return ERHIAccess::Undefined;
+}
 const char* AccessName(ERDGAccess a) {
     switch(a) { case ERDGAccess::Read:return "Read"; case ERDGAccess::Write:return "Write";
     case ERDGAccess::DepthRead:return "DepthRead"; case ERDGAccess::DepthWrite:return "DepthWrite"; }
@@ -30,13 +35,13 @@ FRDGTextureHandle FRDGBuilder::CreateTexture(const FRHITextureDesc& desc, const 
     FRDGTextureHandle h{static_cast<std::uint32_t>(textures_.size())};
     FTexture texture; texture.desc=desc; texture.name=name ? name : ""; textures_.push_back(std::move(texture)); compiled_=false; return h;
 }
-FRDGTextureHandle FRDGBuilder::RegisterExternalTexture(FRHITexture* texture, const char* name)
+FRDGTextureHandle FRDGBuilder::RegisterExternalTexture(FRHITexture* texture, const char* name, ERHIAccess initial, ERHIAccess final)
 {
     if (executed_) throw std::logic_error("RDG graph already executed");
     if (!texture) throw std::invalid_argument("RDG external texture is null");
     auto found=external_.find(texture); if (found!=external_.end()) return found->second;
     FRDGTextureHandle h{static_cast<std::uint32_t>(textures_.size())};
-    FTexture entry; entry.desc=texture->Desc(); entry.name=name ? name : ""; entry.texture=texture; entry.external=true;
+    FTexture entry; entry.desc=texture->Desc(); entry.name=name ? name : ""; entry.texture=texture; entry.external=true; entry.initial=initial; entry.final=final;
     textures_.push_back(std::move(entry)); external_.emplace(texture,h); compiled_=false; return h;
 }
 FRDGTextureHandle FRDGBuilder::FindExternalTexture(FRHITexture* texture) const
@@ -67,11 +72,22 @@ void FRDGBuilder::Compile()
     std::ostringstream out; out << "Passes:\n";
     for (std::size_t i=0;i<passes_.size();++i) out << i << " " << passes_[i]->Name() << (live_[i] ? " live" : " culled") << "\n";
     out << "Resources:\n"; for (const auto& t:textures_) out << t.name << " first=" << t.first << " last=" << t.last << (t.external ? " external" : " transient") << (t.extracted ? " extracted" : "") << "\n";
+    transitions_.assign(passes_.size(),{}); finalTransitions_.assign(passes_.size(),{});
+    std::vector<ERHIAccess> access; access.reserve(textures_.size());
+    for (const auto& texture : textures_) access.push_back(texture.initial);
     out << "Transitions:\n"; std::vector<int> previous(textures_.size(),-1);
     for (std::size_t i=0;i<passes_.size();++i) if (live_[i]) for (const auto& a:passes_[i]->Accesses()) {
         auto& prev=previous[a.texture.index]; const int next=static_cast<int>(a.access);
         if (prev!=next) out << textures_[a.texture.index].name << " " << (prev<0 ? "None" : AccessName(static_cast<ERDGAccess>(prev))) << " -> " << AccessName(a.access) << " @ " << passes_[i]->Name() << "\n";
+        auto& before=access[a.texture.index]; const auto after=RHIAccess(a.access);
+        if (before!=after || (prev>=0 && IsWrite(a.access))) transitions_[i].push_back({a.texture.index,before,after});
+        before=after;
         prev=next;
+    }
+    for (std::size_t i=0;i<textures_.size();++i) {
+        const auto& t=textures_[i];
+        if (t.external && t.last>=0 && t.final!=ERHIAccess::Undefined && access[i]!=t.final)
+            finalTransitions_[t.last].push_back({static_cast<std::uint32_t>(i),access[i],t.final});
     }
     dump_=out.str(); compiled_=true;
 }
@@ -84,6 +100,19 @@ void FRDGBuilder::Execute(const std::function<std::unique_ptr<FRHICommandList>()
     if (!compiled_) Compile(); executed_=true;
     std::unique_ptr<FRHICommandList> commands;
     try {
+        const auto ensureCommands = [&] {
+            if (!commands) { if (!open) throw std::invalid_argument("RDG command-list factory missing"); commands=open(); if (!commands) throw std::runtime_error("RDG command-list factory failed"); }
+        };
+        const auto applyTransitions = [&](const std::vector<FTransition>& list) {
+            if (list.empty()) return;
+            ensureCommands();
+            for (const auto& transition : list) {
+                auto* texture=textures_[transition.texture].texture;
+                if (!texture) throw std::runtime_error("RDG transition texture unavailable");
+                commands->Transition(*texture,transition.before,transition.after);
+                std::string error; if (!commands->CheckError("RDG transition",error)) throw std::runtime_error(error);
+            }
+        };
         for (std::size_t i=0;i<passes_.size();++i) {
             if (!live_[i]) continue;
             for (auto& t:textures_) if (!t.external && t.first==static_cast<int>(i)) {
@@ -91,9 +120,10 @@ void FRDGBuilder::Execute(const std::function<std::unique_ptr<FRHICommandList>()
                 if (t.extracted) { pool_.PinExtraction(t.texture); t.pinned=true; }
             }
             auto& pass=*passes_[i];
+            applyTransitions(transitions_[i]);
             if (HasRDGFlag(pass.Flags(),ERDGPassFlags::NoCommandList)) { commands.reset(); pass.Execute(nullptr); }
             else {
-                if (!commands) { if (!open) throw std::invalid_argument("RDG command-list factory missing"); commands=open(); if (!commands) throw std::runtime_error("RDG command-list factory failed"); }
+                ensureCommands();
                 const bool raster=HasRDGFlag(pass.Flags(),ERDGPassFlags::Raster);
                 if (raster) {
                     FRHIRenderPassDesc desc;
@@ -110,6 +140,7 @@ void FRDGBuilder::Execute(const std::function<std::unique_ptr<FRHICommandList>()
                 try { pass.Execute(commands.get()); } catch (...) { if (raster) commands->EndRenderPass(); throw; }
                 if (raster) commands->EndRenderPass();
             }
+            applyTransitions(finalTransitions_[i]);
             for (auto& t:textures_) if (!t.external && t.last==static_cast<int>(i) && !t.extracted) {
                 pool_.Release(t.texture); t.texture=nullptr; t.acquired=false;
             }

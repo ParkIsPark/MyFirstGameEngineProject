@@ -18,6 +18,7 @@ struct FRenderTargetAttachments
     unsigned depthAttachment = 0;
     std::shared_ptr<FRHITexture> colorResource;
     std::shared_ptr<FRHITexture> depthResource;
+    std::shared_ptr<void> framebufferOwner;
 };
 
 struct FRenderTargetBindingState

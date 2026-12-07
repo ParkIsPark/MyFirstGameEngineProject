@@ -28,6 +28,7 @@ void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
         glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER,pass.framebuffer);
+        if (!attached && !pass.framebuffer) glDrawBuffer(GL_BACK);
         if (attached) {
             if (pass.colors.size()>8) { error_="too many color attachments"; return; }
             GLenum buffers[8] = {};

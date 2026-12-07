@@ -147,7 +147,6 @@ public:
     virtual ~IWorldRenderExecutor() = default;
     virtual void Init() {}
     virtual void Shutdown() noexcept {}
-    virtual bool RequiresOpenGLTargetBinding() const { return false; }
     virtual bool Execute(const FWorldRenderRequest& request) = 0;
     virtual bool ExecuteGBufferForComparison(const FRenderScene&, FRHIDevice&, std::string& error) { error = "comparison unavailable on this executor"; return false; }
 };
@@ -209,6 +208,7 @@ public:
                 const FSceneViewOptions* viewOptions = nullptr,
                 int shadingModel = 2);
     FWorldRendererStats Stats() const;
+    std::uint64_t GetUITextureHandle(FRHITexture& texture) const;
 
 private:
     std::unique_ptr<IWorldRenderExecutor> executor_;

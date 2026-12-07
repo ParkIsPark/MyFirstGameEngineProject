@@ -10,6 +10,7 @@ public:
     explicit FOpenGLCommandList(std::uint64_t generation);
     FOpenGLCommandList(std::uint64_t generation, std::shared_ptr<FOpenGLFramebufferCache> cache);
     ~FOpenGLCommandList() override;
+    void Transition(FRHITexture&, ERHIAccess, ERHIAccess) override {}
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;
     void SetPipeline(FRHIGraphicsPipeline&) override;

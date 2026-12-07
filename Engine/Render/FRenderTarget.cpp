@@ -24,9 +24,6 @@ public:
     bool AllocateTextureViewport(int width, int height,
                                  FRenderTargetAttachments& out) override
     {
-        GLint previousFramebuffer = 0, previousReadFramebuffer = 0;
-        glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousFramebuffer);
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
         FOpenGLDevice device(activeGeneration_);
         FRHITextureDesc color; color.width = width; color.height = height;
         color.format = ERHIPixelFormat::RGB8; color.renderTarget = true;
@@ -38,29 +35,20 @@ public:
         created.depthResource = device.CreateTexture(depth);
         created.colorTexture = created.colorResource ? created.colorResource->NativeHandle() : 0;
         created.depthAttachment = created.depthResource ? created.depthResource->NativeHandle() : 0;
-        glGenFramebuffers(1, &created.framebuffer);
-        if (created.framebuffer && created.colorTexture && created.depthAttachment)
-        {
-            glBindFramebuffer(GL_FRAMEBUFFER, created.framebuffer);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, created.colorTexture, 0);
-            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, created.depthAttachment, 0);
-        }
-        const bool complete = created.framebuffer && created.colorTexture && created.depthAttachment
-            && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<unsigned>(previousFramebuffer));
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned>(previousReadFramebuffer));
-        if (!complete)
-        {
-            DeleteTextureViewport(created);
-            return false;
-        }
+        if (!created.colorResource || !created.depthResource) return false;
+        FRHIRenderPassDesc pass; pass.width=width; pass.height=height;
+        pass.colors={{created.colorResource.get(),ERHILoadOp::Load}};
+        pass.depth.texture=created.depthResource.get();
+        created.framebuffer=device.AcquireFramebuffer(pass);
+        if (!created.framebuffer) return false;
+        created.framebufferOwner=device.FramebufferCache();
         out = std::move(created);
         return true;
     }
 
     void DeleteTextureViewport(const FRenderTargetAttachments& attachments) noexcept override
     {
-        if (attachments.framebuffer) glDeleteFramebuffers(1, &attachments.framebuffer);
+        (void)attachments; // RHI texture destruction invalidates the cached framebuffer.
     }
 
     FRenderTargetBindingState CaptureBindingState() override

@@ -9,6 +9,7 @@
 #include <vector>
 
 static void Check(bool ok, const char* what) { if (!ok) { std::cerr << "FAIL " << what << '\n'; std::exit(1); } }
+static std::vector<std::pair<ERHIAccess,ERHIAccess>>* transitionLog = nullptr;
 struct FTexture final : FRHITexture {
     FTexture(const FRHITextureDesc& d, unsigned n, const std::uint64_t* active = nullptr,
              unsigned* releases = nullptr, unsigned* abandons = nullptr)
@@ -41,6 +42,7 @@ struct FDevice final : FRHIDevice {
 struct FCommand final : FRHICommandList {
     explicit FCommand(std::vector<std::string>* e) : events(e) { events->push_back("open"); }
     ~FCommand() override { events->push_back("close"); }
+    void Transition(FRHITexture&, ERHIAccess before, ERHIAccess after) override { if (transitionLog) transitionLog->push_back({before,after}); }
     void BeginRenderPass(const FRHIRenderPassDesc&) override { events->push_back("begin"); }
     void EndRenderPass() override { events->push_back("end"); }
     void SetPipeline(FRHIGraphicsPipeline&) override {}
@@ -65,6 +67,17 @@ static void Run(FRDGBuilder& graph, std::vector<std::string>& events) {
 }
 int main() {
     FDevice device; std::vector<std::string> events;
+    {
+        FDevice d; FRDGResourcePool pool; FRDGBuilder graph(d,pool,1); FTexture external(Desc(),888);
+        auto h=graph.RegisterExternalTexture(&external,"external",ERHIAccess::ShaderRead,ERHIAccess::Present);
+        FParameters write{{Access(h,ERDGAccess::Write)}}; FParameters read{{Access(h,ERDGAccess::Read)}};
+        std::vector<std::pair<ERHIAccess,ERHIAccess>> transitions; transitionLog=&transitions;
+        graph.AddPass("write",&write,ERDGPassFlags::NeverCull,[](FRHICommandList&) {});
+        graph.AddPass("write-again",&write,ERDGPassFlags::NeverCull,[](FRHICommandList&) {});
+        graph.AddPass("read",&read,ERDGPassFlags::NeverCull,[](FRHICommandList&) {});
+        Run(graph,events); transitionLog=nullptr;
+        Check(transitions==std::vector<std::pair<ERHIAccess,ERHIAccess>>({{ERHIAccess::ShaderRead,ERHIAccess::RenderTarget},{ERHIAccess::RenderTarget,ERHIAccess::RenderTarget},{ERHIAccess::RenderTarget,ERHIAccess::ShaderRead},{ERHIAccess::ShaderRead,ERHIAccess::Present}}),"external initial, write hazard, pass and final transition order");
+    }
     {
         FDevice d; FRDGResourcePool pool; pool.BeginFrame(1);
         auto flat=Desc(); auto cube=flat; cube.cube=true;

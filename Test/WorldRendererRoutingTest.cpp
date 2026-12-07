@@ -220,8 +220,6 @@ void CheckDeprecatedOverrideFactoryIsExplicitAndLazy()
     Require(pureGPU->OverrideKind() ==
                 ELegacyRendererOverride::PureGPURayTracer,
             "PureGPURayTracer factory branch returned the wrong implementation");
-    assert(software->RequiresOpenGLTargetBinding());
-    assert(pureGPU->RequiresOpenGLTargetBinding());
     assert(software->LifecycleStats().initializations == 0);
     assert(software->LifecycleStats().executions == 0);
     assert(software->LifecycleStats().shutdowns == 0);
@@ -741,6 +739,38 @@ public:
     }
 };
 
+class FFakeDeprecatedExecutor final : public IDeprecatedWorldRenderExecutor
+{
+public:
+    explicit FFakeDeprecatedExecutor(FFakeRenderTargetAdapter& adapter) : adapter_(adapter) {}
+    bool Ready() const noexcept override { return true; }
+    ELegacyRendererOverride OverrideKind() const noexcept override { return ELegacyRendererOverride::SoftwareRasterizer; }
+    const FDeprecatedWorldRenderExecutorStats& LifecycleStats() const noexcept override { return stats_; }
+    bool ExecuteBound(const FWorldRenderRequest&) override {
+        observedBinding = adapter_.binds == 1 && adapter_.restores == 0;
+        return true;
+    }
+    bool observedBinding = false;
+private:
+    FFakeRenderTargetAdapter& adapter_;
+    FDeprecatedWorldRenderExecutorStats stats_;
+};
+
+void CheckLegacyTargetBinding()
+{
+    FFakeRenderTargetAdapter adapter;
+    FRenderTarget target=FRenderTarget::TextureViewport(32,16,1,adapter);
+    FRenderScene scene; FWorldRenderRequest request{scene,target,{}, {},32,16,{}, {}};
+    FFakeDeprecatedExecutor legacy(adapter);
+    Require(legacy.Execute(request) && legacy.observedBinding && adapter.restores == 1,
+            "legacy executor binds its target and restores it after drawing");
+    auto spy=std::make_unique<FSpyWorldRenderExecutor>(); auto* observed=spy.get();
+    FSceneRenderer renderer(std::move(spy)); UWorld world; FRenderFeatures features; FRenderQuality quality; FBackendSelection backend;
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,1) && observed->target == &target &&
+            adapter.binds == 1 && adapter.restores == 1,
+            "common renderer passes its target to the executor without GL binding");
+}
+
 void CheckRenderTargetGenerationAwareLifetime()
 {
     FFakeRenderTargetAdapter adapter;
@@ -805,6 +835,7 @@ int main()
     CheckRuntimeBackendChangesUseCurrentWorldRequest();
     CheckMultiMaterialSlotsAndOverridePrecedence();
     CheckRenderTargetGenerationAwareLifetime();
+    CheckLegacyTargetBinding();
     std::cout << "WorldRendererRoutingTest passed\n";
     return 0;
 }

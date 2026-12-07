@@ -13,7 +13,7 @@
 std::vector<const FShaderType*>& MutableShaderTypes() { static std::vector<const FShaderType*> types; return types; }
 void RegisterGlobalShader(const FShaderType* type) { MutableShaderTypes().push_back(type); }
 const std::vector<const FShaderType*>& RegisteredGlobalShaders() { return MutableShaderTypes(); }
-void EnsureBuiltinShaderTypes() { (void)FDepthShader::StaticType(); (void)FPointShadowShader::StaticType(); (void)FBaseShader::StaticType(); (void)FLightingShader::StaticType(); (void)FCompositeShader::StaticType(); (void)FForwardShader::StaticType(); (void)FForwardBackgroundShader::StaticType(); }
+void EnsureBuiltinShaderTypes() { (void)FDepthShader::StaticType(); (void)FPointShadowShader::StaticType(); (void)FBaseShader::StaticType(); (void)FLightingShader::StaticType(); (void)FCompositeShader::StaticType(); (void)FPresentShader::StaticType(); (void)FForwardShader::StaticType(); (void)FForwardBackgroundShader::StaticType(); }
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}}; return v; }
 static void AppendShadowFields(std::vector<FShaderParameterField>& f, std::size_t base) {
  using P=FPointShadowParameters;
@@ -30,7 +30,7 @@ FRHIGraphicsPipelineDesc FPointShadowShader::Description() {
  layout(location=3) in mat4 aModel; uniform mat4 uShadowMatrix;
  void main(){ gl_Position=uShadowMatrix*aModel*vec4(aPosition,1.0); }
  )GLSL";
- FRHIGraphicsPipelineDesc d; d.vertexSource=vertex; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout();
+ FRHIGraphicsPipelineDesc d; d.shaderName="PointShadow"; d.vertexSource=vertex; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout();
  d.depthTest=true; d.depthWrite=true; d.cullMode=ERHICullMode::Back; d.colorWriteMask.fill(0); return d;
 }
 std::vector<FShaderParameterField> FPointShadowShader::Fields() { using P=FParameters; return { {"uShadowMatrix",offsetof(P,uShadowMatrix),EShaderParameterType::Mat4}}; }
@@ -39,6 +39,13 @@ FRHIGraphicsPipelineDesc FDepthShader::Description() { FRHIGraphicsPipelineDesc 
 FRHIGraphicsPipelineDesc FBaseShader::Description() { static const std::string g=SharedLightingShaderSource::BuildHardwareGeometryShader(); FRHIGraphicsPipelineDesc d; d.shaderName="HardwareRaster"; d.vertexSource=HardwareRasterShaders::Vertex; d.geometrySource=g.c_str(); d.fragmentSource=HardwareRasterShaders::Fragment; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthCompare=ERHIDepthCompare::Equal; d.cullMode=ERHICullMode::Back; return d; }
 FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
 FRHIGraphicsPipelineDesc FCompositeShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::CompositeFragment; d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment; return d; }
+std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameters; return {
+    {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
+    {"uExposureEV",offsetof(P,uExposureEV),EShaderParameterType::Float},
+    {"uDepthView",offsetof(P,uDepthView),EShaderParameterType::Int},
+}; }
+IMPLEMENT_GLOBAL_SHADER(FPresentShader, HybridPresentationShaders, Graphics)
 std::vector<FShaderParameterField> FDepthShader::Fields() { using P=FParameters; return {
     {"uViewProjection",offsetof(P,uViewProjection),EShaderParameterType::Mat4},
     {"uShadingModel",offsetof(P,uShadingModel),EShaderParameterType::Int},
