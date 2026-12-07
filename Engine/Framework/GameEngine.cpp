@@ -98,7 +98,6 @@ void GameEngine::RenderViewport(FSceneRenderer& renderer)
     const auto resolved = ResolveRenderFeatures(renderQuality_.features, renderQuality_.shadingModel,
                                                 std::nullopt, scene.renderOverrides);
     auto features=resolved.features;
-    if (RHIBackend() == ERHIBackend::Vulkan) features.rayTracing=false;
     const FBackendSelection& backend = ResolveRayTracingBackend(features.rayTracingBackend);
     renderer.Render(*w, cam, backbufferTarget_, features,
                     renderQuality_, backend, ContextGeneration(), nullptr, resolved.shadingModel);

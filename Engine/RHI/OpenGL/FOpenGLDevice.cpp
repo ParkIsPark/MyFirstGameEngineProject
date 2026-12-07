@@ -245,6 +245,7 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
 { assert(IsInRenderingThread());
     if (d.storage) { std::cerr << "[RHI] OpenGL storage textures are unsupported by this RHI\n"; return {}; }
+    if (d.arrayLayers > 1) { std::cerr << "[RHI] OpenGL texture arrays are unsupported by this RHI\n"; return {}; }
     if (!Current(generation_) || d.width <= 0 || d.height <= 0 || !DrainGLErrors()) return {};
     FPixelUnpackGuard unpack;
     const GLenum target=d.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;

@@ -137,6 +137,7 @@
     <ClCompile Include="Engine\Render\FGL43ComputeApi.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UGL33RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UGL43RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\UVulkanRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\RayTracing\FRaySceneCache.cpp"><Filter>Engine\RayTracing</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHardwareRasterizer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderTarget.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -302,6 +303,7 @@
     <ClInclude Include="Engine\Render\FGL43ComputeApi.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UGL33RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UGL43RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\UVulkanRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\RayTracing\FRaySceneCache.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHardwareRasterizer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\HardwareRasterShaders.h"><Filter>Engine\Render</Filter></ClInclude>

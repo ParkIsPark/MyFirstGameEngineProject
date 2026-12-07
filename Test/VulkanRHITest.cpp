@@ -25,8 +25,13 @@
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
 static bool CheckCompute(FVulkanDevice& device, std::string& error) {
     const auto require=[&](bool ok,const char* label) { if (!ok) std::cerr << "Compute probe " << label << ": " << error << '\n'; return ok; };
-    auto* shader=device.GetOrCreateComputeShader("ComputeProbe",0,error);
+    RegisterLazyComputeShader("ComputeProbe");
+    FGlobalShaderMap map;
+    if (!require(map.Init(device,error),"shader map init") ||
+        !require(!map.IsComputeCompiled("ComputeProbe"),"lazy shader initially absent")) return false;
+    auto* shader=map.FindCompute("ComputeProbe",0,error);
     if (!require(shader!=nullptr,"shader")) return false;
+    if (!require(map.IsComputeCompiled("ComputeProbe"),"lazy shader compiled after lookup")) return false;
     if (!require(device.GetOrCreateComputeShader("ComputeProbe",0,error)==shader,"cache")) return false;
     FRHIGraphicsPipelineDesc display; display.shaderName="ComputeProbeDisplay"; display.vertexSource=""; display.fragmentSource="";
     display.colorFormats={ERHIPixelFormat::RGBA32F};
@@ -62,9 +67,10 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
             !require(commands->SetStorageImage("uOutput",*image),"storage image")) return false;
         const int unit=shader->TextureUnit("uIdentity"); if (!require(unit>=0,"integer sampler")) return false;
         commands->SetTexture(static_cast<unsigned>(unit),*identity);
-        commands->SetUniformArray(shader->UniformLocation("offsets"),offsets,2);
+        commands->SetUniformArray(shader->UniformLocation("offsets"),offsets,iteration ? 1u : 2u);
         commands->SetUniform(shader->UniformLocation("scale"),2.f);
         commands->SetUniform(shader->UniformLocation("uDirection"),glm::ivec2(1,2));
+        commands->SetUniform(shader->UniformLocation("transform"),glm::mat3(2.f));
         commands->Transition(*image,iteration ? ERHIAccess::ShaderRead : ERHIAccess::Undefined,ERHIAccess::ShaderWrite);
         if (!require(commands->Dispatch(1,1,1),"dispatch")) return false;
         commands->Transition(*image,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
@@ -76,7 +82,7 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
         std::vector<std::uint8_t> bytes;
         if (!require(device.DebugReadbackTexture(*target,bytes,error) && bytes.size()==16,"readback")) return false;
         float result[4]; std::memcpy(result,bytes.data(),sizeof(result));
-        const float expected0[4]={5.5f,4.5f,4.f,6.f}, expected1[4]={6.5f,6.5f,7.f,10.f};
+        const float expected0[4]={7.5f,4.5f,4.f,6.f}, expected1[4]={8.5f,6.5f,6.f,10.f};
         const auto* expected=iteration ? expected1 : expected0;
         for (int i=0;i<4;++i) if (!require(result[i]==expected[i],"pixel mismatch")) { std::cerr << "channel "<<i<<" got "<<result[i]<<" expected "<<expected[i]<<'\n'; return false; }
     }

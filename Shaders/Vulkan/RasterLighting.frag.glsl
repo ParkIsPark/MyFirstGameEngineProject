@@ -111,7 +111,10 @@ vec3 skyColor(vec3 direction)
 {
     if ((uHasSky == 0)) return gradientSky(direction);
     vec3 d = normalize(direction);
-    float u = atan(d.z, d.x) * 0.1591549431 + 0.5;
+    // Longitude is undefined at the poles. Keep the same zero-longitude
+    // convention used by the reference renderer instead of invoking atan(0,0).
+    float longitude = (d.x == 0.0 && d.z == 0.0) ? 0.0 : atan(d.z, d.x);
+    float u = longitude * 0.1591549431 + 0.5;
     float v = asin(clamp(d.y, -1.0, 1.0)) * 0.3183098862 + 0.5;
     return texture(uSky, vec2(u, v)).rgb;
 }

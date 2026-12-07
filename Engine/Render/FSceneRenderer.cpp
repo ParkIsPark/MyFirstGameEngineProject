@@ -12,6 +12,7 @@
 #include "URasterLightingPass.h"
 #include "URayEffectsReconstruction.h"
 #include "UGL33RayTracingBackend.h"
+#include "UVulkanRayTracingBackend.h"
 #include "UGPUMeshCache.h"
 #include "UWorld.h"
 #include "FScene.h"
@@ -71,6 +72,7 @@ public:
         std::string diagnostic;
         const std::uint64_t generation = externalDevice_ ? externalDevice_->ContextGeneration() : ActiveRenderTargetContextGeneration();
         if (!externalDevice_ && (!device_ || device_->ContextGeneration() != generation)) {
+            rayEffects_.Shutdown(); reconstruction_.Shutdown(); temporalSequence_.Reset();
             gbuffer_.Release(); meshCache_.SetDevice(nullptr); presentation_.Shutdown(); lighting_.Shutdown(); rasterizer_.Shutdown();
             AccumulateFramebufferStats(device_.get(),framebufferAllocations_,framebufferReleases_);
             device_ = CreateRHIDevice(ERHIBackend::OpenGL,generation,diagnostic);
@@ -80,6 +82,7 @@ public:
         meshCache_.SetDevice(device);
         if (!rasterizer_.Init(*device,generation,&diagnostic) || !lighting_.Init(generation,*device,&diagnostic) ||
             !presentation_.Init(generation,*device,&diagnostic)) {
+            rayEffects_.Shutdown(); reconstruction_.Shutdown(); temporalSequence_.Reset();
             gbuffer_.Release(); presentation_.Shutdown(); lighting_.Shutdown(); rasterizer_.Shutdown(); meshCache_.SetDevice(nullptr);
             if (!externalDevice_) device_.reset();
             throw std::runtime_error(diagnostic.empty() ? "Hardware renderer initialization failed" : diagnostic);
@@ -455,11 +458,15 @@ void FSceneRenderer::SetDevice(FRHIDevice& device)
 {
     assert(!initialized_);
     comparisonDevice_=&device;
+    if (dynamic_cast<FVulkanDevice*>(&device)) {
+        *rayBackendFactory_ = FOpenGLRayTracingBackendFactory({},
+            [&device] { return std::make_unique<UVulkanRayTracingBackend>(device); });
+    }
 }
 
 FSceneRenderer::FSceneRenderer(FRHIDevice& device) : FSceneRenderer()
 {
-    comparisonDevice_ = &device;
+    SetDevice(device);
 }
 
 bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error)
@@ -680,7 +687,19 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     const auto finish = [&](bool result) { if (frame.result) *frame.result = result; PublishStats(); };
     if (!frame.target) { finish(false); return; }
     FRenderTarget& target = *frame.target;
-    const auto& quality = frame.quality; const auto& backendSelection = frame.backendSelection;
+    const auto& quality = frame.quality; auto backendSelection = frame.backendSelection;
+    if (dynamic_cast<FVulkanDevice*>(comparisonDevice_)) {
+        if (backendSelection.requested == ERayTracingBackend::CompatibleGL33) {
+            backendSelection.available = false;
+            backendSelection.rayTracingEnabled = false;
+            backendSelection.fallbackReason = "Compatible ray effects are unavailable on Vulkan";
+        } else {
+            backendSelection.selected = ERayTracingBackend::ComputeGL43;
+            backendSelection.available = true;
+            backendSelection.rayTracingEnabled = true;
+            backendSelection.fallbackReason.clear();
+        }
+    }
     const std::uint64_t generation = frame.expectedContextGeneration == 0
         ? target.ContextGeneration() : frame.expectedContextGeneration;
     if (!executor_ || !target.IsValidForContext(generation)) { finish(false); return; }

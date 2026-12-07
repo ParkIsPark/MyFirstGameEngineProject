@@ -1241,11 +1241,6 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     const auto resolved = ResolveRenderFeatures(frameQuality.features, frameQuality.shadingModel,
         playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, world.GetScene().renderOverrides);
     FRenderFeatures requestFeatures = resolved.features;
-    if (VulkanDevice() && requestFeatures.rayTracing) {
-        static bool warned=false;
-        if (!warned) { std::cerr << "[Vulkan] ray effects are unavailable until V6; disabling them.\n"; warned=true; }
-        requestFeatures.rayTracing=false;
-    }
     const FBackendSelection& backend =
         ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,

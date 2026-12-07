@@ -56,7 +56,7 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
         else if (existing->binding != b.binding || existing->descriptorType != static_cast<uint32_t>(b.descriptor_type) || existing->count != b.count) {
             err = "inconsistent SPIR-V descriptor: " + name; ok = false;
         }
-        for (uint32_t j = 0; j < b.block.member_count; ++j) {
+        for (uint32_t j = 0; b.descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER && j < b.block.member_count; ++j) {
             const auto& member = b.block.members[j];
             int parameterType = -1;
             const auto flags = member.type_description ? member.type_description->type_flags : 0;

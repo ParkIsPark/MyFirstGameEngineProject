@@ -7,7 +7,7 @@ struct FCompiledGlobalShader { FRHIGraphicsPipeline* pipeline = nullptr; FShader
 class FGlobalShaderMap {
 public:
     bool Init(FRHIDevice& device, std::string& diagnostic);
-    const FCompiledGlobalShader* Find(const FShaderType& type, std::uint32_t permutationId = 0, std::string* diagnostic = nullptr) const;
+    const FCompiledGlobalShader* Find(const FShaderType& type, std::uint32_t permutationId = 0, std::string* diagnostic = nullptr);
     bool IsCompiled(const FShaderType& type, std::uint32_t permutationId = 0) const;
     FRHIShader* FindCompute(const char* name, std::uint32_t permutationId, std::string& diagnostic);
     bool IsComputeCompiled(const char* name, std::uint32_t permutationId = 0) const;
@@ -20,7 +20,7 @@ private:
 };
 template<class T> class TShaderRef {
 public:
-    explicit TShaderRef(const FGlobalShaderMap& map, std::uint32_t permutationId = 0, std::string* diagnostic = nullptr) : shader_(map.Find(T::StaticType(), permutationId, diagnostic)) {}
+    explicit TShaderRef(FGlobalShaderMap& map, std::uint32_t permutationId = 0, std::string* diagnostic = nullptr) : shader_(map.Find(T::StaticType(), permutationId, diagnostic)) {}
     explicit operator bool() const { return shader_ && shader_->pipeline; }
     FRHIGraphicsPipeline& Pipeline() const { return *shader_->pipeline; }
     const FShaderParameterLayout& Layout() const { return shader_->layout; }

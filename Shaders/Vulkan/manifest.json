@@ -126,6 +126,11 @@
       ]
     },
     {
+      "name": "RayEffects",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "ComputeProbe",
       "stages": ["comp"],
       "permutations": [{ "id": 0, "defines": [] }]

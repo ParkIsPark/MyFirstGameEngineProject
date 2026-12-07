@@ -70,9 +70,8 @@ errors after device creation fail the run. Binary attachments and PNGs are
 written under `task3-evidence` in the batch 15 SDD directory. The same gate is
 included in `Test/RunVulkanSmoke.ps1`.
 
-V4 game windows render the scene using the Engine-owned Vulkan device, including
-forward, shadow, lighting, composite and Present passes. Vulkan ray effects are
-disabled. Swapchain formats use
+Game windows render the scene using the Engine-owned Vulkan device, including
+forward, shadow, lighting, composite and Present passes. Swapchain formats use
 UNORM because Present performs sRGB encoding itself; comparison targets are
 RGBA8 UNORM.
 
@@ -102,8 +101,8 @@ layer installed as described above.
 The Vulkan editor renders its viewport through the shared scene renderer and
 draws Dear ImGui into the swapchain as the final pass. Viewport images end in
 ShaderRead; UI texture descriptors are retired after the referencing frame
-serial has completed. Vulkan editor ray effects and the legacy GL renderer
-override are disabled. The game UI described in 08 is not implemented.
+serial has completed. The legacy GL renderer override is disabled on Vulkan.
+The game UI described in 08 is not implemented.
 
 Run `Test/RunRHIEditorComparison.ps1` for the fixed editor world, camera,
 dock layout and selection on GL and on NVIDIA/AMD Vulkan, with rendering
@@ -121,3 +120,33 @@ resize and minimize/restore the window, and verify zero validation messages
 and matching registered/released descriptor counts on NVIDIA and AMD. The
 output captures are under the adjacent `editor-resize-smoke` directory. Both
 V5 checks are included in `Test/RunVulkanSmoke.ps1`.
+
+# Vulkan ray effects (V6)
+
+`UVulkanRayTracingBackend` runs the existing packed ray scene through a Vulkan
+compute pipeline for shadows, reflections, GI and translucent contributions.
+Auto and Compute select this backend on Vulkan. Explicit Compatible disables ray
+effects and records the reason; GL retains its compatible and compute backends.
+RT off performs no ray backend initialization, allocation, upload, dispatch or
+barrier work. The compute pipeline, its shader, and reconstruction shaders are
+created on first use. Replaced Vulkan buffers are retired after the referencing
+frame serial completes. Vulkan release counters count transfer into that deferred
+release queue; reconstruction owns eight textures while framebuffer objects
+belong to the device cache.
+
+`Test/RunRHIRayComparison.ps1` captures the ray scene on GL and on NVIDIA and
+AMD Vulkan with render threading On and Off, HDR enabled and disabled, and
+deterministic and stochastic configurations. It requires the validation layer
+and synchronization validation, tests missing layers and corrupted interior
+pixels, and reports an unavailable requested GPU as SKIP. Deterministic captures
+use hard shadows, one sample, no GI and one frame: mean RGB error must not
+exceed 0.05/255, with at most 0.1% of pixels above 8/255. For a filtered HDR
+environment, a failed mean test is retried at 0.25/255 under Ruling 9; the pixel
+limit remains 0.1%. Stochastic captures use GI and soft shadows for four frames:
+each RGB mean is at most 0.25/255 and at most 0.25% of pixels exceed 8/255.
+
+`Test/RunVulkanSmoke.ps1` runs this comparison and the GPU-specific
+`--vulkan-ray-counters` gate. The latter checks 120 RT-off frames, 100 shared
+cubes with one BLAS upload and one dispatch per frame, and BLAS reupload after
+a mesh revision, with synchronization validation enabled. Captures and logs are
+under `.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/`.

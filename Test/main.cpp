@@ -6115,13 +6115,19 @@ public:
             check(deferred && deferredStats.liveGBufferTextures==9 && forward && forwardStats.liveGBufferTextures==0 &&
                 forwardStats.liveGBufferFramebuffers==0,"forward transition clears borrowed G-buffer live stats");
             const bool deferredAgain=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            features.rayTracing=true;
+            const bool rayReady=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            const auto rayStats=renderer.Stats();
+            check(rayReady && rayStats.liveReconstructionTextures==8 && rayStats.rayBackendCalls>0,
+                "context generation transition starts with live ray reconstruction resources");
             SetActiveRenderTargetContextGeneration(generation+100);
             FOpenGLDevice nextDevice(generation+100);
             FRenderTarget next=FRenderTarget::TextureViewport(nextDevice,32,32,generation+100);
             const bool changed=renderer.Render(world,world.GetCamera(),next,features,quality,selection,generation+100,nullptr,0);
             const auto changedStats=renderer.Stats();
-            check(deferredAgain && changed && changedStats.liveGBufferTextures==0 && changedStats.liveGBufferFramebuffers==0,
-                "generation transition to forward clears G-buffer live stats");
+            check(deferredAgain && changed && changedStats.liveGBufferTextures==0 && changedStats.liveGBufferFramebuffers==0 &&
+                changedStats.liveReconstructionTextures==0,
+                "generation transition to forward releases reconstruction before replacing the device");
             renderer.Shutdown();
             const auto shutdownStats=renderer.Stats();
             check(shutdownStats.liveGBufferTextures==0 && shutdownStats.liveGBufferFramebuffers==0,
@@ -6597,6 +6603,11 @@ struct FEditorDeletionTestAccess {
         auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
         overrides.rayTracing = enabled;
         overrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+    }
+    static void SetVulkanRayTracing(EditorEngine& editor, bool enabled) {
+        auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
+        overrides.rayTracing = enabled;
+        overrides.rayTracingBackend = ERayTracingBackend::ComputeGL43;
     }
 };
 
@@ -7441,12 +7452,14 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
 }
 
 static int RunRaySceneCapture(int argc, char** argv) {
-    std::string config, output, deviceName; bool threaded=true, hdr=false; int frames=1;
+    std::string config, output, deviceName, effect; bool threaded=true, hdr=false, hardShadow=false; int frames=1;
     for(int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if(arg.rfind("--config=",0)==0) config=arg.substr(9);
         else if(arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
         else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if(arg.rfind("--effect=",0)==0) effect=arg.substr(9);
+        else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--thread=0") threaded=false;
         else if(arg=="--thread=1") threaded=true;
         else if(arg=="--hdr=0") hdr=false;
@@ -7461,11 +7474,15 @@ static int RunRaySceneCapture(int argc, char** argv) {
     if((config!="deterministic" && config!="stochastic") || output.empty()) {
         std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic and --output-dir\n"); return 2;
     }
+    if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan=std::any_of(__argv+1,__argv+__argc,[](const char* arg){return std::string(arg)=="--rhi=vulkan";});
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
     FVulkanSmokeApp app;
-    if(!app.Init(320,240,"Ray scene capture")) return 1;
+    if(!app.Init(320,240,"Ray scene capture")) {
+        if(requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        return 1;
+    }
     if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
         if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
         std::fprintf(stderr,"ray capture fell back to OpenGL\n"); return 1;
@@ -7500,7 +7517,15 @@ static int RunRaySceneCapture(int argc, char** argv) {
             file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=path.string();
         }
         FRenderQuality quality; quality.features.rayTracing=true; quality.features.rayTracingBackend=ERayTracingBackend::ComputeGL43;
+        if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
+        if(!effect.empty()) {
+            quality.features.rayTracedShadows=effect=="shadow";
+            quality.features.rayTracedGI=effect=="gi";
+            quality.features.rayTracedReflections=effect=="reflection";
+            quality.features.rayTracedTranslucency=false;
+            if(effect=="gi") quality.giSamples=4;
+        }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
         SubmitRenderingCommand("RaySceneCapture",[&] {
@@ -7528,7 +7553,9 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if(!*frame.result) {error="ray frame rendering failed"; return;}
                 }
                 const auto stats=renderer.Stats();
-                if(stats.rayDispatches<static_cast<unsigned>(frames) || stats.reconstructionPasses==0) {error="ray dispatch or reconstruction missing"; return;}
+                if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {error="ray dispatch or reconstruction missing"; return;}
+                if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
+                std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 success=device->DebugReadbackTexture(*image,pixels,error);
                 std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
                 renderer.Shutdown();
@@ -7544,7 +7571,137 @@ static int RunRaySceneCapture(int argc, char** argv) {
         loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
         if(validation) {success=false; error="Vulkan validation messages";}
         std::printf("[Ray capture] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str()); return success ? 0 : 1;
-    } catch(const std::exception& e) {if(started) try{loop.Exit();}catch(...){} std::fprintf(stderr,"ray capture failed: %s\n",e.what()); return 1;}
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) {
+            std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;
+        }
+        if(started) try{loop.Exit();}catch(...){} std::fprintf(stderr,"ray capture failed: %s\n",e.what()); return 1;
+    }
+}
+
+static int RunVulkanRayCounters(int argc, char** argv) {
+    std::string deviceName;
+    for(int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else {std::fprintf(stderr,"unknown ray counter argument: %s\n",arg.c_str()); return 2;}
+    }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set("1");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if(!app.Init(96,64,"Vulkan ray counter gate")) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        return 1;
+    }
+    if(app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"ray counter gate fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    std::unique_ptr<FSceneRenderer> renderer;
+    std::unique_ptr<FRHITexture> image;
+    std::unique_ptr<FRenderTarget> target;
+    auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.12f)));
+    FSceneRenderFrame frame; frame.targetWidth=96; frame.targetHeight=64;
+    frame.scene.camera.nearDistance=.1f; frame.scene.camera.left=-.1f; frame.scene.camera.rightPlane=.1f;
+    frame.scene.camera.bottom=-.0666667f; frame.scene.camera.top=.0666667f;
+    for(unsigned i=0;i<100;++i) {
+        FRenderMeshInstance instance; instance.mesh=mesh.get(); instance.objectIdentity=i+1;
+        instance.materialOverrideIdentity=1; instance.materialOverride=FResolvedRenderMaterial{};
+        instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3((int(i%10)-5)*.20f,(int(i/10)-5)*.20f,-5.f));
+        instance.normalTransform=glm::mat3(1);
+        frame.scene.visibleMeshIndices.push_back(frame.scene.meshes.size()); frame.scene.meshes.push_back(std::move(instance));
+    }
+    frame.scene.pointLights={{glm::vec3(-2,3,-3),glm::vec3(30)}};
+    frame.features.rayTracing=false; frame.features.rayTracedGI=false;
+    frame.features.rayTracedReflections=false; frame.features.rayTracedTranslucency=false;
+    frame.quality.features=frame.features; frame.quality.shadowSamples=1; frame.quality.shadowSoftness=0.f;
+    frame.backendSelection.requested=frame.backendSelection.selected=ERayTracingBackend::ComputeGL43;
+    frame.backendSelection.available=frame.backendSelection.rayTracingEnabled=true;
+    frame.result=std::make_shared<bool>(false);
+    std::string error; bool okay=true;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if(!IsRenderingThreadRunning()) throw std::runtime_error("ray counter gate requires the render thread");
+        SubmitRenderingCommand("InitRayCounters",[&] {
+            try {
+                auto* device=app.VulkanDevice(); renderer=std::make_unique<FSceneRenderer>(*device); renderer->Init();
+                FRHITextureDesc desc; desc.width=96; desc.height=64; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+                image=device->CreateTexture(desc); if(!image) throw std::runtime_error("counter target allocation failed");
+                target=std::make_unique<FRenderTarget>(FRenderTarget::ExternalTexture(*image,device->ContextGeneration()));
+                frame.target=target.get();
+            } catch(const std::exception& e) {error=e.what(); okay=false;}
+        });
+        FlushRenderingCommands();
+        const auto run=[&](int count) {
+            SubmitRenderingCommand("RayCounterFrames",[&] {
+                try {
+                    for(int i=0;i<count && okay;++i) {
+                        if(!app.VulkanDevice()->BeginFrame()) throw std::runtime_error("counter frame unavailable");
+                        renderer->RenderFrame_RenderThread(nullptr,frame);
+                        app.VulkanDevice()->PresentRendered();
+                        if(!*frame.result) throw std::runtime_error("counter frame failed");
+                    }
+                } catch(const std::exception& e) {error=e.what(); okay=false;}
+            });
+            FlushRenderingCommands();
+        };
+        if(okay) run(120);
+        FWorldRendererStats off;
+        if(okay) off=renderer->Stats();
+        if(okay && (off.rayFactoryCalls || off.rayBackendInitializations || off.rayBackendCalls ||
+           off.rayResourceAllocations || off.rayReleasedResources || off.raySceneUploads || off.rayDraws ||
+           off.rayDispatches || off.rayMemoryBarriers || off.raySceneUploadAttempts || off.rayBLASUploadAttempts ||
+           off.rayInstanceUploadAttempts || off.rayMaterialUploadAttempts || off.rayOutputAllocationAttempts ||
+           off.rayBufferUploadCalls || off.rayTextureUploadCalls || off.rayBLASUploads || off.rayInstanceUploads ||
+           off.rayMaterialUploads || off.rayOutputAllocations || off.liveRayOutputTextures || off.liveRayBLAS)) {
+            okay=false; error="RT-off ray counters were nonzero";
+        }
+        if(okay) {
+            frame.features.rayTracing=true; frame.quality.features=frame.features; run(4);
+        }
+        FWorldRendererStats warm;
+        if(okay) warm=renderer->Stats();
+        if(okay && (warm.rayBLASUploads!=1 || warm.liveRayBLAS!=1 || warm.rayDispatches!=4 ||
+            warm.instancesDrawn-off.instancesDrawn!=400)) {
+            okay=false; error="shared scene did not produce one BLAS and one dispatch per frame";
+        }
+        if(okay) {
+            mesh->vertices[0].position.x+=.01f;
+            mesh->MarkGeometryDirty();
+            run(1);
+        }
+        FWorldRendererStats edited;
+        if(okay) edited=renderer->Stats();
+        if(okay && (edited.rayBLASUploads!=2 || edited.rayDispatches!=5 || edited.rayBufferUploadCalls<=warm.rayBufferUploadCalls)) {
+            okay=false; error="mesh revision did not reupload BLAS and dispatch";
+        }
+        if(okay) run(3);
+        FWorldRendererStats stable;
+        if(okay) stable=renderer->Stats();
+        if(okay && (stable.rayBLASUploads!=2 || stable.rayDispatches!=8)) {
+            okay=false; error="BLAS upload or dispatch count changed unexpectedly after mesh edit";
+        }
+        SubmitRenderingCommand("ShutdownRayCounters",[&] {
+            if(renderer) renderer->Shutdown();
+            target.reset(); image.reset(); renderer.reset();
+            if(app.VulkanDevice()) app.VulkanDevice()->WaitIdle();
+        });
+        FlushRenderingCommands();
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) {okay=false; error="Vulkan validation messages";}
+        std::printf("[Vulkan ray counters] %s off-frames=120 instances=100 blas=%llu after-edit=%llu dispatches=%llu validation=%u %s\n",
+            okay ? "PASS":"FAIL",(unsigned long long)warm.rayBLASUploads,(unsigned long long)edited.rayBLASUploads,
+            (unsigned long long)stable.rayDispatches,validation,error.c_str());
+        return okay ? 0 : 1;
+    } catch(const std::exception& e) {
+        if(!started && VulkanDeviceUnavailable(app)) {std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;}
+        if(started) {
+            SubmitRenderingCommand("CleanupRayCounters",[&] {if(renderer) renderer->Shutdown(); target.reset(); image.reset(); renderer.reset();});
+            FlushRenderingCommands(); try{loop.Exit();}catch(...){}
+        }
+        std::fprintf(stderr,"Vulkan ray counter gate failed: %s\n",e.what()); return 1;
+    }
 }
 
 static int RunRHIFinalCompare(int argc, char** argv) {
@@ -7669,13 +7826,14 @@ static int RunRHIFinalCompare(int argc, char** argv) {
 
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
-    std::string output,deviceName; bool threaded=true;
+    std::string output,deviceName; bool threaded=true, rtToggle=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
         else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if (arg=="--thread=0") threaded=false;
         else if (arg=="--thread=1") threaded=true;
+        else if (arg=="--rt-toggle") rtToggle=true;
         else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
     }
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
@@ -7709,6 +7867,22 @@ static int RunEditorCompare(int argc, char** argv) {
         }
         FEditorDeletionTestAccess::PrepareComparison(app);
         for(int i=0;i<3;++i) loop.Tick();
+        if(rtToggle) {
+            if(!app.VulkanDevice()) throw std::runtime_error("RT toggle requires Vulkan");
+            FEditorDeletionTestAccess::SetVulkanRayTracing(app,true);
+            for(int i=0;i<5;++i) loop.Tick();
+            FlushRenderingCommands();
+            const auto enabled=app.RendererStats();
+            FEditorDeletionTestAccess::SetVulkanRayTracing(app,false);
+            for(int i=0;i<5;++i) loop.Tick();
+            FlushRenderingCommands();
+            const auto disabled=app.RendererStats();
+            std::printf("[Editor RT toggle] on-dispatches=%llu off-dispatch-delta=%llu\n",
+                (unsigned long long)enabled.rayDispatches,
+                (unsigned long long)(disabled.rayDispatches-enabled.rayDispatches));
+            if(!enabled.rayDispatches || disabled.rayDispatches!=enabled.rayDispatches)
+                throw std::runtime_error("editor RT on/off dispatch contract failed");
+        }
         int panelChanges=0, previousWidth=-1;
         if(resizeSmoke) {
             if(!app.VulkanDevice()) throw std::runtime_error("resize smoke requires Vulkan");
@@ -7805,6 +7979,7 @@ int main(int argc, char** argv)
     if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);
     if (arg == "--rhi-final-compare") return RunRHIFinalCompare(argc, argv);
     if (arg == "--ray-scene-capture") return RunRaySceneCapture(argc, argv);
+    if (arg == "--vulkan-ray-counters") return RunVulkanRayCounters(argc, argv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();

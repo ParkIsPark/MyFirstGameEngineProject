@@ -1445,6 +1445,14 @@ void FVulkanCommandList::SetUniform(int l, const glm::vec3& v) { SetUniformBytes
 void FVulkanCommandList::SetUniform(int l, const glm::vec4& v) { SetUniformBytes(l, &v, sizeof(v)); }
 void FVulkanCommandList::SetUniform(int l, const glm::mat3& v) {
     float packed[12] = {}; for (size_t c = 0; c < 3; ++c) for (size_t r = 0; r < 3; ++r) packed[c * 4 + r] = v[c][r];
+    if (computeShader_ && l >= 0) {
+        const auto* shader=static_cast<FVulkanComputeShader*>(computeShader_);
+        if (static_cast<size_t>(l)<shader->reflection.blockMembers.size()) {
+            const auto& member=shader->reflection.blockMembers[l];
+            if (member.matrixStride!=16) { error_="Vulkan compute mat3 matrix stride is not 16"; return; }
+            SetUniformBytes(l, packed, 44); return;
+        }
+    }
     SetUniformBytes(l, packed, sizeof(packed));
 }
 void FVulkanCommandList::SetUniform(int l, const glm::mat4& v) { SetUniformBytes(l, &v, sizeof(v)); }
@@ -1456,7 +1464,7 @@ void FVulkanCommandList::SetUniformArray(int l, const glm::vec3* v, std::uint32_
         const auto& member=shader->reflection.blockMembers[l];
         auto block=std::find_if(bindings_->blocks.begin(),bindings_->blocks.end(),[&](const auto& b){return b.set==member.set && b.binding==member.binding;});
         const size_t needed=(static_cast<size_t>(n)-1)*member.arrayStride+sizeof(glm::vec3);
-        if (block==bindings_->blocks.end() || member.arrayCount!=n || member.arrayStride<sizeof(glm::vec3) || needed>member.size || member.offset+needed>block->bytes.size()) {
+        if (block==bindings_->blocks.end() || n>member.arrayCount || member.arrayStride<sizeof(glm::vec3) || needed>member.size || member.offset+needed>block->bytes.size()) {
             error_="Vulkan compute uniform array out of range"; return;
         }
         for (uint32_t i=0;i<n;++i) std::memcpy(block->bytes.data()+member.offset+i*member.arrayStride,&v[i],sizeof(glm::vec3));
@@ -1528,17 +1536,18 @@ void FVulkanCommandList::Push() {
     }
     auto samplerFor = [&](const FVulkanTexture& texture) -> VkSampler {
         const auto& desc = texture.Desc(); std::ostringstream key;
-        key << static_cast<int>(desc.minFilter) << ':' << static_cast<int>(desc.magFilter) << ':' << static_cast<int>(desc.addressU) << ':' << static_cast<int>(desc.addressV) << ':' << texture.anisotropy;
+        key << static_cast<int>(desc.format==ERHIPixelFormat::RG32UI) << ':' << static_cast<int>(desc.minFilter) << ':' << static_cast<int>(desc.magFilter) << ':' << static_cast<int>(desc.addressU) << ':' << static_cast<int>(desc.addressV) << ':' << texture.anisotropy;
         const auto found = s.samplers.find(key.str()); if (found != s.samplers.end()) return found->second;
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-        info.minFilter = desc.minFilter == ERHITextureFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-        info.magFilter = desc.magFilter == ERHITextureFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-        info.mipmapMode = desc.minFilter == ERHITextureFilter::LinearMipmapLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+        const bool integer=desc.format==ERHIPixelFormat::RG32UI;
+        info.minFilter = integer || desc.minFilter == ERHITextureFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        info.magFilter = integer || desc.magFilter == ERHITextureFilter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        info.mipmapMode = !integer && desc.minFilter == ERHITextureFilter::LinearMipmapLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
         info.addressModeU = desc.addressU == ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         info.addressModeV = desc.addressV == ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
         info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; info.minLod = 0;
         info.maxLod = desc.minFilter == ERHITextureFilter::LinearMipmapLinear ? VK_LOD_CLAMP_NONE : 0.0f;
-        info.anisotropyEnable = texture.anisotropy > 1.0f; info.maxAnisotropy = texture.anisotropy;
+        info.anisotropyEnable = !integer && texture.anisotropy > 1.0f; info.maxAnisotropy = integer ? 1.0f : texture.anisotropy;
         VkSampler sampler = VK_NULL_HANDLE; if (vkCreateSampler(s.device, &info, nullptr, &sampler) != VK_SUCCESS) return VK_NULL_HANDLE;
         s.samplers.emplace(key.str(), sampler); return sampler;
     };
@@ -1686,11 +1695,16 @@ bool FVulkanCommandList::PushCompute() {
     for (const auto& b:bindings_->textures) {
         const auto* texture=b.texture ? b.texture : dynamic_cast<FVulkanTexture*>((b.cube ? s.whiteCube : b.array ? s.whiteArray : s.whiteTexture).get());
         const auto& desc=texture->Desc(); const bool nearest=desc.format==ERHIPixelFormat::RG32UI || desc.minFilter==ERHITextureFilter::Nearest;
-        std::ostringstream key; key<<"compute:"<<nearest<<':'<<static_cast<int>(desc.addressU)<<':'<<static_cast<int>(desc.addressV);
+        std::ostringstream key; key<<"compute:"<<(desc.format==ERHIPixelFormat::RG32UI)<<':'<<nearest<<':'<<static_cast<int>(desc.magFilter)<<':'<<static_cast<int>(desc.minFilter)<<':'<<static_cast<int>(desc.addressU)<<':'<<static_cast<int>(desc.addressV)<<':'<<texture->anisotropy;
         auto found=s.samplers.find(key.str()); VkSampler sampler=found==s.samplers.end() ? VK_NULL_HANDLE : found->second;
         if (!sampler) {
-            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; info.minFilter=info.magFilter=nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-            info.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST; info.addressModeU=desc.addressU==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; info.minFilter=nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+            info.magFilter=(nearest || desc.magFilter==ERHITextureFilter::Nearest) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+            const bool integer=desc.format==ERHIPixelFormat::RG32UI;
+            info.mipmapMode=!integer && desc.minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+            info.minLod=0; info.maxLod=desc.minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_LOD_CLAMP_NONE : 0;
+            info.anisotropyEnable=!integer && texture->anisotropy>1.0f; info.maxAnisotropy=integer ? 1.0f : texture->anisotropy;
+            info.addressModeU=desc.addressU==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
             info.addressModeV=desc.addressV==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; info.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
             if (vkCreateSampler(s.device,&info,nullptr,&sampler)!=VK_SUCCESS) { error_="Vulkan compute sampler creation failed"; return false; }
             s.samplers.emplace(key.str(),sampler);
