@@ -89,6 +89,8 @@ void CheckExactRegistrationsAndOrder()
             "Retained for whole-frame ray-tracing comparison and regression coverage.",
             "Deprecated comparison/regression renderer; use hardware raster plus ray-traced effects.",
         },
+        { "rhi.vulkan", "Vulkan RHI", EFeatureLifecycle::Stable, "8.0", "", "", EFeatureRemovalPolicy::None, "Primary rendering backend.", "" },
+        { "rhi.opengl", "OpenGL RHI", EFeatureLifecycle::Deprecated, "", "8.0", "rhi.vulkan", EFeatureRemovalPolicy::None, "Diagnostic rendering backend.", "OpenGL RHI is deprecated (diagnostic only); use Vulkan" },
     };
 
     const std::vector<FFeatureDescriptor>& actual = FFeatureLifecycleRegistry::All();

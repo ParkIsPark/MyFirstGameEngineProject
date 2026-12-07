@@ -104,7 +104,7 @@ private:
     void Stop();
     bool startupBegun_ = false;
     bool glfwInitialized_ = false;
-    ERHIBackend rhiBackend_ = ERHIBackend::OpenGL;
+    ERHIBackend rhiBackend_ = ERHIBackend::Vulkan;
     bool volkInitialized_ = false;
     bool forceOpenGL_ = false;
     EVulkanInitResult vulkanInitResult_;

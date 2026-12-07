@@ -1,3 +1,5 @@
+#include <sstream>
+#include <iostream>
 // Build: Engine.sln Debug|Win32 /m:1 /nr:false with _CL_=/FS.
 // Bounded current gate: bin/Test.exe --render-performance-selftest (see README for all gates).
 // ---------------------------------------------------------------------------
@@ -7007,22 +7009,62 @@ static int RunRHISelectionGates()
     char* none[] = {exe, nullptr}; char* glArgs[] = {exe, gl, nullptr};
     char* vkArgs[] = {exe, vk, nullptr}; char* badArgs[] = {exe, bad, nullptr};
     std::string reason;
-    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "Editor default OpenGL");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor default Vulkan");
     FDeveloperSettings settings; settings.rhi = ERHIBackend::Vulkan;
     check(settings.Save("Config/DeveloperSettings.ini"), "save Vulkan Developer Settings");
     check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor settings Vulkan");
-    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::OpenGL, "Game ignores Editor settings");
+    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::Vulkan, "Game ignores Editor settings");
     check(ResolveRHIBackend(2, glArgs, true, reason) == ERHIBackend::OpenGL, "command-line GL overrides Vulkan setting");
     check(ResolveRHIBackend(2, vkArgs, false, reason) == ERHIBackend::Vulkan, "Game command-line Vulkan");
-    check(ResolveRHIBackend(2, badArgs, true, reason) == ERHIBackend::OpenGL, "unknown command-line RHI falls back to GL");
+    settings.rhi = ERHIBackend::OpenGL;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save OpenGL Developer Settings");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "Editor settings OpenGL");
+    settings.rhi = ERHIBackend::Vulkan;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save default Vulkan");
+    { std::ifstream in("Config/DeveloperSettings.ini"); const std::string text((std::istreambuf_iterator<char>(in)), {});
+      check(text.find("RHI=") == std::string::npos, "default Vulkan omitted from settings"); }
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "missing settings RHI defaults Vulkan");
+    check(ResolveRHIBackend(2, badArgs, true, reason) == ERHIBackend::Vulkan, "unknown command-line RHI falls back to Vulkan");
     { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=Vulkan\n"; }
     check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "RHI-only Editor settings");
     { std::ofstream out("Config/DeveloperSettings.ini");
       out << "[Rendering]\nLegacyOverride=None\nShowDeprecatedFeatures=true\nShowExperimentalWarnings=true\nRHI=bad\n"; }
     std::vector<std::string> warnings;
     const auto invalid = FDeveloperSettings::Load("Config/DeveloperSettings.ini", [&](const std::string& warning) { warnings.push_back(warning); });
-    check(invalid.rhi == ERHIBackend::OpenGL && warnings.size() == 1, "invalid settings RHI warns once and falls back");
-    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "invalid settings resolve to GL");
+    check(invalid.rhi == ERHIBackend::Vulkan && warnings.size() == 1, "invalid settings RHI warns once and falls back");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "invalid settings resolve to Vulkan");
+    {
+        const std::string warning = "OpenGL RHI is deprecated (diagnostic only); use Vulkan";
+        auto checkGLWarning = [&](int count, char** args, Engine::Role role, const char* label) {
+            char** oldArgs = __argv; const int oldCount = __argc;
+            __argv = args; __argc = count;
+            std::ostringstream diagnostic; auto* oldBuffer = std::cerr.rdbuf(diagnostic.rdbuf());
+            bool selected = false;
+            { Engine app(role); selected = app.Init(64, 64, "RHI selection selftest") && app.RHIBackend() == ERHIBackend::OpenGL; }
+            std::cerr.rdbuf(oldBuffer); __argv = oldArgs; __argc = oldCount;
+            const std::string text = diagnostic.str(); const auto pos = text.find(warning);
+            check(selected && pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos, label);
+        };
+        checkGLWarning(2, glArgs, Engine::Role::Game, "command-line OpenGL emits one deprecation warning");
+        { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=OpenGL\n"; }
+        checkGLWarning(1, none, Engine::Role::Editor, "settings OpenGL emits one deprecation warning");
+    }
+    {
+        char force[] = "--vulkan-force-unavailable";
+        char* forcedArgs[] = {exe, force, nullptr};
+        char** oldArgs = __argv; const int oldCount = __argc;
+        __argv = forcedArgs; __argc = 2;
+        std::ostringstream diagnostic; auto* oldBuffer = std::cerr.rdbuf(diagnostic.rdbuf());
+        bool fallback = false;
+        { Engine app; fallback = app.Init(64, 64, "RHI fallback selftest") &&
+            app.RHIBackend() == ERHIBackend::OpenGL && app.VulkanInitResult() == EVulkanInitResult::Unavailable; }
+        std::cerr.rdbuf(oldBuffer); __argv = oldArgs; __argc = oldCount;
+        const std::string warning = "OpenGL RHI is deprecated (diagnostic only); use Vulkan";
+        const std::string text = diagnostic.str(); const auto pos = text.find(warning);
+        check(fallback, "forced unavailable falls back to OpenGL");
+        check(pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos &&
+            text.find("forced unavailable") != std::string::npos, "fallback emits one deprecation warning with reason");
+    }
     std::printf("RHI selection: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
@@ -8033,7 +8075,7 @@ int main(int argc, char** argv)
     std::vector<char*> ordinaryArgs;
     for(int i=0;i<argc;++i) {
         const std::string value(argv[i]);
-        if(i==0 || (value.rfind("--capture=",0)!=0 && value.rfind("--vk-capture=",0)!=0)) ordinaryArgs.push_back(argv[i]);
+        if(i==0 || (value.rfind("--capture=",0)!=0 && value.rfind("--vk-capture=",0)!=0 && value!="--vulkan-force-unavailable")) ordinaryArgs.push_back(argv[i]);
     }
     const std::string arg = ordinaryArgs.size()>1 ? ordinaryArgs[1] : "";
     const auto positionalCount=ordinaryArgs.size();
@@ -8055,6 +8097,21 @@ int main(int argc, char** argv)
     if (arg == "--vulkan-ray-counters") return RunVulkanRayCounters(modeArgc, modeArgv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(modeArgc, modeArgv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
+    struct FForcedGLArgs {
+        int oldCount = __argc;
+        char** oldArgs = __argv;
+        char gl[9] = "--rhi=gl";
+        std::vector<char*> args;
+        void enable() {
+            args.assign(oldArgs, oldArgs + oldCount);
+            args.push_back(gl);
+            args.push_back(nullptr);
+            __argc = static_cast<int>(args.size()) - 1;
+            __argv = args.data();
+        }
+        ~FForcedGLArgs() { __argc = oldCount; __argv = oldArgs; }
+    } forcedArgs;
+    if (arg == "--render-thread-selftest" || arg == "--render-thread-evidence" || arg == "--render-thread-default-evidence") forcedArgs.enable();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
     if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(modeArgc, modeArgv);
     if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
@@ -8064,7 +8121,8 @@ int main(int argc, char** argv)
         arg.rfind("--hw-raster-selftest=", 0) == 0 || arg.rfind("--raster-lighting-selftest=", 0) == 0 ||
         arg.rfind("--ray-effects-selftest=", 0) == 0) {
         FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
-        std::printf("[Test] legacy GL gate render thread Off\n");
+        forcedArgs.enable();
+        std::printf("[Test] legacy GL gate render thread Off; OpenGL forced\n");
     }
     if (arg == "--render-performance-selftest") return RunRenderPerformanceGates();
     if (arg == "--ray-compute-init-selftest") return RunComputeInitGate();

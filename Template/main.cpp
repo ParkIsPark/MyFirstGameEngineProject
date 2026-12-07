@@ -24,7 +24,8 @@ int main(int argc, char** argv)
     for (int i = 0; i < argc; ++i)
         if (i == 0 || (std::string(argv[i]).rfind("--rhi=", 0) != 0 &&
                        std::string(argv[i]).rfind("--capture=", 0) != 0 &&
-                       std::string(argv[i]).rfind("--vk-capture=", 0) != 0)) filtered.push_back(argv[i]);
+                       std::string(argv[i]).rfind("--vk-capture=", 0) != 0 &&
+                       std::string(argv[i]) != "--vulkan-force-unavailable")) filtered.push_back(argv[i]);
     argc = static_cast<int>(filtered.size());
     filtered.push_back(nullptr);
     argv = filtered.data();

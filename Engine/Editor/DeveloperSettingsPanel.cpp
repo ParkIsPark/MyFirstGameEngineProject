@@ -7,6 +7,9 @@ bool DrawDeveloperSettingsPanel(bool& open,FDeveloperSettings& settings,
     bool changed=false;
     ImGui::SetNextWindowSize(ImVec2(620,400),ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Developer Settings",&open)) {
+        ImGui::SeparatorText("Rendering backend (restart required)");
+        if (ImGui::RadioButton("Vulkan", settings.rhi == ERHIBackend::Vulkan)) { settings.rhi = ERHIBackend::Vulkan; changed = true; }
+        if (ImGui::RadioButton("OpenGL (Deprecated)", settings.rhi == ERHIBackend::OpenGL)) { settings.rhi = ERHIBackend::OpenGL; changed = true; }
         changed |= ImGui::Checkbox("Show Deprecated Features",&settings.showDeprecatedFeatures);
         changed |= ImGui::Checkbox("Show Experimental Warnings",&settings.showExperimentalWarnings);
         if (settings.showDeprecatedFeatures) {

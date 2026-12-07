@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <atomic>
+#include <algorithm>
 #include <GL/glew.h>
 #include "../RHI/Vulkan/VulkanInclude.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
@@ -103,22 +104,22 @@ ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& 
         const std::string value(selected);
         if (value == "gl" || value == "OpenGL") { outReason = "command line: OpenGL"; return ERHIBackend::OpenGL; }
         if (value == "vulkan" || value == "Vulkan") { outReason = "command line: Vulkan"; return ERHIBackend::Vulkan; }
-        outReason = "invalid command-line RHI; using OpenGL";
+        outReason = "invalid command-line RHI; using Vulkan";
         static std::atomic<bool> warned{false};
-        if (!warned.exchange(true)) std::cerr << "[RHI] Unknown backend '" << value << "'; using OpenGL.\n";
-        return ERHIBackend::OpenGL;
+        if (!warned.exchange(true)) std::cerr << "[RHI] Unknown backend '" << value << "'; using Vulkan.\n";
+        return ERHIBackend::Vulkan;
     }
 #ifndef GAME_BUILD
     if (bEditor && std::filesystem::exists("Config/DeveloperSettings.ini")) {
-        const auto settings = FDeveloperSettings::Load("Config/DeveloperSettings.ini", [](const std::string&) {});
+        const auto settings = FDeveloperSettings::Load("Config/DeveloperSettings.ini");
         outReason = "Editor Developer Settings";
         return settings.rhi;
     }
 #else
     (void)bEditor;
 #endif
-    outReason = "default: OpenGL";
-    return ERHIBackend::OpenGL;
+    outReason = "default: Vulkan";
+    return ERHIBackend::Vulkan;
 }
 
 Engine::Engine(Role role) : role_(role), vulkanInitResult_(EVulkanInitResult::Failed)
@@ -178,15 +179,19 @@ bool Engine::Init(int width, int height, const char* title)
     std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
               << " (" << rhiReason << ")\n";
     if (rhiBackend_ == ERHIBackend::Vulkan) {
+        const bool forcedUnavailable = std::any_of(__argv + 1, __argv + __argc, [](const char* arg) { return std::string(arg) == "--vulkan-force-unavailable"; });
         FVulkanShaderModuleSet shader; std::string shaderError;
-        if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
-            std::cerr << "[RHI] " << shaderError << "; falling back to OpenGL.\n";
+        if (forcedUnavailable) {
+            vulkanInitResult_ = EVulkanInitResult::Unavailable;
+            rhiReason = "Vulkan fallback: forced unavailable";
+        } else if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
+            std::cerr << "[RHI] " << shaderError << "\n"; cleanupGraphics(); return false;
         } else if (!glfwVulkanSupported()) {
             vulkanInitResult_ = EVulkanInitResult::Unavailable;
-            std::cerr << "[RHI] GLFW Vulkan loader unavailable; falling back to OpenGL.\n";
+            rhiReason = "Vulkan fallback: GLFW loader unavailable";
         } else if (volkInitialize() != VK_SUCCESS) {
             vulkanInitResult_ = EVulkanInitResult::Unavailable;
-            std::cerr << "[RHI] volk initialization failed; falling back to OpenGL.\n";
+            rhiReason = "Vulkan fallback: volk initialization failed";
         } else {
             volkInitialized_ = true;
             glfwDefaultWindowHints();
@@ -205,13 +210,15 @@ bool Engine::Init(int width, int height, const char* title)
                 glfwSetFramebufferSizeCallback(window_, &Engine::resizeTrampoline);
                 return true;
             }
-            std::cerr << "[RHI] Vulkan window creation failed; falling back to OpenGL.\n";
+            std::cerr << "[RHI] Vulkan window creation failed.\n";
             volkFinalize();
             volkInitialized_ = false;
+            cleanupGraphics(); return false;
         }
         rhiBackend_ = ERHIBackend::OpenGL;
     }
 
+    std::cerr << "[RHI] OpenGL RHI is deprecated (diagnostic only); use Vulkan (" << rhiReason << ")\n";
     // Prefer a 4.3 compatibility context for the optional Compute backend,
     // then recreate at the supported 3.3 minimum. Compatibility is temporary
     // while the deprecated fixed-function renderers remain available.
@@ -448,7 +455,7 @@ void Engine::Start(const char* projPath)
         FlushRenderingCommands();
         vulkanInitResult_ = initialized;
         if (initialized != EVulkanInitResult::Ok) {
-            if (role_ == Role::Editor && (initialized == EVulkanInitResult::Unavailable || initialized == EVulkanInitResult::RequestedDeviceNotFound)) {
+            if (initialized == EVulkanInitResult::Unavailable || initialized == EVulkanInitResult::RequestedDeviceNotFound) {
                 std::cerr << "[Vulkan] " << error << "; falling back to OpenGL.\n";
                 SubmitRenderingCommand("VulkanFallbackShutdown", [this] { vulkanDevice_->Shutdown(); });
                 FlushRenderingCommands(); StopRenderingThread(); vulkanDevice_.reset();
