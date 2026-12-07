@@ -20,6 +20,10 @@
 #include "../RHI/Vulkan/VulkanInclude.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../RHI/Vulkan/FVulkanShader.h"
+#include "../RHI/OpenGL/FOpenGLDevice.h"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 #include <stdexcept>
 #ifndef GAME_BUILD
 #include "../Developer/FDeveloperSettings.h"
@@ -483,10 +487,14 @@ void Engine::Stop()
         startupBegun_=false;
         try { OnShutdown(); } catch (...) { firstError=std::current_exception(); }
     }
+    SubmitRenderingCommand("FinishScreenshots", [this] {
+        if(vulkanDevice_) vulkanDevice_->FlushReadbacks();
+        if(screenshotDevice_) { screenshotDevice_->FlushReadbacks(); screenshotDevice_.reset(); }
+        if(vulkanDevice_) { vulkanDevice_->Shutdown(); vulkanValidationMessages_=vulkanDevice_->ValidationMessageCount(); }
+    });
+    FlushRenderingCommands();
     StopRenderingThread();
     if (vulkanDevice_) {
-        vulkanDevice_->Shutdown();
-        vulkanValidationMessages_ = vulkanDevice_->ValidationMessageCount();
         vulkanDevice_.reset();
     }
     if (world_ && !worldEnded) world_->EndPlay();
@@ -504,11 +512,20 @@ void Engine::Stop()
     if (firstError) std::rethrow_exception(firstError);
 }
 
-bool Engine::CaptureVulkan(const std::string& path, std::string& error) {
-    if (!vulkanDevice_) { error = "Vulkan device unavailable"; return false; }
-    bool ok = false;
-    SubmitRenderingCommand("VulkanCapture", [this, &path, &error, &ok] { ok = vulkanDevice_->CaptureLastPresented(path, error); });
-    FlushRenderingCommands(); return ok;
+void Engine::RequestScreenshot(const std::string& path) {
+    SubmitRenderingCommand("RequestScreenshot",[this,path] {
+        if(!vulkanDevice_ && !screenshotDevice_) screenshotDevice_=std::make_unique<FOpenGLDevice>(contextGeneration_);
+        FRHIDevice* device=vulkanDevice_ ? static_cast<FRHIDevice*>(vulkanDevice_.get()) : screenshotDevice_.get();
+        device->RequestBackbufferReadback([path](FRHIReadbackResult&& result) {
+            if(!result.ok || !stbi_write_png(path.c_str(),static_cast<int>(result.width),static_cast<int>(result.height),4,result.bytes.data(),static_cast<int>(result.width*4)))
+                std::cerr << "[Screenshot] failed: " << path << " " << (result.ok ? "PNG encoding failed" : result.error) << '\n';
+            else std::cout << "[Screenshot] saved: " << path << '\n';
+        });
+    });
+}
+void Engine::FlushScreenshots() {
+    SubmitRenderingCommand("FlushScreenshots",[this] { if(vulkanDevice_) vulkanDevice_->FlushReadbacks(); if(screenshotDevice_) screenshotDevice_->FlushReadbacks(); });
+    FlushRenderingCommands();
 }
 std::uint32_t Engine::VulkanValidationMessageCount() const {
     if (!vulkanDevice_) return vulkanValidationMessages_;

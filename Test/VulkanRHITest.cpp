@@ -34,10 +34,6 @@ static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std:
     device.FlushReadbacks(); return called && ok;
 }
 static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
-    int unsupportedCalls=0; FRHIReadbackResult unsupported;
-    assert(!device.RequestBackbufferReadback([&](FRHIReadbackResult&& r){++unsupportedCalls;unsupported=std::move(r);}));
-    assert(unsupportedCalls==0); device.PumpReadbacks();
-    assert(unsupportedCalls==1 && !unsupported.ok && unsupported.error.find("Task 3")!=std::string::npos);
     const std::uint8_t rows[]={255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255,
         255,255,255,255, 0,0,255,255, 0,255,0,255, 255,0,0,255};
     std::uint8_t input[32];
@@ -84,6 +80,41 @@ static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
         }
     }
     std::cout << (gl ? "GL" : "Vulkan") << " ReadbackOrder and OutlivesTexture: PASS\n";
+}
+static void CheckVulkanBackbuffer(FVulkanDevice& device) {
+    assert(device.BeginFrame()); auto* target=device.BackbufferTexture(); assert(target);
+    const auto& desc=target->Desc(); const VkCommandBuffer commandBuffer=device.CurrentFrameCommandBuffer(); assert(commandBuffer);
+    auto commands=device.CreateCommandList(); assert(commands);
+    commands->Transition(*target,ERHIAccess::Undefined,ERHIAccess::RenderTarget);
+    FRHIRenderPassDesc pass; pass.width=desc.width; pass.height=desc.height;
+    FRHIColorAttachment color; color.texture=target; color.load=ERHILoadOp::Clear; color.clear={1,0,0,1}; pass.colors.push_back(color);
+    commands->BeginRenderPass(pass);
+    VkClearAttachment blue{}; blue.aspectMask=VK_IMAGE_ASPECT_COLOR_BIT; blue.colorAttachment=0; blue.clearValue.color.float32[2]=1.f; blue.clearValue.color.float32[3]=1.f;
+    VkClearRect rect{}; rect.rect.offset={0,desc.height/2}; rect.rect.extent={static_cast<uint32_t>(desc.width),static_cast<uint32_t>(desc.height-desc.height/2)}; rect.layerCount=1;
+    vkCmdClearAttachments(commandBuffer,1,&blue,1,&rect);
+    commands->EndRenderPass(); commands.reset();
+    int calls=0; FRHIReadbackResult result;
+    assert(device.RequestBackbufferReadback([&](FRHIReadbackResult&& r){++calls;result=std::move(r);}));
+    device.PresentRendered(); device.FlushReadbacks();
+    assert(calls==1 && result.ok && result.format==ERHIPixelFormat::RGBA8 && result.bytes.size()==static_cast<size_t>(desc.width)*desc.height*4);
+    assert(result.bytes[0]==255 && result.bytes[1]==0 && result.bytes[2]==0 && result.bytes[3]==255);
+    const auto bottom=static_cast<size_t>(desc.height-1)*desc.width*4;
+    assert(result.bytes[bottom]==0 && result.bytes[bottom+1]==0 && result.bytes[bottom+2]==255 && result.bytes[bottom+3]==255);
+    device.PumpReadbacks(); assert(calls==1);
+    std::cout << "Vulkan backbuffer rows and callback: PASS\n";
+}
+static void CheckGLBackbuffer(FOpenGLDevice& device) {
+    glBindFramebuffer(GL_FRAMEBUFFER,0); glViewport(0,0,16,16); glEnable(GL_SCISSOR_TEST);
+    glScissor(0,0,16,8); glClearColor(0,0,1,1); glClear(GL_COLOR_BUFFER_BIT);
+    glScissor(0,8,16,8); glClearColor(1,0,0,1); glClear(GL_COLOR_BUFFER_BIT); glDisable(GL_SCISSOR_TEST);
+    int calls=0; FRHIReadbackResult result;
+    assert(device.RequestBackbufferReadback([&](FRHIReadbackResult&& r){++calls;result=std::move(r);}));
+    device.CapturePendingBackbuffer(16,16); device.PumpReadbacks();
+    assert(calls==1 && result.ok && result.bytes.size()==16*16*4);
+    assert(result.bytes[0]==255 && result.bytes[1]==0 && result.bytes[2]==0 && result.bytes[3]==255);
+    const auto bottom=15*16*4; assert(result.bytes[bottom]==0 && result.bytes[bottom+1]==0 && result.bytes[bottom+2]==255 && result.bytes[bottom+3]==255);
+    device.PumpReadbacks(); assert(calls==1);
+    std::cout << "GL backbuffer rows and callback: PASS\n";
 }
 static void CheckReadbackFrames(FVulkanDevice& device) {
     const float clear[4]={0,0,0,1};
@@ -252,6 +283,7 @@ int main() {
         std::cerr << "Vulkan initialization failure: " << error << '\n'; return 1;
     }
     device.RequestResize(64, 64);
+    CheckVulkanBackbuffer(device);
     CheckReadbackOrder(device,false);
     CheckReadbackFrames(device);
     {
@@ -452,7 +484,7 @@ int main() {
     GLFWwindow* glWindow=glfwCreateWindow(16,16,"GL readback order",nullptr,nullptr); assert(glWindow);
     glfwMakeContextCurrent(glWindow); glewExperimental=GL_TRUE; assert(glewInit()==GLEW_OK); glGetError();
     SetActiveRenderTargetContextGeneration(1);
-    { FOpenGLDevice gl(1); CheckReadbackOrder(gl,true); }
+    { FOpenGLDevice gl(1); CheckReadbackOrder(gl,true); CheckGLBackbuffer(gl); }
     SetActiveRenderTargetContextGeneration(0); glfwDestroyWindow(glWindow);
     glfwTerminate(); volkFinalize();
     std::cout << "Vulkan RHI interface and active-frame upload retirement: PASS\n";

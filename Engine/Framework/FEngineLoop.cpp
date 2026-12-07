@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include "UWorld.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
+#include "../RHI/OpenGL/FOpenGLDevice.h"
 
 #include <algorithm>
 #include <exception>
@@ -94,12 +95,24 @@ void FEngineLoop::Tick()
     ui->EndFrame();
     GLFWwindow* const window = engine_->window_;
     EndGameWork(frameTiming);
-    SubmitRenderingCommand("Present", [window] {
+    Engine* const engine=engine_; const int width=engine_->width_, height=engine_->height_;
+    SubmitRenderingCommand("Present", [window,engine,width,height] {
+        if(engine->screenshotDevice_) { engine->screenshotDevice_->CapturePendingBackbuffer(width,height); engine->screenshotDevice_->PumpReadbacks(); }
         glfwSwapBuffers(window);
         if (RenderPresentErrorChecking() && glGetError() != GL_NO_ERROR) RecordRenderPresentError();
     });
     SubmitRenderingCommand("EndRenderWork", [frameTiming] { EndRenderWork(frameTiming); });
     frameSync_.Sync();
+}
+
+void FEngineLoop::CaptureFinalFrame(const std::string& path)
+{
+    if(!engine_ || !engine_->window_) return;
+    glfwSetWindowShouldClose(engine_->window_,GL_FALSE);
+    engine_->RequestScreenshot(path);
+    Tick();
+    engine_->FlushScreenshots();
+    glfwSetWindowShouldClose(engine_->window_,GL_TRUE);
 }
 
 bool FEngineLoop::ShouldExit() const
@@ -145,15 +158,11 @@ int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* proje
         result = 1;
     }
 
-    if (engine.RHIBackend() == ERHIBackend::Vulkan && result == 0) {
+    if (result == 0) {
         for (int i = 1; i < __argc; ++i) {
             const std::string arg(__argv[i]);
-            if (arg.rfind("--vk-capture=", 0) == 0) {
-                std::string error;
-                if (!engine.CaptureVulkan(arg.substr(13), error)) {
-                    std::cerr << "[Vulkan] capture failed: " << error << '\n'; result = 1;
-                }
-            }
+            if (arg.rfind("--capture=",0)==0) loop.CaptureFinalFrame(arg.substr(10));
+            else if (arg.rfind("--vk-capture=",0)==0) loop.CaptureFinalFrame(arg.substr(13));
         }
     }
     try { loop.Exit(); }

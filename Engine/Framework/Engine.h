@@ -12,6 +12,7 @@ class  UWorld;
 class FScene;
 class FEngineLoop;
 class FVulkanDevice;
+class FOpenGLDevice;
 enum class EVulkanInitResult;
 class IUIFrame;
 struct FInputState;
@@ -45,7 +46,8 @@ public:
 
     bool Init(int width = 1024, int height = 1024, const char* title = "Engine");
     ERHIBackend RHIBackend() const { return rhiBackend_; }
-    bool CaptureVulkan(const std::string& path, std::string& error);
+    void RequestScreenshot(const std::string& pngPath);
+    void FlushScreenshots();
     std::uint32_t VulkanValidationMessageCount() const;
     std::uint32_t VulkanMinimizedFrameCount() const;
     FVulkanDevice* VulkanDevice() const { return vulkanDevice_.get(); }
@@ -107,6 +109,7 @@ private:
     EVulkanInitResult vulkanInitResult_;
     std::string initialWindowTitle_;
     std::unique_ptr<FVulkanDevice> vulkanDevice_;
+    std::unique_ptr<FOpenGLDevice> screenshotDevice_;
     std::uint32_t vulkanValidationMessages_ = 0;
     FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;

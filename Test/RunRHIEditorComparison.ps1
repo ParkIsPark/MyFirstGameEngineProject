@@ -47,7 +47,7 @@ public static class EditorImageComparison {
 '@
 function Capture([string]$backend,[int]$thread,[string]$device,[string]$destination) {
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
-    $args=@("--rhi=$backend",'--editor-compare',"--thread=$thread","--output-dir=$destination")
+    $args=@("--rhi=$backend",'--editor-compare',"--thread=$thread","--output-dir=$destination","--capture=$destination/editor.png")
     if($device) { $args += "--device=$device" }
     $log=Join-Path $destination 'capture.log'; $old=$ErrorActionPreference; $ErrorActionPreference='Continue'
     try { & .\bin\Test.exe @args *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$old }

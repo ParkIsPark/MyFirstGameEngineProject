@@ -128,7 +128,9 @@ FOpenGLPipeline::~FOpenGLPipeline() = default;
 int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUniformLocation(program, name); }
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : framebufferCache_(std::make_shared<FOpenGLFramebufferCache>(generation)), generation_(generation) {}
-FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); PumpReadbacks(); }
+FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread());
+    for(auto& callback:backbufferReadbacks_) { FRHIReadbackResult r; r.error="backbuffer was not presented"; readbacks_.emplace_back(std::move(callback),std::move(r)); }
+    backbufferReadbacks_.clear(); PumpReadbacks(); }
 glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
 {
     glm::mat4 correction(1.0f);
@@ -203,12 +205,33 @@ bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
 }
 bool FOpenGLDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());
-    ++readbackStats_.requests;
-    FRHIReadbackResult result; result.error="not implemented until Task 3";
-    readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size(); return false;
+    ++readbackStats_.requests; backbufferReadbacks_.push_back(std::move(callback));
+    readbackStats_.pending=readbacks_.size()+backbufferReadbacks_.size(); return true;
+}
+void FOpenGLDevice::CapturePendingBackbuffer(int width,int height) {
+    assert(IsInRenderingThread()); if(backbufferReadbacks_.empty()) return;
+    auto pending=std::move(backbufferReadbacks_); backbufferReadbacks_.clear();
+    for(auto& callback:pending) {
+        FRHIReadbackResult result; result.width=width; result.height=height; result.format=ERHIPixelFormat::RGBA8;
+        if(width<=0 || height<=0 || !Current(generation_)) result.error="GL backbuffer unavailable";
+        else {
+            GLint framebuffer=0,readBuffer=0,buffer=0; const GLenum names[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_IMAGE_HEIGHT,GL_PACK_SKIP_PIXELS,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_IMAGES,GL_PACK_SWAP_BYTES,GL_PACK_LSB_FIRST}; GLint values[8]{};
+            glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&framebuffer); glBindFramebuffer(GL_READ_FRAMEBUFFER,0); glGetIntegerv(GL_READ_BUFFER,&readBuffer);
+            glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&buffer); for(unsigned i=0;i<8;++i) glGetIntegerv(names[i],&values[i]);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER,0); glPixelStorei(GL_PACK_ALIGNMENT,1); for(unsigned i=1;i<8;++i) glPixelStorei(names[i],0);
+            glReadBuffer(GL_BACK); const size_t stride=static_cast<size_t>(width)*4; result.bytes.resize(stride*height);
+            glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,result.bytes.data()); const GLenum error=glGetError();
+            glReadBuffer(readBuffer); glBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer); glBindBuffer(GL_PIXEL_PACK_BUFFER,buffer);
+            for(unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);
+            if(error!=GL_NO_ERROR) { DrainGLErrors(); result.bytes.clear(); result.error="GL backbuffer readback failed"; }
+            else { for(int y=0;y<height/2;++y) for(size_t x=0;x<stride;++x) std::swap(result.bytes[static_cast<size_t>(y)*stride+x],result.bytes[static_cast<size_t>(height-1-y)*stride+x]); result.ok=true; ++readbackStats_.copies; }
+        }
+        readbacks_.emplace_back(std::move(callback),std::move(result));
+    }
+    readbackStats_.pending=readbacks_.size();
 }
 void FOpenGLDevice::PumpReadbacks() {
-    assert(IsInRenderingThread()); auto ready=std::move(readbacks_); readbacks_.clear(); readbackStats_.pending=0;
+    assert(IsInRenderingThread()); auto ready=std::move(readbacks_); readbacks_.clear(); readbackStats_.pending=backbufferReadbacks_.size();
     for (auto& item:ready) { if(item.second.ok) ++readbackStats_.completed; else ++readbackStats_.failed; if(item.first) item.first(std::move(item.second)); }
 }
 void FOpenGLDevice::FlushReadbacks() { PumpReadbacks(); }

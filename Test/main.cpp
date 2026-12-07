@@ -6908,26 +6908,11 @@ private:
     bool rt_;
 };
 
-static bool CaptureRenderThreadEvidence(GLFWwindow* window, const std::filesystem::path& output)
+static bool CaptureRenderThreadEvidence(Engine& app, FEngineLoop& loop, std::filesystem::path output)
 {
-    int width = 0, height = 0;
-    glfwGetFramebufferSize(window, &width, &height);
-    auto success = std::make_shared<bool>(false);
-    const std::string filename = output.string();
-    SubmitRenderingCommand("EvidenceReadback", [width, height, filename, success] {
-        std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 3);
-        glPixelStorei(GL_PACK_ALIGNMENT, 1);
-        glReadBuffer(GL_FRONT);
-        glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-        glReadBuffer(GL_BACK);
-        std::ofstream out(filename, std::ios::binary);
-        out << "P6\n" << width << ' ' << height << "\n255\n";
-        for (int y = height - 1; y >= 0; --y)
-            out.write(reinterpret_cast<const char*>(pixels.data() + static_cast<std::size_t>(y) * width * 3), width * 3);
-        *success = bool(out) && glGetError() == GL_NO_ERROR;
-    });
-    FlushRenderingCommands();
-    return *success;
+    output.replace_extension(".png");
+    app.RequestScreenshot(output.string()); loop.Tick(); app.FlushScreenshots();
+    return std::filesystem::exists(output);
 }
 
 static int RunRenderThreadEvidence()
@@ -6950,7 +6935,7 @@ static int RunRenderThreadEvidence()
             FEditorDeletionTestAccess::Prepare(app);
             FEditorDeletionTestAccess::SetRayTracing(app, rt);
             for (int i = 0; i < 8; ++i) loop.Tick();
-            if (!CaptureRenderThreadEvidence(app.Window(), root / (name + ".ppm"))) ++failures;
+            if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
             const auto stats = app.RendererStats();
             const bool routeOK = IsRenderingThreadRunning() == threaded &&
                 (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
@@ -6963,7 +6948,7 @@ static int RunRenderThreadEvidence()
             FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
             FEngineLoop loop; loop.Init(app);
             for (int i = 0; i < 8; ++i) loop.Tick();
-            if (!CaptureRenderThreadEvidence(app.Window(), root / (name + ".ppm"))) ++failures;
+            if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
             const auto stats = app.RendererStats();
             const bool routeOK = IsRenderingThreadRunning() == threaded &&
                 (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
@@ -6994,7 +6979,7 @@ static int RunRenderThreadDefaultEvidence()
             const bool running = IsRenderingThreadRunning();
             FEditorDeletionTestAccess::Prepare(app);
             for (int i = 0; i < 8; ++i) loop.Tick();
-            ok = defaultOn && running && CaptureRenderThreadEvidence(app.Window(), root / "default-on-editor.ppm");
+            ok = defaultOn && running && CaptureRenderThreadEvidence(app, loop, root / "default-on-editor.ppm");
             loop.Exit();
         }
     }
@@ -7239,9 +7224,8 @@ static int RunRHICubeCompare(int argc, char** argv) {
                 if (!app.VulkanDevice()->BeginFrame()) { error = "Vulkan comparison frame unavailable"; return; }
                 commands = std::make_unique<FVulkanCommandList>(*app.VulkanDevice());
             } else {
-                target = FRenderTarget::TextureViewport(*device, 320, 240, app.ContextGeneration());
-                if (!target.IsValid()) { error = "GL comparison target failed"; return; }
-                glBindFramebuffer(GL_FRAMEBUFFER, target.Identity()); glViewport(0,0,320,240);
+                target = FRenderTarget::DefaultFramebuffer(320, 240, app.ContextGeneration());
+                glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0,0,320,240);
                 glDisable(GL_FRAMEBUFFER_SRGB); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); glDepthMask(GL_TRUE);
                 glClearColor(0,0,0,1); glClearDepth(1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                 commands = std::make_unique<FOpenGLCommandList>(app.ContextGeneration());
@@ -7262,17 +7246,15 @@ static int RunRHICubeCompare(int argc, char** argv) {
             }
             commands->EndRenderPass();
             if (!error.empty() || !commands->CheckError("cube comparison", error)) return;
+            FRHIReadbackResult captured; bool called=false;
+            device->RequestBackbufferReadback([&](FRHIReadbackResult&& result){ captured=std::move(result); called=true; });
             if (app.VulkanDevice()) app.VulkanDevice()->PresentRendered();
-            else {
-                std::vector<unsigned char> pixels(320 * 240 * 4), flipped(pixels.size());
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, target.Identity()); glReadPixels(0,0,320,240,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
-                for (size_t y=0; y<240; ++y) std::memcpy(flipped.data()+y*320*4, pixels.data()+(239-y)*320*4, 320*4);
-                if (!stbi_write_png(output.c_str(), 320, 240, 4, flipped.data(), 320*4)) { error="GL PNG write failed"; return; }
-            }
-            success = true;
+            else gl->CapturePendingBackbuffer(320,240);
+            device->FlushReadbacks();
+            success=called && captured.ok && stbi_write_png(output.c_str(),320,240,4,captured.bytes.data(),320*4);
+            if(!success) error=captured.error.empty() ? "backbuffer PNG capture failed" : captured.error;
         });
         FlushRenderingCommands();
-        if (success && app.VulkanDevice()) success = app.CaptureVulkan(output, error);
         loop.Exit();
         const auto validation = app.VulkanValidationMessageCount();
         std::printf("[RHI cube compare] success=%d validation=%u %s\n", success ? 1 : 0, validation, error.c_str());
@@ -7411,6 +7393,7 @@ static int RunVulkanSmoke(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--vk-capture=", 0) == 0) capture = arg.substr(13);
+        else if (arg.rfind("--capture=", 0) == 0) capture = arg.substr(10);
         else if (arg.rfind("--device=", 0) == 0) device = arg.substr(9);
         else if (arg == "--thread=0") threaded = false;
     }
@@ -7428,12 +7411,13 @@ static int RunVulkanSmoke(int argc, char** argv) {
             if (frame == 60) glfwSetWindowSize(app.Window(), 640, 480);
             if (frame == 80) glfwIconifyWindow(app.Window());
             if (frame == 85) glfwRestoreWindow(app.Window());
+            if(frame==119) app.RequestScreenshot(capture);
             loop.Tick();
             if (frame == 81) std::printf("[Vulkan smoke] iconified=%d\n", glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
             if (frame == 86) std::printf("[Vulkan smoke] restored=%d\n", !glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
         }
-        std::string error;
-        bool captured = app.CaptureVulkan(capture, error);
+        app.FlushScreenshots(); std::string error;
+        bool captured = std::filesystem::exists(std::filesystem::u8path(capture));
         const auto skipped = app.VulkanMinimizedFrameCount();
         loop.Exit();
         const auto warnings = app.VulkanValidationMessageCount();
@@ -7457,6 +7441,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     for(int i=3;i<argc;++i) {
         const std::string arg(argv[i]);
         if(arg.rfind("--vk-capture=",0)==0) capture=arg.substr(13);
+        else if(arg.rfind("--capture=",0)==0) capture=arg.substr(10);
         else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if(arg=="--thread=0") threaded=false;
         else if(arg=="--thread=1" || arg=="--vk-game-smoke") {}
@@ -7479,11 +7464,12 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
             if(frame==20) glfwSetWindowSize(app.Window(),800,600);
             if(frame==60) glfwIconifyWindow(app.Window());
             if(frame==65) glfwRestoreWindow(app.Window());
+            if(frame==119) app.RequestScreenshot(capture);
             loop.Tick();
             if(frame==61) std::printf("[Vulkan game smoke] iconified=%d\n",glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
             if(frame==66) std::printf("[Vulkan game smoke] restored=%d\n",!glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
         }
-        std::string error; const bool captured=app.CaptureVulkan(capture,error);
+        app.FlushScreenshots(); std::string error; const bool captured=std::filesystem::exists(std::filesystem::u8path(capture));
         const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
         bool reconstructionShadersAbsent=false;
         SubmitRenderingCommand("CheckRTOffShaders",[&] {
@@ -7905,10 +7891,12 @@ static int RunRHIFinalCompare(int argc, char** argv) {
 
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
-    std::string output,deviceName; bool threaded=true, rtToggle=false;
+    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if (arg.rfind("--capture=",0)==0) capturePath=arg.substr(10);
+        else if (arg.rfind("--vk-capture=",0)==0) capturePath=arg.substr(13);
         else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if (arg=="--thread=0") threaded=false;
         else if (arg=="--thread=1") threaded=true;
@@ -7918,12 +7906,13 @@ static int RunEditorCompare(int argc, char** argv) {
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
     if(resizeSmoke && !threaded) { std::fprintf(stderr,"resize smoke requires render thread On\n"); return 2; }
     const auto root=std::filesystem::absolute(std::filesystem::u8path(output));
+    if(capturePath.empty()) capturePath=(root/"editor.png").string();
+    else capturePath=std::filesystem::absolute(std::filesystem::u8path(capturePath)).string();
     std::filesystem::create_directories(root/"work"/"Content");
     std::filesystem::create_directories(root/"work"/"Config");
     const auto oldPath=std::filesystem::current_path();
     struct Restore { std::filesystem::path path; int argc; char** argv; ~Restore(){std::filesystem::current_path(path); __argc=argc; __argv=argv;} } restore{oldPath,__argc,__argv};
-    std::string captureArg="--vk-capture="+(root/"editor.png").string();
-    std::vector<char*> rawArgs(__argv,__argv+__argc); rawArgs.push_back(captureArg.data()); rawArgs.push_back(nullptr);
+    std::vector<char*> rawArgs(__argv,__argv+__argc); rawArgs.push_back(nullptr);
     __argc=static_cast<int>(rawArgs.size()-1); __argv=rawArgs.data();
     std::filesystem::current_path(root/"work");
     FRenderThreadTestEditor app;
@@ -7988,6 +7977,7 @@ static int RunEditorCompare(int argc, char** argv) {
                 (initialWidth==resizedWidth && initialHeight==resizedHeight) || minimizedFrames==0)
                 throw std::runtime_error("editor resize/minimize actions failed");
         }
+        app.RequestScreenshot(capturePath); loop.Tick(); app.FlushScreenshots();
         FlushRenderingCommands();
         int width=0,height=0,x=0,y=0,w=0,h=0;
         glfwGetFramebufferSize(app.Window(),&width,&height);
@@ -7996,22 +7986,9 @@ static int RunEditorCompare(int argc, char** argv) {
             throw std::runtime_error("invalid editor viewport rectangle");
         std::vector<unsigned char> pixels;
         std::string error;
-        if(app.VulkanDevice()) {
-            if(!app.CaptureVulkan((root/"editor.png").string(),error)) throw std::runtime_error(error);
-            int pw=0,ph=0,channels=0; auto* image=stbi_load((root/"editor.png").string().c_str(),&pw,&ph,&channels,4);
-            if(!image || pw!=width || ph!=height) { if(image) stbi_image_free(image); throw std::runtime_error("invalid Vulkan capture"); }
-            pixels.assign(image,image+static_cast<std::size_t>(width)*height*4); stbi_image_free(image);
-        } else {
-            bool read=false;
-            SubmitRenderingCommand("EditorCompareReadback",[&] {
-                std::vector<unsigned char> bottom(static_cast<std::size_t>(width)*height*4);
-                glPixelStorei(GL_PACK_ALIGNMENT,1); glReadBuffer(GL_FRONT);
-                glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,bottom.data()); glReadBuffer(GL_BACK);
-                read=glGetError()==GL_NO_ERROR; pixels.resize(bottom.size());
-                for(int row=0;row<height;++row) std::memcpy(pixels.data()+static_cast<std::size_t>(row)*width*4,bottom.data()+static_cast<std::size_t>(height-1-row)*width*4,static_cast<std::size_t>(width)*4);
-            }); FlushRenderingCommands();
-            if(!read || !stbi_write_png((root/"editor.png").string().c_str(),width,height,4,pixels.data(),width*4)) throw std::runtime_error("GL capture failed");
-        }
+        int pw=0,ph=0,channels=0; auto* image=stbi_load(capturePath.c_str(),&pw,&ph,&channels,4);
+        if(!image || pw!=width || ph!=height) { if(image) stbi_image_free(image); throw std::runtime_error("invalid screenshot capture"); }
+        pixels.assign(image,image+static_cast<std::size_t>(width)*height*4); stbi_image_free(image);
         std::ofstream bin(root/"editor.bin",std::ios::binary); bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
         std::ofstream meta(root/"viewport.txt"); meta<<width<<' '<<height<<' '<<x<<' '<<y<<' '<<w<<' '<<h<<'\n';
         if(!bin || !meta) throw std::runtime_error("editor comparison output failed");

@@ -12,7 +12,7 @@ foreach ($thread in @(0,1)) {
     foreach ($mode in @('color','depth')) {
         $gl = "$dir/gl-thread$thread-$mode.png"
         $glLog = "$dir/gl-thread$thread-$mode.log"
-        $runArgs = @('--rhi=gl','--rhi-cube-compare',"--thread=$thread", "--output=$gl")
+        $runArgs = @('--rhi=gl','--rhi-cube-compare',"--thread=$thread", "--output=$gl", "--capture=$gl")
         if ($mode -eq 'depth') { $runArgs += '--depth' }
         $oldPreference = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         & .\bin\Test.exe @runArgs *> $glLog
@@ -21,7 +21,7 @@ foreach ($thread in @(0,1)) {
         foreach ($device in @('auto','AMD')) {
             $vk = "$dir/$device-thread$thread-$mode.png"
             $vkLog = "$dir/$device-thread$thread-$mode.log"
-            $runArgs = @('--rhi=vulkan','--rhi-cube-compare',"--thread=$thread", "--output=$vk", "--vk-capture=$vk")
+            $runArgs = @('--rhi=vulkan','--rhi-cube-compare',"--thread=$thread", "--output=$vk", "--capture=$vk")
             if ($mode -eq 'depth') { $runArgs += '--depth' }
             if ($device -eq 'AMD') { $runArgs += '--device=AMD' }
             $ErrorActionPreference = 'Continue'; & .\bin\Test.exe @runArgs *> $vkLog

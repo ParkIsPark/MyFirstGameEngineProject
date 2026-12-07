@@ -23,6 +23,7 @@ int main(int argc, char** argv)
     filtered.reserve(static_cast<std::size_t>(argc));
     for (int i = 0; i < argc; ++i)
         if (i == 0 || (std::string(argv[i]).rfind("--rhi=", 0) != 0 &&
+                       std::string(argv[i]).rfind("--capture=", 0) != 0 &&
                        std::string(argv[i]).rfind("--vk-capture=", 0) != 0)) filtered.push_back(argv[i]);
     argc = static_cast<int>(filtered.size());
     filtered.push_back(nullptr);

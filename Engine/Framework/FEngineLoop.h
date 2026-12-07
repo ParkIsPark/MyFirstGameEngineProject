@@ -1,6 +1,7 @@
 #pragma once
 #include "../Input/FInputState.h"
 #include "../Render/RenderingThread.h"
+#include <string>
 
 class Engine;
 
@@ -21,6 +22,7 @@ public:
     void Tick();
     bool ShouldExit() const;
     void Exit();
+    void CaptureFinalFrame(const std::string& path);
 
 private:
     friend int GuardedMain(Engine&, int, char**, const char*);

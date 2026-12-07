@@ -93,8 +93,17 @@ the 0.25/255 limit.
 `Test/RunVulkanSmoke.ps1` also runs the final comparison and game smoke for
 both devices and render-thread modes. The game smoke renders 120 frames, resizes,
 minimizes and restores its window, checks zero validation messages and saves a
-`--vk-capture` PNG. Run it from the repository root with the 32-bit validation
+`--capture=<path>` PNG. The legacy `--vk-capture=<path>` spelling is an alias.
+Run it from the repository root with the 32-bit validation
 layer installed as described above.
+
+# Backbuffer readback (V7)
+
+`Engine::RequestScreenshot` queues a backbuffer readback on the render thread;
+the completion callback writes an RGBA PNG with top-first rows. Both OpenGL and
+Vulkan capture the image before presentation. Vulkan allocates staging only for
+requested captures and completes callbacks after the submitted frame finishes.
+`--capture=<path>` captures the last frame on either backend.
 
 # Vulkan editor checks (V5)
 

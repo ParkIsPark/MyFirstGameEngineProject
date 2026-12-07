@@ -11,7 +11,7 @@ try {
     foreach($gpu in $Device) {
         $out=Join-Path $evidence $gpu; New-Item -ItemType Directory -Force -Path $out | Out-Null
         $log=Join-Path $out 'capture.log'; $saved=$ErrorActionPreference; $ErrorActionPreference='Continue'
-        try { & .\bin\Test.exe --rhi=vulkan --editor-resize-smoke --thread=1 "--device=$gpu" "--output-dir=$out" *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$saved }
+        try { & .\bin\Test.exe --rhi=vulkan --editor-resize-smoke --thread=1 "--device=$gpu" "--output-dir=$out" "--capture=$out/editor.png" *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$saved }
         $text=Get-Content -LiteralPath $log -Raw
         if($code -ne 0){throw "editor resize failed: $log"}
         if($text -match '(?m)^SKIP:'){Write-Host "$gpu SKIP"; continue}

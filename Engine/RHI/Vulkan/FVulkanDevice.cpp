@@ -24,9 +24,6 @@
 #include <iomanip>
 #include <glm/gtc/packing.hpp>
 #include <functional>
-#define STB_IMAGE_WRITE_STATIC
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb_image_write.h>
 
 namespace {
 class FVulkanBuffer final : public FRHIBuffer {
@@ -153,8 +150,6 @@ struct FVulkanDevice::FState {
         VkCommandBuffer command = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore acquired = VK_NULL_HANDLE;
-        VkBuffer readback = VK_NULL_HANDLE;
-        VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
         std::vector<FBufferHandles> staged;
         struct FUniformBlock { FBufferHandles handles; void* mapped = nullptr; VkDeviceSize capacity = 0, used = 0; };
         std::vector<FUniformBlock> uniformBlocks;
@@ -172,21 +167,17 @@ struct FVulkanDevice::FState {
         size_t size=0;
     };
     std::vector<FReadback> readbacks;
+    std::vector<FRHIReadbackCallback> backbufferReadbacks;
     FRHIReadbackStats readbackStats;
     uint32_t slot = 0, image = 0;
     bool resize = true, begun = false;
     FVulkanCommandList* activeCommands = nullptr;
     bool canCapture = false, hasPresented = false;
     bool canCopyToSwapchain = false;
-    bool captureRequested = false;
     uint32_t lastSlot = 0;
     int requestedWidth = 0, requestedHeight = 0;
     std::atomic<uint32_t> validationMessages{0};
     std::atomic<uint32_t> minimizedFrames{0};
-#ifdef _DEBUG
-    bool injectReadbackFailure = false, awaitingRecovery = false;
-    uint32_t frameAttempts = 0, failureAttempt = 0;
-#endif
 };
 
 struct FVulkanCommandList::FBindings {
@@ -284,7 +275,7 @@ bool SubmitImmediate(VkDevice device, VkQueue queue, uint32_t family, const std:
 FVulkanDevice::FVulkanDevice() : state_(std::make_unique<FState>()) {}
 FVulkanDevice::~FVulkanDevice() { Shutdown(); }
 std::unique_ptr<FRHICommandList> FVulkanDevice::CreateCommandList() { return std::make_unique<FVulkanCommandList>(*this); }
-FRHIReadbackStats FVulkanDevice::ReadbackStats() const { return state_->readbackStats; }
+FRHIReadbackStats FVulkanDevice::ReadbackStats() const { auto stats=state_->readbackStats; stats.pending=state_->readbacks.size()+state_->backbufferReadbacks.size(); return stats; }
 std::uint64_t FVulkanDevice::ContiguousCompletedPrefix(std::uint64_t completed,std::uint64_t submitted,const std::vector<std::uint64_t>& incomplete) {
     auto prefix=submitted;
     for(auto serial:incomplete) if(serial>completed && serial<=submitted) prefix=(std::min)(prefix,serial-1);
@@ -300,9 +291,7 @@ void FVulkanDevice::UpdateCompletedSerial(bool queueIdle) {
 }
 bool FVulkanDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());
-    auto& s=*state_; ++s.readbackStats.requests; FState::FReadback item; item.callback=std::move(callback);
-    item.result.error="not implemented until Task 3"; s.readbacks.push_back(std::move(item));
-    s.readbackStats.pending=s.readbacks.size(); return false;
+    auto& s=*state_; ++s.readbackStats.requests; s.backbufferReadbacks.push_back(std::move(callback)); return true;
 }
 bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());
@@ -777,12 +766,6 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
 }
 EVulkanInitResult FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::string& error) {
     auto& s = *state_; s.window = window;
-    for (int i = 1; i < __argc; ++i)
-        if (std::string(__argv[i]).rfind("--vk-capture=", 0) == 0) s.captureRequested = true;
-#ifdef _DEBUG
-    for (int i = 1; i < __argc; ++i)
-        if (std::string(__argv[i]) == "--vulkan-fail-readback-once") s.injectReadbackFailure = true;
-#endif
     uint32_t extensionCount = 0;
     const char** required = glfwGetRequiredInstanceExtensions(&extensionCount);
     if (!required) { error = "GLFW supplied no Vulkan extensions"; return EVulkanInitResult::Unavailable; }
@@ -925,6 +908,8 @@ EVulkanInitResult FVulkanDevice::Initialize(GLFWwindow* window, bool enableValid
 void FVulkanDevice::WaitIdle() { if (state_->device) vkDeviceWaitIdle(state_->device); }
 void FVulkanDevice::Shutdown() {
     auto& s = *state_;
+    for(auto& callback:s.backbufferReadbacks) { FState::FReadback item; item.callback=std::move(callback); item.result.error="backbuffer was not presented"; s.readbacks.push_back(std::move(item)); }
+    s.backbufferReadbacks.clear();
     if (s.device) {
         vkDeviceWaitIdle(s.device);
         UpdateCompletedSerial(true);
@@ -981,8 +966,6 @@ void FVulkanDevice::Shutdown() {
             }
             for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
             slot.staged.clear();
-            if (slot.readback) vkDestroyBuffer(s.device, slot.readback, nullptr);
-            if (slot.readbackMemory) vkFreeMemory(s.device, slot.readbackMemory, nullptr);
             if (slot.acquired) vkDestroySemaphore(s.device, slot.acquired, nullptr);
             if (slot.fence) vkDestroyFence(s.device, slot.fence, nullptr);
             if (slot.pool) vkDestroyCommandPool(s.device, slot.pool, nullptr);
@@ -1041,9 +1024,6 @@ FRHITexture* FVulkanDevice::BackbufferTexture() {
 }
 bool FVulkanDevice::BeginFrame() {
     auto& s = *state_;
-#ifdef _DEBUG
-    ++s.frameAttempts;
-#endif
     if (!s.device) return false;
     PumpReadbacks();
     if (s.requestedWidth <= 0 || s.requestedHeight <= 0) { ++s.minimizedFrames; return false; }
@@ -1069,7 +1049,7 @@ bool FVulkanDevice::BeginFrame() {
         if (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.preTransform = caps.currentTransform;
         ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR; ci.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-        ci.clipped = s.captureRequested ? VK_FALSE : VK_TRUE;
+        ci.clipped = VK_FALSE;
         const VkSwapchainKHR oldSwapchain = s.swapchain;
         ci.oldSwapchain = oldSwapchain;
         VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
@@ -1085,38 +1065,9 @@ bool FVulkanDevice::BeginFrame() {
         s.swapchain = VK_NULL_HANDLE; s.hasPresented = false;
         if (created != VK_SUCCESS) return false;
         s.swapchain = newSwapchain; s.format = chosen.format; s.extent = extent;
-        s.canCapture = s.captureRequested && (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
+        s.canCapture = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
         s.canCopyToSwapchain = (ci.imageUsage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) != 0;
         s.hasPresented = false;
-        for (auto& slot : s.slots) {
-            if (slot.readback) vkDestroyBuffer(s.device, slot.readback, nullptr);
-            if (slot.readbackMemory) vkFreeMemory(s.device, slot.readbackMemory, nullptr);
-            slot.readback = VK_NULL_HANDLE; slot.readbackMemory = VK_NULL_HANDLE;
-            if (!s.canCapture) continue;
-            VkBufferCreateInfo buffer{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            buffer.size = static_cast<VkDeviceSize>(extent.width) * extent.height * 4;
-            buffer.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT; buffer.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            if (vkCreateBuffer(s.device, &buffer, nullptr, &slot.readback) != VK_SUCCESS) return false;
-#ifdef _DEBUG
-            if (oldSwapchain && s.injectReadbackFailure) {
-                s.injectReadbackFailure = false; s.awaitingRecovery = true; s.failureAttempt = s.frameAttempts;
-                std::cout << "[Vulkan test] injected readback allocation failure\n";
-                return false;
-            }
-#endif
-            VkMemoryRequirements req{}; vkGetBufferMemoryRequirements(s.device, slot.readback, &req);
-            VkPhysicalDeviceMemoryProperties memory{}; vkGetPhysicalDeviceMemoryProperties(s.physical, &memory);
-            uint32_t type = memory.memoryTypeCount;
-            for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
-                const auto flags = memory.memoryTypes[i].propertyFlags;
-                if ((req.memoryTypeBits & (1u << i)) && (flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                    (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) { type = i; break; }
-            }
-            if (type == memory.memoryTypeCount) return false;
-            VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; allocate.allocationSize = req.size; allocate.memoryTypeIndex = type;
-            if (vkAllocateMemory(s.device, &allocate, nullptr, &slot.readbackMemory) != VK_SUCCESS ||
-                vkBindBufferMemory(s.device, slot.readback, slot.readbackMemory, 0) != VK_SUCCESS) return false;
-        }
         vkGetSwapchainImagesKHR(s.device, s.swapchain, &count, nullptr); s.images.resize(count);
         vkGetSwapchainImagesKHR(s.device, s.swapchain, &count, s.images.data());
         s.views.assign(count, VK_NULL_HANDLE); s.renderDone.assign(count, VK_NULL_HANDLE);
@@ -1178,12 +1129,6 @@ bool FVulkanDevice::BeginFrame() {
     s.pendingUploads.clear();
     s.bufferOwner->pendingUploads = 0;
     s.begun = true; s.offscreenRendered = false; s.swapchainRendered = false;
-#ifdef _DEBUG
-    if (s.awaitingRecovery) {
-        std::cout << "[Vulkan test] next-frame-recovered=" << (s.frameAttempts == s.failureAttempt + 1 ? 1 : 0) << '\n';
-        s.awaitingRecovery = false;
-    }
-#endif
     return true;
 }
 void FVulkanDevice::ClearAndPresent(const float rgba[4]) {
@@ -1242,14 +1187,23 @@ void FVulkanDevice::PresentRendered() {
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     }
-    if (s.canCapture) {
-        barrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; barrier.dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-        barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL; vkCmdPipelineBarrier2(slot.command, &dep);
-        VkBufferImageCopy copy{}; copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {s.extent.width, s.extent.height, 1};
-        vkCmdCopyImageToBuffer(slot.command, s.images[s.image], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.readback, 1, &copy);
-        barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT;
-        barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    if (!s.backbufferReadbacks.empty()) {
+        auto requests=std::move(s.backbufferReadbacks); s.backbufferReadbacks.clear();
+        for(auto& callback:requests) {
+            if(!s.canCapture || barrier.oldLayout==VK_IMAGE_LAYOUT_UNDEFINED) {
+                FState::FReadback item; item.callback=std::move(callback); item.result.error="Vulkan backbuffer is unavailable for capture";
+                s.readbacks.push_back(std::move(item)); continue;
+            }
+            s.backbuffers[s.image]->layout=barrier.oldLayout;
+            --s.readbackStats.requests;
+            ReadbackTexture(*s.backbuffers[s.image],[callback=std::move(callback)](FRHIReadbackResult&& result) mutable {
+                if(result.ok && result.format==ERHIPixelFormat::BGRA8) {
+                    for(size_t i=0;i+3<result.bytes.size();i+=4) std::swap(result.bytes[i],result.bytes[i+2]);
+                    result.format=ERHIPixelFormat::RGBA8;
+                }
+                if(callback) callback(std::move(result));
+            });
+        }
     }
     barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE; barrier.dstAccessMask = 0;
     barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
@@ -1274,27 +1228,6 @@ void FVulkanDevice::PresentRendered() {
     s.bufferOwner->frameActive = false;
     s.begun = false; s.slot = (s.slot + 1) % 2;
 }
-bool FVulkanDevice::CaptureLastPresented(const std::string& path, std::string& error) {
-    auto& s = *state_;
-    if (!s.canCapture || !s.hasPresented) { error = "swapchain capture unavailable"; return false; }
-    if (s.format != VK_FORMAT_B8G8R8A8_SRGB && s.format != VK_FORMAT_B8G8R8A8_UNORM &&
-        s.format != VK_FORMAT_R8G8B8A8_SRGB && s.format != VK_FORMAT_R8G8B8A8_UNORM) { error = "unsupported capture format"; return false; }
-    auto& slot = s.slots[s.lastSlot];
-    if (vkWaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) { error = "capture fence failed"; return false; }
-    const size_t size = static_cast<size_t>(s.extent.width) * s.extent.height * 4;
-    void* mapped = nullptr;
-    if (vkMapMemory(s.device, slot.readbackMemory, 0, size, 0, &mapped) != VK_SUCCESS) { error = "capture map failed"; return false; }
-    std::vector<unsigned char> pixels(static_cast<unsigned char*>(mapped), static_cast<unsigned char*>(mapped) + size);
-    vkUnmapMemory(s.device, slot.readbackMemory);
-    if (s.format == VK_FORMAT_B8G8R8A8_SRGB || s.format == VK_FORMAT_B8G8R8A8_UNORM)
-        for (size_t i = 0; i < size; i += 4) std::swap(pixels[i], pixels[i + 2]);
-    if (!stbi_write_png(path.c_str(), static_cast<int>(s.extent.width), static_cast<int>(s.extent.height), 4,
-                        pixels.data(), static_cast<int>(s.extent.width * 4))) {
-        error = "PNG encoding failed"; return false;
-    }
-    return true;
-}
-
 FVulkanCommandList::FVulkanCommandList(FVulkanDevice& device) : device_(device), bindings_(std::make_unique<FBindings>()) {
     if (!device_.state_->begun) error_ = "Vulkan command list requires an active frame";
 }

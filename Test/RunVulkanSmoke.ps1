@@ -24,7 +24,7 @@ foreach ($device in @('auto', 'AMD')) {
         $stem = "$device-thread$thread"
         $png = "$evidence/$stem.png"
         $log = "$evidence/$stem.log"
-        $arguments = @('--rhi=vulkan', '--vulkan-smoke', "--thread=$thread", "--vk-capture=$png")
+        $arguments = @('--rhi=vulkan', '--vulkan-smoke', "--thread=$thread", "--capture=$png")
         if ($device -eq 'AMD') { $arguments += '--device=AMD' }
         $oldPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
@@ -82,7 +82,7 @@ Copy-Item -LiteralPath 'Test/Fixtures/RenderParityScene.world' -Destination $wor
 try {
     foreach($device in @('NVIDIA','AMD')) { foreach($thread in @(0,1)) {
         $stem="$device-thread$thread"; $log=Join-Path $gameEvidence "$stem.log"; $png=Join-Path $gameEvidence "$stem.png"
-        $arguments=@('--rhi=vulkan','--game',$world,'--vk-game-smoke',"--thread=$thread","--device=$device","--vk-capture=$png")
+        $arguments=@('--rhi=vulkan','--game',$world,'--vk-game-smoke',"--thread=$thread","--device=$device","--capture=$png")
         $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
         try { & .\bin\Test.exe @arguments *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
         $output=Get-Content -LiteralPath $log -Raw

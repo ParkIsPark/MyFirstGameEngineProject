@@ -51,6 +51,7 @@ public:
     bool RequestBackbufferReadback(FRHIReadbackCallback) override;
     void PumpReadbacks() override;
     void FlushReadbacks() override;
+    void CapturePendingBackbuffer(int width, int height);
     FRHIReadbackStats ReadbackStats() const override { return readbackStats_; }
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc& desc, std::uint64_t handle) override { return std::make_unique<FOpenGLExternalTexture>(desc, static_cast<unsigned>(handle)); }
@@ -77,5 +78,6 @@ private:
     std::uint64_t generation_;
     std::vector<std::unique_ptr<FPipelineEntry>> pipelines_;
     std::vector<std::pair<FRHIReadbackCallback, FRHIReadbackResult>> readbacks_;
+    std::vector<FRHIReadbackCallback> backbufferReadbacks_;
     FRHIReadbackStats readbackStats_;
 };
