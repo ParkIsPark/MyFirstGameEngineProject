@@ -506,10 +506,24 @@ bool FSceneRenderer::RenderGBufferForComparison(const FRenderScene& scene, int w
 bool FSceneRenderer::ReadGBufferForComparison(std::vector<std::vector<std::uint8_t>>& attachments, std::string& error)
 {
     if (!comparisonDevice_ || !comparisonDepth_) { error = "comparison G-buffer is unavailable"; return false; }
-    attachments.resize(9);
-    for (unsigned i = 0; i < 8; ++i)
-        if (!comparisonColors_[i] || !comparisonDevice_->DebugReadbackTexture(*comparisonColors_[i], attachments[i], error)) return false;
-    return comparisonDevice_->DebugReadbackTexture(*comparisonDepth_, attachments[8], error);
+    for (const auto& color : comparisonColors_)
+        if (!color) { error = "comparison G-buffer is unavailable"; return false; }
+    struct FReadbackBatch { std::vector<std::vector<std::uint8_t>> bytes=std::vector<std::vector<std::uint8_t>>(9); std::string error; bool ok=true; unsigned callbacks=0; };
+    auto batch=std::make_shared<FReadbackBatch>();
+    auto request=[&](FRHITexture& texture, unsigned index) {
+        comparisonDevice_->ReadbackTexture(texture,[batch,index](FRHIReadbackResult&& result) {
+            ++batch->callbacks;
+            if (!result.ok) { batch->ok=false; if (batch->error.empty()) batch->error=std::move(result.error); }
+            else batch->bytes[index]=std::move(result.bytes);
+        });
+    };
+    error.clear();
+    for (unsigned i=0;i<8;++i) request(*comparisonColors_[i],i);
+    request(*comparisonDepth_,8);
+    comparisonDevice_->FlushReadbacks();
+    if (batch->callbacks!=9) { error="comparison readback did not complete"; return false; }
+    if (!batch->ok) { error=std::move(batch->error); return false; }
+    attachments=std::move(batch->bytes); return true;
 }
 
 std::uint64_t FSceneRenderer::GetUITextureHandle(FRHITexture& texture) const

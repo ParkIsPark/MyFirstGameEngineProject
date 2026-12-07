@@ -52,7 +52,6 @@ public:
     void PumpReadbacks() override;
     void FlushReadbacks() override;
     FRHIReadbackStats ReadbackStats() const override { return readbackStats_; }
-    bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc& desc, std::uint64_t handle) override { return std::make_unique<FOpenGLExternalTexture>(desc, static_cast<unsigned>(handle)); }
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;

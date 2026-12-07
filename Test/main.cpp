@@ -7607,7 +7607,11 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {error="ray dispatch or reconstruction missing"; return;}
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
-                success=device->DebugReadbackTexture(*image,pixels,error);
+                auto readback=std::make_shared<FRHIReadbackResult>();
+                device->ReadbackTexture(*image,[readback](FRHIReadbackResult&& result) { *readback=std::move(result); });
+                device->FlushReadbacks(); success=readback->ok;
+                if(success) pixels=std::move(readback->bytes);
+                else error=readback->error.empty() ? "ray readback did not complete" : readback->error;
                 std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
                 renderer.Shutdown();
             } catch(const std::exception& e) {error=e.what(); success=false;}
@@ -7867,7 +7871,13 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error="Vulkan frame unavailable"; renderer.Shutdown(); return; }
             success=renderer.RenderFinalForComparison(scene,*target,quality,error);
             if (app.VulkanDevice()) { app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle(); }
-            if(success) success=device->DebugReadbackTexture(*target,pixels,error);
+            if(success) {
+                auto readback=std::make_shared<FRHIReadbackResult>();
+                device->ReadbackTexture(*target,[readback](FRHIReadbackResult&& result) { *readback=std::move(result); });
+                device->FlushReadbacks(); success=readback->ok;
+                if(success) pixels=std::move(readback->bytes);
+                else error=readback->error.empty() ? "final readback did not complete" : readback->error;
+            }
             const auto stats=renderer.Stats();
             if(success && sceneName=="8" && (stats.geometryUploads!=1 || stats.hardwareDrawCalls!=1 || stats.instancesDrawn!=1000)) {
                 success=false; error="shared mesh did not produce one upload and one 1000-instance draw";

@@ -147,11 +147,11 @@ std::unique_ptr<FRHICommandList> FOpenGLDevice::CreateCommandList() {
     if (!Current(generation_)) return {};
     return std::make_unique<FOpenGLCommandList>(generation_, framebufferCache_);
 }
-bool FOpenGLDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::uint8_t>& out, std::string& error) {
+static bool ReadOpenGLTexture(FRHITexture& texture, std::uint64_t generation, std::vector<std::uint8_t>& out, std::string& error) {
     assert(IsInRenderingThread());
     auto* t = dynamic_cast<FTexture*>(&texture);
     auto* external = dynamic_cast<FOpenGLExternalTexture*>(&texture);
-    if ((!t && !external) || !Current(generation_) || (t && t->generation != generation_) || !texture.NativeHandle()) {
+    if ((!t && !external) || !Current(generation) || (t && t->generation != generation) || !texture.NativeHandle()) {
         out.clear(); error = "invalid GL texture or context"; return false;
     }
     if (!DrainGLErrors()) { out.clear(); error="could not drain GL errors"; return false; }
@@ -195,7 +195,7 @@ bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     assert(IsInRenderingThread()); ++readbackStats_.requests;
     FRHIReadbackResult result; const auto& d=texture.Desc();
     result.width=d.width; result.height=d.height; result.layers=d.cube ? 6u : 1u; result.format=d.format;
-    result.ok=DebugReadbackTexture(texture,result.bytes,result.error);
+    result.ok=ReadOpenGLTexture(texture,generation_,result.bytes,result.error);
     if (result.ok) ++readbackStats_.copies;
     readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size();
     return readbacks_.back().second.ok;

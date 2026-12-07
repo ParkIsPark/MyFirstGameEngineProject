@@ -384,44 +384,6 @@ void FVulkanDevice::PumpReadbacks() {
 void FVulkanDevice::FlushReadbacks() {
     auto& s=*state_; if(s.device && !s.begun) { vkQueueWaitIdle(s.queue); s.completedSerial=s.bufferOwner->submittedSerial; } PumpReadbacks();
 }
-bool FVulkanDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::uint8_t>& out, std::string& error) {
-    auto& s = *state_; out.clear();
-    auto* native = dynamic_cast<FVulkanTexture*>(&texture);
-    if (!s.device || !native || !native->IsValidFor(s.bufferOwner) || s.begun || native->layout == VK_IMAGE_LAYOUT_UNDEFINED) {
-        error = "Vulkan texture readback requires an initialized image outside an active frame"; return false;
-    }
-    const auto& desc = texture.Desc();
-    const size_t stride = desc.format == ERHIPixelFormat::RGBA32F ? 16 :
-        desc.format == ERHIPixelFormat::RGB16F || desc.format == ERHIPixelFormat::RGBA16F || desc.format == ERHIPixelFormat::RG32UI ? 8 : 4;
-    const uint32_t layers=desc.cube ? 6u : 1u;
-    const size_t bytes = static_cast<size_t>(desc.width) * desc.height * stride * layers;
-    FBufferHandles buffer{};
-    if (!CreateNativeBuffer(*s.bufferOwner, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, buffer)) { error = "Vulkan readback buffer allocation failed"; return false; }
-    const VkImageAspectFlags aspect = desc.format == ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    const auto previous = native->layout;
-    const bool ok = SubmitImmediate(s.device, s.queue, s.family, [&](VkCommandBuffer command) {
-        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, previous, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layers);
-        VkBufferImageCopy copy{}; copy.imageSubresource = {aspect, 0, 0, layers};
-        copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
-        vkCmdCopyImageToBuffer(command, native->handles_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, 1, &copy);
-        TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, previous,layers);
-    },s.readbackStats.immediateSubmissions);
-    void* mapped = nullptr;
-    if (!ok || vkMapMemory(s.device, buffer.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
-        DestroyBuffer(s.device, buffer); error = "Vulkan texture readback failed"; return false;
-    }
-    const auto* data = static_cast<const uint8_t*>(mapped); out.assign(data, data + bytes);
-    vkUnmapMemory(s.device, buffer.memory); DestroyBuffer(s.device, buffer);
-    if (desc.format == ERHIPixelFormat::RGB8 || desc.format == ERHIPixelFormat::RGB16F) {
-        const size_t component = desc.format == ERHIPixelFormat::RGB8 ? 1 : 2;
-        const size_t pixels = static_cast<size_t>(desc.width) * desc.height * layers;
-        std::vector<uint8_t> packed(pixels * 3 * component);
-        for (size_t i = 0; i < pixels; ++i) std::memcpy(packed.data() + i * 3 * component, out.data() + i * 4 * component, 3 * component);
-        out = std::move(packed);
-    }
-    error.clear(); return true;
-}
 glm::mat4 FVulkanDevice::ClipSpaceCorrection() const {
     glm::mat4 correction(1.0f);
     correction[0][0] = -1.0f; correction[1][1] = -1.0f;

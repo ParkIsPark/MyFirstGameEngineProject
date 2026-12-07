@@ -39,7 +39,6 @@ public:
     void PumpReadbacks() override;
     void FlushReadbacks() override;
     FRHIReadbackStats ReadbackStats() const override;
-    bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
