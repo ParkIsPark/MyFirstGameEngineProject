@@ -183,6 +183,7 @@
     <ClCompile Include="Engine\RayTracing\UMeshRayTracer.cpp" />
     <ClCompile Include="ThirdParty\volk\volk.c"><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanDevice.cpp"></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanShader.cpp"></ClCompile>
     <ClCompile Include="ThirdParty\SPIRV-Reflect\spirv_reflect.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <!-- Third-party: Lua 5.4.9 library (lua.c and luac.c intentionally excluded) -->
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lapi.c" />
@@ -293,6 +294,7 @@
     <ClInclude Include="Engine\RHI\RHIDefinitions.h"></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanShader.h"></ClInclude>
     <ClInclude Include="include\stb_image_write.h"></ClInclude>
     <ClInclude Include="Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="Engine\RHI\FRHIDevice.h"></ClInclude>
@@ -396,4 +398,16 @@
     <ClCompile Include="Engine\Editor\TickableEditorObject.cpp" />
     <ClInclude Include="Engine\Editor\TickableEditorObject.h" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="Scripts\CompileVulkanShaders.ps1" />
+    <None Include="Scripts\RemapVulkanBindings.cpp" />
+    <None Include="Shaders\Vulkan\manifest.json" />
+    <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.frag.glsl" />
+  </ItemGroup>
+  <Target Name="CompileVulkanShaders" BeforeTargets="ClCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -File &quot;$(EngineRootDir)Scripts\CompileVulkanShaders.ps1&quot; -OutputDirectory &quot;$(SolutionDir)bin\Shaders&quot;" />
+  </Target>
 </Project>

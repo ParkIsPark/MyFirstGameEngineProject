@@ -41,6 +41,11 @@
 
 #include "Engine.h"
 #include "FEngineLoop.h"
+#include "../Engine/RHI/Vulkan/FVulkanDevice.h"
+#include "FOpenGLCommandList.h"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
@@ -6878,6 +6883,186 @@ static int RunVulkanValidationSelfTest() {
     }
 }
 
+static int RunVulkanRHISelfTest() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "Vulkan RHI selftest") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        auto* device = app.VulkanDevice();
+        struct Vertex { float p[3], color[3]; };
+        const Vertex vertices[] = {{{-0.5f,-0.5f,0.5f},{1,0,0}}, {{0.5f,-0.5f,0.5f},{0,1,0}}, {{0,0.5f,0.5f},{0,0,1}}};
+        const uint32_t indices[] = {0, 1, 2};
+        FRHIGraphicsPipelineDesc desc; desc.shaderName = "TestCube"; desc.colorFormats = {ERHIPixelFormat::SRGBA8};
+        desc.vertexLayout.stride = sizeof(Vertex);
+        FRHIVertexAttribute position; position.location = 0; position.components = 3; position.offset = 0;
+        FRHIVertexAttribute color = position; color.location = 1; color.offset = sizeof(float) * 3;
+        desc.vertexLayout.attributes = {position, color};
+        std::string error;
+        auto* first = device->GetOrCreatePipeline(desc, error);
+        auto* cached = device->GetOrCreatePipeline(desc, error);
+        desc.cullMode = ERHICullMode::Back; auto* differentCull = device->GetOrCreatePipeline(desc, error);
+        desc.permutationId = 1; auto* second = device->GetOrCreatePipeline(desc, error);
+        auto probeDesc = desc; probeDesc.shaderName = "ReflectionProbe"; probeDesc.permutationId = 0; probeDesc.vertexLayout = {};
+        auto* probe = device->GetOrCreatePipeline(probeDesc, error);
+        auto vb = device->CreateBuffer(ERHIBufferUsage::Vertex, vertices, sizeof(vertices));
+        auto ib = device->CreateBuffer(ERHIBufferUsage::Index, indices, sizeof(indices));
+        const bool cacheOK = first && first == cached && first == differentCull && second && first != second &&
+                             probe && probe->UniformLocation("tint") == 64 && probe->UniformLocation(nullptr) == -1;
+        auto draw = [&]() {
+            if (!device->BeginFrame()) return false;
+            FVulkanCommandList commands(*device); FRHIRenderPassDesc pass; commands.BeginRenderPass(pass);
+            commands.SetPipeline(*first); commands.SetCullMode(ERHICullMode::None);
+            commands.SetVertexInput(*vb, desc.vertexLayout, ib.get());
+            commands.SetUniform(first->UniformLocation("uViewProj"), glm::mat4(1.0f));
+            commands.SetUniform(first->UniformLocation("uModel"), glm::mat4(1.0f));
+            commands.DrawIndexed(3, 0); commands.EndRenderPass();
+            const bool result = commands.CheckError("selftest", error); device->PresentRendered(); return result;
+        };
+        bool ok = cacheOK && vb && ib && draw();
+        glfwSetWindowSize(app.Window(), 400, 300); glfwPollEvents();
+        const bool resizeOK = ok && draw(); ok = ok && resizeOK;
+        const auto releasedBefore = device->RetiredBufferReleaseCount();
+        for (int i = 0; i < 16 && ok; ++i) {
+            auto temporary = device->CreateBuffer(ERHIBufferUsage::Vertex, nullptr, sizeof(vertices));
+            ok = temporary && device->UpdateBuffer(*temporary, vertices, sizeof(vertices)) && draw();
+            temporary.reset();
+        }
+        const auto releasedDuring = device->RetiredBufferReleaseCount() - releasedBefore;
+        ok = ok && releasedDuring >= 12;
+        std::printf("[Vulkan RHI selftest] continuous-retired-releases=%llu\n", static_cast<unsigned long long>(releasedDuring));
+        const auto oldGeneration = device->ContextGeneration();
+        device->Shutdown();
+        const bool initialized = device->Initialize(app.Window(), true, error);
+        const bool generationOK = initialized && vb && device->ContextGeneration() != oldGeneration &&
+                                  !device->UpdateBuffer(*vb, vertices, sizeof(vertices));
+        if (initialized) {
+            device->RequestResize(400, 300);
+            if (device->BeginFrame()) { const float clear[4] = {0,0,0,1}; device->ClearAndPresent(clear); }
+            else ok = false;
+        }
+        ok = ok && generationOK;
+        vb.reset(); ib.reset(); loop.Exit();
+        const auto validation = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan RHI selftest] cache=%s resize=%s generation=%s draw=%s validation=%u %s\n",
+                    cacheOK ? "PASS" : "FAIL", resizeOK ? "PASS" : "FAIL", generationOK ? "PASS" : "FAIL", ok ? "PASS" : "FAIL", validation, error.c_str());
+        return ok && validation == 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan RHI selftest] %s\n", e.what()); loop.Exit(); return 1;
+    }
+}
+
+struct FCubeCompareVertex { glm::vec3 position, color; };
+static void BuildCompareCube(std::vector<FCubeCompareVertex>& vertices, std::vector<uint32_t>& indices) {
+    const glm::vec3 faces[6][4] = {
+        {{-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}}, {{1,-1,-1},{-1,-1,-1},{-1,1,-1},{1,1,-1}},
+        {{1,-1,1},{1,-1,-1},{1,1,-1},{1,1,1}}, {{-1,-1,-1},{-1,-1,1},{-1,1,1},{-1,1,-1}},
+        {{-1,1,1},{1,1,1},{1,1,-1},{-1,1,-1}}, {{-1,-1,-1},{1,-1,-1},{1,-1,1},{-1,-1,1}}
+    };
+    const glm::vec3 colors[] = {{.8f,.1f,.1f},{.1f,.8f,.1f},{.1f,.2f,.9f},{.8f,.7f,.1f},{.8f,.2f,.7f},{.1f,.8f,.8f}};
+    for (uint32_t face = 0; face < 6; ++face) {
+        for (const auto& p : faces[face]) vertices.push_back({p, colors[face]});
+        const uint32_t base = face * 4;
+        for (uint32_t i : {0u,1u,2u,0u,2u,3u}) indices.push_back(base + i);
+    }
+}
+static glm::mat4 CompareModel(glm::vec3 position, glm::vec3 degrees, glm::vec3 scale) {
+    glm::mat4 model = glm::translate(glm::mat4(1.0f), position);
+    model = glm::rotate(model, degrees.x, glm::vec3(1,0,0));
+    model = glm::rotate(model, degrees.y, glm::vec3(0,1,0));
+    model = glm::rotate(model, degrees.z, glm::vec3(0,0,1));
+    return glm::scale(model, scale);
+}
+static int RunRHICubeCompare(int argc, char** argv) {
+    std::string output, deviceName; bool depth = false, threaded = true;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--output=", 0) == 0) output = arg.substr(9);
+        else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+        else if (arg == "--depth") depth = true;
+    }
+    if (output.empty()) { std::fprintf(stderr, "comparison requires --output\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "RHI cube compare")) return 1;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        bool success = false; std::string error;
+        SubmitRenderingCommand("RHICubeCompare", [&] {
+            std::unique_ptr<FOpenGLDevice> gl;
+            FRHIDevice* device = app.VulkanDevice();
+            if (!device) { gl = std::make_unique<FOpenGLDevice>(app.ContextGeneration()); device = gl.get(); }
+            std::vector<FCubeCompareVertex> vertices; std::vector<uint32_t> indices; BuildCompareCube(vertices, indices);
+            auto vb = device->CreateBuffer(ERHIBufferUsage::Vertex, vertices.data(), vertices.size() * sizeof(vertices[0]));
+            auto ib = device->CreateBuffer(ERHIBufferUsage::Index, indices.data(), indices.size() * sizeof(indices[0]));
+            if (!vb || !ib) { error = "cube buffer creation failed"; return; }
+            const char* vs = "#version 330 core\nlayout(location=0) in vec3 p; layout(location=1) in vec3 c; out vec3 color; uniform mat4 uViewProj; uniform mat4 uModel; void main(){gl_Position=uViewProj*uModel*vec4(p,1);color=c;}";
+            const char* fsColor = "#version 330 core\nin vec3 color; out vec4 result; vec3 encode(vec3 x){return mix(12.92*x,1.055*pow(x,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),x));} void main(){result=vec4(encode(color),1);}";
+            const char* fsDepth = "#version 330 core\nout vec4 result; vec3 encode(vec3 x){return mix(12.92*x,1.055*pow(x,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),x));} void main(){float d=clamp(1.0/(100.0*gl_FragCoord.w),0.0,1.0);result=vec4(encode(vec3(d)),1);}";
+            FRHIGraphicsPipelineDesc desc; desc.shaderName = "TestCube"; desc.permutationId = depth ? 1u : 0u;
+            desc.vertexSource = vs; desc.fragmentSource = depth ? fsDepth : fsColor; desc.depthTest = desc.depthWrite = true;
+            desc.colorFormats = {ERHIPixelFormat::SRGBA8}; desc.vertexLayout.stride = sizeof(FCubeCompareVertex);
+            FRHIVertexAttribute position; position.location=0; position.components=3; position.offset=offsetof(FCubeCompareVertex, position);
+            FRHIVertexAttribute color = position; color.location=1; color.offset=offsetof(FCubeCompareVertex, color);
+            desc.vertexLayout.attributes = {position, color};
+            FRenderCamera camera; camera.eye = glm::vec3(0,0,4); camera.left=-0.65f; camera.rightPlane=0.65f; camera.bottom=-0.4875f; camera.top=0.4875f;
+            const glm::mat4 viewProjection = BuildViewProjection(camera, device->ClipSpaceCorrection());
+            const glm::mat4 models[] = {
+                CompareModel({-.65f,.15f,0}, {12,19,7}, {.58f,.58f,.58f}),
+                CompareModel({.05f,.30f,-.7f}, {21,-25,11}, {.60f,.60f,.60f}),
+                CompareModel({1.15f,.2f,.15f}, {17,31,13}, {-.55f,.55f,.55f}),
+                CompareModel({-.1f,-1.0f,-.2f}, {-14,27,9}, {.40f,.40f,.40f})
+            };
+            std::unique_ptr<FRHICommandList> commands; FRenderTarget target;
+            if (app.VulkanDevice()) {
+                if (!app.VulkanDevice()->BeginFrame()) { error = "Vulkan comparison frame unavailable"; return; }
+                commands = std::make_unique<FVulkanCommandList>(*app.VulkanDevice());
+            } else {
+                target = FRenderTarget::TextureViewport(320, 240, app.ContextGeneration());
+                if (!target.IsValid()) { error = "GL comparison target failed"; return; }
+                glBindFramebuffer(GL_FRAMEBUFFER, target.Identity()); glViewport(0,0,320,240);
+                glDisable(GL_FRAMEBUFFER_SRGB); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); glDepthMask(GL_TRUE);
+                glClearColor(0,0,0,1); glClearDepth(1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                commands = std::make_unique<FOpenGLCommandList>(app.ContextGeneration());
+            }
+            FRHIRenderPassDesc pass; pass.framebuffer = target.Identity(); pass.width=320; pass.height=240;
+            commands->BeginRenderPass(pass);
+            for (size_t i = 0; i < 4; ++i) {
+                desc.cullMode = i == 3 ? ERHICullMode::None : ERHICullMode::Back;
+                desc.frontFace = i == 2 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
+                auto* pipeline = device->GetOrCreatePipeline(desc, error);
+                if (!pipeline) break;
+                commands->SetPipeline(*pipeline);
+                commands->SetCullMode(desc.cullMode);
+                commands->SetVertexInput(*vb, desc.vertexLayout, ib.get());
+                commands->SetUniform(pipeline->UniformLocation("uViewProj"), viewProjection);
+                commands->SetUniform(pipeline->UniformLocation("uModel"), models[i]);
+                commands->DrawIndexed(static_cast<uint32_t>(indices.size()), 0);
+            }
+            commands->EndRenderPass();
+            if (!error.empty() || !commands->CheckError("cube comparison", error)) return;
+            if (app.VulkanDevice()) app.VulkanDevice()->PresentRendered();
+            else {
+                std::vector<unsigned char> pixels(320 * 240 * 4), flipped(pixels.size());
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, target.Identity()); glReadPixels(0,0,320,240,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+                for (size_t y=0; y<240; ++y) std::memcpy(flipped.data()+y*320*4, pixels.data()+(239-y)*320*4, 320*4);
+                if (!stbi_write_png(output.c_str(), 320, 240, 4, flipped.data(), 320*4)) { error="GL PNG write failed"; return; }
+            }
+            success = true;
+        });
+        FlushRenderingCommands();
+        if (success && app.VulkanDevice()) success = app.CaptureVulkan(output, error);
+        loop.Exit();
+        const auto validation = app.VulkanValidationMessageCount();
+        std::printf("[RHI cube compare] success=%d validation=%u %s\n", success ? 1 : 0, validation, error.c_str());
+        return success && validation == 0 ? 0 : 1;
+    } catch (const std::exception& e) { std::fprintf(stderr, "[RHI cube compare] %s\n", e.what()); loop.Exit(); return 1; }
+}
+
 static int RunVulkanSmoke(int argc, char** argv) {
     std::string capture, device;
     bool threaded = true;
@@ -6930,6 +7115,8 @@ int main(int argc, char** argv)
     argv = filtered.data();
     const std::string arg = (argc > 1) ? argv[1] : "";
     if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
+    if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
+    if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();

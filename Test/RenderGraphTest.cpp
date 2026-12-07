@@ -23,6 +23,7 @@ struct FTexture final : FRHITexture {
     unsigned* released; unsigned* abandoned;
 };
 struct FDevice final : FRHIDevice {
+    glm::mat4 ClipSpaceCorrection() const override { return glm::mat4(1.0f); }
     unsigned creates=0, releases=0, abandons=0; std::uint64_t generation=1;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc& d) override {
         return std::make_unique<FTexture>(d,++creates,&generation,&releases,&abandons);
@@ -41,6 +42,7 @@ struct FCommand final : FRHICommandList {
     void BeginRenderPass(const FRHIRenderPassDesc&) override { events->push_back("begin"); }
     void EndRenderPass() override { events->push_back("end"); }
     void SetPipeline(FRHIGraphicsPipeline&) override {}
+    void SetCullMode(ERHICullMode) override {}
     void SetVertexInput(const FRHIBuffer&,const FRHIVertexLayout&,const FRHIBuffer*) override {}
     void SetInstanceInput(FRHIBuffer&,const FRHIVertexLayout&,std::uint32_t) override {}
     void SetTexture(unsigned,const FRHITexture&) override {}

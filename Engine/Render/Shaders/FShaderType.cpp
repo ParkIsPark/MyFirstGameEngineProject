@@ -40,14 +40,12 @@ FRHIGraphicsPipelineDesc FBaseShader::Description() { static const std::string g
 FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
 FRHIGraphicsPipelineDesc FCompositeShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::CompositeFragment; d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
 std::vector<FShaderParameterField> FDepthShader::Fields() { using P=FParameters; return {
-    {"uView",offsetof(P,uView),EShaderParameterType::Mat4},
-    {"uProjection",offsetof(P,uProjection),EShaderParameterType::Mat4},
+    {"uViewProjection",offsetof(P,uViewProjection),EShaderParameterType::Mat4},
     {"uShadingModel",offsetof(P,uShadingModel),EShaderParameterType::Int},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FDepthShader, HardwareRasterShaders::Vertex, Vertex)
 std::vector<FShaderParameterField> FBaseShader::Fields() { using P=FParameters; return {
-    {"uView",offsetof(P,uView),EShaderParameterType::Mat4},
-    {"uProjection",offsetof(P,uProjection),EShaderParameterType::Mat4},
+    {"uViewProjection",offsetof(P,uViewProjection),EShaderParameterType::Mat4},
     {"uShadingModel",offsetof(P,uShadingModel),EShaderParameterType::Int},
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},

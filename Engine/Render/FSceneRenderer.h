@@ -166,8 +166,6 @@ struct FSceneRenderFrameInputs {
 };
 struct FSceneRenderFrame {
     FRenderScene scene;
-    glm::mat4 viewMatrix = glm::mat4(1.0f);
-    glm::mat4 projectionMatrix = glm::mat4(1.0f);
     FRenderTarget* target = nullptr;
     int targetWidth = 0, targetHeight = 0;
     FRenderFeatures features;

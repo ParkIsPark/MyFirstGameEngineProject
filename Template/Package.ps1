@@ -122,6 +122,28 @@ foreach ($folder in $folders) {
     Copy-Item -LiteralPath $src -Destination (Join-Path $ProjectDir $folder) -Recurse -Force
 }
 
+# The shader build hook and its inputs must remain available in a frozen project.
+$shaderSource = Join-Path $EngineRoot 'Shaders/Vulkan'
+if (Test-Path -LiteralPath $shaderSource) {
+    $shaderParent = Join-Path $ProjectDir 'Shaders'
+    New-Item -ItemType Directory -Path $shaderParent -Force | Out-Null
+    Copy-Item -LiteralPath $shaderSource -Destination $shaderParent -Recurse -Force
+}
+$scriptsDst = Join-Path $ProjectDir 'Scripts'
+New-Item -ItemType Directory -Path $scriptsDst -Force | Out-Null
+foreach ($script in @('CompileVulkanShaders.ps1', 'RemapVulkanBindings.cpp')) {
+    $source = Join-Path $EngineRoot "Scripts/$script"
+    if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $scriptsDst -Force }
+}
+$compiledShaders = Join-Path $EngineRoot 'bin/Shaders'
+if (Test-Path -LiteralPath $compiledShaders) {
+    $shaderDst = Join-Path $ProjectDir 'bin/Shaders'
+    New-Item -ItemType Directory -Path $shaderDst -Force | Out-Null
+    Get-ChildItem -LiteralPath $compiledShaders -Filter '*.spv' -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $shaderDst -Force
+    }
+}
+
 # Runtime DLLs - refresh in case the engine added new ones since generation.
 $binSrc = Join-Path $EngineRoot 'bin'
 if (Test-Path -LiteralPath $binSrc) {

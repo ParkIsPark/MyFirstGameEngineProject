@@ -181,6 +181,7 @@
     <!-- Lua 5.4.9 library -->
     <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><Filter>ThirdParty\volk</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.cpp"><Filter>Engine\RHI</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><Filter>ThirdParty\SPIRV-Reflect</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lauxlib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
@@ -269,6 +270,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)include\stb_image_write.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
@@ -347,5 +349,14 @@
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(EngineRootDir)Scripts\CompileVulkanShaders.ps1" />
+    <None Include="$(EngineRootDir)Scripts\RemapVulkanBindings.cpp" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>
 </Project>

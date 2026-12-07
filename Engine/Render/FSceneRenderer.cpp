@@ -17,7 +17,6 @@
 #include "UWorld.h"
 #include "FScene.h"
 #include "FSceneView.h"
-#include "FTransform.h"
 #include "Material.h"
 #include "RenderCommand.h"
 #include <cassert>
@@ -560,9 +559,6 @@ FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera&
     assert(IsInGameThread());
     FSceneRenderFrame frame;
     frame.scene = ExtractRenderSceneGameThread(world, camera, inputs.viewOptions, inputs.shadingModel);
-    frame.viewMatrix = FTransform::MakeView(camera);
-    const float nearDistance = camera.d > 0.0f ? camera.d : 0.1f;
-    frame.projectionMatrix = FTransform::MakeProjFCG(camera.l, camera.r, camera.b, camera.t, -nearDistance, -1000.0f);
     if (IsRenderingThreadRunning() && !world.GetRenderScene()) {
         for (auto& instance : frame.scene.meshes) {
             if (instance.materialOverrideKind != ERenderMaterialOverrideKind::ComponentOverride ||

@@ -10,6 +10,7 @@ public:
     virtual void BeginRenderPass(const FRHIRenderPassDesc&) = 0;
     virtual void EndRenderPass() = 0;
     virtual void SetPipeline(FRHIGraphicsPipeline&) = 0;
+    virtual void SetCullMode(ERHICullMode) = 0;
     virtual void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) = 0;
     virtual void SetInstanceInput(FRHIBuffer&, const FRHIVertexLayout&, std::uint32_t firstInstanceByteOffset) = 0;
     virtual void SetTexture(unsigned, const FRHITexture&) = 0;

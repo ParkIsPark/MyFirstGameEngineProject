@@ -51,6 +51,10 @@ void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
     if (pass.depth.texture && pass.depth.load==ERHILoadOp::Clear) { glDepthMask(GL_TRUE); glClearBufferfv(GL_DEPTH,0,&pass.depth.clearDepth); }
 }
 void FOpenGLCommandList::EndRenderPass() {}
+void FOpenGLCommandList::SetCullMode(ERHICullMode mode) {
+    if (mode == ERHICullMode::Back) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+    else glDisable(GL_CULL_FACE);
+}
 void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
 {
     auto* p=dynamic_cast<FOpenGLPipeline*>(&pipeline); if (!p || p->generation!=generation_) { error_="invalid pipeline"; return; }

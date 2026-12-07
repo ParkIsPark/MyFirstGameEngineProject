@@ -11,6 +11,7 @@ public:
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;
     void SetPipeline(FRHIGraphicsPipeline&) override;
+    void SetCullMode(ERHICullMode) override;
     void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) override;
     void SetInstanceInput(FRHIBuffer&, const FRHIVertexLayout&, std::uint32_t firstInstanceByteOffset) override;
     void SetTexture(unsigned, const FRHITexture&) override;

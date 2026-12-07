@@ -192,6 +192,7 @@
     <!-- Lua 5.4.9 library -->
     <ClCompile Include="ThirdParty\volk\volk.c"><Filter>ThirdParty\volk</Filter></ClCompile>
     <ClCompile Include="Engine\RHI\Vulkan\FVulkanDevice.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanShader.cpp"><Filter>Engine\RHI</Filter></ClCompile>
     <ClCompile Include="ThirdParty\SPIRV-Reflect\spirv_reflect.c"><Filter>ThirdParty\SPIRV-Reflect</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lapi.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lauxlib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
@@ -325,6 +326,7 @@
     <ClInclude Include="Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanShader.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="include\stb_image_write.h"></ClInclude>
     <ClInclude Include="Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
     <ClInclude Include="Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
@@ -402,5 +404,14 @@
     <ClInclude Include="Engine\World\UWorldSubsystem.h"><Filter>Engine\World</Filter></ClInclude>
     <ClCompile Include="Engine\Editor\TickableEditorObject.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClInclude Include="Engine\Editor\TickableEditorObject.h"><Filter>Engine\Editor</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Scripts\CompileVulkanShaders.ps1" />
+    <None Include="Scripts\RemapVulkanBindings.cpp" />
+    <None Include="Shaders\Vulkan\manifest.json" />
+    <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>
 </Project>

@@ -54,3 +54,7 @@ The explicit set numbers were retained. These results describe the tested module
 The allowed [KhronosGroup shaderc fork](https://github.com/KhronosGroup/shaderc) has no `vulkan-sdk-1.4.363.0` tag: cloning that tag failed. A 32-bit shaderc static-library build at the requested tag was therefore not assessed under the KhronosGroup-only download constraint.
 
 Vulkan capture uses [stb_image_write v1.19](https://github.com/nothings/stb/blob/6b5799bae8a1fe3792691ef4b72ae26434c3e799/stb_image_write.h), vendored in `include/stb_image_write.h` and byte-identical to upstream commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799` (80,947 bytes).
+
+Vulkan descriptor remapping assigns stage-specific sets: vertex 0, fragment 1, geometry 2, compute 3; bindings start at zero in SPIRV-Reflect enumeration order within each stage. Sources specify neither set nor binding. A resource used by two stages appears in both stage sets.
+
+V2 cube comparison (320×240, NVIDIA RTX 5060 Ti and AMD Radeon, render thread On/Off): colour mean absolute RGBA difference was 0; linear-depth RGB mean was at most 0.02004/255 and alpha 0, with no pixel differing by more than 8/255. The gate permits mean absolute difference at most 0.05/255 per channel and at most 0.1% of pixels differing by more than 8/255; depth uses a 100-unit display range. The scene includes an asymmetric rotated, negative-scale one-sided cube and a separate two-sided cube.

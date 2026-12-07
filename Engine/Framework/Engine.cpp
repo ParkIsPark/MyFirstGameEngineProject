@@ -19,6 +19,7 @@
 #include <GL/glew.h>
 #include "../RHI/Vulkan/VulkanInclude.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
+#include "../RHI/Vulkan/FVulkanShader.h"
 #include <stdexcept>
 #ifndef GAME_BUILD
 #include "../Developer/FDeveloperSettings.h"
@@ -168,7 +169,10 @@ bool Engine::Init(int width, int height, const char* title)
     std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
               << " (" << rhiReason << ")\n";
     if (rhiBackend_ == ERHIBackend::Vulkan) {
-        if (!glfwVulkanSupported()) {
+        FVulkanShaderModuleSet shader; std::string shaderError;
+        if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
+            std::cerr << "[RHI] " << shaderError << "; falling back to OpenGL.\n";
+        } else if (!glfwVulkanSupported()) {
             std::cerr << "[RHI] GLFW Vulkan loader unavailable; falling back to OpenGL.\n";
         } else if (volkInitialize() != VK_SUCCESS) {
             std::cerr << "[RHI] volk initialization failed; falling back to OpenGL.\n";

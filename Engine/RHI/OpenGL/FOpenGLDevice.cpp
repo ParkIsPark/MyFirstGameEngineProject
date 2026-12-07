@@ -84,6 +84,13 @@ int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUnifo
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : generation_(generation) {}
 FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); }
+glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
+{
+    glm::mat4 correction(1.0f);
+    correction[0][0] = -1.0f; correction[1][1] = -1.0f; correction[3][3] = -1.0f;
+    return correction;
+}
+glm::mat4 FOpenGLDevice::ClipSpaceCorrection() const { return ClipSpaceCorrectionMatrix(); }
 FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() { assert(IsInRenderingThread());
     if (!shaderMap_) shaderMap_=std::make_unique<FGlobalShaderMap>();
     return shaderMap_.get();

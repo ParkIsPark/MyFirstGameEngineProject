@@ -47,6 +47,7 @@ public:
     bool CaptureVulkan(const std::string& path, std::string& error);
     std::uint32_t VulkanValidationMessageCount() const;
     std::uint32_t VulkanMinimizedFrameCount() const;
+    FVulkanDevice* VulkanDevice() const { return vulkanDevice_.get(); }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }

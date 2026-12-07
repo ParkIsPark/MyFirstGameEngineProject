@@ -20,6 +20,9 @@ bin/*.ilk
 bin/*.lib
 bin/*.idb
 bin/*.exp
+bin/Shaders/
+Saved/
+*.spv
 
 # Intermediate / object files
 x64/

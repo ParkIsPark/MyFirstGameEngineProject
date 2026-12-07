@@ -35,16 +35,14 @@ struct FPointShadowShader {
 };
 struct FDepthShader {
     struct FParameters {
-        glm::mat4 uView{};
-        glm::mat4 uProjection{};
+        glm::mat4 uViewProjection{};
         int uShadingModel{};
     };
     DECLARE_GLOBAL_SHADER(FDepthShader)
 };
 struct FBaseShader {
     struct FParameters {
-        glm::mat4 uView{};
-        glm::mat4 uProjection{};
+        glm::mat4 uViewProjection{};
         int uShadingModel{};
         int uPointLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};

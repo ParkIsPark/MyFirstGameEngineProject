@@ -190,6 +190,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\RayTracing\UMeshRayTracer.cpp" />
     <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <!-- Third-party: Lua 5.4.9 library (lua.c and luac.c intentionally excluded) -->
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c" />
@@ -286,6 +287,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)include\stb_image_write.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"></ClInclude>
@@ -368,4 +370,16 @@
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="$(EngineRootDir)Scripts\CompileVulkanShaders.ps1" />
+    <None Include="$(EngineRootDir)Scripts\RemapVulkanBindings.cpp" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
+  </ItemGroup>
+  <Target Name="CompileVulkanShaders" BeforeTargets="ClCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="powershell -NoProfile -InputFormat None -ExecutionPolicy Bypass -File &quot;$(EngineRootDir)Scripts\CompileVulkanShaders.ps1&quot; -OutputDirectory &quot;$(SolutionDir)bin\Shaders&quot;" />
+  </Target>
 </Project>

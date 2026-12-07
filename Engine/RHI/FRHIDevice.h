@@ -1,5 +1,6 @@
 #pragma once
 #include "RHIResources.h"
+#include <glm/glm.hpp>
 #include <memory>
 #include <string>
 class FGlobalShaderMap;
@@ -8,6 +9,7 @@ class FRHIDevice
 {
 public:
     virtual ~FRHIDevice() = default;
+    virtual glm::mat4 ClipSpaceCorrection() const = 0;
     virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;
     virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
     virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;

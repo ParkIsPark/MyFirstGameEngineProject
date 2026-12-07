@@ -131,17 +131,6 @@ bool UploadInstances(FRHIDevice& device, std::unique_ptr<FRHIBuffer>& buffer,
     ++uploads;
     return true;
 }
-void SceneMatrices(const FRenderScene& scene, glm::mat4& view, glm::mat4& projection)
-{
-    ACamera camera;
-    camera.eye = scene.camera.eye; camera.u = scene.camera.right; camera.v = scene.camera.up;
-    camera.w = scene.camera.backward; camera.l = scene.camera.left; camera.r = scene.camera.rightPlane;
-    camera.b = scene.camera.bottom; camera.t = scene.camera.top;
-    camera.d = scene.camera.nearDistance > 0.0f ? scene.camera.nearDistance : 0.1f;
-    view = FTransform::MakeView(camera);
-    projection = FTransform::MakeProjFCG(camera.l, camera.r, camera.b, camera.t, -camera.d, -1000.0f);
-}
-
 std::uint64_t TextureSignature(const Material& material)
 {
     std::uint64_t hash = 1469598103934665603ull;
@@ -484,7 +473,7 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
     commands.BeginRenderPass(pass); FEndPass end{commands};
     if (pass.colors.empty()) commands.SetPipeline(*forwardDepthPipeline_);
     else commands.SetPipeline(*depthPipeline_);
-    FDepthShader::FParameters params; SceneMatrices(scene,params.uView,params.uProjection);
+    FDepthShader::FParameters params; params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FDepthShader> shader(*device.GlobalShaderMap());
     try {
         const auto list = MakeDrawList(scene, EMeshDrawPass::Depth, includeTranslucent);
@@ -545,7 +534,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
         params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
         params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
-    SceneMatrices(scene,params.uView,params.uProjection);
+    params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
     FRHITextureDesc emptyDesc; FOpenGLExternalTexture emptyTexture(emptyDesc,0);

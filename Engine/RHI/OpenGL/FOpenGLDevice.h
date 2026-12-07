@@ -27,6 +27,8 @@ class FOpenGLDevice final : public FRHIDevice
 public:
     explicit FOpenGLDevice(std::uint64_t generation);
     ~FOpenGLDevice() override;
+    static glm::mat4 ClipSpaceCorrectionMatrix();
+    glm::mat4 ClipSpaceCorrection() const override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;

@@ -14,8 +14,7 @@ layout(location = 11) in vec4 aAlbedoShininess;
 layout(location = 12) in vec4 aAmbientMirror;
 layout(location = 13) in vec4 aSpecularTilingX;
 layout(location = 14) in vec4 aEmissiveTilingY;
-uniform mat4 uView;
-uniform mat4 uProjection;
+uniform mat4 uViewProjection;
 uniform int uShadingModel;
 out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY; } vsOut;
 void main()
@@ -30,9 +29,7 @@ void main()
     vsOut.ambientMirror = aAmbientMirror;
     vsOut.specularTilingX = aSpecularTilingX;
     vsOut.emissiveTilingY = aEmissiveTilingY;
-    vec4 clip = -uProjection * uView * world;
-    clip.z = -clip.z;
-    gl_Position = clip;
+    gl_Position = uViewProjection * world;
 }
 )GLSL";
 

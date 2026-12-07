@@ -33,6 +33,8 @@ struct FRenderCamera
     float fovDegrees = 60.0f;
 };
 
+glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection);
+
 struct FResolvedRenderMaterial
 {
     // Borrowed for this Render call only. Large CPU texture data remains owned

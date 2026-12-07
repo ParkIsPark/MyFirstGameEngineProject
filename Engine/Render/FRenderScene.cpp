@@ -77,23 +77,32 @@ void UpdateBounds(FRenderMeshInstance& instance)
 }
 }
 
-bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection)
 {
-    if (!instance.hasBounds) return true;
     ACamera viewCamera;
     viewCamera.eye = camera.eye; viewCamera.u = camera.right; viewCamera.v = camera.up;
     viewCamera.w = camera.backward;
     const float nearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
-    const glm::mat4 clipMatrix = -FTransform::MakeProjFCG(camera.left, camera.rightPlane,
-        camera.bottom, camera.top, -nearDistance, -1000.0f) *
-        FTransform::MakeView(viewCamera) * instance.modelTransform;
+    return clipSpaceCorrection * FTransform::MakeProjFCG(camera.left, camera.rightPlane,
+        camera.bottom, camera.top, -nearDistance, -1000.0f) * FTransform::MakeView(viewCamera);
+}
+
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    if (!instance.hasBounds) return true;
+    // CPU culling always uses the symmetric [-w, +w] clip volume, regardless of the active RHI.
+    static const glm::mat4 correction = [] {
+        glm::mat4 value(1.0f);
+        value[0][0] = -1.0f; value[1][1] = -1.0f; value[3][3] = -1.0f;
+        return value;
+    }();
+    const glm::mat4 clipMatrix = BuildViewProjection(camera, correction) * instance.modelTransform;
     glm::vec4 corners[8];
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 point((i & 1) ? instance.boundsMax.x : instance.boundsMin.x,
             (i & 2) ? instance.boundsMax.y : instance.boundsMin.y,
             (i & 4) ? instance.boundsMax.z : instance.boundsMin.z);
         corners[i] = clipMatrix * glm::vec4(point, 1.0f);
-        corners[i].z = -corners[i].z;
     }
     for (int plane = 0; plane < 6; ++plane) {
         bool outside = true;

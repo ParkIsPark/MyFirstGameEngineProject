@@ -55,6 +55,13 @@ FStandaloneRenderThreadOff standaloneRenderThreadOff;
 }
 '@
 [IO.File]::WriteAllText($forcedOffHeader, $forcedOffSource, [Text.UTF8Encoding]::new($false))
+if (Test-Path -LiteralPath (Join-Path $root 'bin/Shaders')) {
+    $shaderArtifacts = Join-Path $artifactRoot 'Shaders'
+    New-Item -ItemType Directory -Path $shaderArtifacts | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $root 'bin/Shaders') -Filter '*.spv' -File | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $shaderArtifacts
+    }
+}
 Write-Host 'Standalone engine-linked tests explicitly select render thread Off; the isolated Lua test has no render engine.'
 $failures = 0
 $oldPath = $env:Path

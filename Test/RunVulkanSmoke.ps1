@@ -43,3 +43,5 @@ foreach ($device in @('auto', 'AMD')) {
         } finally { $image.Dispose() }
     }
 }
+& (Join-Path $PSScriptRoot 'RunRHICubeComparison.ps1')
+if (!$?) { throw 'RHI cube comparison failed' }

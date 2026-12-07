@@ -56,6 +56,7 @@ struct FRHIVertexLayout { std::vector<FRHIVertexAttribute> attributes; std::size
 struct FRHIGraphicsPipelineDesc
 {
     std::uint32_t permutationId = 0;
+    const char* shaderName = nullptr;
     const char* vertexSource = nullptr;
     const char* geometrySource = nullptr;
     const char* fragmentSource = nullptr;
