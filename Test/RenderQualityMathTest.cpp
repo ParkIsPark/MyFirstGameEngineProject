@@ -1,8 +1,14 @@
 #include "FRenderMath.h"
 #include "FRenderQuality.h"
+#include "FRenderQualityCVars.h"
+#include "FRenderQualitySettings.h"
+#include "FIniFile.h"
+#include "FConsoleManager.h"
+#include <sstream>
 
 #include <cassert>
 #include <cmath>
+#include <initializer_list>
 
 namespace
 {
@@ -20,16 +26,52 @@ bool NearVec(const glm::vec3& a, const glm::vec3& b, float epsilon)
 
 int main()
 {
+    FRenderQuality profile;
+    assert(profile.shadingModel==2 && !profile.features.rayTracing && profile.features.shadows);
+    profile.features.rayTracing=true; profile.features.rayTracedGI=false;
+    FRenderFeatureOverrides overrides;
+    const auto editor=ResolveRenderFeatures(profile.features,profile.shadingModel,0,overrides);
+    const auto game=ResolveRenderFeatures(profile.features,profile.shadingModel,std::nullopt,overrides);
+    assert(editor.shadingModel==0 && !editor.features.rayTracing && profile.features.rayTracing);
+    assert(game.shadingModel==2 && game.features.rayTracing && !game.features.rayTracedGI);
+    overrides.rayTracing=false; overrides.shadingModel=1;
+    const auto overridden=ResolveRenderFeatures(profile.features,profile.shadingModel,2,overrides);
+    assert(overridden.shadingModel==1 && !overridden.features.rayTracing);
+    FRenderQualityCVars::Register("QualityTest"); FRenderQualityCVars::Write("QualityTest",profile);
+    const auto cvars=FRenderQualityCVars::Read("QualityTest");
+    assert(cvars.features.rayTracing && !cvars.features.rayTracedGI && cvars.shadingModel==2);
+    std::ostringstream output; WriteRenderQuality(output,"Game",profile);
+    FIniFile ini; ini.Parse(output.str()); const auto loaded=ReadRenderQuality(ini,"Game",FRenderQuality{});
+    assert(loaded.features.rayTracing && !loaded.features.rayTracedGI && loaded.shadingModel==2);
+    FRenderQualityCVars::Register("EditorFocus"); FRenderQualityCVars::Register("GameFocus");
+    auto& manager=FConsoleManager::Get(); int sinks=0;
+    manager.CallAllConsoleVariableSinks();
+    manager.RegisterConsoleVariableSink([&]{++sinks;});
+    FRenderQuality editorProfile=FRenderQualityCVars::Read("EditorFocus");
+    editorProfile.features.rayTracing=true; editorProfile.features.shadows=false;
+    FRenderQualityCVars::Write("EditorFocus",editorProfile);
+    assert(sinks==0); manager.CallAllConsoleVariableSinks(); manager.CallAllConsoleVariableSinks();
+    assert(sinks==1 && FRenderQualityCVars::Read("EditorFocus").features.rayTracing);
+    const auto untouchedGame=FRenderQualityCVars::Read("GameFocus");
+    assert(!untouchedGame.features.rayTracing && untouchedGame.features.shadows);
+    assert(ResolveRenderFeatures(untouchedGame.features,untouchedGame.shadingModel,std::nullopt,{}).shadingModel==2);
     FRenderQuality invalid;
+    invalid.shadingModel = 99;
+    invalid.features.hardwareRaster = false;
+    invalid.features.rayTracingBackend = static_cast<ERayTracingBackend>(99);
     invalid.ssaa = 7;
     invalid.shadowSamples = 0;
+    invalid.shadowMapResolution = 123;
     invalid.giSamples = 99;
     invalid.giBounces = -2;
     invalid.temporalFrames = 1000;
     invalid.anisotropy = -1.0f;
     const FRenderQuality q = SanitizeRenderQuality(invalid);
+    assert(q.shadingModel==2 && q.features.hardwareRaster && q.features.rayTracingBackend==ERayTracingBackend::Auto);
     assert(q.ssaa == 2);
     assert(q.shadowSamples == 1);
+    assert(q.shadowMapResolution == 1024);
+    for (int size : {512,1024,2048}) { FRenderQuality value; value.shadowMapResolution=size; assert(SanitizeRenderQuality(value).shadowMapResolution==size); }
     assert(q.giSamples == 32);
     assert(q.giBounces == 0);
     assert(q.temporalFrames == 32);

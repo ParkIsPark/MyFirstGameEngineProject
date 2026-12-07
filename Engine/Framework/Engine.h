@@ -3,10 +3,19 @@
 #include "FProjectDescriptor.h"
 #include "USubsystemManager.h"
 #include "../Render/FGraphicsCapabilities.h"
+#include "../RHI/RHIDefinitions.h"
 #include <cstdint>
+#include <memory>
 
 struct GLFWwindow;
 class  UWorld;
+class FScene;
+class FEngineLoop;
+class FVulkanDevice;
+class FOpenGLDevice;
+enum class EVulkanInitResult;
+class IUIFrame;
+struct FInputState;
 
 // ---------------------------------------------------------------------------
 // Engine (E1–E4) — runtime that absorbs the GLFW window + GL context + main
@@ -23,7 +32,7 @@ class  UWorld;
 //     return game.Run("My.proj");      // load .proj -> build world -> loop
 //
 // Run() flow:  OnStartup -> WorldSetting -> subsystems.InitAll ->
-//              world.BeginPlay -> loop{ TickAll -> world.Tick -> Render } ->
+//              world.BeginPlay -> loop{ TickAll -> world.Tick -> Render -> audio } ->
 //              world.EndPlay -> subsystems.ShutdownAll.
 // No global state: the resize callback dispatches through a GLFW user-pointer
 // trampoline to a member.
@@ -31,11 +40,19 @@ class  UWorld;
 class Engine
 {
 public:
+    struct FScreenshotResult { bool complete = false; bool ok = false; std::string error; };
     enum class Role { Game, Editor };
     explicit Engine(Role role = Role::Game);
     virtual ~Engine();
 
     bool Init(int width = 1024, int height = 1024, const char* title = "Engine");
+    ERHIBackend RHIBackend() const { return rhiBackend_; }
+    std::shared_ptr<FScreenshotResult> RequestScreenshot(const std::string& pngPath);
+    bool FlushScreenshots(const std::shared_ptr<FScreenshotResult>& result, std::string& error);
+    std::uint32_t VulkanValidationMessageCount() const;
+    std::uint32_t VulkanMinimizedFrameCount() const;
+    FVulkanDevice* VulkanDevice() const { return vulkanDevice_.get(); }
+    EVulkanInitResult VulkanInitResult() const { return vulkanInitResult_; }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
@@ -45,12 +62,20 @@ public:
 
 protected:
     void BootWorld(const std::string& projectRoot);
+    void AttachRenderScene(UWorld* world);
+    void DetachRenderScene();
     // ---- hooks (override in the app) ----
     virtual void    OnStartup() {}              // once, after GL is ready
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown
     virtual UWorld* WorldSetting() { return nullptr; } // build world + spawn (code hook)
-    virtual void    Tick(float dt);             // world_->Tick(dt) then Render()
+    virtual void    Tick(float dt);             // world tick, Render(), then audio update
+    virtual void    TickEditorObjects(float) {}
+    virtual UWorld* TickWorld() { return role_ == Role::Game ? world_ : nullptr; }
+    virtual UWorld* EndOfFrameUpdateWorld() { return world_; }
+    virtual IUIFrame* UIFrame() { return nullptr; }
+    virtual void FilterWorldInput(FInputState&) {}
     virtual void    Render() {}                 // draw the frame (every frame)
+    virtual bool    DrawsVulkanScene() const { return false; }
     virtual void    OnResize(int /*w*/, int /*h*/) {}
 
     int  Width()  const { return width_; }
@@ -66,14 +91,29 @@ protected:
     USubsystemManager  subsystems_;
 
 private:
+    std::unique_ptr<FScene> renderScene_;
+    UWorld* renderSceneWorld_ = nullptr;
     const Role role_;
     void cleanupGraphics();
     void resolveRayTracingBackend();
     void handleResize(int w, int h);
     static void resizeTrampoline(GLFWwindow* win, int w, int h);
 
-    double lastTime_ = 0.0;
+    friend class FEngineLoop;
+    void Start(const char* projPath);
+    void Stop();
+    bool startupBegun_ = false;
     bool glfwInitialized_ = false;
+    ERHIBackend rhiBackend_ = ERHIBackend::Vulkan;
+    bool volkInitialized_ = false;
+    bool forceOpenGL_ = false;
+    EVulkanInitResult vulkanInitResult_;
+    std::string initialWindowTitle_;
+    std::unique_ptr<FVulkanDevice> vulkanDevice_;
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+    std::unique_ptr<FOpenGLDevice> screenshotDevice_;
+#endif
+    std::uint32_t vulkanValidationMessages_ = 0;
     FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;
     FBackendSelection backendSelection_;

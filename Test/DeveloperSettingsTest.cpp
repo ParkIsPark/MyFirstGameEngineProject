@@ -89,6 +89,15 @@ int main() {
         FRenderFeatures features;
         auto model=DescribeDeveloperSettings(s,features,ERayTracingBackend::CompatibleGL33);
         Check(model.legacyChoices.size()==3 && model.legacyChoices[0].label=="None", "explicit None choice");
+        Check(model.rhiChoices.size()==2, "RHI choices available");
+        for (size_t i=0; i<2; ++i) {
+            const auto& expected=FFeatureLifecycleRegistry::Require(i==0 ? "rhi.vulkan" : "rhi.opengl");
+            const auto& row=model.rhiChoices[i];
+            Check(row.backend==(i==0 ? ERHIBackend::Vulkan : ERHIBackend::OpenGL) && row.feature==&expected &&
+                  row.label==expected.displayName && row.badge==(i==0 ? "Stable" : "Deprecated") &&
+                  row.details.find(expected.purpose)!=std::string::npos && row.details.find(expected.replacement)!=std::string::npos,
+                  "RHI choice uses lifecycle descriptor and details");
+        }
         const char* ids[]={"", "renderer.cpu_software", "renderer.gpu_pure_raytracer"};
         for (int k=1;k<3;++k) {
             const auto& row=model.legacyChoices[k]; const auto& registry=FFeatureLifecycleRegistry::Require(ids[k]);

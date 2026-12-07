@@ -1,3 +1,5 @@
+#include <sstream>
+#include <iostream>
 // Build: Engine.sln Debug|Win32 /m:1 /nr:false with _CL_=/FS.
 // Bounded current gate: bin/Test.exe --render-performance-selftest (see README for all gates).
 // ---------------------------------------------------------------------------
@@ -20,13 +22,21 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <filesystem>
 #include <chrono>
 #include <array>
+#include <thread>
+#include "imgui.h"
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 
 #if defined(_MSC_VER)
 #pragma warning(disable : 4996) // Regression gates intentionally exercise deprecated renderers.
@@ -35,9 +45,20 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "Engine.h"
+#include "FEngineLoop.h"
+#include "../Engine/RHI/Vulkan/FVulkanDevice.h"
+#include "../Engine/RHI/Vulkan/VulkanInclude.h"
+#include "FImGuiVulkanRenderer.h"
+#include "FOpenGLCommandList.h"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+#include <stb_image.h>
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
+#include "ALight.h"
+#include "PointLightComponent.h"
 #include "FTransform.h"
 #include "UFrameBuffer.h"
 #include "UGBuffer.h"
@@ -53,20 +74,64 @@
 #include "FRenderScene.h"
 #include "UHardwareGBuffer.h"
 #include "UHardwareRasterizer.h"
+#include "FOpenGLDevice.h"
+#include "RHIDeviceFactory.h"
+#include "FGlobalShaderMap.h"
+#include "FRayReconstructionShaders.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
 #include "URenderer.h"
 #include "URasterLightingPass.h"
 #include "UHybridPresentationPass.h"
 #include "USkyHDRI.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FScene.h"
 #include "FRenderTarget.h"
 #include "FRenderQuality.h"
 #include "FRenderMath.h"
 #include "UGL33RayTracingBackend.h"
 #include "UGL43RayTracingBackend.h"
 #include "FRaySceneCache.h"
+#include "FConsoleManager.h"
+#include "FPrimitiveSceneProxy.h"
 
+static unsigned TestRasterProgram(const UHardwareRasterizer& rasterizer) {
+    auto* pipeline=rasterizer.PipelineForTesting(); return pipeline ? pipeline->NativeHandle() : 0;
+}
+static unsigned TestMaterialTexture(const UHardwareRasterizer& rasterizer, const Material* material) {
+    auto* texture=rasterizer.MaterialTextureForTesting(material); return texture ? texture->NativeHandle() : 0;
+}
+// GL-only test bridge: production G-buffer exposes RHI attachments, not FBO names.
+static GLuint TestLightingFramebuffer(const URasterLightingPass& lighting) {
+    static GLuint name=0;
+    if (!name) glGenFramebuffers(1,&name);
+    GLint oldDraw=0, oldRead=0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
+    glBindFramebuffer(GL_FRAMEBUFFER,name);
+    auto* ambient=lighting.EnvironmentAmbientResource(); auto* direct=lighting.UnshadowedDirectResource();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ambient ? ambient->NativeHandle() : 0,0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,direct ? direct->NativeHandle() : 0,0);
+    const GLenum attachments[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,attachments);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead);
+    return name;
+}
+static GLuint TestGBufferFramebuffer(const UHardwareGBuffer& buffer) {
+    static GLuint name=0;
+    if (!name) glGenFramebuffers(1,&name);
+    GLint oldDraw=0, oldRead=0; glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
+    glBindFramebuffer(GL_FRAMEBUFFER,name);
+    GLenum attachments[8]{};
+    for (unsigned i=0;i<8;++i) {
+        auto* tex=buffer.ColorTexture(i);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0+i,GL_TEXTURE_2D,tex ? tex->NativeHandle() : 0,0);
+        attachments[i]=GL_COLOR_ATTACHMENT0+i;
+    }
+    auto* depth=buffer.DepthTexture();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth ? depth->NativeHandle() : 0,0);
+    glDrawBuffers(8,attachments);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead);
+    return name;
+}
 // Load a model trying a few candidate directories (working dir varies between
 // running from bin\ and VS's project dir).
 static std::vector<UMesh*> LoadFbxAny(const char* name)
@@ -388,7 +453,7 @@ public:
             }
         check("initial OpenGL error drain is bounded", initialErrorsCleared);
 
-        FOpenGLMeshUploadAdapter uploadAdapter;
+        FRHIMeshUploadAdapter uploadAdapter;
         UGPUMeshCache meshCache(uploadAdapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
@@ -444,7 +509,7 @@ public:
             scene, meshCache, gbuffer, ContextGeneration(), &diagnostic));
 
         float farDepth = 1.0f;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &farDepth);
 
         scene.meshes.push_back(instance(glm::vec3(0.0f, 0.0f, -5.0f), frontMaterial, 2, 22));
@@ -468,6 +533,8 @@ public:
         glBindVertexArray(sentinelVAO);
         glGenBuffers(1, &sentinelBuffer);
         glBindBuffer(GL_ARRAY_BUFFER, sentinelBuffer);
+        glEnableVertexAttribArray(3); glVertexAttribDivisor(3, 7);
+        glDisableVertexAttribArray(4); glVertexAttribDivisor(4, 5);
         glViewport(3, 4, 17, 19);
         glDisable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
@@ -489,8 +556,8 @@ public:
             emptyScene, meshCache, gbuffer, ContextGeneration(), &diagnostic));
         float emptyCoverage = -1.0f;
         float emptyDepth = -1.0f;
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(32, 32, 1, 1, GL_ALPHA, GL_FLOAT, &emptyCoverage);
         glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &emptyDepth);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -513,6 +580,11 @@ public:
         GLboolean restoredColorMasks[2][4] = {};
         GLdouble restoredDepthRange[2] = {};
         GLboolean restoredDepthMask = GL_TRUE;
+        GLint attribute3Enabled = 0, attribute3Divisor = 0, attribute4Enabled = 0, attribute4Divisor = 0;
+        glGetVertexAttribiv(3, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attribute3Enabled);
+        glGetVertexAttribiv(3, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &attribute3Divisor);
+        glGetVertexAttribiv(4, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &attribute4Enabled);
+        glGetVertexAttribiv(4, GL_VERTEX_ATTRIB_ARRAY_DIVISOR, &attribute4Divisor);
         glGetIntegerv(GL_VIEWPORT, restoredViewport);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &restoredVAO);
         glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &restoredBuffer);
@@ -533,6 +605,8 @@ public:
               restoredViewport[0] == 3 && restoredViewport[1] == 4 &&
               restoredViewport[2] == 17 && restoredViewport[3] == 19 &&
               restoredVAO == static_cast<GLint>(sentinelVAO) &&
+              attribute3Enabled == GL_TRUE && attribute3Divisor == 7 &&
+              attribute4Enabled == GL_FALSE && attribute4Divisor == 5 &&
               restoredBuffer == static_cast<GLint>(sentinelBuffer) &&
               restoredActiveTexture == GL_TEXTURE3 &&
               restoredActiveBinding == static_cast<GLint>(sentinelTextures[1]) &&
@@ -583,18 +657,18 @@ public:
         std::vector<float> specular(64 * 64 * 4);
         std::vector<float> depth(64 * 64);
         std::vector<std::uint32_t> identities(64 * 64 * 2);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, positions.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::GeometricNormal));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, geometricNormals.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::ShadingNormalModel));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, shadingNormals.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, albedo.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::SpecularMirror));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, specular.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, identities.data());
         glReadPixels(0, 0, 64, 64, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -686,19 +760,32 @@ public:
               gbuffer.ResourceRevision() == beforeResizeRevision + 2u);
         check("idempotent resize keeps resources", gbuffer.Resize(64, 64, ContextGeneration()) &&
               gbuffer.ResourceRevision() == beforeResizeRevision + 2u);
+        {
+            FOpenGLDevice pooledDevice(ContextGeneration());
+            UHardwareGBuffer pooled;
+            std::unique_ptr<FRHITexture> colors[8]; FRHITexture* colorPointers[8]{};
+            for (unsigned i=0;i<8;++i) { colors[i]=pooledDevice.CreateTexture(UHardwareGBuffer::PooledColorDesc(i,8,8)); colorPointers[i]=colors[i].get(); }
+            auto depthTexture=pooledDevice.CreateTexture(UHardwareGBuffer::PooledDepthDesc(8,8));
+            const bool bound=pooled.BindPooled(colorPointers,depthTexture.get(),8,8,ContextGeneration(),pooledDevice);
+            const auto identity=pooled.ResourceIdentity(), revision=pooled.ResourceRevision();
+            GLint maximum=0; glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maximum);
+            check("oversized resize preserves borrowed G-buffer", bound && !pooled.Resize(maximum+1,8,ContextGeneration()) &&
+                pooled.IsComplete() && pooled.Width()==8 && pooled.Height()==8 && pooled.ResourceIdentity()==identity &&
+                pooled.ResourceRevision()==revision && pooled.ColorTexture(0)==colors[0].get() && pooled.DepthTexture()==depthTexture.get());
+            pooled.Release();
+        }
         check("no unexpected OpenGL error", glGetError() == GL_NO_ERROR);
 
         std::printf("    probes: farDepth=%.6f frontDepth=%.6f centerNormal=(%.3f,%.3f,%.3f)\n",
                     farDepth, depth[center], centerNormal.x, centerNormal.y, centerNormal.z);
 
-        FGPUMeshResource oldMeshResource = meshCache.Acquire(*cube, ContextGeneration());
-        const GLuint oldProgram = rasterizer.Program();
-        const GLuint oldFramebuffer = gbuffer.Framebuffer();
-        const GLuint oldDepthTexture = gbuffer.DepthTexture();
+        const GLuint oldVertexBuffer = cube->RenderData()->vertexBuffer->NativeHandle();
+        const GLuint oldIndexBuffer = cube->RenderData()->indexBuffer->NativeHandle();
+        const GLuint oldProgram = TestRasterProgram(rasterizer);
+        const GLuint oldDepthTexture = gbuffer.DepthTexture()->NativeHandle();
         GLuint oldColorTextures[8] = {};
         for (unsigned semantic = 0; semantic < 8; ++semantic)
-            oldColorTextures[semantic] = gbuffer.Texture(
-                static_cast<EHardwareGBufferSemantic>(semantic));
+            oldColorTextures[semantic] = gbuffer.ColorTexture(semantic)->NativeHandle();
 
         const std::uint64_t recreatedGeneration = ContextGeneration() + 100;
         const std::uint64_t originalGeneration = ContextGeneration();
@@ -716,7 +803,7 @@ public:
         check("generation transition allocates a fresh G-buffer",
               gbuffer.Resize(64, 64, recreatedGeneration) &&
               gbuffer.ContextGeneration() == recreatedGeneration &&
-              gbuffer.Framebuffer() != oldFramebuffer);
+              gbuffer.DepthTexture()->NativeHandle() != oldDepthTexture);
         bool oldColorTexturesSurvive = true;
         for (GLuint texture : oldColorTextures)
             oldColorTexturesSurvive = oldColorTexturesSurvive && glIsTexture(texture);
@@ -724,31 +811,29 @@ public:
               rasterizer.RenderGeometry(scene, meshCache, gbuffer,
                                         recreatedGeneration, &diagnostic) &&
               rasterizer.ContextGeneration() == recreatedGeneration &&
-              rasterizer.Program() != oldProgram &&
+              TestRasterProgram(rasterizer) != oldProgram &&
               meshCache.Stats().abandons == 1u &&
-              glIsProgram(oldProgram) && glIsVertexArray(oldMeshResource.vao) &&
-              glIsBuffer(oldMeshResource.vertexBuffer) &&
-              glIsBuffer(oldMeshResource.indexBuffer) &&
-              glIsFramebuffer(oldFramebuffer) && glIsTexture(oldDepthTexture) &&
+              glIsProgram(oldProgram) &&
+              glIsBuffer(oldVertexBuffer) &&
+              glIsBuffer(oldIndexBuffer) &&
+              glIsTexture(oldDepthTexture) &&
               oldColorTexturesSurvive);
 
         glDeleteProgram(oldProgram);
-        glDeleteBuffers(1, &oldMeshResource.indexBuffer);
-        glDeleteBuffers(1, &oldMeshResource.vertexBuffer);
-        glDeleteVertexArrays(1, &oldMeshResource.vao);
+        glDeleteBuffers(1, &oldIndexBuffer);
+        glDeleteBuffers(1, &oldVertexBuffer);
         glDeleteTextures(8, oldColorTextures);
         glDeleteTextures(1, &oldDepthTexture);
-        glDeleteFramebuffers(1, &oldFramebuffer);
 
-        const GLuint currentProgram = rasterizer.Program();
-        const GLuint currentFramebuffer = gbuffer.Framebuffer();
-        const GLuint currentDepthTexture = gbuffer.DepthTexture();
+        const GLuint currentProgram = TestRasterProgram(rasterizer);
+        const GLuint currentDepthTexture = gbuffer.DepthTexture()->NativeHandle();
         GLuint currentColorTextures[8] = {};
         for (unsigned semantic = 0; semantic < 8; ++semantic)
-            currentColorTextures[semantic] = gbuffer.Texture(
-                static_cast<EHardwareGBufferSemantic>(semantic));
-        const FGPUMeshResource currentMeshResource = meshCache.Acquire(
-            *cube, recreatedGeneration);
+            currentColorTextures[semantic] = gbuffer.ColorTexture(semantic)->NativeHandle();
+        const GLuint currentVertexBuffer = cube->RenderData()->vertexBuffer->NativeHandle();
+        const GLuint currentIndexBuffer = cube->RenderData()->indexBuffer->NativeHandle();
+        FOpenGLDevice currentMeshDevice(recreatedGeneration);
+        meshCache.SetDevice(&currentMeshDevice);
         SetActiveRenderTargetContextGeneration(recreatedGeneration);
         meshCache.Clear();
         gbuffer.Release();
@@ -757,11 +842,46 @@ public:
         for (GLuint texture : currentColorTextures)
             currentColorTexturesDeleted = currentColorTexturesDeleted && !glIsTexture(texture);
         check("same-generation shutdown deletes current GL resources",
-              !glIsProgram(currentProgram) && !glIsFramebuffer(currentFramebuffer) &&
+              !glIsProgram(currentProgram) &&
               !glIsTexture(currentDepthTexture) && currentColorTexturesDeleted &&
-              !glIsVertexArray(currentMeshResource.vao) &&
-              !glIsBuffer(currentMeshResource.vertexBuffer) &&
-              !glIsBuffer(currentMeshResource.indexBuffer));
+              !glIsBuffer(currentVertexBuffer) &&
+              !glIsBuffer(currentIndexBuffer));
+        meshCache.SetDevice(nullptr);
+        std::unique_ptr<UMesh> retryMesh(UMesh::GenerateCube(glm::vec3(0.5f)));
+        bool rejectedWithoutDevice = false;
+        try { meshCache.Acquire(*retryMesh, recreatedGeneration); }
+        catch (const std::exception&) { rejectedWithoutDevice = true; }
+        FRenderScene retryScene = scene;
+        for (auto& item : retryScene.meshes) item.mesh = retryMesh.get();
+        const bool retryOK = gbuffer.Resize(64, 64, recreatedGeneration) &&
+            rasterizer.RenderGeometry(retryScene, meshCache, gbuffer, recreatedGeneration, &diagnostic);
+        check("shutdown detaches mesh device and subsequent render retries safely",
+              rejectedWithoutDevice && retryOK && retryMesh->RenderData());
+        meshCache.Clear();
+        gbuffer.Release();
+        rasterizer.Shutdown();
+        {
+            FOpenGLDevice externalDevice(recreatedGeneration);
+            meshCache.SetDevice(&externalDevice);
+            const bool rejectedStale = !rasterizer.RenderDepthPrePass(
+                scene, meshCache, gbuffer, recreatedGeneration + 1, &diagnostic);
+            std::unique_ptr<UMesh> afterRejection(UMesh::GenerateCube(glm::vec3(0.4f)));
+            bool uploadAfterRejection = false;
+            try { uploadAfterRejection = meshCache.Acquire(*afterRejection, recreatedGeneration).indexCount != 0; }
+            catch (const std::exception&) {}
+            const bool rendered = gbuffer.Resize(64, 64, recreatedGeneration) &&
+                rasterizer.RenderGeometry(scene, meshCache, gbuffer, recreatedGeneration, &diagnostic);
+            std::unique_ptr<UMesh> afterRender(UMesh::GenerateCube(glm::vec3(0.3f)));
+            bool uploadAfterRender = false;
+            try { uploadAfterRender = meshCache.Acquire(*afterRender, recreatedGeneration).indexCount != 0; }
+            catch (const std::exception&) {}
+            check("caller mesh device survives rejected and successful owned-device calls",
+                  rejectedStale && uploadAfterRejection && rendered && uploadAfterRender);
+            meshCache.Clear();
+            meshCache.SetDevice(nullptr);
+            gbuffer.Release();
+            rasterizer.Shutdown();
+        }
         SetActiveRenderTargetContextGeneration(originalGeneration);
         std::printf("=== hardware raster gates: %d passed, %d failed ===\n", passed, failed);
         return failed == 0 ? 0 : 1;
@@ -993,17 +1113,18 @@ public:
         instance.objectIdentity = 9;
         scene.meshes.push_back(instance);
 
-        FOpenGLMeshUploadAdapter adapter;
+        FRHIMeshUploadAdapter adapter;
         UGPUMeshCache cache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
+        FOpenGLDevice lightingDevice(ContextGeneration());
         URasterLightingPass lighting;
         UHybridPresentationPass presentation;
         FRenderQuality quality;
         std::string diagnostic;
         check("lighting shaders compile and link",
-              lighting.Init(ContextGeneration(), &diagnostic) &&
-              presentation.Init(ContextGeneration(), &diagnostic) &&
+              lighting.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
+              presentation.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Resize(64, 64, ContextGeneration(), &diagnostic));
         check("lighting output allocation",
               lighting.Resize(64, 64, ContextGeneration(), &diagnostic));
@@ -1050,11 +1171,37 @@ public:
         glEnablei(GL_BLEND, 1);
         glColorMaski(1, GL_TRUE, GL_FALSE, GL_TRUE, GL_FALSE);
 
+        // A previous frame has geometry at the center. An empty depth prepass
+        // must clear it even when the caller left rasterizer discard enabled.
+        GLint priorReadFramebuffer = 0;
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &priorReadFramebuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        float beforeHostileClear[4] = {};
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, beforeHostileClear);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(priorReadFramebuffer));
+        FRenderScene emptyScene;
+        const bool hostilePrepassOK = rasterizer.RenderDepthPrePass(
+            emptyScene, cache, gbuffer, ContextGeneration(), &diagnostic);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        float afterHostileClear[4] = {};
+        float afterHostileDepth = 0.0f;
+        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, afterHostileClear);
+        glReadPixels(32, 32, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &afterHostileDepth);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(priorReadFramebuffer));
+        check("depth prepass clears stale G-buffer under hostile rasterizer discard",
+              beforeHostileClear[3] > 0.5f && hostilePrepassOK &&
+              afterHostileClear[3] == 0.0f && afterHostileDepth == 1.0f &&
+              glIsEnabled(GL_RASTERIZER_DISCARD));
+        const bool restoredHostileGeometry = rasterizer.RenderGeometry(
+            scene, quality, cache, gbuffer, ContextGeneration(), &diagnostic);
+
         FRasterLightingOutput hostileLit;
-        const bool hostileLightingOK = lighting.Render(
+        const bool hostileLightingOK = restoredHostileGeometry && lighting.Render(
             scene, quality, gbuffer, ContextGeneration(), hostileLit, &diagnostic);
         float hostileLightingPixel[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, hostileLightingPixel);
         float hostileDirectPixel[4] = {};
@@ -1272,7 +1419,7 @@ public:
             if (probe.valid)
             {
                 float pixel[4] = {};
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
                 glReadBuffer(GL_COLOR_ATTACHMENT0);
                 glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.environmentAmbient = glm::vec3(pixel[0], pixel[1], pixel[2]);
@@ -1285,8 +1432,8 @@ public:
                 glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.cornerUnshadowedDirect = glm::vec4(
                     pixel[0], pixel[1], pixel[2], pixel[3]);
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-                glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Emissive));
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+                glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Emissive)));
                 glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
                 probe.emissive = glm::vec3(pixel[0], pixel[1], pixel[2]);
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -1296,10 +1443,10 @@ public:
 
         float centerPositionData[4] = {};
         float centerNormalData[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::PositionCoverage));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerPositionData);
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::ShadingNormalModel));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerNormalData);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         const glm::vec3 centerPosition(centerPositionData[0], centerPositionData[1],
@@ -1491,7 +1638,7 @@ public:
         GLint activeAfterHostileError = 0;
         glGetIntegerv(GL_ACTIVE_TEXTURE, &activeAfterHostileError);
         const GLuint hostileFirstTexture = static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material));
+            TestMaterialTexture(rasterizer, &material));
         GLfloat hostileFirstAnisotropy = 1.0f;
         GLfloat hostileFirstMaximum = 1.0f;
         if (GLEW_EXT_texture_filter_anisotropic)
@@ -1559,7 +1706,7 @@ public:
               textureUploadsAfterFirst == textureUploadsBefore + 2u &&
               rasterizer.MaterialTextureUploads() == textureUploadsAfterFirst);
         const GLuint rasterMaterialTexture = static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material));
+            TestMaterialTexture(rasterizer, &material));
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, rasterMaterialTexture);
         GLint rasterInternal = 0, rasterMinFilter = 0;
@@ -1595,7 +1742,7 @@ public:
         oneXAnisotropy.anisotropy = 1.0f;
         const auto checkerOneX = renderFrame(scene, oneXAnisotropy);
         const GLuint rasterMaterialTextureAfterQualityChange =
-            static_cast<GLuint>(rasterizer.MaterialTextureForTesting(&material));
+            static_cast<GLuint>(TestMaterialTexture(rasterizer, &material));
         GLfloat rasterUpdatedAnisotropy = 1.0f;
         if (GLEW_EXT_texture_filter_anisotropic)
         {
@@ -1649,7 +1796,7 @@ public:
         const auto grayRasterFrame = renderFrame(scene, quality);
         unsigned char grayRasterTexel[4] = {};
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material)));
+            TestMaterialTexture(rasterizer, &material)));
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                       grayRasterTexel);
         material.texChannels = 2;
@@ -1658,7 +1805,7 @@ public:
         const auto grayAlphaRasterFrame = renderFrame(scene, quality);
         unsigned char grayAlphaRasterTexel[4] = {};
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-            rasterizer.MaterialTextureForTesting(&material)));
+            TestMaterialTexture(rasterizer, &material)));
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE,
                       grayAlphaRasterTexel);
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -1703,7 +1850,7 @@ public:
               externalFallbackReference.first && hostileExternalFrame.first &&
               imageDifference(externalFallbackReference.second,
                               hostileExternalFrame.second) == 0u &&
-              rasterizer.MaterialTextureForTesting(&material) == 0u &&
+              TestMaterialTexture(rasterizer, &material) == 0u &&
               hostileExternalMinFilter == GL_NEAREST);
         material.texture = 0;
         glDeleteTextures(1, &hostileLegacyTexture);
@@ -1763,11 +1910,10 @@ public:
         const auto gouraudHDRIFrame = renderFrame(gouraudHDRIScene, quality);
         float gouraudPrecomputed[4] = {};
         float gouraudLit[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(
-            EHardwareGBufferSemantic::PrecomputedLighting));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PrecomputedLighting)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudPrecomputed);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, lighting.Framebuffer());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
         glReadBuffer(GL_COLOR_ATTACHMENT0);
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudLit);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -1824,6 +1970,29 @@ public:
             lighting.UnshadowedDirectTexture();
         GLint maximumTextureSize = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
+        {
+            FOpenGLDevice device(ContextGeneration());
+            FRHITextureDesc oversized; oversized.width = maximumTextureSize + 1; oversized.height = 1;
+            GLint priorTexture = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorTexture);
+            const auto failedTexture = device.CreateTexture(oversized);
+            GLint restoredTexture = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &restoredTexture);
+            check("RHI oversized texture returns no wrapper and restores binding",
+                  !failedTexture && restoredTexture == priorTexture && glGetError() == GL_NO_ERROR);
+        }
+        {
+            UWorld oversizedWorld;
+            FSceneRenderer oversizedRenderer; oversizedRenderer.Init();
+            const auto allocationsBefore = oversizedRenderer.Stats().primaryResourceAllocations;
+            FRenderTarget oversizedTarget = FRenderTarget::DefaultFramebuffer(maximumTextureSize / 2 + 1, 450, ContextGeneration());
+            FRenderQuality oversizedQuality; oversizedQuality.ssaa = 2;
+            FRenderFeatures oversizedFeatures;
+            FBackendSelection oversizedSelection;
+            const bool rejected = !oversizedRenderer.Render(oversizedWorld, oversizedWorld.GetCamera(), oversizedTarget,
+                oversizedFeatures, oversizedQuality, oversizedSelection, ContextGeneration(), nullptr, 0);
+            check("forward SSAA2 over-limit size is rejected before graph allocation",
+                  rejected && oversizedRenderer.Stats().primaryResourceAllocations == allocationsBefore);
+            oversizedRenderer.Shutdown();
+        }
         check("failed lighting resize preserves both committed HDR targets",
               !lighting.Resize(maximumTextureSize + 1, 48, ContextGeneration(),
                                &diagnostic) &&
@@ -1867,6 +2036,7 @@ public:
         slottedCube->triMaterial.resize(12);
         for (std::size_t triangle = 0; triangle < slottedCube->triMaterial.size(); ++triangle)
             slottedCube->triMaterial[triangle] = triangle == 9 ? 1u : 0u;
+        slottedCube->FinalizeGeometry();
         FRenderScene slottedScene = scene;
         slottedScene.meshes.clear();
         FRenderMeshInstance slotted;
@@ -1887,13 +2057,17 @@ public:
         slotted.triangleMaterialSlotCount = slottedCube->triMaterial.size();
         slotted.objectIdentity = 77;
         slottedScene.meshes.push_back(slotted);
+        const auto slottedDrawsBefore = rasterizer.IndexedDrawCalls();
         const auto slottedFrame = renderFrame(slottedScene, quality);
+        check("multi-material cube BasePass draws once per section",
+              slottedFrame.first && slottedCube->Sections().size() == 2 &&
+              rasterizer.IndexedDrawCalls() - slottedDrawsBefore == slottedCube->Sections().size());
         std::vector<float> slotAlbedo(64u * 64u * 4u);
         std::vector<std::uint32_t> slotIdentity(64u * 64u * 2u);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, slotAlbedo.data());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, slotIdentity.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         bool foundRedSlot = false, foundGreenSlot = false;
@@ -1912,8 +2086,8 @@ public:
         slottedScene.meshes.front().materialOverride = blueOverride;
         slottedScene.meshes.front().materialOverrideIdentity = 303;
         const auto overrideFrame = renderFrame(slottedScene, quality);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, gbuffer.Framebuffer());
-        glReadBuffer(gbuffer.ColorAttachment(EHardwareGBufferSemantic::Identity));
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, slotIdentity.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         bool foundOverride = false, foundSlotUnderOverride = false;
@@ -1953,6 +2127,7 @@ public:
             return shared;
         };
         const std::uint64_t uploadsBeforeShared = cache.Stats().uploads;
+        const std::size_t residentsBeforeShared = cache.Stats().residentResources;
         const std::uint64_t hashesBeforeShared =
             rasterizer.MaterialTextureHashComputations();
         for (int count : {1, 100, 1000})
@@ -1967,7 +2142,7 @@ public:
         }
         check("1/100/1000 instances add one unique geometry upload",
               cache.Stats().uploads == uploadsBeforeShared + 1u &&
-              cache.Stats().residentResources == 1u);
+              cache.Stats().residentResources == residentsBeforeShared + 1u);
         check("1/100/1000 shared textured actors hash once per source per frame",
               rasterizer.MaterialTextureHashComputations() == hashesBeforeShared + 3u);
         const std::uint64_t uploadsBeforeUnchanged = cache.Stats().uploads;
@@ -2174,10 +2349,10 @@ public:
                   hdriGeometryDelta > 0.01f);
             std::remove(parityHDRPath);
 
-            UWorldRenderer worldRenderer;
+            FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget viewport = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
+                *worldRenderer.Device(), 64, 64, ContextGeneration());
             FBackendSelection backend;
             backend.requested = ERayTracingBackend::CompatibleGL33;
             backend.selected = ERayTracingBackend::CompatibleGL33;
@@ -2185,15 +2360,15 @@ public:
             backend.rayTracingEnabled = true;
             const bool routed = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport,
-                fixtureWorld->GetScene().renderFeatures, quality, backend,
+                ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features, quality, backend,
                 ContextGeneration());
             const std::vector<float> cpuSentinel = {0.25f, 0.5f, 0.75f};
             fixtureWorld->GetScene().outputImage = cpuSentinel;
             const bool routedAgain = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport,
-                fixtureWorld->GetScene().renderFeatures, quality, backend,
+                ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features, quality, backend,
                 ContextGeneration());
-            FRenderFeatures rtFeatures = fixtureWorld->GetScene().renderFeatures;
+            FRenderFeatures rtFeatures = ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features;
             rtFeatures.rayTracing = true;
             const bool routedWithPendingRT = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport, rtFeatures, quality,
@@ -2202,7 +2377,7 @@ public:
             glBindFramebuffer(GL_READ_FRAMEBUFFER, viewport.Identity());
             glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, routedPixels.data());
             glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-            check("normal UWorldRenderer routes fixture through hardware output",
+            check("normal FSceneRenderer routes fixture through hardware output",
                   routed && routedAgain && routedWithPendingRT &&
                   imageEnergy(routedPixels) > 1000u &&
                   fixtureWorld->GetScene().outputImage == cpuSentinel);
@@ -2227,6 +2402,59 @@ public:
                   normalStats.cpuReadbacks == 0u &&
                   normalStats.cpuFramebufferUploads == 0u);
             worldRenderer.Shutdown();
+        }
+        {
+            UMesh unitMesh;
+            unitMesh.vertices = {
+                {glm::vec3(-2.0f, -2.0f, 0.0f), glm::normalize(glm::vec3(-0.6f, 0.0f, 0.8f)), glm::vec2(0.0f)},
+                {glm::vec3(2.0f, -2.0f, 0.0f), glm::normalize(glm::vec3(0.6f, 0.0f, 0.8f)), glm::vec2(0.0f)},
+                {glm::vec3(0.0f, 2.0f, 0.0f), glm::normalize(glm::vec3(0.0f, 0.6f, 0.8f)), glm::vec2(0.0f)},
+            };
+            unitMesh.indices = {0, 1, 2};
+            unitMesh.FinalizeGeometry();
+            UMesh nonunitMesh;
+            nonunitMesh.vertices = unitMesh.vertices;
+            nonunitMesh.vertices[0].normal *= 2.0f;
+            nonunitMesh.indices = unitMesh.indices;
+            nonunitMesh.FinalizeGeometry();
+
+            FRenderScene normalScene = scene;
+            normalScene.meshes.front().shadingModel = ERenderShadingModel::Phong;
+            normalScene.pointLights = {{glm::vec3(2.0f, 3.0f, -3.0f), glm::vec3(8.0f)}};
+            normalScene.meshes.front().mesh = &nonunitMesh;
+            const auto nonunit = renderFrame(normalScene, quality);
+            normalScene.meshes.front().mesh = &unitMesh;
+            const auto unit = renderFrame(normalScene, quality);
+
+            const std::size_t extension = outputPath.find_last_of('.');
+            const std::size_t separator = outputPath.find_last_of("/\\");
+            const std::string stem = extension != std::string::npos &&
+                (separator == std::string::npos || extension > separator)
+                ? outputPath.substr(0, extension) : outputPath;
+            auto writeNormalImage = [&](const std::string& path,
+                                        const std::vector<unsigned char>& image)
+            {
+                std::ofstream ppm(path, std::ios::binary);
+                ppm << "P6\n64 64\n255\n";
+                for (int y = 63; y >= 0; --y)
+                    ppm.write(reinterpret_cast<const char*>(image.data() + y * 64 * 3), 64 * 3);
+                return static_cast<bool>(ppm);
+            };
+            const bool imagesWritten =
+                writeNormalImage(stem + "_phong_nonunit.ppm", nonunit.second) &&
+                writeNormalImage(stem + "_phong_unit.ppm", unit.second);
+            bool interiorMatches = true;
+            for (int y = 27; y <= 35; ++y)
+                for (int x = 28; x <= 36; ++x)
+                    for (int channel = 0; channel < 3; ++channel)
+                    {
+                        const std::size_t index = (y * 64u + x) * 3u + channel;
+                        interiorMatches = interiorMatches && std::abs(
+                            static_cast<int>(nonunit.second[index]) -
+                            static_cast<int>(unit.second[index])) <= 1;
+                    }
+            check("Phong interpolated normals ignore input magnitude",
+                  nonunit.first && unit.first && imagesWritten && interiorMatches);
         }
         {
             std::ofstream ppm(outputPath, std::ios::binary);
@@ -2441,10 +2669,11 @@ public:
         planeInstance.objectIdentity = 2;
         scene.meshes.push_back(planeInstance);
 
-        FOpenGLMeshUploadAdapter adapter;
+        FRHIMeshUploadAdapter adapter;
         UGPUMeshCache meshCache(adapter);
         UHardwareGBuffer gbuffer;
         UHardwareRasterizer rasterizer;
+        FOpenGLDevice lightingDevice(ContextGeneration());
         URasterLightingPass lighting;
         UHybridPresentationPass presentation;
         UGL33RayTracingBackend rays;
@@ -2454,8 +2683,9 @@ public:
         quality.shadowSamples = 2;
         quality.shadowSoftness = 0.03f;
         std::string diagnostic;
+        check("ray-effects lighting initializes", lighting.Init(ContextGeneration(), lightingDevice, &diagnostic));
         check("ray-effects presentation initializes",
-              presentation.Init(ContextGeneration(), &diagnostic) &&
+              presentation.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Resize(64, 64, ContextGeneration(), &diagnostic));
         auto invalidRayMesh = [&](UMesh& mesh)
         {
@@ -2505,6 +2735,7 @@ public:
         materialMesh->materials = {materialSlot0, materialSlot1};
         materialMesh->triMaterial.assign(12, 0u);
         materialMesh->triMaterial[10] = materialMesh->triMaterial[11] = 1u;
+        materialMesh->FinalizeGeometry();
         FRenderMeshInstance materialInstance;
         materialInstance.mesh = materialMesh.get();
         materialInstance.materialSlots = {
@@ -2624,14 +2855,14 @@ public:
         std::vector<float> primaryDepthBefore(64u * 64u);
         std::vector<std::uint32_t> primaryIdentityBefore(64u * 64u * 4u);
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::PositionCoverage));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
             primaryCoverageBefore.data());
-        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture());
+        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture()->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
             primaryDepthBefore.data());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::Identity));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
             primaryIdentityBefore.data());
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -2688,6 +2919,19 @@ public:
             constantHDRTexture(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)),
         };
         FRasterLightingOutput controlledRaster;
+        {
+            FOpenGLDevice permutationDevice(ContextGeneration());
+            std::string permutationDiagnostic;
+            auto* map = permutationDevice.GlobalShaderMap();
+            const bool ready = map && map->Init(permutationDevice, permutationDiagnostic);
+            TShaderRef<FCompositeShader> off(*map, 0), on(*map, 1), invalid(*map, 2);
+            check("composite GI permutations compile with per-variant reflection",
+                  ready && off && on && !invalid &&
+                  off.Pipeline().NativeHandle() != on.Pipeline().NativeHandle() &&
+                  off.Pipeline().UniformLocation("uGIRadiance") < 0 &&
+                  on.Pipeline().UniformLocation("uGIRadiance") >= 0 &&
+                  !FCompositeShader::StaticType().shouldCompilePermutation(2));
+        }
         controlledRaster.valid = true;
         controlledRaster.environmentAmbientTarget = {controlledTextures[0], 64, 64, true};
         controlledRaster.unshadowedDirectTarget = {controlledTextures[1], 64, 64, true};
@@ -2722,13 +2966,18 @@ public:
         const glm::vec3 emissive(0.10f, 0.15f, 0.05f);
         const glm::vec3 invariantGI(0.08f, 0.04f, 0.12f);
         const glm::vec3 opticalRGB(0.03f, 0.06f, 0.09f);
-        const glm::vec3 expectedInvariant = emissive + 0.5f * (ambient + invariantGI) + opticalRGB;
-        check("fully shadowed direct changes only direct RGB; ambient/emissive/GI/optics stay invariant",
+        const glm::vec3 expectedInvariant = emissive + 0.5f * invariantGI + opticalRGB;
+        check("GI permutation excludes ambient and shadow changes only direct RGB",
               directVisible.first && directFullyShadowed.first &&
               glm::all(glm::lessThan(glm::abs(directFullyShadowed.second -
                   expectedInvariant), glm::vec3(0.002f))) &&
               glm::all(glm::lessThan(glm::abs((directVisible.second -
                   directFullyShadowed.second) - 0.5f * direct), glm::vec3(0.002f))));
+        controlledEffects.globalIlluminationTarget = FRenderOutputView{999999u, 1, 1, true};
+        const auto invalidGI = compositeLinearCenter(controlledEffects);
+        const glm::vec3 expectedNoGI = emissive + 0.5f * ambient + opticalRGB;
+        check("invalid GI target selects ambient permutation", invalidGI.first &&
+              glm::all(glm::lessThan(glm::abs(invalidGI.second - expectedNoGI), glm::vec3(0.002f))));
         glDeleteTextures(6, controlledTextures);
 
         auto execute = [&](bool shadows, bool gi, bool reflections,
@@ -3093,20 +3342,20 @@ public:
             computeRays.Shutdown();
         }
         check("primary G-buffer identity remains unchanged",
-              gbuffer.Texture(EHardwareGBufferSemantic::Identity) != 0 &&
-              gbuffer.DepthTexture() != 0 && gbuffer.IsComplete());
+              gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle() != 0 &&
+              gbuffer.DepthTexture()->NativeHandle() != 0 && gbuffer.IsComplete());
         std::vector<float> primaryCoverageAfter(primaryCoverageBefore.size());
         std::vector<float> primaryDepthAfter(primaryDepthBefore.size());
         std::vector<std::uint32_t> primaryIdentityAfter(primaryIdentityBefore.size());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::PositionCoverage));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
             primaryCoverageAfter.data());
-        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture());
+        glBindTexture(GL_TEXTURE_2D, gbuffer.DepthTexture()->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, GL_FLOAT,
             primaryDepthAfter.data());
         glBindTexture(GL_TEXTURE_2D,
-            gbuffer.Texture(EHardwareGBufferSemantic::Identity));
+            gbuffer.TextureResource(EHardwareGBufferSemantic::Identity)->NativeHandle());
         glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA_INTEGER, GL_UNSIGNED_INT,
             primaryIdentityAfter.data());
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -3255,6 +3504,7 @@ public:
         secondaryTextured.texData = {
             0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255,
         };
+        plane->materials = {secondaryPlain, secondaryTextured};
         plane->triMaterial = {0u, 1u};
         const auto savedPlaneOverride = scene.meshes[1].materialOverride;
         scene.meshes[1].materialOverride.reset();
@@ -4655,6 +4905,24 @@ public:
                       autoFallbackScheduler.ActiveBackend()));
             autoFallbackScheduler.Shutdown();
 
+            int disabledCompatibleCreates=0, disabledComputeCreates=0;
+            FOpenGLRayTracingBackendFactory noFallbackFactory(
+                [&]() {++disabledCompatibleCreates; return std::make_unique<UGL33RayTracingBackend>();},
+                [&]() {++disabledComputeCreates; auto backend=std::make_unique<UGL43RayTracingBackend>();
+                    backend->InjectNextInitializationFailureForTesting(); return backend;});
+            FCountingWarnings noFallbackWarnings;
+            FRayEffectsScheduler noFallbackScheduler(noFallbackFactory,noFallbackWarnings);
+            auto noFallbackInputs=retryInputs; noFallbackInputs.allowCompatibleFallback=false;
+            FRayEffectOutputs noFallbackFirst,noFallbackSecond;
+            const bool noFallbackFirstOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackFirst);
+            const bool noFallbackSecondOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackSecond);
+            check("Vulkan Auto compute init failure disables effects without GL fallback",
+                noFallbackFirstOK && noFallbackSecondOK && disabledComputeCreates==1 && disabledCompatibleCreates==0 &&
+                !noFallbackFirst.shadowedDirectTarget && !noFallbackSecond.shadowedDirectTarget &&
+                noFallbackScheduler.BackendReason().find("Vulkan Compute")!=std::string::npos &&
+                noFallbackScheduler.BackendReason().find("fallback")==std::string::npos);
+            noFallbackScheduler.Shutdown();
+
             int forcedCompatibleCreates = 0;
             int forcedComputeCreates = 0;
             FOpenGLRayTracingBackendFactory forcedInitFailureFactory(
@@ -4827,8 +5095,9 @@ public:
         // New allocation, refresh, resize and rollback under complete hostile
         // unpack state. Removing any normalizing field or binding restore fails.
         {
-            auto readTarget = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
-            auto drawTarget = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
+            FOpenGLDevice viewportDevice(ContextGeneration());
+            auto readTarget = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
+            auto drawTarget = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
             auto bindSeparate = [&] {
                 glBindFramebuffer(GL_READ_FRAMEBUFFER, readTarget.Identity());
                 glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawTarget.Identity());
@@ -4841,7 +5110,7 @@ public:
                     draw == static_cast<GLint>(drawTarget.Identity());
             };
             bindSeparate();
-            auto nested = FRenderTarget::TextureViewport(16, 16, ContextGeneration());
+            auto nested = FRenderTarget::TextureViewport(viewportDevice, 16, 16, ContextGeneration());
             check("target allocation preserves distinct READ=A DRAW=B", separatePreserved());
             bindSeparate();
             const bool began = nested.Begin(); nested.End();
@@ -4853,13 +5122,15 @@ public:
                 atlasUploadCalls = invalidAtlasUnpack = 0;
                 __glewTexImage3D = ObserveAtlasUpload;
                 bindSeparate();
-                auto firstHostile = FRenderTarget::TextureViewport(32, 32, ContextGeneration());
+                auto firstHostile = FRenderTarget::TextureViewport(viewportDevice, 32, 32, ContextGeneration());
                 check("target first allocation normalizes full unpack and preserves READ/DRAW",
                       firstHostile.IsValid() && hostile.Preserved() && separatePreserved() && hostile.NoError());
                 glBindFramebuffer(GL_FRAMEBUFFER, 0);
                 UHardwareGBuffer uploadGBuffer;
                 UHardwareRasterizer uploadRaster;
+                FOpenGLDevice uploadLightingDevice(ContextGeneration());
                 URasterLightingPass uploadLighting;
+                check("upload lighting initializes", uploadLighting.Init(ContextGeneration(), uploadLightingDevice, &diagnostic));
                 UGL33RayTracingBackend uploadRays;
                 UGPUMeshCache uploadMeshes(adapter);
                 Material textured = cubeMaterial;
@@ -4907,8 +5178,8 @@ public:
                     const bool geometryOkay = uploadRaster.RenderGeometry(uploadScene, quality, uploadMeshes,
                         uploadGBuffer, ContextGeneration(), &diagnostic);
                     check("material first upload/refresh preserves full unpack state", geometryOkay && hostile.Preserved() && hostile.NoError());
-                    glBindFramebuffer(GL_READ_FRAMEBUFFER, uploadGBuffer.Framebuffer());
-                    glReadBuffer(uploadGBuffer.ColorAttachment(EHardwareGBufferSemantic::AlbedoShininess));
+                    glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(uploadGBuffer));
+                    glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
                     float centerAlbedo[4] = {};
                     glReadPixels(width / 2, 32, 1, 1, GL_RGBA, GL_FLOAT, centerAlbedo);
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -5257,11 +5528,11 @@ public:
             ACamera& routedCamera = routedWorld->GetCamera();
             routedCamera.SetOrientation(routedCamera.yaw, routedCamera.pitch);
             routedCamera.SetFOV(routedCamera.fov, 1.0f);
-            UWorldRenderer worldRenderer;
+            FSceneRenderer worldRenderer;
             worldRenderer.Init();
             FRenderTarget routedTarget = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
-            FRenderFeatures routedFeatures = routedWorld->GetScene().renderFeatures;
+                *worldRenderer.Device(), 64, 64, ContextGeneration());
+            FRenderFeatures routedFeatures = ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, routedWorld->GetScene().renderOverrides).features;
             routedFeatures.rayTracing = true;
             routedFeatures.rayTracedShadows = true;
             routedFeatures.rayTracedGI = true;
@@ -5345,10 +5616,10 @@ public:
                 routedTarget, routedFeatures, routedQuality, routedSelection,
                 ContextGeneration());
             const auto resetPixels = readTarget(routedTarget);
-            UWorldRenderer freshRenderer;
+            FSceneRenderer freshRenderer;
             freshRenderer.Init();
             FRenderTarget freshTarget = FRenderTarget::TextureViewport(
-                64, 64, ContextGeneration());
+                *freshRenderer.Device(), 64, 64, ContextGeneration());
             const bool freshOK = freshRenderer.Render(*routedWorld, routedCamera,
                 freshTarget, routedFeatures, routedQuality, routedSelection,
                 ContextGeneration());
@@ -5363,7 +5634,7 @@ public:
             freshTarget.Release();
             worldRenderer.Shutdown();
         }
-        check("UWorldRenderer factory scheduler executes the real GL33 ray path",
+        check("FSceneRenderer factory scheduler executes the real GL33 ray path",
               routedWorld != nullptr && routedRayEffects);
 
         if (computeQualityAvailable)
@@ -5377,13 +5648,13 @@ public:
                 computeRoutedCamera.SetOrientation(
                     computeRoutedCamera.yaw, computeRoutedCamera.pitch);
                 computeRoutedCamera.SetFOV(computeRoutedCamera.fov, 1.0f);
-                UWorldRenderer computeWorldRenderer;
+                FSceneRenderer computeWorldRenderer;
                 computeWorldRenderer.Init();
                 FRenderTarget computeRoutedTarget =
                     FRenderTarget::TextureViewport(
-                        64, 64, ContextGeneration());
+                        *computeWorldRenderer.Device(), 64, 64, ContextGeneration());
                 FRenderFeatures computeRoutedFeatures =
-                    computeRoutedWorld->GetScene().renderFeatures;
+                    ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, computeRoutedWorld->GetScene().renderOverrides).features;
                 computeRoutedFeatures.rayTracing = true;
                 computeRoutedFeatures.rayTracedShadows = true;
                 computeRoutedFeatures.rayTracedGI = true;
@@ -5426,7 +5697,7 @@ public:
                     routedStats.cpuFramebufferUploads == 0u;
                 computeWorldRenderer.Shutdown();
             }
-            check("UWorldRenderer explicit Compatible then Auto promotes to Compute with zero CPU bridges",
+            check("FSceneRenderer explicit Compatible then Auto promotes to Compute with zero CPU bridges",
                   computeRoutedWorld != nullptr && computeRoutedRayEffects);
         }
 
@@ -5601,7 +5872,7 @@ public:
                 CreateDeprecatedWorldRenderExecutor(
                     ELegacyRendererOverride::SoftwareRasterizer);
             IDeprecatedWorldRenderExecutor* observed = software.get();
-            UWorldRenderer routed(std::move(software));
+            FSceneRenderer routed(std::move(software));
             routed.Init();
             routed.Init();
             const bool firstRender = routed.Render(
@@ -5636,7 +5907,7 @@ public:
                 CreateDeprecatedWorldRenderExecutor(
                     ELegacyRendererOverride::PureGPURayTracer);
             IDeprecatedWorldRenderExecutor* observed = pureGPU.get();
-            UWorldRenderer routed(std::move(pureGPU));
+            FSceneRenderer routed(std::move(pureGPU));
             routed.Init();
             routed.Init();
             const bool firstRender = routed.Render(
@@ -5674,7 +5945,7 @@ public:
         passed = 0; failed = 0;
         int developerWarnings = 0;
         int normalCalls = 0;
-        UWorldRenderer normalRenderer;
+        FSceneRenderer normalRenderer;
         normalRenderer.Init();
         FDeveloperOverrideController developer(CreateDeveloperWorldRenderRoute,
             [&](const std::string&) { ++developerWarnings; });
@@ -5795,7 +6066,23 @@ public:
             initialized ? "PASS" : "FAIL",
             diagnostic.empty() ? "" : ": ", diagnostic.c_str());
         backend.Shutdown();
-        return initialized ? 0 : 1;
+        UWorld world;
+        world.GetCamera().SetFOV(60, 1);
+        auto mesh = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        auto* actor = new AActor; auto* component = new UMeshComponent;
+        component->mesh = mesh.get(); actor->SetMesh(component);
+        actor->SetActorLocation(glm::vec3(0, 0, -5)); world.Spawn(actor);
+        FSceneRenderer renderer;
+        auto target = FRenderTarget::DefaultFramebuffer(8, 8, ContextGeneration());
+        FRenderFeatures features; features.rayTracing = true;
+        FRenderQuality quality;
+        const auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
+        const bool rendered = renderer.Render(world, world.GetCamera(), target, features, quality, selection, ContextGeneration());
+        const auto stats = renderer.Stats();
+        const bool implicitRay = rendered && stats.rayBackendInitializations > 0 && stats.rayBackendCalls > 0;
+        std::printf("[%s] first default-target render without Init initializes and invokes ray backend\n", implicitRay ? "PASS" : "FAIL");
+        renderer.Shutdown();
+        return initialized && implicitRay ? 0 : 1;
     }
 };
 
@@ -5818,6 +6105,71 @@ public:
             std::printf("[%s] %s\n", condition ? "PASS" : "FAIL", name);
             condition ? ++passed : ++failed;
         };
+        {
+            const auto generation=ContextGeneration();
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            FRHIMeshUploadAdapter adapter; UGPUMeshCache cache(adapter); UHardwareRasterizer rasterizer; UHardwareGBuffer gbuffer;
+            FRenderScene scene; FRenderMeshInstance instance; instance.mesh=mesh.get();
+            instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3(0,0,-5)); scene.meshes.push_back(instance);
+            std::string error;
+            const bool rendered=gbuffer.Resize(32,32,generation) && rasterizer.RenderGeometry(scene,cache,gbuffer,generation,&error);
+            const bool detached=cache.GetDevice()==nullptr;
+            const GLuint vertex=rendered ? mesh->RenderData()->vertexBuffer->NativeHandle() : 0;
+            const GLuint index=rendered ? mesh->RenderData()->indexBuffer->NativeHandle() : 0;
+            cache.Clear();
+            check(rendered && detached && cache.Stats().releases==1 && cache.Stats().abandons==0 &&
+                !glIsBuffer(vertex) && !glIsBuffer(index), "detached owned-device clear counts actual buffer deletion as release");
+            gbuffer.Release(); rasterizer.Shutdown();
+        }
+        {
+            const auto generation=ContextGeneration();
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            FOpenGLDevice device(generation); FRHIMeshUploadAdapter adapter; adapter.SetDevice(&device); UGPUMeshCache cache(adapter);
+            cache.Acquire(*mesh,generation);
+            const GLuint vertex=mesh->RenderData()->vertexBuffer->NativeHandle();
+            const GLuint index=mesh->RenderData()->indexBuffer->NativeHandle();
+            SetActiveRenderTargetContextGeneration(generation+100);
+            cache.Clear();
+            const bool abandoned=cache.Stats().abandons==1 && cache.Stats().releases==0 && glIsBuffer(vertex) && glIsBuffer(index);
+            SetActiveRenderTargetContextGeneration(generation);
+            glDeleteBuffers(1,&vertex); glDeleteBuffers(1,&index);
+            check(abandoned,"generation change before cache shutdown counts surviving old buffers as abandon");
+        }
+        {
+            const auto generation=ContextGeneration();
+            UWorld world; world.GetCamera().SetFOV(60,1);
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=mesh.get(); actor->SetMesh(component);
+            actor->SetActorLocation(glm::vec3(0,0,-5)); world.Spawn(actor);
+            FSceneRenderer renderer; renderer.Init(); FRenderFeatures features; FRenderQuality quality;
+            const auto selection=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            FRenderTarget first=FRenderTarget::TextureViewport(*renderer.Device(),32,32,generation);
+            const bool deferred=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            const auto deferredStats=renderer.Stats();
+            const bool forward=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,0);
+            const auto forwardStats=renderer.Stats();
+            check(deferred && deferredStats.liveGBufferTextures==9 && forward && forwardStats.liveGBufferTextures==0 &&
+                forwardStats.liveGBufferFramebuffers==0,"forward transition clears borrowed G-buffer live stats");
+            const bool deferredAgain=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            features.rayTracing=true;
+            const bool rayReady=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
+            const auto rayStats=renderer.Stats();
+            check(rayReady && rayStats.liveReconstructionTextures==8 && rayStats.rayBackendCalls>0,
+                "context generation transition starts with live ray reconstruction resources");
+            SetActiveRenderTargetContextGeneration(generation+100);
+            FOpenGLDevice nextDevice(generation+100);
+            FRenderTarget next=FRenderTarget::TextureViewport(nextDevice,32,32,generation+100);
+            const bool changed=renderer.Render(world,world.GetCamera(),next,features,quality,selection,generation+100,nullptr,0);
+            const auto changedStats=renderer.Stats();
+            check(deferredAgain && changed && changedStats.liveGBufferTextures==0 && changedStats.liveGBufferFramebuffers==0 &&
+                changedStats.liveReconstructionTextures==0,
+                "generation transition to forward releases reconstruction before replacing the device");
+            renderer.Shutdown();
+            const auto shutdownStats=renderer.Stats();
+            check(shutdownStats.liveGBufferTextures==0 && shutdownStats.liveGBufferFramebuffers==0,
+                "shutdown after generation transition keeps G-buffer live stats at zero");
+            next.Release(); SetActiveRenderTargetContextGeneration(generation); first.Release();
+        }
         for (int count : {1, 100, 1000})
         {
             std::printf("--- performance scene: %d shared cubes ---\n", count);
@@ -5845,8 +6197,8 @@ public:
                     (float(i / 32) - 15.5f) * .09f, -5));
                 world.Spawn(actor);
             }
-            UWorldRenderer renderer; renderer.Init();
-            FRenderTarget target = FRenderTarget::TextureViewport(64, 64, ContextGeneration());
+            FSceneRenderer renderer; renderer.Init();
+            FRenderTarget target = FRenderTarget::TextureViewport(*renderer.Device(), 64, 64, ContextGeneration());
             FRenderFeatures features;
             FRenderQuality quality; quality.giSamples = 1; quality.giBounces = 1;
             auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
@@ -5855,8 +6207,10 @@ public:
                 const bool ok = renderer.Render(world, world.GetCamera(), target,
                     features, quality, selection, ContextGeneration());
                 const auto after = renderer.Stats();
-                check(ok && after.hardwareDrawCalls - before.hardwareDrawCalls == std::uint64_t(count),
-                    "successful primary frame submits exactly one indexed draw per cube");
+                check(ok && after.hardwareDrawCalls - before.hardwareDrawCalls == 1 &&
+                    after.instancesDrawn - before.instancesDrawn == std::uint64_t(count) &&
+                    after.instanceBufferUploads - before.instanceBufferUploads == 2,
+                    "shared cubes batch into one indexed draw with two per-pass instance uploads");
                 check(after.cpuFramebufferGenerations == 0 && after.cpuReadbacks == 0 &&
                     after.cpuFramebufferUploads == 0, "normal frame has zero CPU bridge work");
                 return after;
@@ -5877,6 +6231,17 @@ public:
                     stats.rayOutputAllocationAttempts == 0 && stats.rayBufferUploadCalls == 0 &&
                     stats.rayTextureUploadCalls == 0 && stats.liveRayOutputTextures == 0 && stats.liveRayBLAS == 0,
                     "RT-off real route performs zero factory/init/allocation/upload/draw/dispatch/barrier work");
+            }
+            if(count==1) {
+                bool offFrames=true;
+                for(int frame=0;frame<120;++frame)
+                    offFrames=renderer.Render(world,world.GetCamera(),target,features,quality,selection,ContextGeneration()) && offFrames;
+                auto* map=renderer.Device()->GlobalShaderMap();
+                const auto off=renderer.Stats();
+                check(offFrames && map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
+                    !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && off.reconstructionResourceAllocations==0 &&
+                    off.rayFactoryCalls==0 && off.rayDispatches==0,
+                    "120 RT-off frames do not compile reconstruction shaders or create ray resources");
             }
             for (auto requested : {ERayTracingBackend::CompatibleGL33, ERayTracingBackend::Auto})
             {
@@ -5940,7 +6305,7 @@ public:
                         target.ResourceAllocations() == targetAllocations &&
                         target.ReleasedResources() == targetReleases &&
                         converged.liveReconstructionTextures == 8 &&
-                        converged.liveReconstructionFramebuffers == 1,
+                        converged.liveReconstructionFramebuffers == 0,
                         "100 unchanged frames have zero allocation/upload/delete/recreate churn across every renderer and target resource");
                     check(converged.temporalFrameIndex >= 100,
                         "unchanged stochastic frames advance the exposed temporal sequence");
@@ -5961,7 +6326,7 @@ public:
                             stable.liveEnvironmentTextures == 1 &&
                             stable.liveRayOutputTextures == 3 && stable.liveRayBLAS == 1 &&
                             stable.liveReconstructionTextures == 8 &&
-                            stable.liveReconstructionFramebuffers == 1 &&
+                            stable.liveReconstructionFramebuffers == 0 &&
                             target.OwnedAttachmentCount() == 3,
                             "Play/resize live mesh/G-buffer/material/ray/target ownership remains bounded");
                         check(stable.rayBLASUploads == first.rayBLASUploads,
@@ -6015,7 +6380,7 @@ public:
                 target.OwnedAttachmentCount() == 0,
                 "shutdown releases all owned resource classes");
             renderer.Init();
-            target = FRenderTarget::TextureViewport(64, 64, ContextGeneration());
+            target = FRenderTarget::TextureViewport(*renderer.Device(), 64, 64, ContextGeneration());
             const auto restarted = render();
             check(restarted.geometryUploads == lifetime.geometryUploads + 1 &&
                 restarted.rayResourceAllocations == lifetime.rayResourceAllocations,
@@ -6023,6 +6388,65 @@ public:
             renderer.Shutdown(); target.Release();
             std::remove(environmentPath);
             check(glGetError() == GL_NO_ERROR, "performance scene ends without GL errors");
+        }
+        {
+            auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            UWorld world; FScene scene; world.SetRenderScene(&scene);
+            world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
+            actor->SetActorLocation({0,0,-5}); world.Spawn(actor); world.SendAllEndOfFrameUpdates();
+            FSceneRenderer renderer; renderer.Init();
+            FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
+            FRenderFeatures features; FRenderQuality quality;
+            auto backend=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            auto render = [&] { world.SendAllEndOfFrameUpdates(); return renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration()); };
+            const bool first=render(); auto before=renderer.Stats().drawCommandRebuilds;
+            const bool still=render(); const auto stationary=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
+            actor->SetActorLocation({.1f,0,-5}); const bool moved=render(); const auto transformed=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
+            component->hasMaterialOverride=true; component->materialOverride.kd={.3f,.5f,.7f}; component->MarkRenderStateDirty();
+            const bool changed=render(); const auto material=renderer.Stats().drawCommandRebuilds-before;
+            check(first && still && moved && changed && stationary==0 && transformed==0 && material==1,
+                "persistent scene command rebuilds are 0 for still and moved, 1 for material change");
+            before=renderer.Stats().drawCommandRebuilds;
+            cube->vertices[0].position.x += .001f; cube->MarkGeometryDirty();
+            const bool revised=render();
+            check(revised && renderer.Stats().drawCommandRebuilds-before==1,
+                "persistent scene rebuilds commands after geometry revision");
+            renderer.Shutdown(); target.Release(); world.SetRenderScene(nullptr);
+        }
+        {
+            auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            UWorld world; world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
+            auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
+            actor->SetActorLocation({0,0,-5}); world.Spawn(actor);
+            auto* light=new ALight(new PointLightComponent(glm::vec3(1),glm::vec3(10)));
+            light->SetActorLocation({-2,2,-3}); world.Spawn(light);
+            FSceneRenderer renderer; renderer.Init();
+            FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
+            FRenderFeatures features; FRenderQuality quality; quality.shadowMapResolution=512; quality.temporalFrames=1;
+            auto backend=SelectRayTracingBackend(ERayTracingBackend::CompatibleGL33,GraphicsCapabilities());
+            const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto first=renderer.Stats();
+            check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
+                first.instanceBufferUploads==3,
+                "point shadow cube draws six faces without changing BasePass or upload counts");
+            features.rayTracing=true; features.rayTracedShadows=true; features.rayTracedGI=false; features.rayTracedReflections=false;
+            const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            check(ray && renderer.Stats().shadowDrawCalls==first.shadowDrawCalls && renderer.Stats().rayBackendCalls>0,
+                "RT shadows cull point shadow draws");
+            auto disabled=backend; disabled.rayTracingEnabled=false; disabled.available=false;
+            const auto beforeDisabled=renderer.Stats();
+            const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,disabled,ContextGeneration());
+            check(disabledFrame && renderer.Stats().shadowDrawCalls==beforeDisabled.shadowDrawCalls+6 &&
+                renderer.Stats().rayBackendCalls==beforeDisabled.rayBackendCalls,
+                "disabled RT selection keeps point shadow fallback");
+            auto unavailable=backend; unavailable.available=false; unavailable.rayTracingEnabled=true;
+            const auto beforeUnavailable=renderer.Stats();
+            const bool unavailableFrame=renderer.Render(world,world.GetCamera(),target,features,quality,unavailable,ContextGeneration());
+            check(unavailableFrame && renderer.Stats().shadowDrawCalls==beforeUnavailable.shadowDrawCalls+6 &&
+                renderer.Stats().rayBackendCalls==beforeUnavailable.rayBackendCalls,
+                "unavailable RT selection keeps point shadow fallback");
+            renderer.Shutdown(); target.Release();
         }
         std::printf("=== render performance gates: %d passed, %d failed ===\n", passed, failed);
         return failed ? 1 : 0;
@@ -6041,7 +6465,7 @@ public:
         // temporary project, including this case's RT setting.
         {
             UWorld fixture;
-            fixture.GetScene().renderFeatures = proj_.defaultRenderFeatures;
+            fixture.GetScene().renderOverrides.rayTracing = rayTracing;
             auto* actor = new AActor();
             auto* component = new UMeshComponent();
             component->meshRef = "Cube 0.5 0.5 0.5";
@@ -6060,19 +6484,25 @@ public:
             }
         }
         OnStartup();
-        for (int frame = 0; frame != 3; ++frame) { glfwPollEvents(); Render(); }
+        for (int frame = 0; frame != 3; ++frame)
+        {
+            glfwPollEvents();
+            Tick(1.0f / 60.0f);
+        }
         const auto stats = RendererStats();
+        const auto outsideUI = ViewportCallsOutsideUI(), insideUI = ViewportCallsInsideUI();
         OnShutdown();
-        const bool ok = stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
+        const bool ok = outsideUI > 0 && insideUI == 0 && stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
             stats.outputWidth > 0 && stats.outputHeight > 0 &&
             stats.internalWidth == stats.outputWidth * ssaa &&
             stats.internalHeight == stats.outputHeight * ssaa &&
             stats.cpuFramebufferGenerations == 0 && stats.cpuFramebufferUploads == 0 && stats.cpuReadbacks == 0 &&
             (rayTracing ? stats.rayBackendCalls > 0 : stats.rayFactoryCalls == 0);
-        std::printf("[%s] production Editor Render -> DrawViewport -> UWorldRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
+        std::printf("[%s] production Editor Render -> FEditorViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
             stats.compositePasses);
+        std::printf("[Editor viewport calls] outside UI=%llu inside UI=%llu\n", outsideUI, insideUI);
         return ok ? 0 : 1;
     }
 };
@@ -6090,12 +6520,14 @@ public:
         auto* actor = new AActor(); auto* component = new UMeshComponent();
         component->mesh = cube.get(); actor->SetMesh(component);
         actor->SetActorLocation(glm::vec3(0, 0, -5)); world_->Spawn(actor);
-        world_->GetScene().renderFeatures.rayTracing = rayTracing;
+        world_->GetScene().renderOverrides.rayTracing = rayTracing;
+        AttachRenderScene(world_);
         world_->BeginPlay();
-        for (int frame = 0; frame != 3; ++frame) Render();
+        for (int frame = 0; frame != 3; ++frame) { world_->SendAllEndOfFrameUpdates(); Render(); }
         world_->EndPlay();
         const auto stats = RendererStats();
         OnShutdown();
+        DetachRenderScene();
         delete world_; world_ = nullptr;
         const bool ok = stats.hardwareDrawCalls == 3 && stats.compositePasses == 3 &&
             stats.outputWidth == Width() && stats.outputHeight == Height() &&
@@ -6103,7 +6535,7 @@ public:
             stats.internalHeight == Height() * ssaa &&
             stats.cpuFramebufferGenerations == 0 && stats.cpuFramebufferUploads == 0 && stats.cpuReadbacks == 0 &&
             (rayTracing ? stats.rayBackendCalls == 3 : stats.rayFactoryCalls == 0);
-        std::printf("[%s] production Game Render -> UWorldRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
+        std::printf("[%s] production Game Render -> FGameViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
             stats.compositePasses);
@@ -6154,9 +6586,1590 @@ static int RunRenderPerformanceGates()
     return failed ? 1 : 0;
 }
 
+struct FEditorDeletionTestAccess {
+    static void PrepareComparison(EditorEngine& editor) {
+        ImGui::GetIO().IniFilename=nullptr;
+        ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
+        editor.resetLayout_=true; editor.comparisonMode_=true;
+        for (int i=0;i<100;++i) {
+            const std::string name="Cube"+std::to_string(i);
+            AActor* cube=editor.AddActor("Cube",name.c_str());
+            cube->SetActorLocation({(i%10-4.5f)*.25f,(i/10-4.5f)*.25f,-6.f});
+            cube->SetActorScale({.09f,.09f,.09f});
+        }
+        AActor* light=editor.AddActor("Light","KeyLight"); light->SetActorLocation({-2,3,-3});
+        light=editor.AddActor("Light","FillLight"); light->SetActorLocation({2,1,-4});
+        editor.selected_=0; editor.camEye_={0,0,0}; editor.camYaw_=0; editor.camPitch_=0;
+        editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
+    }
+    static void ComparisonRect(const EditorEngine& editor, int& x,int& y,int& w,int& h) {
+        x=static_cast<int>(editor.viewportImageX_); y=static_cast<int>(editor.viewportImageY_);
+        w=editor.viewportWidth_; h=editor.viewportHeight_;
+    }
+    static void ResizeComparisonPanel(EditorEngine& editor, float width) {
+        editor.comparisonDockLeftWidth_=width; editor.resetLayout_=true;
+    }
+    static void ReleaseComparisonTarget(EditorEngine& editor) { editor.viewportTarget_.Release(); }
+    static void Prepare(EditorEngine& editor) {
+        AActor* cube = editor.AddActor("Cube", "RenderThreadCube");
+        cube->SetActorLocation({0, 0, -5});
+        cube->mesh->meshRef = "Cube 0.5 0.5 0.5";
+        cube->mesh->mesh = UMesh::Resolve(cube->mesh->meshRef);
+        FlushRenderingCommands();
+        cube->mesh->mesh->material.kd = {0.7f, 0.7f, 0.7f};
+        cube->mesh->mesh->material.MarkRuntimeDirty();
+        cube->mesh->hasMaterialOverride = false;
+        cube->mesh->MarkRenderStateDirty();
+        AActor* light = editor.AddActor("Light", "RenderThreadLight");
+        light->SetActorLocation({-2, 3, -3});
+        editor.camEye_ = {0, 0, 0}; editor.camYaw_ = 0; editor.camPitch_ = 0;
+    }
+    static void Play(EditorEngine& editor) { editor.OnPlay(); }
+    static void Stop(EditorEngine& editor) { editor.OnStop(); }
+    static UWorld* PIE(EditorEngine& editor) { return editor.pieWorld_; }
+    static UMeshComponent* Cube(EditorEngine& editor) { return editor.ActiveWorld().GetScene().Actors[0]->mesh; }
+    static const FRenderTarget& Target(const EditorEngine& editor) { return editor.viewportTarget_; }
+    static unsigned CloseUI(EditorEngine& editor) {
+        const auto texture = static_cast<unsigned>(ImGui::GetIO().Fonts->TexID);
+        editor.uiFrame_.Shutdown();
+        editor.imguiReady_ = false;
+        return texture;
+    }
+    static void SetRayTracing(EditorEngine& editor, bool enabled) {
+        auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
+        overrides.rayTracing = enabled;
+        overrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+    }
+    static void SetVulkanRayTracing(EditorEngine& editor, bool enabled) {
+        auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
+        overrides.rayTracing = enabled;
+        overrides.rayTracingBackend = ERayTracingBackend::ComputeGL43;
+    }
+};
+
+class FRenderThreadTestEditor final : public EditorEngine {
+public:
+    GLFWwindow* Window() const { return window_; }
+};
+
+static bool CheckThreadedDeveloperFailure(FRenderThreadTestEditor& editor)
+{
+    if (!IsRenderingThreadRunning()) return false;
+    UWorld world;
+    FRenderTarget invalidTarget;
+    FRenderFeatures features;
+    FRenderQuality quality;
+    FBackendSelection backend = editor.RayTracingBackendSelection();
+    FDeveloperRenderFrame frame{&world, &world.GetCamera(), &invalidTarget,
+        &features, &quality, &backend, editor.ContextGeneration(), 2};
+    std::vector<std::string> warnings;
+    FDeveloperOverrideController controller(CreateDeveloperWorldRenderRoute,
+        [&](const std::string& warning) { warnings.push_back(warning); });
+    if (!controller.Apply(ELegacyRendererOverride::SoftwareRasterizer)) return false;
+    int normalCalls = 0;
+    const bool failedFrame = controller.Render(frame, [&] { ++normalCalls; return true; });
+    const bool disabled = controller.ActiveOverride() == ELegacyRendererOverride::None;
+    const bool warned = !warnings.empty() && warnings.back().find("legacy render failed") != std::string::npos;
+    const bool noDoubleDraw = normalCalls == 0;
+    const bool nextFrame = controller.Render(frame, [&] { ++normalCalls; return true; });
+    return !failedFrame && disabled && warned && noDoubleDraw && nextFrame && normalCalls == 1;
+}
+
+struct FRenderThreadTestRun {
+    std::array<std::uint64_t, 300> frameHashes{};
+    int glErrors = 0;
+    int removedProxies = 0;
+    bool materialApplied = false;
+    bool geometryApplied = false;
+    bool targetNamesReleased = false;
+    bool fontNameReleased = false;
+    bool developerFailureRecovered = false;
+    FRenderThreadTiming timing;
+    FWorldRendererStats shutdownStats;
+};
+
+static FRenderThreadTestRun RunRenderThreadTest(bool threaded, const std::filesystem::path& work)
+{
+    std::filesystem::create_directories(work / "Content");
+    std::filesystem::create_directories(work / "Config");
+    std::filesystem::current_path(work);
+    auto results = std::make_shared<FRenderThreadTestRun>();
+    FRenderThreadTestEditor editor;
+    if (!editor.Init(640, 480, "Render Thread Self-Test")) { results->glErrors = -1; return *results; }
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+    FEngineLoop loop;
+    loop.Init(editor);
+    if (IsRenderingThreadRunning() != threaded) ++results->glErrors;
+    FEditorDeletionTestAccess::Prepare(editor);
+    FEditorDeletionTestAccess::SetRayTracing(editor, true);
+    if (threaded) results->developerFailureRecovered = CheckThreadedDeveloperFailure(editor);
+    const auto before = GetRenderThreadTiming();
+    const auto presentErrorsBefore = RenderPresentErrorCount();
+    SetRenderPresentErrorChecking(true);
+    AActor* spawned = nullptr;
+    for (int frame = 0; frame < 300; ++frame) {
+        const int step = frame % 30;
+        if (step == 0) {
+            glfwSetWindowSize(editor.Window(), 640 + (frame / 30 % 2) * 32, 480);
+            FEditorDeletionTestAccess::Play(editor);
+            UWorld* world = FEditorDeletionTestAccess::PIE(editor);
+            spawned = new AActor();
+            auto* mesh = new UMeshComponent();
+            mesh->mesh = UMesh::Resolve("Cube 0.5 0.5 0.5");
+            mesh->meshRef = "Cube 0.5 0.5 0.5";
+            spawned->SetMesh(mesh); spawned->SetActorLocation({1, 0, -5}); world->Spawn(spawned);
+        }
+        if (step == 15) {
+            UWorld* world = FEditorDeletionTestAccess::PIE(editor);
+            FScene* scene = world->GetRenderScene();
+            auto removed = std::make_shared<std::uint64_t>();
+            SubmitRenderingCommand("SelfTestBeforeRemove", [scene, removed] { *removed = scene->Stats().removes; });
+            world->Destroy(spawned); spawned = nullptr;
+            SubmitRenderingCommand("SelfTestAfterRemove", [scene, removed, results] {
+                if (scene->Stats().removes == *removed + 1) ++results->removedProxies;
+            });
+        }
+        if (frame == 126) {
+            FlushRenderingCommands();
+            UMeshComponent* cube = FEditorDeletionTestAccess::Cube(editor);
+            cube->mesh->material.kd = {0.3f, 0.7f, 0.4f};
+            cube->mesh->material.MarkRuntimeDirty();
+        }
+        if (frame == 216) {
+            UMeshComponent* cube = FEditorDeletionTestAccess::Cube(editor);
+            cube->meshRef = "Cube 0.75 0.5 0.5";
+            cube->mesh = UMesh::Resolve(cube->meshRef);
+            cube->MarkRenderStateDirty();
+        }
+        loop.Tick();
+        const auto& target = FEditorDeletionTestAccess::Target(editor);
+        const auto texture = target.ColorTexture();
+        const int width = target.Width(), height = target.Height();
+        if (frame == 126 || frame == 216) {
+            auto* cube = FEditorDeletionTestAccess::Cube(editor);
+            auto* scene = FEditorDeletionTestAccess::PIE(editor)->GetRenderScene();
+            const auto owner = reinterpret_cast<std::uintptr_t>(cube->GetOwner());
+            const auto* mesh = cube->mesh;
+            const auto revision = mesh->material.RuntimeRevision();
+            SubmitRenderingCommand("SelfTestEditedProxy", [results, scene, owner, mesh, revision, frame] {
+                for (auto* primitive : scene->Proxies) {
+                    auto* proxy = dynamic_cast<FMeshSceneProxy*>(primitive);
+                    if (!proxy || proxy->Owner != owner) continue;
+                    if (frame == 126) {
+                        for (const auto& material : proxy->Snapshot.materialSlots)
+                            if (material.source == &mesh->material && material.runtimeRevision == revision &&
+                                material.albedo == glm::vec3(0.3f, 0.7f, 0.4f))
+                                results->materialApplied = true;
+                    } else if (proxy->Snapshot.mesh == mesh && proxy->Snapshot.hasBounds &&
+                               proxy->Snapshot.boundsMin.x == -0.75f && proxy->Snapshot.boundsMax.x == 0.75f)
+                        results->geometryApplied = true;
+                }
+            });
+        }
+        if (frame % 30 == 10 || frame % 30 == 20 || frame == 125 || frame == 126 || frame == 215 || frame == 216) SubmitRenderingCommand("SelfTestReadback", [results, frame, texture, width, height] {
+            if (!texture || width <= 0 || height <= 0) return;
+            GLint previous = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+            std::uint64_t hash = 1469598103934665603ull;
+            for (auto byte : pixels) { hash ^= byte; hash *= 1099511628211ull; }
+            results->frameHashes[frame] = hash;
+            if (glGetError() != GL_NO_ERROR) ++results->glErrors;
+        });
+        if (step == 29) FEditorDeletionTestAccess::Stop(editor);
+    }
+    const unsigned targetTexture = FEditorDeletionTestAccess::Target(editor).ColorTexture();
+    const unsigned targetFramebuffer = FEditorDeletionTestAccess::Target(editor).Identity();
+    std::thread releasePending;
+    if (threaded) {
+        auto started = std::make_shared<std::promise<void>>();
+        auto release = std::make_shared<std::promise<void>>();
+        auto startedFuture = started->get_future();
+        auto releaseFuture = release->get_future().share();
+        SubmitRenderingCommand("SelfTestShutdownPending", [started, releaseFuture] {
+            started->set_value(); releaseFuture.wait();
+        });
+        startedFuture.wait();
+        releasePending = std::thread([release] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20)); release->set_value();
+        });
+    }
+    loop.Exit();
+    if (releasePending.joinable()) releasePending.join();
+    SetRenderPresentErrorChecking(false);
+    results->glErrors += static_cast<int>(RenderPresentErrorCount() - presentErrorsBefore);
+    results->shutdownStats = editor.RendererStats();
+    const unsigned fontTexture = FEditorDeletionTestAccess::CloseUI(editor);
+    results->targetNamesReleased = targetTexture && targetFramebuffer &&
+        !glIsTexture(targetTexture) && !glIsFramebuffer(targetFramebuffer);
+    results->fontNameReleased = fontTexture && !glIsTexture(fontTexture);
+    if (glGetError() != GL_NO_ERROR) ++results->glErrors;
+    results->timing = GetRenderThreadTiming();
+    results->timing.renderThreadFrames -= before.renderThreadFrames;
+    results->timing.overlappingFrames -= before.overlappingFrames;
+    return *results;
+}
+
+class FRenderThreadIniTestApp final : public Engine {
+public:
+    bool SawRenderThread() const { return sawRenderThread_; }
+protected:
+    void Render() override {
+        sawRenderThread_ = sawRenderThread_ || (IsRenderingThreadRunning() && glfwGetCurrentContext() == nullptr);
+        if (++frames_ == 3) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    }
+private:
+    int frames_ = 0;
+    bool sawRenderThread_ = false;
+};
+
+static bool RunRenderThreadIniTest(const std::filesystem::path& work, bool explicitSetting)
+{
+    std::filesystem::create_directories(work / "Setting");
+    std::filesystem::current_path(work);
+    { std::ofstream ini("Setting/DefaultEngine.ini"); ini << (explicitSetting ? "[Render]\nRenderThread=1\n" : "[Render]\nShadows=1\n"); }
+    { std::ofstream project("ThreadTest.proj"); project << "[Project]\nProjectName=ThreadTest\n"; }
+    FRenderThreadIniTestApp app;
+    if (!app.Init(64, 64, "Render Thread INI Self-Test")) return false;
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set("0");
+    const std::string project = (work / "ThreadTest.proj").string();
+    const int result = app.Run(project.c_str());
+    return result == 0 && app.SawRenderThread();
+}
+
+static int RunRenderThreadSelfTest()
+{
+#if defined(_MSC_VER) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() /
+        ("render-thread-selftest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct FCleanup {
+        std::filesystem::path original, root;
+        ~FCleanup() { std::error_code ec; std::filesystem::current_path(original, ec); std::filesystem::remove_all(root, ec); }
+    } cleanup{original, root};
+    auto off = RunRenderThreadTest(false, root / "off");
+    auto on = RunRenderThreadTest(true, root / "on");
+    StartRenderingThread(ERenderThreadMode::Off, {});
+    const auto reset = GetRenderThreadTiming();
+    const bool resetOK = reset.renderThreadFrames == 0 && reset.overlappingFrames == 0 &&
+        reset.gameThreadMs == 0 && reset.renderThreadMs == 0 && reset.overlapMs == 0;
+    const bool iniExplicitOK = RunRenderThreadIniTest(root / "ini", true);
+    const bool iniDefaultOK = RunRenderThreadIniTest(root / "ini-default", false);
+    const bool iniOK = iniExplicitOK && iniDefaultOK;
+    std::filesystem::current_path(original);
+    std::error_code cleanupError;
+    std::filesystem::remove_all(root, cleanupError);
+    const bool cleanupOK = !cleanupError && !std::filesystem::exists(root);
+    int mismatch = 0, checked = 0;
+    for (int i = 0; i < 300; ++i) {
+        if (off.frameHashes[i] || on.frameHashes[i]) ++checked;
+        if (off.frameHashes[i] != on.frameHashes[i]) ++mismatch;
+    }
+    const bool released = off.targetNamesReleased && on.targetNamesReleased &&
+        off.fontNameReleased && on.fontNameReleased && on.shutdownStats.rayResourceAllocations > 0 &&
+        off.shutdownStats.rayResourceAllocations > 0 &&
+        off.shutdownStats.rayResourceAllocations == off.shutdownStats.rayReleasedResources &&
+        on.shutdownStats.rayResourceAllocations == on.shutdownStats.rayReleasedResources &&
+        on.shutdownStats.liveRayOutputTextures == 0 && on.shutdownStats.liveRayBLAS == 0 &&
+        on.shutdownStats.liveGBufferTextures == 0 && on.shutdownStats.liveGBufferFramebuffers == 0 &&
+        on.shutdownStats.liveMaterialTextures == 0 && on.shutdownStats.liveEnvironmentTextures == 0 &&
+        on.shutdownStats.liveRasterOutputTextures == 0 && on.shutdownStats.liveRasterFramebuffers == 0 &&
+        on.shutdownStats.liveHybridHDRTextures == 0 && on.shutdownStats.liveHybridFramebuffers == 0 &&
+        on.shutdownStats.liveReconstructionTextures == 0 && on.shutdownStats.liveReconstructionFramebuffers == 0;
+    const bool edits = off.materialApplied && on.materialApplied && off.geometryApplied && on.geometryApplied &&
+        off.frameHashes[125] && off.frameHashes[126] && off.frameHashes[125] != off.frameHashes[126] &&
+        off.frameHashes[215] && off.frameHashes[216] && off.frameHashes[215] != off.frameHashes[216] &&
+        on.frameHashes[125] && on.frameHashes[126] && on.frameHashes[125] != on.frameHashes[126] &&
+        on.frameHashes[215] && on.frameHashes[216] && on.frameHashes[215] != on.frameHashes[216];
+    const bool ok = !off.glErrors && !on.glErrors && off.removedProxies == 10 && on.removedProxies == 10 &&
+        on.timing.renderThreadFrames >= 300 && on.shutdownStats.renderThreadFrames >= 300 &&
+        on.timing.overlappingFrames >= 150 && checked == 24 && !mismatch && released && iniOK && edits && cleanupOK && resetOK &&
+        on.developerFailureRecovered;
+    std::printf("[%s] render-thread: frames=%llu overlap=%llu errors=%d/%d removed=%d/%d checked=%d mismatches=%d released=%d\n",
+        ok ? "PASS" : "FAIL", on.timing.renderThreadFrames, on.timing.overlappingFrames,
+        off.glErrors, on.glErrors, off.removedProxies, on.removedProxies, checked, mismatch, int(released));
+    std::printf("ray allocations/releases: off=%llu/%llu on=%llu/%llu; target names off/on=%d/%d, font names off/on=%d/%d\n",
+        off.shutdownStats.rayResourceAllocations, off.shutdownStats.rayReleasedResources,
+        on.shutdownStats.rayResourceAllocations, on.shutdownStats.rayReleasedResources,
+        int(off.targetNamesReleased), int(on.targetNamesReleased), int(off.fontNameReleased), int(on.fontNameReleased));
+    std::printf("INI explicit On and missing-key default start worker with game context detached: %s\n", iniOK ? "PASS" : "FAIL");
+    std::printf("material/geometry active proxy and next-frame hash: %s\n", edits ? "PASS" : "FAIL");
+    std::printf("temporary selftest directory removed: %s\n", cleanupOK ? "PASS" : "FAIL");
+    std::printf("On-to-Off timing snapshot reset: %s\n", resetOK ? "PASS" : "FAIL");
+    std::printf("threaded developer failure disables override and recovers next frame: %s\n", on.developerFailureRecovered ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
+class FRenderThreadEvidenceGame final : public GameEngine {
+public:
+    FRenderThreadEvidenceGame(bool rt) : GameEngine(""), rt_(rt) {}
+    GLFWwindow* Window() const { return window_; }
+protected:
+    UWorld* WorldSetting() override {
+        auto* world = new UWorld();
+        auto* actor = new AActor();
+        auto* mesh = new UMeshComponent();
+        mesh->meshRef = "Cube 0.5 0.5 0.5"; mesh->mesh = UMesh::Resolve(mesh->meshRef);
+        actor->SetMesh(mesh); actor->SetActorLocation({0, 0, -5}); world->Spawn(actor);
+        auto* light = new ALight(new PointLightComponent({1, 1, 1}, {20, 20, 20}));
+        light->SetActorLocation({-2, 3, -3}); world->Spawn(light);
+        world->GetScene().renderOverrides.rayTracing = rt_;
+        world->GetScene().renderOverrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+        return world;
+    }
+private:
+    bool rt_;
+};
+
+static bool CaptureRenderThreadEvidence(Engine& app, FEngineLoop& loop, std::filesystem::path output)
+{
+    output.replace_extension(".png");
+    auto result=app.RequestScreenshot(output.string()); loop.Tick(); std::string error;
+    return app.FlushScreenshots(result,error);
+}
+
+static int RunRenderThreadEvidence()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::absolute(".superpowers/sdd/2026-12-07-engine-refactor-batch11-render-thread/task3-evidence");
+    std::filesystem::create_directories(root);
+    int failures = 0;
+    for (bool threaded : {false, true}) for (bool rt : {false, true}) for (bool editorMode : {true, false}) {
+        const std::string name = std::string(editorMode ? "editor" : "game") + (threaded ? "-thread-on" : "-thread-off") + (rt ? "-rt-on" : "-rt-off");
+        const auto work = root / (name + "-work");
+        std::filesystem::create_directories(work / "Content");
+        std::filesystem::create_directories(work / "Config");
+        std::filesystem::current_path(work);
+        if (editorMode) {
+            FRenderThreadTestEditor app;
+            if (!app.Init(800, 600, name.c_str())) { ++failures; continue; }
+            FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+            FEngineLoop loop; loop.Init(app);
+            FEditorDeletionTestAccess::Prepare(app);
+            FEditorDeletionTestAccess::SetRayTracing(app, rt);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
+            const auto stats = app.RendererStats();
+            const bool routeOK = IsRenderingThreadRunning() == threaded &&
+                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+            std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
+            if (!routeOK) ++failures;
+            loop.Exit();
+        } else {
+            FRenderThreadEvidenceGame app(rt);
+            if (!app.Init(800, 600, name.c_str())) { ++failures; continue; }
+            FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+            FEngineLoop loop; loop.Init(app);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
+            const auto stats = app.RendererStats();
+            const bool routeOK = IsRenderingThreadRunning() == threaded &&
+                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+            std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
+            if (!routeOK) ++failures;
+            loop.Exit();
+        }
+    }
+    std::filesystem::current_path(original);
+    return failures ? 1 : 0;
+}
+
+static int RunRenderThreadDefaultEvidence()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::absolute(".superpowers/sdd/2026-12-07-engine-refactor-batch11-render-thread/task3-evidence");
+    const auto work = root / "default-on-editor-work";
+    std::filesystem::create_directories(work / "Content");
+    std::filesystem::create_directories(work / "Config");
+    std::filesystem::current_path(work);
+    bool ok = false;
+    {
+        FRenderThreadTestEditor app;
+        if (app.Init(800, 600, "Default Render Thread Editor")) {
+            auto* cvar = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+            const bool defaultOn = cvar && cvar->GetInt() == 1;
+            FEngineLoop loop; loop.Init(app);
+            const bool running = IsRenderingThreadRunning();
+            FEditorDeletionTestAccess::Prepare(app);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            ok = defaultOn && running && CaptureRenderThreadEvidence(app, loop, root / "default-on-editor.ppm");
+            loop.Exit();
+        }
+    }
+    std::filesystem::current_path(original);
+    std::printf("[%s] default editor render thread On\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
+static int RunRHISelectionGates()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() /
+        ("rhi-selection-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root / "Config");
+    struct Cleanup { std::filesystem::path original, root; ~Cleanup() {
+        std::error_code ec; std::filesystem::current_path(original, ec); std::filesystem::remove_all(root, ec);
+    }} cleanup{original, root};
+    std::filesystem::current_path(root);
+    int checks = 0, failures = 0;
+    auto check = [&](bool value, const char* label) {
+        std::printf("[%s] %s\n", value ? "PASS" : "FAIL", label);
+        ++checks; if (!value) ++failures;
+    };
+    char exe[] = "test", gl[] = "--rhi=gl", vk[] = "--rhi=vulkan", bad[] = "--rhi=bogus";
+    char* none[] = {exe, nullptr}; char* glArgs[] = {exe, gl, nullptr};
+    char* vkArgs[] = {exe, vk, nullptr}; char* badArgs[] = {exe, bad, nullptr};
+    std::string reason;
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor default Vulkan");
+    FDeveloperSettings settings; settings.rhi = ERHIBackend::Vulkan;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save Vulkan Developer Settings");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor settings Vulkan");
+    check(ResolveRHIBackend(2, glArgs, true, reason) == ERHIBackend::OpenGL, "command-line GL overrides Vulkan setting");
+    check(ResolveRHIBackend(2, vkArgs, false, reason) == ERHIBackend::Vulkan, "Game command-line Vulkan");
+    settings.rhi = ERHIBackend::OpenGL;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save OpenGL Developer Settings");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "Editor settings OpenGL");
+    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::Vulkan, "Game ignores Editor settings");
+    check(ResolveRHIBackend(2, vkArgs, true, reason) == ERHIBackend::Vulkan, "command-line Vulkan overrides OpenGL settings");
+    settings.rhi = ERHIBackend::Vulkan;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save default Vulkan");
+    { std::ifstream in("Config/DeveloperSettings.ini"); const std::string text((std::istreambuf_iterator<char>(in)), {});
+      check(text.find("RHI=") == std::string::npos, "default Vulkan omitted from settings"); }
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "missing settings RHI defaults Vulkan");
+    check(ResolveRHIBackend(2, badArgs, true, reason) == ERHIBackend::Vulkan, "unknown command-line RHI falls back to Vulkan");
+    { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=Vulkan\n"; }
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "RHI-only Editor settings");
+    { std::ofstream out("Config/DeveloperSettings.ini");
+      out << "[Rendering]\nLegacyOverride=None\nShowDeprecatedFeatures=true\nShowExperimentalWarnings=true\nRHI=bad\n"; }
+    std::vector<std::string> warnings;
+    const auto invalid = FDeveloperSettings::Load("Config/DeveloperSettings.ini", [&](const std::string& warning) { warnings.push_back(warning); });
+    check(invalid.rhi == ERHIBackend::Vulkan && warnings.size() == 1, "invalid settings RHI warns once and falls back");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "invalid settings resolve to Vulkan");
+    {
+        const std::string warning = "OpenGL RHI is deprecated (diagnostic only); use Vulkan";
+        auto checkGLWarning = [&](int count, char** args, Engine::Role role, const char* expectedReason, const char* label) {
+            char** oldArgs = __argv; const int oldCount = __argc;
+            __argv = args; __argc = count;
+            std::ostringstream diagnostic; auto* oldBuffer = std::cerr.rdbuf(diagnostic.rdbuf());
+            bool selected = false;
+            { Engine app(role); selected = app.Init(64, 64, "RHI selection selftest") && app.RHIBackend() == ERHIBackend::OpenGL; }
+            std::cerr.rdbuf(oldBuffer); __argv = oldArgs; __argc = oldCount;
+            const std::string text = diagnostic.str(); const auto pos = text.find(warning);
+            check(selected && pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos && text.find(expectedReason) != std::string::npos, label);
+        };
+        checkGLWarning(2, glArgs, Engine::Role::Game, "command line: OpenGL", "command-line OpenGL emits one deprecation warning");
+        { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=OpenGL\n"; }
+        checkGLWarning(1, none, Engine::Role::Editor, "Editor Developer Settings", "settings OpenGL emits one deprecation warning");
+    }
+    {
+        char force[] = "--vulkan-force-unavailable";
+        char* forcedArgs[] = {exe, force, nullptr};
+        char** oldArgs = __argv; const int oldCount = __argc;
+        __argv = forcedArgs; __argc = 2;
+        std::ostringstream diagnostic; auto* oldBuffer = std::cerr.rdbuf(diagnostic.rdbuf());
+        bool fallback = false;
+        { Engine app; fallback = app.Init(64, 64, "RHI fallback selftest") &&
+            app.RHIBackend() == ERHIBackend::OpenGL && app.VulkanInitResult() == EVulkanInitResult::Unavailable; }
+        std::cerr.rdbuf(oldBuffer); __argv = oldArgs; __argc = oldCount;
+        const std::string warning = "OpenGL RHI is deprecated (diagnostic only); use Vulkan";
+        const std::string text = diagnostic.str(); const auto pos = text.find(warning);
+        check(fallback, "forced unavailable falls back to OpenGL");
+        check(pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos &&
+            text.find("forced unavailable") != std::string::npos, "fallback emits one deprecation warning with reason");
+    }
+    std::printf("RHI selection: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
+
+class FVulkanSmokeApp final : public Engine {
+public:
+    GLFWwindow* Window() const { return window_; }
+};
+
+static bool VulkanDeviceUnavailable(const Engine& app) {
+    const auto result=app.VulkanInitResult();
+    return result==EVulkanInitResult::Unavailable || result==EVulkanInitResult::RequestedDeviceNotFound;
+}
+
+// Returns -1 while the requested backend is available, otherwise an exit code.
+static int CheckRequestedVulkan(const Engine& app, bool requested, FEngineLoop* loop = nullptr) {
+    if (!requested || app.RHIBackend() == ERHIBackend::Vulkan) return -1;
+    const bool unavailable = VulkanDeviceUnavailable(app);
+    if (loop) loop->Exit();
+    if (unavailable) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+    std::fprintf(stderr, "Vulkan backend requested but unavailable after initialization\n"); return 1;
+}
+static bool RequestedVulkan(bool editor = false) {
+    std::string reason;
+    return ResolveRHIBackend(__argc, __argv, editor, reason) == ERHIBackend::Vulkan;
+}
+
+static int RunVulkanValidationSelfTest() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "Vulkan validation selftest")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        loop.Exit();
+        const auto count = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan validation selftest] validation=%u\n", count);
+        return count > 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan validation selftest] %s\n", e.what());
+        loop.Exit(); return 1;
+    }
+}
+
+// Negative control: deliberately issue overlapping transfer writes without a
+// dependency; synchronization validation must report the WAW hazard.
+static int RunVulkanSyncValidationProbe() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if (!app.Init(64,64,"Synchronization validation probe")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
+    FEngineLoop loop;
+    try {
+        if(loop.Init(app)!=0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        auto* device=app.VulkanDevice(); const auto info=device->NativeInfo();
+        VkBuffer buffer=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE;
+        VkBufferCreateInfo desc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        desc.size=256; desc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT; desc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+        if(vkCreateBuffer(info.device,&desc,nullptr,&buffer)!=VK_SUCCESS) throw std::runtime_error("probe buffer creation failed");
+        VkMemoryRequirements requirements{}; vkGetBufferMemoryRequirements(info.device,buffer,&requirements);
+        VkPhysicalDeviceMemoryProperties properties{}; vkGetPhysicalDeviceMemoryProperties(info.physicalDevice,&properties);
+        uint32_t type=0; while(type<properties.memoryTypeCount && !(requirements.memoryTypeBits & (1u<<type))) ++type;
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize=requirements.size; allocation.memoryTypeIndex=type;
+        if(type==properties.memoryTypeCount || vkAllocateMemory(info.device,&allocation,nullptr,&memory)!=VK_SUCCESS ||
+           vkBindBufferMemory(info.device,buffer,memory,0)!=VK_SUCCESS) throw std::runtime_error("probe buffer memory failed");
+        if(!device->BeginFrame()) throw std::runtime_error("probe frame unavailable");
+        const auto command=device->CurrentFrameCommandBuffer();
+        vkCmdFillBuffer(command,buffer,0,256,0);
+        vkCmdFillBuffer(command,buffer,0,256,1);
+        const auto count=device->ValidationMessageCount();
+        device->PresentRendered(); device->WaitIdle();
+        vkDestroyBuffer(info.device,buffer,nullptr); vkFreeMemory(info.device,memory,nullptr);
+        loop.Exit();
+        std::printf("[Vulkan sync probe] validation=%u\n",count);
+        return 0;
+    } catch(const std::exception& e) {
+        std::fprintf(stderr,"[Vulkan sync probe] %s\n",e.what()); try{loop.Exit();}catch(...){} return 1;
+    }
+}
+
+static int RunVulkanRHISelfTest() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "Vulkan RHI selftest")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        auto* device = app.VulkanDevice();
+        struct Vertex { float p[3], color[3]; };
+        const Vertex vertices[] = {{{-0.5f,-0.5f,0.5f},{1,0,0}}, {{0.5f,-0.5f,0.5f},{0,1,0}}, {{0,0.5f,0.5f},{0,0,1}}};
+        const uint32_t indices[] = {0, 1, 2};
+        FRHIGraphicsPipelineDesc desc; desc.shaderName = "TestCube"; desc.colorFormats = {ERHIPixelFormat::SRGBA8};
+        desc.vertexLayout.stride = sizeof(Vertex);
+        FRHIVertexAttribute position; position.location = 0; position.components = 3; position.offset = 0;
+        FRHIVertexAttribute color = position; color.location = 1; color.offset = sizeof(float) * 3;
+        desc.vertexLayout.attributes = {position, color};
+        std::string error;
+        auto* first = device->GetOrCreatePipeline(desc, error);
+        auto* cached = device->GetOrCreatePipeline(desc, error);
+        desc.cullMode = ERHICullMode::Back; auto* differentCull = device->GetOrCreatePipeline(desc, error);
+        desc.permutationId = 1; auto* second = device->GetOrCreatePipeline(desc, error);
+        auto probeDesc = desc; probeDesc.shaderName = "ReflectionProbe"; probeDesc.permutationId = 0; probeDesc.vertexLayout = {};
+        auto* probe = device->GetOrCreatePipeline(probeDesc, error);
+        auto vb = device->CreateBuffer(ERHIBufferUsage::Vertex, vertices, sizeof(vertices));
+        auto ib = device->CreateBuffer(ERHIBufferUsage::Index, indices, sizeof(indices));
+        const bool cacheOK = first && first == cached && first == differentCull && second && first != second &&
+                             probe && probe->UniformLocation("tint") == 64 && probe->UniformLocation(nullptr) == -1;
+        auto draw = [&]() {
+            if (!device->BeginFrame()) return false;
+            FVulkanCommandList commands(*device); FRHIRenderPassDesc pass; commands.BeginRenderPass(pass);
+            commands.SetPipeline(*first); commands.SetCullMode(ERHICullMode::None);
+            commands.SetVertexInput(*vb, desc.vertexLayout, ib.get());
+            commands.SetUniform(first->UniformLocation("uViewProj"), glm::mat4(1.0f));
+            commands.SetUniform(first->UniformLocation("uModel"), glm::mat4(1.0f));
+            commands.DrawIndexed(3, 0); commands.EndRenderPass();
+            const bool result = commands.CheckError("selftest", error); device->PresentRendered(); return result;
+        };
+        bool ok = cacheOK && vb && ib && draw();
+        glfwSetWindowSize(app.Window(), 400, 300); glfwPollEvents();
+        const bool resizeOK = ok && draw(); ok = ok && resizeOK;
+        const auto releasedBefore = device->RetiredBufferReleaseCount();
+        for (int i = 0; i < 16 && ok; ++i) {
+            auto temporary = device->CreateBuffer(ERHIBufferUsage::Vertex, nullptr, sizeof(vertices));
+            ok = temporary && device->UpdateBuffer(*temporary, vertices, sizeof(vertices)) && draw();
+            temporary.reset();
+        }
+        const auto releasedDuring = device->RetiredBufferReleaseCount() - releasedBefore;
+        ok = ok && releasedDuring >= 12;
+        std::printf("[Vulkan RHI selftest] continuous-retired-releases=%llu\n", static_cast<unsigned long long>(releasedDuring));
+        const auto oldGeneration = device->ContextGeneration();
+        device->Shutdown();
+        const bool initialized = device->Initialize(app.Window(), true, error) == EVulkanInitResult::Ok;
+        const bool generationOK = initialized && vb && device->ContextGeneration() != oldGeneration &&
+                                  !device->UpdateBuffer(*vb, vertices, sizeof(vertices));
+        if (initialized) {
+            device->RequestResize(400, 300);
+            if (device->BeginFrame()) { const float clear[4] = {0,0,0,1}; device->ClearAndPresent(clear); }
+            else ok = false;
+        }
+        ok = ok && generationOK;
+        vb.reset(); ib.reset(); loop.Exit();
+        const auto validation = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan RHI selftest] cache=%s resize=%s generation=%s draw=%s validation=%u %s\n",
+                    cacheOK ? "PASS" : "FAIL", resizeOK ? "PASS" : "FAIL", generationOK ? "PASS" : "FAIL", ok ? "PASS" : "FAIL", validation, error.c_str());
+        return ok && validation == 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan RHI selftest] %s\n", e.what()); loop.Exit(); return 1;
+    }
+}
+
+struct FCubeCompareVertex { glm::vec3 position, color; };
+static void BuildCompareCube(std::vector<FCubeCompareVertex>& vertices, std::vector<uint32_t>& indices) {
+    const glm::vec3 faces[6][4] = {
+        {{-1,-1,1},{1,-1,1},{1,1,1},{-1,1,1}}, {{1,-1,-1},{-1,-1,-1},{-1,1,-1},{1,1,-1}},
+        {{1,-1,1},{1,-1,-1},{1,1,-1},{1,1,1}}, {{-1,-1,-1},{-1,-1,1},{-1,1,1},{-1,1,-1}},
+        {{-1,1,1},{1,1,1},{1,1,-1},{-1,1,-1}}, {{-1,-1,-1},{1,-1,-1},{1,-1,1},{-1,-1,1}}
+    };
+    const glm::vec3 colors[] = {{.8f,.1f,.1f},{.1f,.8f,.1f},{.1f,.2f,.9f},{.8f,.7f,.1f},{.8f,.2f,.7f},{.1f,.8f,.8f}};
+    for (uint32_t face = 0; face < 6; ++face) {
+        for (const auto& p : faces[face]) vertices.push_back({p, colors[face]});
+        const uint32_t base = face * 4;
+        for (uint32_t i : {0u,1u,2u,0u,2u,3u}) indices.push_back(base + i);
+    }
+}
+static glm::mat4 CompareModel(glm::vec3 position, glm::vec3 degrees, glm::vec3 scale) {
+    glm::mat4 model = glm::translate(glm::mat4(1.0f), position);
+    model = glm::rotate(model, degrees.x, glm::vec3(1,0,0));
+    model = glm::rotate(model, degrees.y, glm::vec3(0,1,0));
+    model = glm::rotate(model, degrees.z, glm::vec3(0,0,1));
+    return glm::scale(model, scale);
+}
+static int RunRHICubeCompare(int argc, char** argv) {
+    std::string output, deviceName; bool depth = false, threaded = true;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--output=", 0) == 0) output = arg.substr(9);
+        else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+        else if (arg == "--depth") depth = true;
+    }
+    if (output.empty()) { std::fprintf(stderr, "comparison requires --output\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "RHI cube compare")) return 1;
+    if (const int status=CheckRequestedVulkan(app, RequestedVulkan()); status>=0) return status;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, RequestedVulkan(), &loop); status>=0) return status;
+        bool success = false; std::string error;
+        SubmitRenderingCommand("RHICubeCompare", [&] {
+            std::unique_ptr<FOpenGLDevice> gl;
+            FRHIDevice* device = app.VulkanDevice();
+            if (!device) { gl = std::make_unique<FOpenGLDevice>(app.ContextGeneration()); device = gl.get(); }
+            std::vector<FCubeCompareVertex> vertices; std::vector<uint32_t> indices; BuildCompareCube(vertices, indices);
+            auto vb = device->CreateBuffer(ERHIBufferUsage::Vertex, vertices.data(), vertices.size() * sizeof(vertices[0]));
+            auto ib = device->CreateBuffer(ERHIBufferUsage::Index, indices.data(), indices.size() * sizeof(indices[0]));
+            if (!vb || !ib) { error = "cube buffer creation failed"; return; }
+            const char* vs = "#version 330 core\nlayout(location=0) in vec3 p; layout(location=1) in vec3 c; out vec3 color; uniform mat4 uViewProj; uniform mat4 uModel; void main(){gl_Position=uViewProj*uModel*vec4(p,1);color=c;}";
+            const char* fsColor = "#version 330 core\nin vec3 color; out vec4 result; vec3 encode(vec3 x){return mix(12.92*x,1.055*pow(x,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),x));} void main(){result=vec4(encode(color),1);}";
+            const char* fsDepth = "#version 330 core\nout vec4 result; vec3 encode(vec3 x){return mix(12.92*x,1.055*pow(x,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),x));} void main(){float d=clamp(1.0/(100.0*gl_FragCoord.w),0.0,1.0);result=vec4(encode(vec3(d)),1);}";
+            FRHIGraphicsPipelineDesc desc; desc.shaderName = "TestCube"; desc.permutationId = depth ? 1u : 0u;
+            desc.vertexSource = vs; desc.fragmentSource = depth ? fsDepth : fsColor; desc.depthTest = desc.depthWrite = true;
+            desc.colorFormats = {ERHIPixelFormat::SRGBA8}; desc.vertexLayout.stride = sizeof(FCubeCompareVertex);
+            FRHIVertexAttribute position; position.location=0; position.components=3; position.offset=offsetof(FCubeCompareVertex, position);
+            FRHIVertexAttribute color = position; color.location=1; color.offset=offsetof(FCubeCompareVertex, color);
+            desc.vertexLayout.attributes = {position, color};
+            FRenderCamera camera; camera.eye = glm::vec3(0,0,4); camera.left=-0.65f; camera.rightPlane=0.65f; camera.bottom=-0.4875f; camera.top=0.4875f;
+            const glm::mat4 viewProjection = BuildViewProjection(camera, device->ClipSpaceCorrection());
+            const glm::mat4 models[] = {
+                CompareModel({-.65f,.15f,0}, {12,19,7}, {.58f,.58f,.58f}),
+                CompareModel({.05f,.30f,-.7f}, {21,-25,11}, {.60f,.60f,.60f}),
+                CompareModel({1.15f,.2f,.15f}, {17,31,13}, {-.55f,.55f,.55f}),
+                CompareModel({-.1f,-1.0f,-.2f}, {-14,27,9}, {.40f,.40f,.40f})
+            };
+            std::unique_ptr<FRHICommandList> commands; FRenderTarget target;
+            if (app.VulkanDevice()) {
+                if (!app.VulkanDevice()->BeginFrame()) { error = "Vulkan comparison frame unavailable"; return; }
+                commands = std::make_unique<FVulkanCommandList>(*app.VulkanDevice());
+            } else {
+                target = FRenderTarget::DefaultFramebuffer(320, 240, app.ContextGeneration());
+                glBindFramebuffer(GL_FRAMEBUFFER, 0); glViewport(0,0,320,240);
+                glDisable(GL_FRAMEBUFFER_SRGB); glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); glDepthMask(GL_TRUE);
+                glClearColor(0,0,0,1); glClearDepth(1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                commands = std::make_unique<FOpenGLCommandList>(app.ContextGeneration());
+            }
+            FRHIRenderPassDesc pass; pass.framebuffer = target.Identity(); pass.width=320; pass.height=240;
+            commands->BeginRenderPass(pass);
+            for (size_t i = 0; i < 4; ++i) {
+                desc.cullMode = i == 3 ? ERHICullMode::None : ERHICullMode::Back;
+                desc.frontFace = i == 2 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
+                auto* pipeline = device->GetOrCreatePipeline(desc, error);
+                if (!pipeline) break;
+                commands->SetPipeline(*pipeline);
+                commands->SetCullMode(desc.cullMode);
+                commands->SetVertexInput(*vb, desc.vertexLayout, ib.get());
+                commands->SetUniform(pipeline->UniformLocation("uViewProj"), viewProjection);
+                commands->SetUniform(pipeline->UniformLocation("uModel"), models[i]);
+                commands->DrawIndexed(static_cast<uint32_t>(indices.size()), 0);
+            }
+            commands->EndRenderPass();
+            if (!error.empty() || !commands->CheckError("cube comparison", error)) return;
+            FRHIReadbackResult captured; bool called=false;
+            device->RequestBackbufferReadback([&](FRHIReadbackResult&& result){ captured=std::move(result); called=true; });
+            if (app.VulkanDevice()) app.VulkanDevice()->PresentRendered();
+            else gl->CapturePendingBackbuffer(320,240);
+            device->FlushReadbacks();
+            success=called && captured.ok && stbi_write_png(output.c_str(),320,240,4,captured.bytes.data(),320*4);
+            if(!success) error=captured.error.empty() ? "backbuffer PNG capture failed" : captured.error;
+        });
+        FlushRenderingCommands();
+        loop.Exit();
+        const auto validation = app.VulkanValidationMessageCount();
+        std::printf("[RHI cube compare] success=%d validation=%u %s\n", success ? 1 : 0, validation, error.c_str());
+        return success && validation == 0 ? 0 : 1;
+    } catch (const std::exception& e) { std::fprintf(stderr, "[RHI cube compare] %s\n", e.what()); loop.Exit(); return 1; }
+}
+
+static float GBufferHalfToFloat(std::uint16_t h) {
+    const unsigned sign = h >> 15, exp = (h >> 10) & 31, frac = h & 1023;
+    float value = exp == 0 ? std::ldexp(static_cast<float>(frac), -24) :
+        exp == 31 ? (frac ? std::numeric_limits<float>::quiet_NaN() : std::numeric_limits<float>::infinity()) :
+        std::ldexp(static_cast<float>(1024 + frac), static_cast<int>(exp) - 25);
+    return sign ? -value : value;
+}
+
+static bool WriteGBufferFiles(const std::string& directory, const std::vector<std::vector<std::uint8_t>>& data, std::string& error) {
+    constexpr int width = 320, height = 240;
+    if (data.size() != 9) { error = "attachment count mismatch"; return false; }
+    std::filesystem::create_directories(std::filesystem::u8path(directory));
+    for (int a = 0; a < 9; ++a) {
+        const int channels = a == 5 ? 2 : a == 8 ? 1 : 4;
+        const int component = a == 6 || a == 7 ? 2 : 4;
+        if (data[a].size() != static_cast<std::size_t>(width * height * channels * component)) { error = "attachment byte count mismatch"; return false; }
+        const auto stem = std::filesystem::u8path(directory) / (a == 8 ? "depth" : "gbuffer" + std::to_string(a));
+        std::ofstream out(std::filesystem::path(stem.wstring() + L".bin"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data[a].data()), static_cast<std::streamsize>(data[a].size()));
+        if (!out) { error = "binary output failed"; return false; }
+        std::vector<unsigned char> pixels(width * height * 3);
+        for (int p = 0; p < width * height; ++p) for (int c = 0; c < 3; ++c) {
+            float value = 0;
+            const auto offset = static_cast<std::size_t>((p * channels + std::min(c, channels - 1)) * component);
+            if (a == 5) { std::uint32_t id; std::memcpy(&id, data[a].data() + offset, 4); value = static_cast<float>((id * 53u) & 255u) / 255.0f; }
+            else if (component == 2) { std::uint16_t h; std::memcpy(&h, data[a].data() + offset, 2); value = GBufferHalfToFloat(h); }
+            else std::memcpy(&value, data[a].data() + offset, 4);
+            if (a == 1 || a == 2) value = value * .5f + .5f;
+            if (!std::isfinite(value)) value = 0;
+            pixels[p * 3 + c] = static_cast<unsigned char>(std::clamp(value, 0.0f, 1.0f) * 255.0f + .5f);
+        }
+        if (!stbi_write_png((stem.u8string() + ".png").c_str(), width, height, 3, pixels.data(), width * 3)) { error = "PNG output failed"; return false; }
+    }
+    return true;
+}
+
+
+static int RunRHIGBufferCompare(int argc, char** argv) {
+    int sceneNumber = 0; bool threaded = true; std::string output, deviceName;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--scene=", 0) == 0) sceneNumber = std::atoi(arg.c_str() + 8);
+        else if (arg.rfind("--output-dir=", 0) == 0) output = arg.substr(13);
+        else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+        else if (arg == "--thread=1") threaded = true;
+        else { std::fprintf(stderr, "unknown G-buffer argument: %s\n", arg.c_str()); return 2; }
+    }
+    if (sceneNumber < 1 || sceneNumber > 3 || output.empty()) { std::fprintf(stderr, "G-buffer comparison requires scene 1..3 and output-dir\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
+    const bool requestedVulkan = RequestedVulkan();
+    FVulkanSmokeApp app;
+    if (!app.Init(320, 240, "RHI G-buffer comparison")) { std::fprintf(stderr, "window initialization failed\n"); return 1; }
+    if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr, "G-buffer comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started = false;
+    try {
+        if (loop.Init(app) != 0) throw std::runtime_error("engine initialization failed");
+        started = true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
+        auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        FRenderScene scene; scene.camera.left = -.65f; scene.camera.rightPlane = .65f;
+        scene.camera.bottom = -.4875f; scene.camera.top = .4875f;
+        FResolvedRenderMaterial material; material.source = &cube->material; material.albedo = glm::vec3(.6f, .3f, .15f);
+        const int count = sceneNumber == 2 ? 100 : sceneNumber == 3 ? 2 : 1;
+        for (int i = 0; i < count; ++i) {
+            FRenderMeshInstance instance; instance.mesh = cube.get();
+            const float x = sceneNumber == 2 ? (i % 10 - 5) * .07f : sceneNumber == 3 ? (i ? .55f : -.55f) : 0.0f;
+            const float y = sceneNumber == 2 ? (i / 10 - 5) * .07f : 0.0f;
+            instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(x, y, -5.0f - i * .015f));
+            if (sceneNumber == 3 && i == 0) instance.modelTransform = glm::scale(instance.modelTransform, glm::vec3(-.7f, .7f, .7f));
+            instance.normalTransform = glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
+            instance.materialOverride = material;
+            if (sceneNumber == 3 && i == 1) instance.materialOverride->twoSided = true;
+            instance.materialOverrideIdentity = static_cast<std::uint32_t>(i + 1); instance.objectIdentity = static_cast<std::uint32_t>(i + 1);
+            scene.meshes.push_back(std::move(instance));
+        }
+        bool success = false; std::string error; std::vector<std::vector<std::uint8_t>> attachments;
+        SubmitRenderingCommand("RHIGBufferCompare", [&] {
+            std::unique_ptr<FRHIDevice> gl;
+            FRHIDevice* device = app.VulkanDevice();
+            if (!device) { gl = CreateRHIDevice(ERHIBackend::OpenGL, app.ContextGeneration(), error); device = gl.get(); }
+            if (!device) return;
+            FSceneRenderer renderer(*device);
+            if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error = "Vulkan frame unavailable"; return; }
+            try {
+                success = renderer.RenderGBufferForComparison(scene, 320, 240, error);
+                if (success && sceneNumber == 2 && renderer.ComparisonGeometryUploads() != 1) { success = false; error = "shared mesh upload count is not one"; }
+            } catch (const std::exception& e) { error = e.what(); success = false; }
+            if (app.VulkanDevice()) { const float clear[4] = {0, 0, 0, 1}; app.VulkanDevice()->ClearAndPresent(clear); app.VulkanDevice()->WaitIdle(); }
+            if (success) {
+                try { success = renderer.ReadGBufferForComparison(attachments, error); }
+                catch (const std::exception& e) { error = e.what(); success = false; }
+            }
+            renderer.Shutdown();
+            if (success && sceneNumber == 2) {
+                const auto stats = renderer.Stats();
+                std::printf("[RHI G-buffer shared mesh] base-draws=%llu instances=%llu\n",
+                    static_cast<unsigned long long>(stats.hardwareDrawCalls),
+                    static_cast<unsigned long long>(stats.instancesDrawn));
+                if (stats.hardwareDrawCalls != 1 || stats.instancesDrawn != 100) {
+                    success = false; error = "shared mesh BasePass instancing is not one draw of 100 instances";
+                }
+            }
+        });
+        FlushRenderingCommands();
+        if (success) success = WriteGBufferFiles(output, attachments, error);
+        loop.Exit(); started = false;
+        const auto validation = app.VulkanValidationMessageCount();
+        if (validation) { success = false; error = "Vulkan validation messages"; }
+        std::printf("[RHI G-buffer comparison] %s validation=%u %s\n", success ? "PASS" : "FAIL", validation, error.c_str());
+        return success ? 0 : 1;
+    } catch (const std::exception& e) {
+        if (!started && requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
+        std::fprintf(stderr, "G-buffer comparison failed: %s\n", e.what());
+        if (started) try { loop.Exit(); } catch (...) {} return 1;
+    }
+}
+
+static int RunVulkanSmoke(int argc, char** argv) {
+    std::string capture, device;
+    bool threaded = true;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--vk-capture=", 0) == 0) capture = arg.substr(13);
+        else if (arg.rfind("--capture=", 0) == 0) capture = arg.substr(10);
+        else if (arg.rfind("--device=", 0) == 0) device = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+    }
+    if (capture.empty()) { std::fprintf(stderr, "missing --capture\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(device.c_str());
+    FVulkanSmokeApp app;
+    if (!app.Init(640, 480, "Vulkan smoke")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        std::shared_ptr<Engine::FScreenshotResult> screenshot;
+        for (int frame = 0; frame < 120; ++frame) {
+            if (frame == 20) glfwSetWindowSize(app.Window(), 800, 600);
+            if (frame == 40) glfwSetWindowSize(app.Window(), 512, 384);
+            if (frame == 60) glfwSetWindowSize(app.Window(), 640, 480);
+            if (frame == 80) glfwIconifyWindow(app.Window());
+            if (frame == 85) glfwRestoreWindow(app.Window());
+            if(frame==119) screenshot=app.RequestScreenshot(capture);
+            loop.Tick();
+            if (frame == 81) std::printf("[Vulkan smoke] iconified=%d\n", glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
+            if (frame == 86) std::printf("[Vulkan smoke] restored=%d\n", !glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
+        }
+        std::string error; bool captured = app.FlushScreenshots(screenshot,error);
+        const auto skipped = app.VulkanMinimizedFrameCount();
+        loop.Exit();
+        const auto warnings = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan smoke] minimized-skips=%u\n", skipped);
+        std::printf("[Vulkan smoke] frames=120 validation=%u capture=%s\n", warnings, captured ? "ok" : error.c_str());
+        return captured && warnings == 0 && skipped > 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan smoke] %s\n", e.what());
+        loop.Exit(); return 1;
+    }
+}
+
+
+class FVulkanGameSmokeApp final : public GameEngine {
+public:
+    explicit FVulkanGameSmokeApp(std::string world) : GameEngine(std::move(world)) {}
+    GLFWwindow* Window() const { return window_; }
+};
+static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
+    std::string capture,deviceName; bool threaded=true;
+    for(int i=3;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--vk-capture=",0)==0) capture=arg.substr(13);
+        else if(arg.rfind("--capture=",0)==0) capture=arg.substr(10);
+        else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if(arg=="--thread=0") threaded=false;
+        else if(arg=="--thread=1" || arg=="--vk-game-smoke") {}
+        else { std::fprintf(stderr,"unknown game smoke argument: %s\n",arg.c_str()); return 2; }
+    }
+    if(capture.empty()) { std::fprintf(stderr,"game smoke requires --capture\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanGameSmokeApp app(world);
+    if(!app.Init(640,480,"Vulkan game smoke")) return 1;
+    if(app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr,"[Vulkan game smoke] Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) return 1;
+        started=true;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        std::shared_ptr<Engine::FScreenshotResult> screenshot;
+        for(int frame=0;frame<120;++frame) {
+            if(frame==20) glfwSetWindowSize(app.Window(),800,600);
+            if(frame==60) glfwIconifyWindow(app.Window());
+            if(frame==65) glfwRestoreWindow(app.Window());
+            if(frame==119) screenshot=app.RequestScreenshot(capture);
+            loop.Tick();
+            if(frame==61) std::printf("[Vulkan game smoke] iconified=%d\n",glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
+            if(frame==66) std::printf("[Vulkan game smoke] restored=%d\n",!glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
+        }
+        std::string error; const bool captured=app.FlushScreenshots(screenshot,error);
+        const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
+        bool reconstructionShadersAbsent=false;
+        SubmitRenderingCommand("CheckRTOffShaders",[&] {
+            auto* map=app.VulkanDevice()->GlobalShaderMap();
+            reconstructionShadersAbsent=map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
+                !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects");
+        });
+        FlushRenderingCommands();
+        loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
+        const bool ok=captured && skipped>0 && !validation && stats.rasterLightingPasses>0 && stats.rayFactoryCalls==0 && reconstructionShadersAbsent;
+        std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
+        std::printf("[Vulkan game smoke] RT-off reconstruction shaders absent=%d\n",reconstructionShadersAbsent);
+        return ok ? 0 : 1;
+    } catch(const std::exception& e) {
+        if (!started && VulkanDeviceUnavailable(app)) {
+            std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0;
+        }
+        std::fprintf(stderr,"[Vulkan game smoke] %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 1;
+    }
+}
+
+static int RunRaySceneCapture(int argc, char** argv) {
+    std::string config, output, deviceName, effect; bool threaded=true, hdr=false, hardShadow=false; int frames=1;
+    for(int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--config=",0)==0) config=arg.substr(9);
+        else if(arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if(arg.rfind("--effect=",0)==0) effect=arg.substr(9);
+        else if(arg=="--shadow-softness=0") hardShadow=true;
+        else if(arg=="--thread=0") threaded=false;
+        else if(arg=="--thread=1") threaded=true;
+        else if(arg=="--hdr=0") hdr=false;
+        else if(arg=="--hdr=1") hdr=true;
+        else if(arg.rfind("--frames=",0)==0) {
+            const auto value=arg.substr(9); char* end=nullptr;
+            const long parsed=std::strtol(value.c_str(),&end,10);
+            if(value.empty() || *end || parsed<1 || parsed>1000) { std::fprintf(stderr,"invalid frame count\n"); return 2; }
+            frames=static_cast<int>(parsed);
+        } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
+    }
+    if((config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic and --output-dir\n"); return 2;
+    }
+    if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
+    const bool requestedVulkan = RequestedVulkan();
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if(!app.Init(320,240,"Ray scene capture")) {
+        if(requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        return 1;
+    }
+    if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"ray capture fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
+        std::filesystem::create_directories(std::filesystem::u8path(output));
+        auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
+        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,32,16));
+        auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(8.f)));
+        FRenderScene scene; scene.camera.nearDistance=.1f;
+        scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
+        auto add=[&](UMesh* mesh,glm::vec3 position,FResolvedRenderMaterial material,unsigned identity) {
+            FRenderMeshInstance instance; instance.mesh=mesh;
+            instance.modelTransform=glm::translate(glm::mat4(1),position);
+            instance.normalTransform=glm::mat3(1); instance.materialOverride=material;
+            instance.materialOverrideIdentity=identity; instance.objectIdentity=identity;
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
+        };
+        FResolvedRenderMaterial mirror; mirror.albedo=glm::vec3(.6f,.24f,.12f); mirror.specularColor=glm::vec3(.8f); mirror.shininess=48.f; mirror.mirrorFactor=.9f;
+        FResolvedRenderMaterial glass; glass.albedo=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
+        FResolvedRenderMaterial floor; floor.albedo=glm::vec3(.3f,.5f,.3f);
+        add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
+        add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
+        add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
+        scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
+        if(hdr) {
+            const auto path=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(path,std::ios::binary);
+            file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
+            const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
+            file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=path.string();
+        }
+        FRenderQuality quality; quality.features.rayTracing=true; quality.features.rayTracingBackend=ERayTracingBackend::ComputeGL43;
+        if(hardShadow) quality.shadowSoftness=0.0f;
+        quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
+        if(!effect.empty()) {
+            quality.features.rayTracedShadows=effect=="shadow";
+            quality.features.rayTracedGI=effect=="gi";
+            quality.features.rayTracedReflections=effect=="reflection";
+            quality.features.rayTracedTranslucency=false;
+            if(effect=="gi") quality.giSamples=4;
+        }
+        quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
+        const auto selection=app.ResolveRayTracingBackend(ERayTracingBackend::ComputeGL43);
+        bool success=false; std::string error; std::vector<std::uint8_t> pixels;
+        SubmitRenderingCommand("RaySceneCapture",[&] {
+            try {
+                std::unique_ptr<FRHIDevice> glDevice; FRHIDevice* device=app.VulkanDevice();
+                if(!device) {glDevice=CreateRHIDevice(ERHIBackend::OpenGL,app.ContextGeneration(),error); device=glDevice.get();}
+                if(!device) return;
+                FSceneRenderer renderer(*device); renderer.Init();
+                FRHITextureDesc desc; desc.width=320; desc.height=240; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+                auto image=device->CreateTexture(desc); if(!image) {error="target allocation failed"; return;}
+                auto target=FRenderTarget::ExternalTexture(*image,device->ContextGeneration());
+                FSceneRenderFrame frame; frame.scene=scene; frame.target=&target; frame.targetWidth=320; frame.targetHeight=240;
+                frame.features=quality.features; frame.quality=quality;
+                frame.backendSelection=selection;
+                if(!frame.backendSelection.available || !frame.backendSelection.rayTracingEnabled) {error="GL compute ray backend unavailable"; return;}
+                frame.result=std::make_shared<bool>(false);
+                for(int i=0;i<frames;++i) {
+                    if(app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) {error="Vulkan frame unavailable"; return;}
+                    renderer.RenderFrame_RenderThread(nullptr,frame);
+                    if(app.VulkanDevice()) {app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle();}
+                    if(!*frame.result) {error="ray frame rendering failed"; return;}
+                }
+                const auto stats=renderer.Stats();
+                if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {error="ray dispatch or reconstruction missing"; return;}
+                if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
+                std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
+                auto readback=std::make_shared<FRHIReadbackResult>();
+                device->ReadbackTexture(*image,[readback](FRHIReadbackResult&& result) { *readback=std::move(result); });
+                device->FlushReadbacks(); success=readback->ok;
+                if(success) pixels=std::move(readback->bytes);
+                else error=readback->error.empty() ? "ray readback did not complete" : readback->error;
+                std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
+                renderer.Shutdown();
+            } catch(const std::exception& e) {error=e.what(); success=false;}
+        });
+        FlushRenderingCommands();
+        if(success && pixels.size()==320u*240u*4u) {
+            const auto root=std::filesystem::u8path(output); std::ofstream bin(root/"scene.bin",std::ios::binary),ppm(root/"scene.ppm",std::ios::binary);
+            bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()); ppm<<"P6\n320 240\n255\n";
+            for(std::size_t i=0;i<pixels.size();i+=4) ppm.write(reinterpret_cast<const char*>(pixels.data()+i),3);
+            success=bool(bin)&&bool(ppm);
+        } else if(success) {success=false; error="invalid readback size";}
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) {success=false; error="Vulkan validation messages";}
+        std::printf("[Ray capture] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str()); return success ? 0 : 1;
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) {
+            std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;
+        }
+        if(started) try{loop.Exit();}catch(...){} std::fprintf(stderr,"ray capture failed: %s\n",e.what()); return 1;
+    }
+}
+
+static int RunVulkanRayCounters(int argc, char** argv) {
+    std::string deviceName;
+    for(int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else {std::fprintf(stderr,"unknown ray counter argument: %s\n",arg.c_str()); return 2;}
+    }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set("1");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanSmokeApp app;
+    if(!app.Init(96,64,"Vulkan ray counter gate")) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        return 1;
+    }
+    if(app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"ray counter gate fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    std::unique_ptr<FSceneRenderer> renderer;
+    std::unique_ptr<FRHITexture> image;
+    std::unique_ptr<FRenderTarget> target;
+    auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.12f)));
+    FSceneRenderFrame frame; frame.targetWidth=96; frame.targetHeight=64;
+    frame.scene.camera.nearDistance=.1f; frame.scene.camera.left=-.1f; frame.scene.camera.rightPlane=.1f;
+    frame.scene.camera.bottom=-.0666667f; frame.scene.camera.top=.0666667f;
+    for(unsigned i=0;i<100;++i) {
+        FRenderMeshInstance instance; instance.mesh=mesh.get(); instance.objectIdentity=i+1;
+        instance.materialOverrideIdentity=1; instance.materialOverride=FResolvedRenderMaterial{};
+        instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3((int(i%10)-5)*.20f,(int(i/10)-5)*.20f,-5.f));
+        instance.normalTransform=glm::mat3(1);
+        frame.scene.visibleMeshIndices.push_back(frame.scene.meshes.size()); frame.scene.meshes.push_back(std::move(instance));
+    }
+    frame.scene.pointLights={{glm::vec3(-2,3,-3),glm::vec3(30)}};
+    frame.features.rayTracing=false; frame.features.rayTracedGI=false;
+    frame.features.rayTracedReflections=false; frame.features.rayTracedTranslucency=false;
+    frame.quality.features=frame.features; frame.quality.shadowSamples=1; frame.quality.shadowSoftness=0.f;
+    const auto compatibleSelection=app.ResolveRayTracingBackend(ERayTracingBackend::CompatibleGL33);
+    const auto autoSelection=app.ResolveRayTracingBackend(ERayTracingBackend::Auto);
+    frame.backendSelection=autoSelection;
+    frame.result=std::make_shared<bool>(false);
+    std::string error; bool okay=true;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        if(!IsRenderingThreadRunning()) throw std::runtime_error("ray counter gate requires the render thread");
+        SubmitRenderingCommand("InitRayCounters",[&] {
+            try {
+                auto* device=app.VulkanDevice(); renderer=std::make_unique<FSceneRenderer>(*device); renderer->Init();
+                FRHITextureDesc desc; desc.width=96; desc.height=64; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+                image=device->CreateTexture(desc); if(!image) throw std::runtime_error("counter target allocation failed");
+                target=std::make_unique<FRenderTarget>(FRenderTarget::ExternalTexture(*image,device->ContextGeneration()));
+                frame.target=target.get();
+            } catch(const std::exception& e) {error=e.what(); okay=false;}
+        });
+        FlushRenderingCommands();
+        const auto run=[&](int count) {
+            SubmitRenderingCommand("RayCounterFrames",[&] {
+                try {
+                    for(int i=0;i<count && okay;++i) {
+                        if(!app.VulkanDevice()->BeginFrame()) throw std::runtime_error("counter frame unavailable");
+                        renderer->RenderFrame_RenderThread(nullptr,frame);
+                        app.VulkanDevice()->PresentRendered();
+                        if(!*frame.result) throw std::runtime_error("counter frame failed");
+                    }
+                } catch(const std::exception& e) {error=e.what(); okay=false;}
+            });
+            FlushRenderingCommands();
+        };
+        if(okay && (compatibleSelection.available || compatibleSelection.rayTracingEnabled ||
+            compatibleSelection.fallbackReason!="Compatible ray effects are unavailable on Vulkan" ||
+            !autoSelection.available || !autoSelection.rayTracingEnabled ||
+            autoSelection.selected!=ERayTracingBackend::ComputeGL43)) {
+            okay=false; error="Vulkan backend selection mismatch";
+        }
+        if(okay) {
+            frame.features.rayTracing=true; frame.quality.features=frame.features;
+            frame.backendSelection=compatibleSelection; run(1);
+            const auto compatible=renderer->Stats();
+            if(compatible.rayDispatches || compatible.rayFactoryCalls ||
+               compatible.backendReason!="Compatible ray effects are unavailable on Vulkan") {
+                okay=false; error="Vulkan Compatible request did not remain disabled";
+            } else std::printf("[Vulkan ray counters] Compatible disabled dispatch=0 reason=%s\n",compatible.backendReason.c_str());
+            frame.features.rayTracing=false; frame.quality.features=frame.features;
+            frame.backendSelection=autoSelection;
+        }
+        if(okay) run(120);
+        FWorldRendererStats off;
+        if(okay) off=renderer->Stats();
+        if(okay && (off.rayFactoryCalls || off.rayBackendInitializations || off.rayBackendCalls ||
+           off.rayResourceAllocations || off.rayReleasedResources || off.raySceneUploads || off.rayDraws ||
+           off.rayDispatches || off.rayMemoryBarriers || off.raySceneUploadAttempts || off.rayBLASUploadAttempts ||
+           off.rayInstanceUploadAttempts || off.rayMaterialUploadAttempts || off.rayOutputAllocationAttempts ||
+           off.rayBufferUploadCalls || off.rayTextureUploadCalls || off.rayBLASUploads || off.rayInstanceUploads ||
+           off.rayMaterialUploads || off.rayOutputAllocations || off.liveRayOutputTextures || off.liveRayBLAS)) {
+            okay=false; error="RT-off ray counters were nonzero";
+        }
+        if(okay) {
+            frame.features.rayTracing=true; frame.quality.features=frame.features; run(4);
+        }
+        FWorldRendererStats warm;
+        if(okay) warm=renderer->Stats();
+        if(okay && (warm.rayBLASUploads!=1 || warm.liveRayBLAS!=1 || warm.rayDispatches!=4 ||
+            warm.instancesDrawn-off.instancesDrawn!=400)) {
+            okay=false; error="shared scene did not produce one BLAS and one dispatch per frame";
+        }
+        if(okay) {
+            mesh->vertices[0].position.x+=.01f;
+            mesh->MarkGeometryDirty();
+            run(1);
+        }
+        FWorldRendererStats edited;
+        if(okay) edited=renderer->Stats();
+        if(okay && (edited.rayBLASUploads!=2 || edited.rayDispatches!=5 || edited.rayBufferUploadCalls<=warm.rayBufferUploadCalls)) {
+            okay=false; error="mesh revision did not reupload BLAS and dispatch";
+        }
+        if(okay) run(3);
+        FWorldRendererStats stable;
+        if(okay) stable=renderer->Stats();
+        if(okay && (stable.rayBLASUploads!=2 || stable.rayDispatches!=8)) {
+            okay=false; error="BLAS upload or dispatch count changed unexpectedly after mesh edit";
+        }
+        SubmitRenderingCommand("ShutdownRayCounters",[&] {
+            if(renderer) renderer->Shutdown();
+            target.reset(); image.reset(); renderer.reset();
+            if(app.VulkanDevice()) app.VulkanDevice()->WaitIdle();
+        });
+        FlushRenderingCommands();
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) {okay=false; error="Vulkan validation messages";}
+        std::printf("[Vulkan ray counters] %s off-frames=120 instances=100 blas=%llu after-edit=%llu dispatches=%llu validation=%u %s\n",
+            okay ? "PASS":"FAIL",(unsigned long long)warm.rayBLASUploads,(unsigned long long)edited.rayBLASUploads,
+            (unsigned long long)stable.rayDispatches,validation,error.c_str());
+        return okay ? 0 : 1;
+    } catch(const std::exception& e) {
+        if(!started && VulkanDeviceUnavailable(app)) {std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;}
+        if(started) {
+            SubmitRenderingCommand("CleanupRayCounters",[&] {if(renderer) renderer->Shutdown(); target.reset(); image.reset(); renderer.reset();});
+            FlushRenderingCommands(); try{loop.Exit();}catch(...){}
+        }
+        std::fprintf(stderr,"Vulkan ray counter gate failed: %s\n",e.what()); return 1;
+    }
+}
+
+static int RunRHIFinalCompare(int argc, char** argv) {
+    std::string sceneName, output, deviceName; bool threaded=true;
+    for (int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--scene=",0)==0) sceneName=arg.substr(8);
+        else if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if (arg=="--thread=0") threaded=false;
+        else if (arg=="--thread=1") threaded=true;
+        else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
+    }
+    const std::vector<std::string> scenes={"1","2","3","4a","4b","4c","5","6","6b","7","7b","8"};
+    if (output.empty() || std::find(scenes.begin(),scenes.end(),sceneName)==scenes.end()) {
+        std::fprintf(stderr,"final comparison requires scene 1..8 (4a/4b/4c, 6b, 7b) and output-dir\n"); return 2;
+    }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    const bool requestedVulkan = RequestedVulkan();
+    FVulkanSmokeApp app;
+    if (!app.Init(320,240,"RHI final comparison")) return 1;
+    if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr,"final comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if (loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
+        std::filesystem::create_directories(std::filesystem::u8path(output));
+        auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        Material material=cube->material;
+        if (sceneName=="5") {
+            material.texWidth=material.texHeight=8; material.texChannels=3; material.texData.resize(8*8*3);
+            for(int y=0;y<8;++y) for(int x=0;x<8;++x) for(int c=0;c<3;++c)
+                material.texData[(y*8+x)*3+c]=((x+y)&1) ? 230 : 25;
+        }
+        FResolvedRenderMaterial resolved; resolved.source=&material; resolved.albedo=glm::vec3(.6f,.3f,.15f);
+        if (sceneName!="1" && sceneName!="2" && sceneName!="3") {
+            resolved.ambient=glm::vec3(.25f); resolved.specularColor=glm::vec3(.2f); resolved.shininess=24;
+        }
+        FRenderScene scene; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
+        if (sceneName=="4a") scene.shadingModel=ERenderShadingModel::Flat;
+        else if (sceneName=="4b") scene.shadingModel=ERenderShadingModel::Gouraud;
+        const int count=sceneName=="2" ? 100 : sceneName=="3" ? 2 : sceneName=="8" ? 1000 : 1;
+        for (int i=0;i<count;++i) {
+            FRenderMeshInstance instance; instance.mesh=cube.get(); instance.hasBounds=true;
+            instance.boundsMin=glm::vec3(-.5f); instance.boundsMax=glm::vec3(.5f);
+            const float x=sceneName=="2" ? (i%10-5)*.07f : sceneName=="3" ? (i ? .55f : -.55f) : sceneName=="8" ? (i%25-12)*.09f : 0.f;
+            const float y=sceneName=="2" ? (i/10-5)*.07f : sceneName=="8" ? ((i/25)%20-10)*.09f : 0.f;
+            const float z=sceneName=="8" ? -5.f-(i/500)*1.0f : -5.f-i*.015f;
+            instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3(x,y,z));
+            if(sceneName=="3" && i==0) instance.modelTransform=glm::scale(instance.modelTransform,glm::vec3(-.7f,.7f,.7f));
+            if(sceneName=="8") instance.modelTransform=glm::scale(instance.modelTransform,glm::vec3(.08f));
+            instance.normalTransform=glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
+            instance.materialOverride=resolved; if(sceneName=="3" && i==1) instance.materialOverride->twoSided=true;
+            instance.materialOverrideIdentity=sceneName=="1" || sceneName=="2" || sceneName=="3" ? static_cast<std::uint32_t>(i+1) : 1;
+            instance.objectIdentity=static_cast<std::uint32_t>(i+1);
+            instance.shadingModel=scene.shadingModel; if(sceneName=="5") instance.uvTiling=glm::vec2(4.f);
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
+        }
+        if (sceneName == "6") {
+            FRenderMeshInstance receiver; receiver.mesh = cube.get(); receiver.hasBounds = true;
+            receiver.boundsMin = glm::vec3(-.5f); receiver.boundsMax = glm::vec3(.5f);
+            receiver.modelTransform = glm::translate(glm::mat4(1), glm::vec3(0.f, 0.f, -6.2f));
+            receiver.modelTransform = glm::scale(receiver.modelTransform, glm::vec3(4.f, 4.f, .2f));
+            receiver.normalTransform = glm::transpose(glm::inverse(glm::mat3(receiver.modelTransform)));
+            receiver.materialOverride = resolved; receiver.materialOverrideIdentity = 1;
+            receiver.objectIdentity = 2; receiver.shadingModel = scene.shadingModel;
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(receiver));
+        }
+        if(sceneName!="6b") {
+            scene.pointLights.push_back({glm::vec3(-2,3,-3),glm::vec3(30)});
+            if(sceneName=="6") scene.pointLights.push_back({glm::vec3(2,1,-4),glm::vec3(15,8,5)});
+        }
+        if(sceneName=="7") {
+            const auto hdr=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(hdr,std::ios::binary);
+            file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
+            const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
+            file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=hdr.string();
+        } else if(sceneName=="7b") scene.environment.skyPath=(std::filesystem::u8path(output)/"missing.hdr").string();
+        FRenderQuality quality; quality.shadingModel=static_cast<int>(scene.shadingModel); quality.features.rayTracing=false;
+        quality.shadowMapResolution=256;
+        bool success=false; std::string error; std::vector<std::uint8_t> pixels;
+        SubmitRenderingCommand("RHIFinalCompare",[&] {
+          try {
+            std::unique_ptr<FRHIDevice> gl; FRHIDevice* device=app.VulkanDevice();
+            if (!device) { gl=CreateRHIDevice(ERHIBackend::OpenGL,app.ContextGeneration(),error); device=gl.get(); }
+            if (!device) return;
+            FSceneRenderer renderer(*device); renderer.Init();
+            FRHITextureDesc desc; desc.width=320; desc.height=240; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+            auto target=device->CreateTexture(desc);
+            if (!target) { error="final target allocation failed"; renderer.Shutdown(); return; }
+            if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error="Vulkan frame unavailable"; renderer.Shutdown(); return; }
+            success=renderer.RenderFinalForComparison(scene,*target,quality,error);
+            if (app.VulkanDevice()) { app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle(); }
+            if(success) {
+                auto readback=std::make_shared<FRHIReadbackResult>();
+                device->ReadbackTexture(*target,[readback](FRHIReadbackResult&& result) { *readback=std::move(result); });
+                device->FlushReadbacks(); success=readback->ok;
+                if(success) pixels=std::move(readback->bytes);
+                else error=readback->error.empty() ? "final readback did not complete" : readback->error;
+            }
+            const auto stats=renderer.Stats();
+            if(success && sceneName=="8" && (stats.geometryUploads!=1 || stats.hardwareDrawCalls!=1 || stats.instancesDrawn!=1000)) {
+                success=false; error="shared mesh did not produce one upload and one 1000-instance draw";
+            }
+            std::printf("[RHI final scene] uploads=%llu base-draws=%llu instances=%llu\n",(unsigned long long)stats.geometryUploads,(unsigned long long)stats.hardwareDrawCalls,(unsigned long long)stats.instancesDrawn);
+            renderer.Shutdown();
+          } catch (const std::exception& e) { error=e.what(); success=false; }
+        });
+        FlushRenderingCommands();
+        if(success && pixels.size()==320u*240u*4u) {
+            const auto root=std::filesystem::u8path(output); std::ofstream file(root/"final.bin",std::ios::binary);
+            file.write(reinterpret_cast<const char*>(pixels.data()),static_cast<std::streamsize>(pixels.size()));
+            success=bool(file) && stbi_write_png((root/"final.png").string().c_str(),320,240,4,pixels.data(),320*4)!=0;
+        } else if(success) { success=false; error="final readback size mismatch"; }
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) { success=false; error="Vulkan validation messages"; }
+        std::printf("[RHI final comparison] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str());
+        return success ? 0 : 1;
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) { std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0; }
+        std::fprintf(stderr,"final comparison failed: %s\n",e.what()); if(started) try { loop.Exit(); } catch(...) {} return 1;
+    }
+}
+
+
+static int RunEditorCompare(int argc, char** argv) {
+    const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
+    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false;
+    for (int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if (arg.rfind("--capture=",0)==0) capturePath=arg.substr(10);
+        else if (arg.rfind("--vk-capture=",0)==0) capturePath=arg.substr(13);
+        else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if (arg=="--thread=0") threaded=false;
+        else if (arg=="--thread=1") threaded=true;
+        else if (arg=="--rt-toggle") rtToggle=true;
+        else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
+    }
+    if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
+    if(resizeSmoke && !threaded) { std::fprintf(stderr,"resize smoke requires render thread On\n"); return 2; }
+    const auto root=std::filesystem::absolute(std::filesystem::u8path(output));
+    if(capturePath.empty()) capturePath=(root/"editor.png").string();
+    else capturePath=std::filesystem::absolute(std::filesystem::u8path(capturePath)).string();
+    std::filesystem::create_directories(root/"work"/"Content");
+    std::filesystem::create_directories(root/"work"/"Config");
+    const auto oldPath=std::filesystem::current_path();
+    struct Restore { std::filesystem::path path; int argc; char** argv; ~Restore(){std::filesystem::current_path(path); __argc=argc; __argv=argv;} } restore{oldPath,__argc,__argv};
+    std::vector<char*> rawArgs(__argv,__argv+__argc); rawArgs.push_back(nullptr);
+    __argc=static_cast<int>(rawArgs.size()-1); __argv=rawArgs.data();
+    std::filesystem::current_path(root/"work");
+    FRenderThreadTestEditor app;
+    if(!app.Init(1280,800,"Editor comparison")) return 1;
+    const bool requestedVulkan=RequestedVulkan(true);
+    if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
+        std::fprintf(stderr,"editor comparison: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) throw std::runtime_error("editor initialization failed"); started=true;
+        if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+            const bool unavailable=VulkanDeviceUnavailable(app);
+            loop.Exit(); started=false;
+            if (unavailable) { std::printf("SKIP: Vulkan backend unavailable after initialization\n"); return 0; }
+            throw std::runtime_error("Vulkan editor fell back to OpenGL");
+        }
+        FEditorDeletionTestAccess::PrepareComparison(app);
+        for(int i=0;i<3;++i) loop.Tick();
+        if(rtToggle) {
+            if(!app.VulkanDevice()) throw std::runtime_error("RT toggle requires Vulkan");
+            FEditorDeletionTestAccess::SetVulkanRayTracing(app,true);
+            for(int i=0;i<5;++i) loop.Tick();
+            FlushRenderingCommands();
+            const auto enabled=app.RendererStats();
+            FEditorDeletionTestAccess::SetVulkanRayTracing(app,false);
+            for(int i=0;i<5;++i) loop.Tick();
+            FlushRenderingCommands();
+            const auto disabled=app.RendererStats();
+            std::printf("[Editor RT toggle] on-dispatches=%llu off-dispatch-delta=%llu\n",
+                (unsigned long long)enabled.rayDispatches,
+                (unsigned long long)(disabled.rayDispatches-enabled.rayDispatches));
+            if(!enabled.rayDispatches || disabled.rayDispatches!=enabled.rayDispatches)
+                throw std::runtime_error("editor RT on/off dispatch contract failed");
+        }
+        int panelChanges=0, previousWidth=-1;
+        if(resizeSmoke) {
+            if(!app.VulkanDevice()) throw std::runtime_error("resize smoke requires Vulkan");
+            { int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h); previousWidth=w; }
+            for(int i=0;i<10;++i) {
+                FEditorDeletionTestAccess::ResizeComparisonPanel(app,180.f+float(i%2)*140.f);
+                loop.Tick(); loop.Tick(); FlushRenderingCommands();
+                int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h);
+                if(previousWidth>=0 && w!=previousWidth) ++panelChanges;
+                previousWidth=w;
+            }
+            int initialWidth=0, initialHeight=0, resizedWidth=0, resizedHeight=0;
+            glfwGetFramebufferSize(app.Window(),&initialWidth,&initialHeight);
+            glfwSetWindowSize(app.Window(),1000,700); loop.Tick(); loop.Tick();
+            glfwGetFramebufferSize(app.Window(),&resizedWidth,&resizedHeight);
+            glfwIconifyWindow(app.Window()); loop.Tick(); loop.Tick();
+            const bool iconified=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_TRUE;
+            const auto minimizedFrames=app.VulkanMinimizedFrameCount();
+            glfwRestoreWindow(app.Window()); loop.Tick(); loop.Tick(); loop.Tick();
+            const bool restored=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_FALSE;
+            std::printf("[Editor resize] panel-changes=%d iconified=%d restored=%d\n",panelChanges,iconified,restored);
+            std::printf("[Editor resize] framebuffer=%dx%d->%dx%d minimized-frames=%u\n",initialWidth,initialHeight,resizedWidth,resizedHeight,minimizedFrames);
+            if(panelChanges!=10 || !iconified || !restored || resizedWidth<=0 || resizedHeight<=0 ||
+                (initialWidth==resizedWidth && initialHeight==resizedHeight) || minimizedFrames==0)
+                throw std::runtime_error("editor resize/minimize actions failed");
+        }
+        auto screenshot=app.RequestScreenshot(capturePath); loop.Tick(); std::string captureError;
+        if(!app.FlushScreenshots(screenshot,captureError)) throw std::runtime_error("screenshot capture failed: "+captureError);
+        FlushRenderingCommands();
+        int width=0,height=0,x=0,y=0,w=0,h=0;
+        glfwGetFramebufferSize(app.Window(),&width,&height);
+        FEditorDeletionTestAccess::ComparisonRect(app,x,y,w,h);
+        if(width<=0 || height<=0 || w<=0 || h<=0 || x<0 || y<0 || x+w>width || y+h>height)
+            throw std::runtime_error("invalid editor viewport rectangle");
+        std::vector<unsigned char> pixels;
+        std::string error;
+        int pw=0,ph=0,channels=0; auto* image=stbi_load(capturePath.c_str(),&pw,&ph,&channels,4);
+        if(!image || pw!=width || ph!=height) { if(image) stbi_image_free(image); throw std::runtime_error("invalid screenshot capture"); }
+        pixels.assign(image,image+static_cast<std::size_t>(width)*height*4); stbi_image_free(image);
+        std::ofstream bin(root/"editor.bin",std::ios::binary); bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+        std::ofstream meta(root/"viewport.txt"); meta<<width<<' '<<height<<' '<<x<<' '<<y<<' '<<w<<' '<<h<<'\n';
+        if(!bin || !meta) throw std::runtime_error("editor comparison output failed");
+        if(resizeSmoke) {
+            FEditorDeletionTestAccess::ReleaseComparisonTarget(app);
+            FImGuiTextureStats textureStats;
+            auto* device=app.VulkanDevice();
+            SubmitRenderingCommand("DrainEditorDescriptors",[&] {
+                auto* renderer=FImGuiVulkanRenderer::ActiveFor(*device);
+                if(!renderer) return;
+                for(int i=0;i<4;++i) {
+                    if(device->BeginFrame()) { renderer->NewFrame(); const float black[4]={0,0,0,1}; device->ClearAndPresent(black); }
+                }
+                textureStats=renderer->TextureStats();
+            }); FlushRenderingCommands();
+            std::printf("[Editor resize] descriptors registered=%llu released=%llu live=%llu pending=%llu\n",
+                (unsigned long long)textureStats.registered,(unsigned long long)textureStats.released,
+                (unsigned long long)textureStats.live,(unsigned long long)textureStats.pending);
+            if(textureStats.registered<11 || textureStats.registered!=textureStats.released || textureStats.live || textureStats.pending)
+                throw std::runtime_error("editor descriptor lifetime mismatch");
+        }
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        std::printf("[Editor comparison] %s validation=%u size=%dx%d viewport=%d,%d,%d,%d\n",validation ? "FAIL":"PASS",validation,width,height,x,y,w,h);
+        return validation ? 1 : 0;
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(app)) {std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;}
+        std::fprintf(stderr,"editor comparison failed: %s\n",e.what()); if(started) try{loop.Exit();}catch(...){} return 1;
+    }
+}
+
 int main(int argc, char** argv)
 {
-    const std::string arg = (argc > 1) ? argv[1] : "";
+    std::vector<char*> filtered;
+    filtered.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i)
+        if (i == 0 || std::string(argv[i]).rfind("--rhi=", 0) != 0) filtered.push_back(argv[i]);
+    argc = static_cast<int>(filtered.size());
+    filtered.push_back(nullptr);
+    argv = filtered.data();
+    std::vector<char*> ordinaryArgs;
+    for(int i=0;i<argc;++i) {
+        const std::string value(argv[i]);
+        if(i==0 || (value.rfind("--capture=",0)!=0 && value.rfind("--vk-capture=",0)!=0 && value!="--vulkan-force-unavailable")) ordinaryArgs.push_back(argv[i]);
+    }
+    const std::string arg = ordinaryArgs.size()>1 ? ordinaryArgs[1] : "";
+    const auto positionalCount=ordinaryArgs.size();
+    // Keep capture options available to special-mode parsers, after the mode and positional arguments.
+    for(int i=1;i<argc;++i) {
+        const std::string value(argv[i]);
+        if(value.rfind("--capture=",0)==0 || value.rfind("--vk-capture=",0)==0) ordinaryArgs.push_back(argv[i]);
+    }
+    const int modeArgc=static_cast<int>(ordinaryArgs.size());
+    ordinaryArgs.push_back(nullptr);
+    char** const modeArgv=ordinaryArgs.data();
+    if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
+    if (arg == "--vulkan-sync-validation-probe") return RunVulkanSyncValidationProbe();
+    if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
+    if (arg == "--rhi-cube-compare") return RunRHICubeCompare(modeArgc, modeArgv);
+    if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(modeArgc, modeArgv);
+    if (arg == "--rhi-final-compare") return RunRHIFinalCompare(modeArgc, modeArgv);
+    if (arg == "--ray-scene-capture") return RunRaySceneCapture(modeArgc, modeArgv);
+    if (arg == "--vulkan-ray-counters") return RunVulkanRayCounters(modeArgc, modeArgv);
+    if (arg == "--vulkan-smoke") return RunVulkanSmoke(modeArgc, modeArgv);
+    if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
+    struct FForcedGLArgs {
+        int oldCount = __argc;
+        char** oldArgs = __argv;
+        char gl[9] = "--rhi=gl";
+        std::vector<char*> args;
+        void enable() {
+            args.assign(oldArgs, oldArgs + oldCount);
+            args.push_back(gl);
+            args.push_back(nullptr);
+            __argc = static_cast<int>(args.size()) - 1;
+            __argv = args.data();
+        }
+        ~FForcedGLArgs() { __argc = oldCount; __argv = oldArgs; }
+    } forcedArgs;
+    if (arg == "--render-thread-selftest" || arg == "--render-thread-evidence" || arg == "--render-thread-default-evidence") forcedArgs.enable();
+    if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
+    if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(modeArgc, modeArgv);
+    if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
+    if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();
+    if (arg == "--hw6" || arg == "--demo" || arg == "--render-performance-selftest" || arg == "--ray-compute-init-selftest" ||
+        arg == "--deprecated-raytracer-lifecycle-selftest" || arg == "--raster-lighting-baseline" ||
+        arg.rfind("--hw-raster-selftest=", 0) == 0 || arg.rfind("--raster-lighting-selftest=", 0) == 0 ||
+        arg.rfind("--ray-effects-selftest=", 0) == 0) {
+        FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+        forcedArgs.enable();
+        std::printf("[Test] legacy GL gate render thread Off; OpenGL forced\n");
+    }
     if (arg == "--render-performance-selftest") return RunRenderPerformanceGates();
     if (arg == "--ray-compute-init-selftest") return RunComputeInitGate();
     if (arg == "--deprecated-raytracer-lifecycle-selftest")
@@ -6211,26 +8224,28 @@ int main(int argc, char** argv)
     {
         HW6Demo app;
         if (!app.Init(1024, 1024, "HW6:  1=Flat  2=Gouraud  3=Phong")) return -1;
-        return app.Run();
+        return GuardedMain(app, argc, argv);
     }
 
     if (arg == "--demo")          // mesh-mode demo (keys 1-6)
     {
         MeshDemo app;
         if (!app.Init(1024, 1024, "Mesh: 1=raster 2=RT 3=depth 4=hybrid 5=OBJ 6=FBX")) return -1;
-        return app.Run();
+        return GuardedMain(app, argc, argv);
     }
 
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
     {
-        const std::string worldPath = (argc > 2) ? argv[2] : "Content/EditorWorld.world";
+        const std::string worldPath = (positionalCount > 2 && std::string(modeArgv[2]).rfind("--",0)!=0) ? modeArgv[2] : "Content/EditorWorld.world";
+        if (modeArgc > 3 && std::any_of(modeArgv+3,modeArgv+modeArgc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
+            return RunVulkanGameSmoke(worldPath,modeArgc,modeArgv);
         GameEngine game(worldPath);
         if (!game.Init(1280, 800, "Game")) return -1;
-        return game.Run();
+        return GuardedMain(game, argc, argv);
     }
 
     // default: the ImGui editor (page 7)
     EditorEngine editor;
     if (!editor.Init(1280, 800, "MyEngine Editor")) return -1;
-    return editor.Run();
+    return GuardedMain(editor, argc, argv);
 }

@@ -7,7 +7,7 @@ This is the current rendering and submission map. Earlier design plans are histo
 `internalSize = outputSize * SSAA`, where SSAA is 1 or 2. Every scene-space pass uses the internal size; only the last pass resolves to output size.
 
 ```text
-UHardwareRasterizer::RenderGeometry
+UHardwareRasterizer::RenderDepthPrePass -> RenderBasePass
   -> UHardwareGBuffer (coverage/position, geometric normal + ambient.r,
      shading normal/model, albedo/shininess, specular/mirror,
      exact object/material identity, precomputed direct + ambient.g,
@@ -82,26 +82,35 @@ The Editor route uses an offscreen texture destination:
 ```text
 Engine::Run (Editor role) -> EditorEngine::OnStartup
   -> worldRenderer_.Init + local Developer Settings + editor world load/build
-frame -> EditorEngine::Render -> DrawUI -> DrawViewport
+frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
   -> choose ActiveWorld and Editor/PIE quality -> update camera
   -> viewportTarget_.Resize -> ResolveRayTracingBackend
   -> Developer override controller (None -> normal callback)
-  -> UWorldRenderer::Render
-     -> normalize hardware primary -> BuildRenderPipelinePlan
+  -> FSceneRenderer::Render
      -> ExtractRenderScene (one immutable snapshot)
+     -> normalize hardware primary and suppress RT for Flat/Gouraud
+     -> BuildRenderPipelinePlan
      -> FRenderTarget::Begin (save caller FBO/viewport)
      -> FHardwareWorldRenderExecutor::Execute
+        -> FOpenGLCommandList (FOpenGLStateScope saves external GL state)
         -> UGPUMeshCache::BeginFrame -> PrepareEnvironment -> UHardwareGBuffer::Resize
-        -> UHardwareRasterizer::RenderGeometry
-           -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
-        -> URasterLightingPass::Render
-        -> optional FRayEffectsScheduler::Execute
+        -> DepthPrePass: UHardwareRasterizer::RenderDepthPrePass
+        -> HardwareGBuffer: RenderBasePass -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
+        -> RasterLighting: URasterLightingPass::Render
+        -> close command list before the direct-GL ray backend
+        -> optional RayTracedEffects: FRayEffectsScheduler::Execute
            -> factory -> GL33 fragment or GL43 Compute secondary backend
-        -> URayEffectsReconstruction::Reconstruct
-        -> UHybridPresentationPass::CompositeHDR -> Present -> target
+           -> URayEffectsReconstruction::Reconstruct
+        -> Composite: new command list -> UHybridPresentationPass::CompositeHDR
+        -> close command list -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
-  -> ImGui::Image(viewportTarget_.ColorTexture())
+  -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
+     -> ImGui::Image(viewportTarget_.ColorTexture())
 ```
+
+`Engine/RHI` defines the device, resource, pipeline and command-list interfaces; `Engine/RHI/OpenGL` implements them for OpenGL. `FOpenGLStateScope` is the external GL state boundary for a command list. Lists are closed while the ray backend runs and before the legacy Present call, so those direct-GL paths do not inherit an open list's state.
+
+`UMesh` owns its `FMeshRenderData`, including its RHI buffers. Destruction queues GPU resource release; the queue drains with the active context and abandons names from a different context generation. `UGPUMeshCache` provides lookup and statistics, not frame-age ownership: `ReleaseUnused` prunes expired owners and does not evict a live mesh merely because it was unused in a frame. `residentResources` counts live unique mesh entries currently known to the cache.
 
 The Game route loads the saved world and uses the backbuffer:
 
@@ -111,10 +120,10 @@ Template Game main or Editor executable --game <world>
      -> GameEngine::OnStartup (renderer + Game quality)
      -> Engine::BootWorld -> GameEngine::WorldSetting / project StartupWorld
         -> FWorldSerializer -> script subsystem -> UWorld::BeginPlay
-frame -> world Tick -> GameEngine::Render
+frame -> world Tick -> GameEngine::Render -> FGameViewportClient::Draw
   -> camera/frustum + backbufferTarget_.Resize
   -> ResolveRayTracingBackend(world named features)
-  -> UWorldRenderer::Render -> same extraction/planner/cache/G-buffer/
+  -> FSceneRenderer::Render -> same extraction/planner/cache/G-buffer/
      raster lighting/optional scheduler/backend/composite chain above
   -> default framebuffer -> swap
 exit -> world EndPlay -> GameEngine::OnShutdown -> subsystem shutdown
@@ -126,7 +135,7 @@ The explicit Developer override branch is:
 
 ```text
 Editor DeveloperSettingsPanel -> FDeveloperSettings -> FDeveloperOverrideController
-  -> None: invoke shared UWorldRenderer normal callback
+  -> None: invoke shared FSceneRenderer normal callback
   -> SoftwareRasterizer / PureGPURayTracer:
      CreateDeveloperWorldRenderRoute -> FDeprecatedWorldRenderExecutor
      -> legacy implementation; readiness check and isolated teardown
@@ -134,13 +143,21 @@ Editor DeveloperSettingsPanel -> FDeveloperSettings -> FDeveloperOverrideControl
 
 Deprecated CPU software raster, whole-frame `UMeshRayTracer`, and CPU-G-buffer `UHybridPass` are educational/regression implementations. The hybrid implementation has no third Developer override. Normal Editor/Game settings cannot select these old modes. Override failure disables the route with a diagnostic; the following valid frame returns to hardware rendering.
 
+## Remaining direct GL
+
+- Raster and lighting initialization and resize retain native framebuffer and texture creation, attachment and cleanup, including `GL_MAX_*` limit queries. The native framebuffer contract remains in use.
+- Lighting still uploads and replaces HDRI textures directly. These lifecycle and upload operations are outside the per-frame RHI draw path.
+- The mesh upload adapter obtains vertex and index buffers through `FRHIDevice`; it keeps a compatibility VAO for native-handle checks.
+- Shared Present still uses direct GL for its program, vertex array, state and final draw. The deprecated `UHybridPass` also keeps its existing direct-GL path.
+- RHI's OpenGL implementation necessarily issues GL calls. Moving framebuffer lifecycle to transient RHI resources is future work.
+
 ## Shading, extraction and reuse
 
 Flat evaluates a face-oriented/precomputed lighting result; Gouraud interpolates vertex lighting; Phong uses interpolated normals for per-pixel lighting. G-buffer semantics retain position/coverage, geometric and shading normals/model, albedo/shininess, specular/mirror, object/material identity, precomputed lighting and emissive, plus depth. Materials resolve component overrides, shared assets and mesh material slots. Textures, wrap behavior and component UV tiling remain part of that path. Multiple point lights contribute subject to measured device limits; truncation warns. Environment/HDRI provides sky and ambient radiance; ray GI/reflections/shadows add the selected secondary contribution.
 
 `UMesh::AssetId` is an immutable cache key and `GeometryRevision` is an explicit invalidation signal. Generators/importers finalize geometry. Call `MarkGeometryDirty` or `FinalizeGeometry` after edits; changing transforms or materials does not imply changing vertices/indices. `Material::RuntimeRevision` is likewise runtime-only and monotonic. Engine loaders, imports, editor commits, and cache replacements call `MarkRuntimeDirty`; code that mutates the currently public `texData`, dimensions, channels, or texture metadata directly must call it after the mutation. Raster and ray steady-frame signatures use this revision plus identity, dimensions, channels, path, and file timestamp, and never scan texture payload bytes. No per-frame geometry hash or readback is used. Extraction borrows large texture and triangle-slot arrays for the duration of one render call while copying scalar/transform state.
 
-The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one indexed draw per instance. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry can require multiple contiguous-material draws.
+The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one instanced indexed BasePass draw and one depth-only batch for opaque geometry. `instancesDrawn` counts the submitted BasePass instances, while `hardwareDrawCalls` counts actual calls and `instanceBufferUploads` counts per-pass instance uploads separately from geometry uploads. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry uses one draw per compatible section and texture; translucent instances remain individually ordered back-to-front.
 
 Ray scene caching similarly keeps one mesh-local BLAS per identity/revision and separates instance, material and output-size updates. RT master off has no ray pass; turning it off after use stops work while previously created resources may stay cached. Geometry, material, HDRI, ray outputs and target attachments are released by their owning objects. Context changes invalidate generation-labelled GL names; renderers reject mismatched target generations.
 
@@ -171,7 +188,9 @@ Defaults and accepted ranges are:
 
 ## Telemetry and verification
 
-Read `UWorldRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger. These getters expose read-only snapshots; they do not change render decisions or perform GL reads. Keep a value copy before the next frame to compare deltas.
+Read `FSceneRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger. These getters expose read-only snapshots; they do not change render decisions or perform GL reads. Keep a value copy before the next frame to compare deltas.
+
+With `r.RenderThread=1`, `gameThreadMs`, `renderThreadMs`, and `overlapMs` describe the latest completed frame and `renderThreadFrames` counts completed render-thread frames. The game thread constructs the world snapshot and ImGui frame; the render thread owns the context and executes the copied draw data and swap. The default is On; `[Render] RenderThread=0` selects Off.
 
 | Counter group | Meaning |
 |---|---|
@@ -188,7 +207,7 @@ Read `UWorldRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger.
 | `cpuFramebufferGenerations`, `cpuReadbacks`, `cpuFramebufferUploads` | Zero in every normal hardware frame. |
 | `activeRayBackend`, `backendReason` | Effective backend and selected/fallback/disable/failure explanation. |
 
-`--render-performance-selftest` uses real OpenGL and production UWorldRenderer, tests 1/100/1000 shared cubes, raster/Compatible/Auto routes, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
+`--render-performance-selftest` uses real OpenGL and production FSceneRenderer, tests 1/100/1000 shared cubes, raster/Compatible/Auto routes, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
 
 From repository root after `Engine.sln Debug|Win32`:
 
@@ -225,7 +244,9 @@ Paths are relative to the repository root; paired headers define the contracts i
 | `Engine/Render/FGraphicsCapabilities.cpp/.h`, `FGL43ComputeApi.cpp/.h` | Actual driver capabilities, backend policy and Compute entry-point validation. |
 | `Engine/Editor/EditorEngine.cpp/.h` | AddActor, camera, clone/Play/Stop, viewport and shared renderer call. |
 | `Engine/Framework/GameEngine.cpp/.h` | Saved-world runtime, quality, shared renderer/backbuffer call. |
-| `Engine/Render/UWorldRenderer.cpp/.h` | One scene extraction, normal hardware executor, optional scheduler, aggregate telemetry. |
+| `Engine/Render/FSceneRenderer.cpp/.h` | One scene extraction, normal hardware executor, optional scheduler, aggregate telemetry. |
+| `Engine/Render/RenderingThread.cpp/.h`, `Engine/Framework/FEngineLoop.cpp` | Render command queue, context handoff, per-frame timing, and ordered present. |
+| `Engine/Editor/FUIApplication.cpp` | Game-thread ImGui construction and copied draw data for render-thread execution. |
 | `Engine/Render/FRenderFeatures.h`, `FRenderQuality.h`, `FRenderPipelinePlan.cpp/.h` | Named feature/quality contract and ordered pass plan. |
 | `Engine/Render/FRenderScene.cpp/.h`, `FRenderOutputs.h` | Immutable per-call scene and backend-neutral output semantics. |
 | `Engine/Render/UGPUMeshCache.cpp/.h`, `FGPUMeshResource.h` | Identity/revision cache, upload adapter, ownership counters. |
@@ -247,7 +268,7 @@ Paths are relative to the repository root; paired headers define the contracts i
 | `Scripts/GenerateProject.ps1`, `Template/Template.vcxproj`, `Template/Package.ps1` | Independent Editor/Game artifacts, linked/package paths, Lua packaging. |
 | `Test/RenderPerformanceInvariantTest.cpp`, `RunStandaloneTests.ps1`, `RunStandaloneRunnerSelfTest.ps1`, `main.cpp`, `Fixtures/box.fbx` | Structural tests, standalone/failure-cleanup recipes, real-GL gates and deterministic import fixture. |
 
-Assignment item 1, cube creation/draw: `EditorEngine::AddActor("Cube", name)` -> `UMesh::GenerateCube` -> `UMeshComponent`/`AActor` -> `UWorld::Spawn` -> `ExtractRenderScene` -> `UWorldRenderer::Render` -> `UHardwareRasterizer::RenderGeometry` -> `UGPUMeshCache::Acquire` -> `glDrawElements`. Item 2, multiple cubes: Actor list -> one immutable extraction -> shared cache for shared asset identities -> one indexed draw per cube instance. Item 3, current click action: viewport selection reaches `EditorEngine::PickActor`; clicking Add/Cube uses `camera.eye + normalize(-camera.w) * 8`, then follows the draw path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click ray selection and camera-forward Add are not a completed literal click-position rubric.
+Assignment item 1, cube creation/draw: `EditorEngine::AddActor("Cube", name)` -> `UMesh::GenerateCube` -> `UMeshComponent`/`AActor` -> `UWorld::Spawn` -> `ExtractRenderScene` -> `FSceneRenderer::Render` -> `UHardwareRasterizer::RenderGeometry` -> `UGPUMeshCache::Acquire` -> `glDrawElementsInstanced`. Item 2, multiple cubes: Actor list -> one immutable extraction -> shared cache for shared asset identities -> one indexed draw per compatible section batch. Item 3, current click action: viewport selection reaches `EditorEngine::PickActor`; clicking Add/Cube uses `camera.eye + normalize(-camera.w) * 8`, then follows the draw path above. **Arbitrary viewport-surface click-position placement is not implemented by this migration.** Left-click ray selection and camera-forward Add are not a completed literal click-position rubric.
 
 Rotation is authored in C++ `AActor::Tick`, reached through `UWorld::Tick`. The Actor-only Lua milestone exposes `Engine.Log` only. Its lifecycle pointer is `Engine::Run/BootWorld` (or Editor CopyWorld/OnPlay) -> `UWorld::BeginPlay/Tick/EndPlay` -> `AActor::Dispatch*` -> `UScriptComponent` -> isolated `FLuaScriptInstance` callbacks. World format 3 preserves script attachment configuration; VM/closures are runtime-only. See [Lua Actor scripting](../scripting/lua-actor-scripting.md).
 

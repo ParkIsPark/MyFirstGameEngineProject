@@ -1,11 +1,16 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Engine\Render\OpenGL"><UniqueIdentifier>{14F2372B-DBDA-467F-824A-14A3A0CF60EE}</UniqueIdentifier></Filter>
+
     <Filter Include="Engine">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000000}</UniqueIdentifier>
     </Filter>
     <Filter Include="Engine\Framework">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000001}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Math">
+      <UniqueIdentifier>{997967a4-208c-4ed3-8d61-3249c60581bf}</UniqueIdentifier>
     </Filter>
     <Filter Include="Engine\Core">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000002}</UniqueIdentifier>
@@ -19,6 +24,11 @@
     <Filter Include="Engine\Rasterizer">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000005}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\volk"><UniqueIdentifier>{2D6DB2E6-AF07-4DC1-A38F-B4C314197222}</UniqueIdentifier></Filter>
+    <Filter Include="ThirdParty\SPIRV-Reflect"><UniqueIdentifier>{48EA197E-CC81-47B1-BDE7-AF3F4A989603}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI"><UniqueIdentifier>{E3B5943D-31A0-4B60-92C0-CC28E4888150}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI\OpenGL"><UniqueIdentifier>{A4C573F0-88F5-4A08-B9E2-23EFD7B2C341}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\Render\RDG"><UniqueIdentifier>{F78EB5E6-0A9C-468E-B3AC-16CC2F26C64F}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Render">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000006}</UniqueIdentifier>
     </Filter>
@@ -52,6 +62,7 @@
     <Filter Include="Engine\Physics">
       <UniqueIdentifier>{20000000-0000-0000-0000-00000000000f}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Input"><UniqueIdentifier>{C1A56C7F-78DC-4F25-8EF2-A4F3A2012D78}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Player">
       <UniqueIdentifier>{20000000-0000-0000-0000-000000000010}</UniqueIdentifier>
     </Filter>
@@ -72,6 +83,10 @@
     <ClCompile Include="Engine\Framework\BuildManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="Engine\Framework\FProjectDescriptor.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="Engine\Framework\USubsystemManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="Engine\Framework\FEngineLoop.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="Engine\Framework\UAudioSubsystem.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="Engine\Player\ASpectatorCamera.cpp"><Filter>Engine\Player</Filter></ClCompile>
+    <ClCompile Include="Engine\Input\FInputState.cpp"><Filter>Engine\Input</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -80,6 +95,7 @@
     <ClCompile Include="Engine\Script\UScriptComponent.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <!-- Core -->
     <ClCompile Include="Engine\Core\FFeatureLifecycle.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="Engine\Core\FEnginePaths.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Core\UScene.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Core\UPostProcessFilter.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <!-- World -->
@@ -92,40 +108,57 @@
     <ClCompile Include="Engine\Mesh\Material.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\World\ACamera.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="Engine\World\UWorld.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\World\TickFunction.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\Threading\FTaskGraph.cpp"><Filter>Engine\Threading</Filter></ClCompile>
     <!-- Mesh -->
     <ClCompile Include="Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
+    <ClCompile Include="Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMeshComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <!-- Rasterizer -->
     <ClCompile Include="Engine\Rasterizer\FTransform.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
-    <ClCompile Include="Engine\Rasterizer\URasterizer.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\URasterizer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <!-- Render -->
     <ClCompile Include="Engine\Render\FGraphicsCapabilities.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderMath.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FTextureSamplingPolicy.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderQualitySettings.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Core\FConsoleManager.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FPrimitiveSceneProxy.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FMeshDrawCommand.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderHistory.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHardwareGBuffer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\URasterLightingPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHybridPresentationPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\IRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\FGL43ComputeApi.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\UGL33RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\UGL43RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\FGL43ComputeApi.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\UGL33RayTracingBackend.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\UGL43RayTracingBackend.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\UVulkanRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\RayTracing\FRaySceneCache.cpp"><Filter>Engine\RayTracing</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHardwareRasterizer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderTarget.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderPipelinePlan.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UGPUMeshCache.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\URenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\UWorldRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\URenderer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FSceneRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\RenderingThread.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\RDG\FRDGBuilder.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\RDG\FRDGResourcePool.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\RHIDeviceFactory.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <ClCompile Include="Engine\Render\USkyHDRI.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="Engine\Render\UHybridPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\UHybridPass.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <!-- RayTracing -->
-    <ClCompile Include="Engine\RayTracing\UMeshRayTracer.cpp"><Filter>Engine\RayTracing</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\OpenGL\UMeshRayTracer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <!-- Acceleration -->
     <ClCompile Include="Engine\Acceleration\BVH.cpp"><Filter>Engine\Acceleration</Filter></ClCompile>
     <!-- Import -->
@@ -133,6 +166,9 @@
     <ClCompile Include="Engine\Import\UFbxImporter.cpp"><Filter>Engine\Import</Filter></ClCompile>
     <!-- Editor -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FFileDialog.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -144,6 +180,7 @@
     <ClCompile Include="Engine\Editor\External\imgui\imgui_demo.cpp"><Filter>Engine\Editor\External\imgui</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\External\ImGuizmo\ImGuizmo.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <!-- Light -->
     <ClCompile Include="Engine\Light\ALight.cpp"><Filter>Engine\Light</Filter></ClCompile>
@@ -159,6 +196,12 @@
     <ClCompile Include="Engine\Player\UPlayerCharacter.cpp"><Filter>Engine\Player</Filter></ClCompile>
     <ClCompile Include="Engine\Player\UPlayerController.cpp"><Filter>Engine\Player</Filter></ClCompile>
     <!-- Lua 5.4.9 library -->
+    <ClCompile Include="ThirdParty\volk\volk.c"><Filter>ThirdParty\volk</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanDevice.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanShader.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanTexture.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="Engine\RHI\Vulkan\FVulkanDescriptors.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="ThirdParty\SPIRV-Reflect\spirv_reflect.c"><Filter>ThirdParty\SPIRV-Reflect</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lapi.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lauxlib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="ThirdParty\Lua\5.4.9\src\lbaselib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
@@ -194,15 +237,24 @@
   </ItemGroup>
   <ItemGroup>
     <!-- Framework -->
+    <ClInclude Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.h"><Filter>Engine\Editor\External\imgui\backends</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\Engine.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\GameEngine.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Framework\FViewportClient.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\BuildManager.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\FProjectDescriptor.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\USubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="Engine\Framework\USubsystemManager.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Framework\FEngineLoop.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Framework\UAudioSubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="Engine\Player\ASpectatorCamera.h"><Filter>Engine\Player</Filter></ClInclude>
+    <ClInclude Include="Engine\Input\FInputState.h"><Filter>Engine\Input</Filter></ClInclude>
     <!-- Core -->
     <ClInclude Include="Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\FFeatureLifecycle.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\FEnginePaths.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Math\FMath.h"><Filter>Engine\Math</Filter></ClInclude>
+    <ClInclude Include="Engine\Math\InterpCurve.h"><Filter>Engine\Math</Filter></ClInclude>
     <ClInclude Include="Engine\Core\UScene.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\UPostProcessFilter.h"><Filter>Engine\Core</Filter></ClInclude>
     <!-- World -->
@@ -214,37 +266,55 @@
     <ClInclude Include="Engine\Serialization\FIniFile.h"><Filter>Engine\Serialization</Filter></ClInclude>
     <ClInclude Include="Engine\World\ACamera.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="Engine\World\UWorld.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\Threading\FTaskGraph.h"><Filter>Engine\Threading</Filter></ClInclude>
     <!-- Mesh -->
     <ClInclude Include="Engine\Mesh\Vertex.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\Material.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMesh.h"><Filter>Engine\Mesh</Filter></ClInclude>
+    <ClInclude Include="Engine\Mesh\FMeshRenderData.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMaterial.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMeshComponent.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <!-- Rasterizer -->
     <ClInclude Include="Engine\Rasterizer\UFrameBuffer.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
     <ClInclude Include="Engine\Rasterizer\FTransform.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
-    <ClInclude Include="Engine\Rasterizer\URasterizer.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\URasterizer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\Rasterizer\UGBuffer.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
     <!-- Render -->
     <ClInclude Include="Engine\Render\FGraphicsCapabilities.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderMath.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FTextureSamplingPolicy.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderQualitySettings.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\FConsoleManager.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FRenderQualityCVars.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FScene.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FSceneView.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FPrimitiveSceneProxy.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FMeshDrawCommand.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RenderCommand.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderHistory.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\URayEffectsReconstruction.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHardwareGBuffer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\URasterLightingPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHybridPresentationPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\IRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\FRayEffectsBackendCommon.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\FGL43ComputeApi.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\UGL33RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\UGL43RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\FRayEffectsBackendCommon.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\FGL43ComputeApi.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\UGL33RayTracingBackend.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\UGL43RayTracingBackend.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\UVulkanRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\RayTracing\FRaySceneCache.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHardwareRasterizer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\HardwareRasterShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\Shaders\FShaderType.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\Shaders\FRayReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\Shaders\FGlobalShaderMap.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClCompile Include="Engine\Render\Shaders\FShaderType.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\Shaders\FRayReconstructionShaders.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\Shaders\FGlobalShaderMap.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClInclude Include="Engine\Render\Shaders\SharedLightingShaderSource.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RasterLightingShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\HybridPresentationShaders.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -252,19 +322,41 @@
     <ClInclude Include="Engine\Render\Shaders\RayEffectsReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RayEffectsComputeShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderTarget.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\FPixelUnpackGuard.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\FPixelUnpackGuard.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FGPUMeshResource.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderFeatures.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderPipelinePlan.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UGPUMeshCache.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\URenderer.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\UWorldRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\FDeprecatedWorldRenderExecutor.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\URenderer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FSceneRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RenderingThread.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RDG\RenderGraphDefinitions.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RDG\RenderGraphResources.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RDG\RenderGraphPass.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RDG\FRDGBuilder.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\RDG\FRDGResourcePool.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanShader.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanTexture.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\Vulkan\FVulkanDescriptors.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="include\stb_image_write.h"></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\RHIDeviceFactory.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLDevice.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLCommandList.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLStateScope.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\RHI\OpenGL\FOpenGLPipeline.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\Render\USkyHDRI.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\EShadingModel.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderShowFlag.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="Engine\Render\UHybridPass.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\UHybridPass.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <!-- RayTracing -->
-    <ClInclude Include="Engine\RayTracing\UMeshRayTracer.h"><Filter>Engine\RayTracing</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\OpenGL\UMeshRayTracer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="Engine\RayTracing\RTShading.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="Engine\RayTracing\URay.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <!-- Acceleration -->
@@ -276,6 +368,11 @@
     <ClInclude Include="Engine\Import\UFbxImporter.h"><Filter>Engine\Import</Filter></ClInclude>
     <!-- Editor -->
     <ClInclude Include="Engine\Editor\EditorEngine.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\UI\FEditorPanels.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\FUIApplication.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\FImGuiVulkanRenderer.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FEditorAssetWorkflow.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FFileDialog.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FProcess.h"><Filter>Engine\Editor</Filter></ClInclude>
@@ -315,4 +412,27 @@
     <ClInclude Include="Engine\Editor\DeveloperSettingsPanel.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClCompile Include="Engine\Editor\DeveloperSettingsPanel.cpp"><Filter>Engine\Editor</Filter></ClCompile>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\World\Tickable.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\Tickable.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\World\FTimerManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\FTimerManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\World\UWorldSubsystem.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="Engine\World\UWorldSubsystem.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="Engine\Editor\TickableEditorObject.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClInclude Include="Engine\Editor\TickableEditorObject.h"><Filter>Engine\Editor</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Scripts\CompileVulkanShaders.ps1" />
+    <None Include="Scripts\RemapVulkanBindings.cpp" />
+    <None Include="Shaders\Vulkan\manifest.json" />
+    <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="Shaders\Vulkan\ReflectionProbe.frag.glsl" />
+  </ItemGroup>
+  <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLContext.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLReconstructionState.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClCompile Include="Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile></ItemGroup>
 </Project>

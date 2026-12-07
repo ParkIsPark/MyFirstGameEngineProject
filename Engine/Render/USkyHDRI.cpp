@@ -1,6 +1,8 @@
 #include "USkyHDRI.h"
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#endif
 #include <cstdio>
 #include <cmath>
 
@@ -11,7 +13,9 @@ unsigned int USkyHDRI::GetOrLoad(const std::string& path)
 {
     if (path == loadedPath_) return tex_;     // already current (incl. both empty)
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (tex_) { glDeleteTextures(1, &tex_); tex_ = 0; }
+#endif
     cpu_.clear(); w_ = h_ = 0;
     loadedPath_ = path;
     if (path.empty()) return 0;
@@ -29,6 +33,7 @@ unsigned int USkyHDRI::GetOrLoad(const std::string& path)
         return 0;
     }
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     glGenTextures(1, &tex_);
     glBindTexture(GL_TEXTURE_2D, tex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB16F, w, h, 0, GL_RGB, GL_FLOAT, data);
@@ -37,6 +42,7 @@ unsigned int USkyHDRI::GetOrLoad(const std::string& path)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);          // equirect wraps in u
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glBindTexture(GL_TEXTURE_2D, 0);
+#endif
 
     cpu_.assign(data, data + (size_t)w * h * 3);   // keep a CPU copy for the rasterizer
     w_ = w; h_ = h;
@@ -61,7 +67,9 @@ glm::vec3 USkyHDRI::SampleDir(const glm::vec3& dir) const
 
 void USkyHDRI::Cleanup()
 {
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (tex_) { glDeleteTextures(1, &tex_); tex_ = 0; }
+#endif
     cpu_.clear(); w_ = h_ = 0;
     loadedPath_.clear();
 }

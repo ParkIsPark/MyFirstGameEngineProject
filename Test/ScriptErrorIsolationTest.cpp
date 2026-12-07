@@ -112,6 +112,7 @@ namespace
 
     struct CountingActor final : AActor
     {
+        CountingActor() { PrimaryActorTick.bCanEverTick = true; }
         int ticks = 0;
         void Tick(float) override { ++ticks; }
     };
@@ -208,23 +209,23 @@ namespace
             "optional missing callbacks remain non-errors");
 
         Check(HasContext(Find(output, "TASK8_BEGIN_SENTINEL"), "LifecycleActor",
-            "ScriptComponent[0]", "Content/Scripts/BeginError.lua", "BeginPlay",
+            "ScriptComponent[1]", "Content/Scripts/BeginError.lua", "BeginPlay",
             "TASK8_BEGIN_SENTINEL", "BeginError.lua:3"),
             "Begin diagnostic has actor component normalized path phase message and line");
         Check(HasContext(Find(output, "TASK8_TICK_SENTINEL"), "LifecycleActor",
-            "ScriptComponent[1]", "Content/Scripts/TickError.lua", "Tick",
+            "ScriptComponent[2]", "Content/Scripts/TickError.lua", "Tick",
             "TASK8_TICK_SENTINEL", "TickError.lua:7"),
             "Tick diagnostic has actor component normalized path phase message and line");
         Check(HasContext(Find(output, "TASK8_END_SENTINEL"), "LifecycleActor",
-            "ScriptComponent[2]", "Content/Scripts/EndError.lua", "EndPlay",
+            "ScriptComponent[3]", "Content/Scripts/EndError.lua", "EndPlay",
             "TASK8_END_SENTINEL", "EndError.lua:11"),
             "End diagnostic has actor component normalized path phase message and line");
         Check(HasContext(Find(output, "SyntaxError.lua"), "LifecycleActor",
-            "ScriptComponent[3]", "Content/Scripts/SyntaxError.lua", "load", "<eof>", ":3:"),
+            "ScriptComponent[4]", "Content/Scripts/SyntaxError.lua", "load", "<eof>", ":3:"),
             "syntax diagnostic has full load context and source line");
         const std::string* missing = Find(output, "Missing.lua");
         Check(missing && missing->find("Actor=\"LifecycleActor\"") != std::string::npos &&
-              missing->find("Component=ScriptComponent[4]") != std::string::npos &&
+              missing->find("Component=ScriptComponent[5]") != std::string::npos &&
               missing->find("Path=\"Content/Scripts/Missing.lua\"") != std::string::npos &&
               missing->find("Phase=load") != std::string::npos,
             "missing-file diagnostic has all available actionable context");

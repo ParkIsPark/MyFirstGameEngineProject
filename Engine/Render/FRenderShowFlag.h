@@ -1,5 +1,5 @@
 #pragma once
-#include "URasterizer.h"   // EShadingModel
+#include "EShadingModel.h"
 
 // ---------------------------------------------------------------------------
 // FRenderShowFlag (P4) — composable render options (Unreal show-flags style).

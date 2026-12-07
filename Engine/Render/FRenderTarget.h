@@ -1,11 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+
+class FRHITexture;
+class FRHIDevice;
 
 enum class ERenderTargetKind
 {
     DefaultFramebuffer,
     TextureViewport,
+    RHITexture,
 };
 
 struct FRenderTargetAttachments
@@ -13,6 +18,9 @@ struct FRenderTargetAttachments
     unsigned framebuffer = 0;
     unsigned colorTexture = 0;
     unsigned depthAttachment = 0;
+    std::shared_ptr<FRHITexture> colorResource;
+    std::shared_ptr<FRHITexture> depthResource;
+    std::shared_ptr<void> framebufferOwner;
 };
 
 struct FRenderTargetBindingState
@@ -55,10 +63,12 @@ public:
 
     static FRenderTarget DefaultFramebuffer(int width,
                                             int height,
-                                            std::uint64_t contextGeneration);
-    static FRenderTarget TextureViewport(int width,
+                                            std::uint64_t contextGeneration,
+                                            bool useGLAdapter = true);
+    static FRenderTarget TextureViewport(FRHIDevice& device, int width,
                                          int height,
                                          std::uint64_t contextGeneration);
+    static FRenderTarget ExternalTexture(FRHITexture& texture, std::uint64_t contextGeneration);
     static FRenderTarget TextureViewport(int width,
                                          int height,
                                          std::uint64_t contextGeneration,
@@ -71,8 +81,13 @@ public:
     ERenderTargetKind Kind() const { return kind_; }
     unsigned Identity() const { return attachments_.framebuffer; }
     unsigned ColorTexture() const { return attachments_.colorTexture; }
+    FRHITexture* ColorResource() const { return attachments_.colorResource.get(); }
+    FRHITexture* DepthResource() const { return attachments_.depthResource.get(); }
+    std::uint64_t UITextureHandle() const { return uiTextureHandle_; }
     unsigned OwnedAttachmentCount() const
     {
+        if (device_ && attachments_.colorResource && !attachments_.colorTexture)
+            return 1u + (attachments_.depthResource ? 1u : 0u);
         return (attachments_.framebuffer ? 1u : 0u) +
                (attachments_.colorTexture ? 1u : 0u) +
                (attachments_.depthAttachment ? 1u : 0u);
@@ -85,7 +100,7 @@ public:
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
 
-    // UWorldRenderer pairs Begin/End around every executor call. End restores
+    // FSceneRenderer pairs Begin/End around every executor call. End restores
     // the caller's independent read/draw framebuffers and viewport, including failures.
     bool Begin();
     void End() noexcept;
@@ -96,7 +111,7 @@ private:
                   int width,
                   int height,
                   std::uint64_t contextGeneration,
-                  IRenderTargetGLAdapter& adapter);
+                  IRenderTargetGLAdapter* adapter);
     bool AllocateTextureAttachments();
     void MoveFrom(FRenderTarget&& other) noexcept;
 
@@ -107,6 +122,9 @@ private:
     FRenderTargetAttachments attachments_;
     FRenderTargetBindingState priorBinding_;
     IRenderTargetGLAdapter* adapter_ = nullptr;
+    FRHIDevice* device_ = nullptr;
+    bool deviceUsesGL_ = false;
+    std::uint64_t uiTextureHandle_ = 0;
     bool bound_ = false;
     std::uint64_t resourceRevision_ = 0;
     std::uint64_t resourceAllocations_ = 0;

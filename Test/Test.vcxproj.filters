@@ -1,6 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <Filter Include="Engine\Render\OpenGL"><UniqueIdentifier>{56D71BFD-7CF5-4C95-A3FF-C12F5A101DDE}</UniqueIdentifier></Filter>
+
     <Filter Include="Source Files">
       <UniqueIdentifier>{ba03e055-4fa2-fce3-8a1c-d348547d379c}</UniqueIdentifier>
     </Filter>
@@ -9,6 +11,9 @@
     </Filter>
     <Filter Include="Engine\Acceleration">
       <UniqueIdentifier>{738587cc-c08a-88bd-b786-6dca3f9faf52}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Engine\Math">
+      <UniqueIdentifier>{d0780d5a-84a9-4108-8cd0-5b4613ce7c2c}</UniqueIdentifier>
     </Filter>
     <Filter Include="Engine\Core">
       <UniqueIdentifier>{d1d5b90d-0e7c-85fa-52be-fd2a1ae03299}</UniqueIdentifier>
@@ -40,6 +45,7 @@
     <Filter Include="Engine\Physics">
       <UniqueIdentifier>{f8a2c9c1-d61a-eef9-b50b-1c13d4f86b04}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Input"><UniqueIdentifier>{C1A56C7F-78DC-4F25-8EF2-A4F3A2012D78}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Player">
       <UniqueIdentifier>{1db1ccba-5a25-413e-f1dc-0d18576d429d}</UniqueIdentifier>
     </Filter>
@@ -49,9 +55,15 @@
     <Filter Include="Engine\RayTracing">
       <UniqueIdentifier>{f977c93a-4aa8-9f10-d395-ee0f27287a50}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ThirdParty\volk"><UniqueIdentifier>{2D6DB2E6-AF07-4DC1-A38F-B4C314197222}</UniqueIdentifier></Filter>
+    <Filter Include="ThirdParty\SPIRV-Reflect"><UniqueIdentifier>{48EA197E-CC81-47B1-BDE7-AF3F4A989603}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI"><UniqueIdentifier>{E3B5943D-31A0-4B60-92C0-CC28E4888150}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\RHI\OpenGL"><UniqueIdentifier>{A4C573F0-88F5-4A08-B9E2-23EFD7B2C341}</UniqueIdentifier></Filter>
+    <Filter Include="Engine\Render\RDG"><UniqueIdentifier>{F78EB5E6-0A9C-468E-B3AC-16CC2F26C64F}</UniqueIdentifier></Filter>
     <Filter Include="Engine\Render">
       <UniqueIdentifier>{626481ee-70b5-c0ad-0327-166d6d3e258d}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Engine\Threading"><UniqueIdentifier>{79F5E59F-4DB0-437B-9C27-A3E743D04AF5}</UniqueIdentifier></Filter>
     <Filter Include="Engine\World">
       <UniqueIdentifier>{2e4a983f-76d8-e7e4-3a36-23b0db53093a}</UniqueIdentifier>
     </Filter>
@@ -68,41 +80,59 @@
   <ItemGroup>
     <ClCompile Include="main.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FEnginePaths.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Core\UScene.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\URasterizer.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderMath.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URasterLightingPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FGL43ComputeApi.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UGL33RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UGL43RayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL33RayTracingBackend.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL43RayTracingBackend.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UVulkanRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\RayTracing\FRaySceneCache.cpp"><Filter>Engine\RayTracing</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareRasterizer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderTarget.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderPipelinePlan.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\URenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UWorldRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RenderingThread.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.cpp"><Filter>Engine\Render\RDG</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\RHIDeviceFactory.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><Filter>Engine\RHI\OpenGL</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp"><Filter>Engine\Render</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UHybridPass.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Acceleration\BVH.cpp"><Filter>Engine\Acceleration</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Import\UObjImporter.cpp"><Filter>Engine\Import</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Import\UFbxImporter.cpp"><Filter>Engine\Import</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorAssetWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorScriptWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FFileDialog.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -114,12 +144,17 @@
     <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_demo.cpp"><Filter>Engine\Editor\External\imgui</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><Filter>Engine\Editor\External\imgui\backends</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\External\ImGuizmo\ImGuizmo.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\Engine.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\GameEngine.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\BuildManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp"><Filter>Engine\Player</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp"><Filter>Engine\Input</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -135,6 +170,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\Material.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\ACamera.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Threading\FTaskGraph.cpp"><Filter>Engine\Threading</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\ALight.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
@@ -145,8 +183,14 @@
     <ClCompile Include="$(EngineRootDir)Engine\Physics\UPhysicsWorld.cpp"><Filter>Engine\Physics</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerCharacter.cpp"><Filter>Engine\Player</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerController.cpp"><Filter>Engine\Player</Filter></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RayTracing\UMeshRayTracer.cpp"><Filter>Engine\RayTracing</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UMeshRayTracer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
     <!-- Lua 5.4.9 library -->
+    <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><Filter>ThirdParty\volk</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanTexture.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDescriptors.cpp"><Filter>Engine\RHI</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><Filter>ThirdParty\SPIRV-Reflect</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lauxlib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lbaselib.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
@@ -181,8 +225,23 @@
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lzio.c"><Filter>ThirdParty\Lua\5.4.9</Filter></ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_vulkan.h"><Filter>Engine\Editor\External\imgui\backends</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.h"><Filter>Engine\Mesh</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Threading\FTaskGraph.h"><Filter>Engine\Threading</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Core\FEnginePaths.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\FUIApplication.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Input\FInputState.h"><Filter>Engine\Input</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h"><Filter>Engine\Player</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FViewportClient.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Math\FMath.h"><Filter>Engine\Math</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Math\InterpCurve.h"><Filter>Engine\Math</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\UScene.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\World\AActor.h"><Filter>Engine\World</Filter></ClInclude>
@@ -207,21 +266,57 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderMath.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Core\FConsoleManager.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneRenderer.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RenderingThread.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphDefinitions.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphResources.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\RenderGraphPass.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.h"><Filter>Engine\Render\RDG</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanTexture.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDescriptors.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)include\stb_image_write.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDeviceFactory.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHICommandList.h"><Filter>Engine\RHI</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLPipeline.h"><Filter>Engine\RHI\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FScene.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FSceneView.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\RenderCommand.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderHistory.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\URasterLightingPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\FRayEffectsBackendCommon.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\FGL43ComputeApi.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\UGL33RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\UGL43RayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FRayEffectsBackendCommon.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\UGL33RayTracingBackend.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\UGL43RayTracingBackend.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\UVulkanRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RayTracing\FRaySceneCache.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareRasterizer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\HardwareRasterShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\SharedLightingShaderSource.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\RasterLightingShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\HybridPresentationShaders.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -229,13 +324,13 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\RayEffectsReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\RayEffectsComputeShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderTarget.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\FPixelUnpackGuard.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FPixelUnpackGuard.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FGPUMeshResource.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderFeatures.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderPipelinePlan.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\Render\FDeprecatedWorldRenderExecutor.h"><Filter>Engine\Render</Filter></ClInclude>
-    <ClInclude Include="$(EngineRootDir)Engine\RayTracing\UMeshRayTracer.h"><Filter>Engine\RayTracing</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\UMeshRayTracer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RayTracing\URay.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\LuaInclude.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.h"><Filter>Engine\Script</Filter></ClInclude>
@@ -256,4 +351,36 @@
     <ClInclude Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.cpp"><Filter>Engine\Editor</Filter></ClCompile>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\World\Tickable.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\Tickable.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTimerManager.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\FTimerManager.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\World\UWorldSubsystem.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\World\UWorldSubsystem.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.h"><Filter>Engine\Editor</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="$(EngineRootDir)Scripts\CompileVulkanShaders.ps1" />
+    <None Include="$(EngineRootDir)Scripts\RemapVulkanBindings.cpp" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
+  </ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\EShadingModel.h"><Filter>Engine\Render</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLContext.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLReconstructionState.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\UHybridPass.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
+  <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile></ItemGroup>
 </Project>

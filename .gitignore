@@ -20,6 +20,9 @@ bin/*.ilk
 bin/*.lib
 bin/*.idb
 bin/*.exp
+bin/Shaders/
+Saved/
+*.spv
 
 # Intermediate / object files
 x64/
@@ -51,4 +54,11 @@ Config/GameSettings.ini
 # Superpowers isolated implementation workspaces and local run ledger
 .worktrees/
 .superpowers/
+Tools/VulkanLayers32/
+Tools/VulkanLayers32-work/
+Tools/v13-layer-build/
+Tools/v13-layer-probes/
 Config/DeveloperSettings.ini
+
+# Editor docking layout is local to each user.
+Config/EditorLayout.ini

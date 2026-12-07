@@ -5,7 +5,7 @@
 #include "UScriptSubsystem.h"
 #include "../World/AActor.h"
 
-UScriptComponent::UScriptComponent() = default;
+UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
 UScriptComponent::~UScriptComponent() { EndPlay(); }
 UScriptComponent::UScriptComponent(const UScriptComponent& other)
     : UActorComponent(other), scriptPath_(other.scriptPath_) {}

@@ -1,0 +1,199 @@
+#include "FEngineLoop.h"
+#include "Engine.h"
+#include "UWorld.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+#include "../RHI/OpenGL/FOpenGLDevice.h"
+#endif
+
+#include <algorithm>
+#include <exception>
+#include <iostream>
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+#include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
+#define GLFW_DLL
+#include <GLFW/glfw3.h>
+
+namespace
+{
+class FNullUIFrame final : public IUIFrame
+{
+public:
+    void BeginFrame() override {}
+    void EndFrame() override {}
+};
+}
+
+int FEngineLoop::Init(Engine& engine)
+{
+    engine_ = &engine;
+    engine_->Start(projectPath_);
+    lastTime_ = glfwGetTime();
+    return 0;
+}
+
+void FEngineLoop::Tick()
+{
+    const auto frameTiming = BeginRenderFrameTiming();
+    const double now = glfwGetTime();
+    const float dt = (std::min)(static_cast<float>(now - lastTime_), kMaxDeltaSeconds);
+    lastTime_ = now;
+    glfwPollEvents();
+    input_ = FInputState::Capture(engine_->window_, input_);
+    if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
+
+    if (!finalCapture_ && engine_->role_ == Engine::Role::Game &&
+        (glfwGetKey(engine_->window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
+         glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
+    {
+        glfwSetWindowShouldClose(engine_->window_, GLFW_TRUE);
+        return;
+    }
+
+    if (engine_->RHIBackend() == ERHIBackend::Vulkan) {
+        const bool minimized = glfwGetWindowAttrib(engine_->window_, GLFW_ICONIFIED) == GLFW_TRUE;
+        if (minimized && (engine_->width_ != 0 || engine_->height_ != 0)) {
+            engine_->handleResize(0, 0);
+            std::cout << "[Vulkan] minimized; skipping presentation\n";
+        } else if (!minimized && (engine_->width_ == 0 || engine_->height_ == 0)) {
+            int width = 0, height = 0;
+            glfwGetFramebufferSize(engine_->window_, &width, &height);
+            if (width > 0 && height > 0) engine_->handleResize(width, height);
+        }
+        auto* device = engine_->vulkanDevice_.get();
+        const bool scene=engine_->role_ == Engine::Role::Editor || engine_->DrawsVulkanScene();
+        const bool editor=engine_->role_ == Engine::Role::Editor;
+        SubmitRenderingCommand("VulkanBeginFrame", [device,editor] {
+            if (!device->BeginFrame() || !editor) return;
+            auto* target=device->BackbufferTexture();
+            auto commands=device->CreateCommandList();
+            if (!target || !commands) return;
+            commands->Transition(*target,ERHIAccess::Undefined,ERHIAccess::RenderTarget);
+            FRHIRenderPassDesc pass; pass.width=target->Desc().width; pass.height=target->Desc().height;
+            FRHIColorAttachment color; color.texture=target; color.load=ERHILoadOp::Clear; color.clear={0.f,0.f,0.f,1.f};
+            pass.colors.push_back(color); commands->BeginRenderPass(pass); commands->EndRenderPass();
+        });
+        if (UWorld* world=engine_->TickWorld()) { FInputState worldInput=input_; engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
+        engine_->Tick(dt);
+        SubmitRenderingCommand("VulkanPresent", [device,scene] {
+            if (scene) device->PresentRendered();
+            else { static constexpr float color[4]={0.05f,0.15f,0.30f,1.0f}; device->ClearAndPresent(color); }
+        });
+        frameSync_.Sync();
+        return;
+    }
+
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+    SubmitRenderingCommand("ClearBackbuffer", [frameTiming] { BeginRenderWork(frameTiming); glClear(GL_COLOR_BUFFER_BIT); });
+    IUIFrame* ui = engine_->UIFrame();
+    FNullUIFrame noUI;
+    if (!ui) ui = &noUI;
+    ui->BeginFrame();
+    if (UWorld* world = engine_->TickWorld())
+    {
+        FInputState worldInput = input_;
+        engine_->FilterWorldInput(worldInput);
+        world->SetInput(worldInput);
+    }
+    engine_->Tick(dt);
+    ui->EndFrame();
+    GLFWwindow* const window = engine_->window_;
+    EndGameWork(frameTiming);
+    Engine* const engine=engine_; const int width=engine_->width_, height=engine_->height_;
+    SubmitRenderingCommand("Present", [window,engine,width,height] {
+        if(engine->screenshotDevice_) { engine->screenshotDevice_->CapturePendingBackbuffer(width,height); engine->screenshotDevice_->PumpReadbacks(); }
+        glfwSwapBuffers(window);
+        if (RenderPresentErrorChecking() && glGetError() != GL_NO_ERROR) RecordRenderPresentError();
+    });
+    SubmitRenderingCommand("EndRenderWork", [frameTiming] { EndRenderWork(frameTiming); });
+    frameSync_.Sync();
+#endif
+}
+
+bool FEngineLoop::CaptureFinalFrame(const std::string& path)
+{
+    if(!engine_ || !engine_->window_) return false;
+    glfwSetWindowShouldClose(engine_->window_,GLFW_FALSE);
+    auto result=engine_->RequestScreenshot(path);
+    finalCapture_=true;
+    Tick();
+    finalCapture_=false;
+    std::string error;
+    const bool ok=engine_->FlushScreenshots(result,error);
+    if(!ok) std::cerr << "[Screenshot] failed: " << path << " " << error << '\n';
+    glfwSetWindowShouldClose(engine_->window_,GLFW_TRUE);
+    return ok;
+}
+
+bool FEngineLoop::ShouldExit() const
+{
+    if (!engine_ || !engine_->window_) return true;
+    return glfwWindowShouldClose(engine_->window_) != 0;
+}
+
+void FEngineLoop::Exit()
+{
+    if (engine_)
+    {
+        Engine* engine = engine_;
+        engine_ = nullptr;
+        engine->Stop();
+    }
+}
+
+int GuardedMain(Engine& engine, int argc, char** argv)
+{
+    return GuardedMain(engine, argc, argv, nullptr);
+}
+
+int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* projectPath)
+{
+    FEngineLoop loop;
+    loop.projectPath_ = projectPath;
+    int result = 1;
+    try
+    {
+        result = loop.Init(engine);
+        if (result == 0)
+            while (!loop.ShouldExit()) loop.Tick();
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[Engine] Unhandled exception: " << error.what() << "\n";
+        result = 1;
+    }
+    catch (...)
+    {
+        std::cerr << "[Engine] Unhandled exception\n";
+        result = 1;
+    }
+
+    if (result == 0) {
+        try {
+            for (int i = 1; i < __argc; ++i) {
+                const std::string arg(__argv[i]);
+                if (arg.rfind("--capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(10))) result=1;
+                else if (arg.rfind("--vk-capture=",0)==0 && !loop.CaptureFinalFrame(arg.substr(13))) result=1;
+            }
+        } catch (const std::exception& error) {
+            std::cerr << "[Screenshot] failed: " << error.what() << '\n'; result=1;
+        } catch (...) {
+            std::cerr << "[Screenshot] failed: unexpected exception\n"; result=1;
+        }
+    }
+    try { loop.Exit(); }
+    catch (const std::exception& error)
+    {
+        std::cerr << "[Engine] Shutdown exception: " << error.what() << "\n";
+        result = 1;
+    }
+    catch (...)
+    {
+        std::cerr << "[Engine] Shutdown exception\n";
+        result = 1;
+    }
+    return result;
+}

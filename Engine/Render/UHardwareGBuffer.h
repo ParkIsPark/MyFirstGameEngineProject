@@ -2,6 +2,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include "RHIResources.h"
+#include "FRHIDevice.h"
+#include "FRHICommandList.h"
 
 enum class EHardwareGBufferSemantic : unsigned
 {
@@ -15,8 +19,7 @@ enum class EHardwareGBufferSemantic : unsigned
     Emissive = 7,
     Count = 8,
 };
-// OpenGL 3.3 physical storage for the backend-neutral logical G-buffer.
-// Geometry binding captures and restores framebuffer/viewport state as a pair.
+// Backend-neutral logical G-buffer.
 class UHardwareGBuffer
 {
 public:
@@ -26,13 +29,13 @@ public:
     UHardwareGBuffer& operator=(const UHardwareGBuffer&) = delete;
 
     bool Resize(int width, int height, std::uint64_t contextGeneration);
+    static FRHITextureDesc PooledColorDesc(unsigned index, int width, int height);
+    static FRHITextureDesc PooledDepthDesc(int width, int height);
+    bool BindPooled(FRHITexture* const* colors, FRHITexture* depth, int width, int height, std::uint64_t generation, FRHIDevice& device);
     bool BindForGeometry();
     void EndGeometry() noexcept;
     void Clear();
     void Release() noexcept;
-
-    void BindTexture(EHardwareGBufferSemantic semantic, unsigned textureUnit) const;
-    void BindDepthTexture(unsigned textureUnit) const;
 
     bool IsComplete() const { return complete_; }
     int Width() const { return width_; }
@@ -43,10 +46,12 @@ public:
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
     std::size_t OwnedTextureCount() const;
-    unsigned Framebuffer() const { return framebuffer_; }
-    unsigned Texture(EHardwareGBufferSemantic semantic) const;
-    unsigned DepthTexture() const { return depthTexture_; }
-    unsigned ColorAttachment(EHardwareGBufferSemantic semantic) const;
+    FRHITexture* ColorTexture(unsigned index) const {
+        return index < ColorTextureCount ? (borrowed_ ? borrowedColors_[index] : colorResources_[index].get()) : nullptr;
+    }
+    FRHITexture* DepthTexture() const { return borrowed_ ? borrowedDepth_ : depthResource_.get(); }
+    FRHITexture* TextureResource(EHardwareGBufferSemantic semantic) const { return ColorTexture(static_cast<unsigned>(semantic)); }
+    FRHITexture* DepthResource() const { return DepthTexture(); }
 
 private:
     static constexpr std::size_t ColorTextureCount =
@@ -55,18 +60,22 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    unsigned framebuffer_ = 0;
-    unsigned colorTextures_[ColorTextureCount] = {};
-    unsigned depthTexture_ = 0;
+    std::unique_ptr<FRHIDevice> ownedDevice_;
+    FRHIDevice* device_ = nullptr;
+    std::unique_ptr<FRHICommandList> boundCommands_;
+    std::unique_ptr<FRHITexture> colorResources_[ColorTextureCount];
+    std::unique_ptr<FRHITexture> depthResource_;
+    FRHITexture* borrowedColors_[ColorTextureCount] = {};
+    FRHITexture* borrowedDepth_ = nullptr;
+    std::uint64_t borrowedColorIds_[ColorTextureCount] = {};
+    std::uint64_t borrowedDepthId_ = 0;
+    bool borrowed_ = false;
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;
     std::uint64_t resourceRevision_ = 0;
     std::uint64_t resourceAllocations_ = 0;
     std::uint64_t releasedResources_ = 0;
-    int priorDrawFramebuffer_ = 0;
-    int priorReadFramebuffer_ = 0;
-    int priorViewport_[4] = {};
     bool complete_ = false;
     bool boundForGeometry_ = false;
 };

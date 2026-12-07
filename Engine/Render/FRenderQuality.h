@@ -1,13 +1,16 @@
 #pragma once
+#include "FRenderFeatures.h"
 
 // ---------------------------------------------------------------------------
 // FRenderQuality — render-quality knobs shared by the editor viewport and the
 // standalone game. The editor keeps two independent profiles (Editor vs Game)
 // so the editing view and the played/built game can render differently; the
-// game profile is written to Config/GameSettings.ini and read back by the game.
+// profiles are written to Setting/RenderProfiles.ini; the game reads Game.
 // ---------------------------------------------------------------------------
 struct FRenderQuality
 {
+    int shadingModel = 2;
+    FRenderFeatures features;
     int   ssaa            = 1;     // super-sample AA factor (1 or 2)
     float ambientStrength = 1.0f;  // raster environment-ambient scale
     int   giSamples       = 4;     // hemisphere GI rays per pixel (0 = off)
@@ -16,6 +19,7 @@ struct FRenderQuality
     float reflStrength    = 1.0f;  // global mirror-reflection multiplier
     float shininess       = 32.0f; // RT specular Phong exponent
     int   shadowSamples   = 4;     // soft-shadow rays per light (1 = hard)
+    int   shadowMapResolution = 1024;
     float shadowSoftness  = 0.05f; // penumbra radius
     float exposureEV      = 0.0f;  // presentation exposure in stops
     int   temporalFrames  = 32;    // maximum temporal accumulation frames

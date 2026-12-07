@@ -1,40 +1,35 @@
 #pragma once
 #include <glm/glm.hpp>
+#include <memory>
+#include <vector>
 
 class UScene;
 class AActor;
-
-class UPhysicsWorld
-{
+class UShapeComponent;
+struct FPhysicsTransformGraph;
+struct FPhysicsBodyState {
+    AActor* actor = nullptr;
+    UShapeComponent* component = nullptr;
+    std::shared_ptr<FPhysicsTransformGraph> transforms;
+    size_t rootNode = 0, shapeNode = 0;
+    int shape = 0;
+    bool dynamic = false, gravity = false, grounded = false;
+    float mass = 0, restitution = 0, friction = 0;
+    glm::vec3 position{0.f}, relative{0.f}, center{0.f}, extent{0.f}, velocity{0.f}, force{0.f};
+};
+struct FPhysicsStepParams {
+    glm::vec3 gravity{0.f, -9.8f, 0.f};
+    bool enableFloor = false;
+    float floorY = 0.f;
+};
+class UPhysicsWorld {
 public:
-    glm::vec3 gravity = glm::vec3(0.0f, -9.8f, 0.0f);
-
-    // Floor is a world parameter now, not a plane actor (shape != surface).
-    bool  enableFloor = false;
-    float floorY      = 0.0f;
-
+    glm::vec3 gravity = glm::vec3(0.f, -9.8f, 0.f);
+    bool enableFloor = false;
+    float floorY = 0.f;
     void Tick(float dt, UScene& scene);
-
-private:
-    // --- floor (horizontal plane) ---
-    void resolveSphereFloor (AActor* sphere, float radius,           float floorY);
-    void resolveCubeFloor   (AActor* cube,   const glm::vec3& half,  float floorY);
-
-    // --- AABB vs AABB ---
-    // Handles static/dynamic internally; at least one must be dynamic.
-    void resolveAABBvsAABB(AActor* a, const glm::vec3& halfA,
-                           AActor* b, const glm::vec3& halfB);
-
-    // --- Sphere vs AABB ---
-    // Handles static/dynamic internally; at least one must be dynamic.
-    void resolveSphereAABB(AActor* sphere, float radius,
-                           AActor* cube,   const glm::vec3& half);
-
-    // --- Sphere vs Sphere ---
-    void resolveSphereSphere(AActor* a, float ra, AActor* b, float rb);
-
-    // Helper: impulse-based velocity response along a collision normal.
-    // normal points from b toward a.  Sets isGrounded if normal is upward.
-    void applyImpulse(AActor* a, AActor* b,
-                      const glm::vec3& normal, float depth, float restitution);
+    std::vector<FPhysicsBodyState> GatherBodies(UScene& scene);
+    static void Step(std::vector<FPhysicsBodyState>& bodies, float dt, const FPhysicsStepParams& params);
+    void ApplyResults(UScene& scene, const std::vector<FPhysicsBodyState>& bodies);
+    FPhysicsStepParams StepParams() const { return {gravity, enableFloor, floorY}; }
 };

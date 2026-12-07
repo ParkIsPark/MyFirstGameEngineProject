@@ -1,4 +1,7 @@
 #include "FRenderScene.h"
+#include "FScene.h"
+#include "FSceneView.h"
+#include "FPrimitiveSceneProxy.h"
 
 #include "AActor.h"
 #include "ACamera.h"
@@ -10,6 +13,7 @@
 #include "UMeshComponent.h"
 #include "UScene.h"
 #include "UWorld.h"
+#include "FTransform.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 
@@ -50,13 +54,133 @@ FResolvedRenderMaterial ResolveMaterial(const Material& material)
     result.transmittanceColor = optics.transmittanceColor;
     result.transmittanceDistance = optics.transmittanceDistance;
     result.castRayTracedShadows = optics.castRayTracedShadows;
+    result.twoSided = material.twoSided;
     result.runtimeRevision = material.RuntimeRevision();
     result.diffuseTexturePath = material.diffuseTexPath;
     return result;
 }
 } // namespace
 
-FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
+namespace
+{
+void UpdateBounds(FRenderMeshInstance& instance)
+{
+    if (!instance.mesh) return;
+    instance.boundsRevision = instance.mesh->GeometryRevision();
+    instance.hasBounds = !instance.mesh->vertices.empty();
+    if (!instance.hasBounds) return;
+    instance.boundsMin = instance.boundsMax = instance.mesh->vertices.front().position;
+    for (const auto& vertex : instance.mesh->vertices) {
+        instance.boundsMin = glm::min(instance.boundsMin, vertex.position);
+        instance.boundsMax = glm::max(instance.boundsMax, vertex.position);
+    }
+}
+}
+
+glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection)
+{
+    ACamera viewCamera;
+    viewCamera.eye = camera.eye; viewCamera.u = camera.right; viewCamera.v = camera.up;
+    viewCamera.w = camera.backward;
+    const float nearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
+    return clipSpaceCorrection * FTransform::MakeProjFCG(camera.left, camera.rightPlane,
+        camera.bottom, camera.top, -nearDistance, -1000.0f) * FTransform::MakeView(viewCamera);
+}
+
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    if (!instance.hasBounds) return true;
+    // CPU culling always uses the symmetric [-w, +w] clip volume, regardless of the active RHI.
+    static const glm::mat4 correction = [] {
+        glm::mat4 value(1.0f);
+        value[0][0] = -1.0f; value[1][1] = -1.0f; value[3][3] = -1.0f;
+        return value;
+    }();
+    const glm::mat4 clipMatrix = BuildViewProjection(camera, correction) * instance.modelTransform;
+    glm::vec4 corners[8];
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 point((i & 1) ? instance.boundsMax.x : instance.boundsMin.x,
+            (i & 2) ? instance.boundsMax.y : instance.boundsMin.y,
+            (i & 4) ? instance.boundsMax.z : instance.boundsMin.z);
+        corners[i] = clipMatrix * glm::vec4(point, 1.0f);
+    }
+    for (int plane = 0; plane < 6; ++plane) {
+        bool outside = true;
+        for (const auto& p : corners) {
+            const float coordinate = plane < 2 ? p.x : plane < 4 ? p.y : p.z;
+            const float distance = p.w + ((plane & 1) ? -coordinate : coordinate);
+            if (!std::isfinite(distance) || distance >= -0.0001f) { outside = false; break; }
+        }
+        if (outside) return false;
+    }
+    return true;
+}
+
+FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
+{
+    FRenderMeshInstance instance;
+    instance.mesh = component.mesh;
+    if (!component.mesh) return instance;
+    instance.sections = component.mesh->Sections().data();
+    instance.sectionCount = static_cast<std::uint32_t>(component.mesh->Sections().size());
+    UpdateBounds(instance);
+    if (const Material* material = component.EffectiveOverride()) {
+        instance.materialOverride = ResolveMaterial(*material);
+        instance.materialOverrideKind = component.sharedMaterial ? ERenderMaterialOverrideKind::SharedMaterial : ERenderMaterialOverrideKind::ComponentOverride;
+    }
+    if (component.mesh->materials.empty()) instance.materialSlots.push_back(ResolveMaterial(component.mesh->material));
+    else for (const Material& material : component.mesh->materials) instance.materialSlots.push_back(ResolveMaterial(material));
+    instance.triangleMaterialSlots = &component.mesh->triMaterial;
+    instance.triangleMaterialSlotCount = component.mesh->triMaterial.size();
+    instance.uvTiling = component.uvTiling;
+    return instance;
+}
+
+namespace {
+void AppendMesh(FRenderScene& result, FRenderMeshInstance instance, const glm::mat4& transform, const glm::mat3& normal,
+                FMeshSceneProxy* proxy, std::uint32_t packedIndex, std::unordered_map<const Material*, std::uint32_t>& materialIdentities,
+                std::uint32_t& nextMaterialIdentity, std::uint32_t& nextObjectIdentity, ERenderShadingModel shading) {
+        auto identityFor = [&](const FResolvedRenderMaterial& material) {
+            auto inserted = materialIdentities.emplace(material.source, nextMaterialIdentity);
+            if (inserted.second) { result.materialsByIdentity.push_back(material); ++nextMaterialIdentity; }
+            return inserted.first->second;
+        };
+        instance.modelTransform = transform;
+        instance.normalTransform = normal;
+        if (instance.mesh) {
+            instance.sections = instance.mesh->Sections().data();
+            instance.sectionCount = static_cast<std::uint32_t>(instance.mesh->Sections().size());
+            instance.triangleMaterialSlots = &instance.mesh->triMaterial;
+            instance.triangleMaterialSlotCount = instance.mesh->triMaterial.size();
+        }
+        if (instance.mesh && instance.boundsRevision != instance.mesh->GeometryRevision()) UpdateBounds(instance);
+        if (proxy && instance.mesh) {
+            if (!proxy->DrawCommandsInitialized || proxy->DrawCommandGeometryRevision != instance.mesh->GeometryRevision()) {
+                proxy->DrawCommands = FMeshDrawCommandBuilder::Build(instance, packedIndex);
+                proxy->DrawCommandGeometryRevision = instance.mesh->GeometryRevision();
+                proxy->DrawCommandsInitialized = true;
+                proxy->DrawCommandRebuildUnreported = true;
+            }
+            if (proxy->DrawCommandRebuildUnreported) { ++result.drawCommandRebuilds; proxy->DrawCommandRebuildUnreported = false; }
+            instance.drawCommands = proxy->DrawCommands;
+            for (auto& command : instance.drawCommands) command.instanceSlot = packedIndex;
+        } else {
+            instance.drawCommands = FMeshDrawCommandBuilder::Build(instance, packedIndex);
+            ++result.drawCommandRebuilds;
+        }
+        if (instance.materialOverride) instance.materialOverrideIdentity = identityFor(*instance.materialOverride);
+        instance.materialSlotIdentities.clear();
+        for (const auto& slot : instance.materialSlots) instance.materialSlotIdentities.push_back(identityFor(slot));
+        instance.shadingModel = shading;
+        instance.objectIdentity = nextObjectIdentity++;
+        instance.rasterVisible = IsRenderMeshVisible(result.camera, instance);
+        if (instance.rasterVisible) result.visibleMeshIndices.push_back(result.meshes.size());
+        else ++result.culledInstances;
+        result.meshes.push_back(std::move(instance));
+}
+}
+
+FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel)
 {
     FRenderScene result;
     result.camera.eye = camera.eye;
@@ -72,7 +196,7 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
 
     const UScene& scene = world.GetScene();
     result.environment.skyPath = scene.skyHDRI;
-    const ERenderShadingModel shading = ResolveShadingModel(scene.shadingModel);
+    const ERenderShadingModel shading = ResolveShadingModel(shadingModel);
     result.shadingModel = shading;
     std::unordered_map<const Material*, std::uint32_t> materialIdentities;
     std::uint32_t nextMaterialIdentity = 1;
@@ -80,66 +204,20 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
     bool environmentPropertiesResolved = false;
     bool actorSkyResolved = false;
 
-    // This is the render request's only actor traversal. All pass consumers use
-    // the ordered, immutable values below.
     for (const AActor* actor : scene.Actors)
     {
         if (!actor) continue;
-
         const UMeshComponent* component = actor->mesh;
-        if (component && component->mesh)
-        {
-            auto identityFor = [&](const Material& material)
-            {
-                auto inserted = materialIdentities.emplace(&material, nextMaterialIdentity);
-                if (inserted.second)
-                {
-                    result.materialsByIdentity.push_back(ResolveMaterial(material));
-                    ++nextMaterialIdentity;
-                }
-                return inserted.first->second;
-            };
-
-            FRenderMeshInstance instance;
-            instance.mesh = component->mesh;
-            instance.modelTransform = component->GetWorldMatrix();
-            const glm::mat3 model3(instance.modelTransform);
+        if (!world.GetRenderScene() && component && component->mesh &&
+            (!viewOptions || !viewOptions->hiddenActors.count(actor))) {
+            const glm::mat4 transform = component->GetWorldMatrix();
+            const glm::mat3 model3(transform);
             const float determinant = glm::determinant(model3);
-            instance.normalTransform = std::abs(determinant) > 0.000001f
-                ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f);
-            if (const Material* componentOverride = component->EffectiveOverride())
-            {
-                instance.materialOverride = ResolveMaterial(*componentOverride);
-                instance.materialOverrideKind = component->sharedMaterial
-                    ? ERenderMaterialOverrideKind::SharedMaterial
-                    : ERenderMaterialOverrideKind::ComponentOverride;
-                instance.materialOverrideIdentity = identityFor(*componentOverride);
-            }
-            const std::vector<Material>& slots = component->mesh->materials;
-            if (slots.empty())
-            {
-                instance.materialSlots.push_back(ResolveMaterial(component->mesh->material));
-                instance.materialSlotIdentities.push_back(
-                    identityFor(component->mesh->material));
-            }
-            else
-            {
-                instance.materialSlots.reserve(slots.size());
-                instance.materialSlotIdentities.reserve(slots.size());
-                for (const Material& slot : slots)
-                {
-                    instance.materialSlots.push_back(ResolveMaterial(slot));
-                    instance.materialSlotIdentities.push_back(identityFor(slot));
-                }
-            }
-            instance.triangleMaterialSlots = &component->mesh->triMaterial;
-            instance.triangleMaterialSlotCount = component->mesh->triMaterial.size();
-            instance.uvTiling = component->uvTiling;
-            instance.shadingModel = shading;
-            instance.objectIdentity = nextObjectIdentity++;
-            result.meshes.push_back(std::move(instance));
+            AppendMesh(result, MakeRenderMeshSnapshot(*component), transform,
+                std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f), nullptr, static_cast<std::uint32_t>(result.meshes.size()), materialIdentities, nextMaterialIdentity, nextObjectIdentity, shading);
         }
 
+        if (viewOptions && viewOptions->hiddenActors.count(actor)) continue;
         const ALight* light = dynamic_cast<const ALight*>(actor);
         if (!light || !light->lightComp) continue;
         if (const auto* point = dynamic_cast<const PointLightComponent*>(light->lightComp))
@@ -184,6 +262,30 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera)
         renderLight.worldPosition = glm::vec3(6.0f, 8.0f, 2.0f);
         renderLight.sourceIntensity = glm::vec3(1.0f);
         result.pointLights.push_back(renderLight);
+    }
+    return result;
+}
+
+void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::unordered_set<std::uintptr_t>& hiddenActors)
+{
+    std::unordered_map<const Material*, std::uint32_t> identities;
+    std::uint32_t nextMaterial = 1, nextObject = 1;
+    for (const auto& material : result.materialsByIdentity) identities.emplace(material.source, nextMaterial++);
+    nextObject += static_cast<std::uint32_t>(result.meshes.size());
+    for (std::size_t i = 0; i < scene.Proxies.size(); ++i) {
+        auto* proxy = static_cast<FMeshSceneProxy*>(scene.Proxies[i]);
+        if (!hiddenActors.count(proxy->Owner))
+            AppendMesh(result, proxy->Snapshot, scene.PrimitiveTransforms[i], scene.NormalTransforms[i], proxy,
+                       static_cast<std::uint32_t>(i), identities, nextMaterial, nextObject, result.shadingModel);
+    }
+}
+FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* options, int shadingModel)
+{
+    auto result = ExtractRenderSceneGameThread(world, camera, options, shadingModel);
+    if (auto* scene = world.GetRenderScene()) {
+        std::unordered_set<std::uintptr_t> hidden;
+        if (options) for (const auto* actor : options->hiddenActors) hidden.insert(reinterpret_cast<std::uintptr_t>(actor));
+        AppendRenderSceneProxies(result, *scene, hidden);
     }
     return result;
 }

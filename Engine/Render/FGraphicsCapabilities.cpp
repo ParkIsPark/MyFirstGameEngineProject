@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <limits>
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 namespace
 {
 bool VersionAtLeast(int major, int minor, int requiredMajor, int requiredMinor)
@@ -129,6 +130,8 @@ FBackendSelection SelectRayTracingBackend(
     result.fallbackReason = unavailable + "; using the Compatible OpenGL 3.3 backend.";
     return result;
 }
+
+#endif // ENGINE_WITH_GL
 
 bool FBackendWarningDeduplicator::ShouldEmit(const FBackendSelection& selection)
 {

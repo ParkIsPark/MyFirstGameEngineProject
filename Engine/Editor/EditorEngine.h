@@ -1,14 +1,18 @@
 #pragma once
 #include "Engine.h"
+#include "FUIApplication.h"
 #include "UWorld.h"
 #include "FRenderQuality.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FViewportClient.h"
 #include "BuildManager.h"
 #include "FEditorAssetWorkflow.h"
+#include "UMesh.h"
 #include "../Developer/FDeveloperWorldRenderRoute.h"
 
 #include <vector>
 #include <string>
+#include <memory>
 
 class UMesh;
 class AActor;
@@ -28,15 +32,25 @@ class EditorEngine : public Engine
 public:
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
-    const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
+    FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
+    std::uint64_t ViewportCallsOutsideUI() const { return viewportCallsOutsideUI_; }
+    std::uint64_t ViewportCallsInsideUI() const { return viewportCallsInsideUI_; }
 
 protected:
     void OnStartup() override;
     void OnShutdown() override;
     void Render()    override;
+    void TickEditorObjects(float dt) override;
+    UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
+    UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
+    IUIFrame* UIFrame() override { return nullptr; }
+    void FilterWorldInput(FInputState& input) override;
 
 private:
+    friend class FEditorViewportClient;
     friend struct FEditorDeletionTestAccess;
+    friend class FEditorToolbar; friend class FEditorMenuBar; friend class FEditorBottomTabs;
+    friend class FEditorStatusBar; friend class FEditorOutliner; friend class FEditorContentBrowser; friend class FEditorDetailsPanel;
     void SaveWorld();                    // editor world -> Content/<name>.world
     void NewWorld();                     // replace editor world with an empty one
     void NewMaterial();                  // write a fresh Content/Material_N.material
@@ -46,6 +60,7 @@ private:
     std::string SaveMaterialAsset(const std::string& path, const Material& m);
     void LoadWorld(const std::string& path);   // replace editor world from a .world
     void SetEditorWorld(UWorld* w, const std::string& name);  // swap + rebind UI state
+    void FinalizeShapePreview();
 
     // Undo/redo via whole-world snapshots (FWorldSerializer text). PushUndo()
     // captures the CURRENT state before a mutation; Undo/Redo swap states.
@@ -76,22 +91,24 @@ private:
     void DrawToolbar();
     void DrawOutliner();
     void DrawDetails();
+    AActor* DetailsActor();
     void DrawActorTransformDetails(AActor& actor);
     void DrawMeshDetails(UMeshComponent& mc);
-    void DrawCollisionDetails(UPrimitiveComponent& phys);
+    void DrawCollisionDetails(UShapeComponent& phys);
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
     void DrawAddComponentDetails(AActor& actor);
     void SnapshotDetailsEditStart();
     void DrawViewport();
+    void RenderViewport(FSceneRenderer& renderer);
     void DrawContentBrowser();
     void DrawBuildLog();                  // background-build output panel
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
     void DrawMaterialEditor();            // double-click a .material -> edit the shared asset
     bool DrawMaterialFields(Material& m, UMeshComponent* componentTarget = nullptr); // shared material widgets
     void DrawRenderSettings();            // AA / GI quality popup (persisted to ini)
-    void LoadRenderSettings();            // Config/EditorSettings.ini -> members
-    void SaveRenderSettings();            // members -> Config/EditorSettings.ini
+    void LoadRenderSettings();            // project render profiles -> members
+    void SaveRenderSettings();            // profiles -> Setting/RenderProfiles.ini
     void DrawStatusBar(float x, float y, float w, float h);
     void ScanContent();
     // Copy an imported asset (mesh/texture and its sidecars) into Content/ so the
@@ -106,13 +123,20 @@ private:
     void FocusActor(int idx);                // frame the editor camera on an actor
     // Draw green collision-shape wireframes over the viewport (Unreal-style).
     void DrawColliders(const ACamera& cam, float imgX, float imgY, int w, int h);
+    void DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h);
 
     // OS file drag-drop -> ImportAsset (routes through the window user-pointer).
     static void dropTrampoline(struct GLFWwindow* win, int count, const char** paths);
 
+    FUIApplication uiFrame_;
     bool imguiReady_   = false;
+    bool resetLayout_ = false;
+    bool comparisonMode_ = false;
+    float comparisonDockLeftWidth_ = 0.f;
+    unsigned long long revision_ = 0, savedRevision_ = 0, nextRevision_ = 1;
+    std::vector<unsigned long long> undoRevisions_, redoRevisions_;
     bool showDemo_     = false;
-    bool showBuildLog_ = false;
+    bool showBuildLog_ = true;
     bool showRenderSettings_ = false;
     bool showDeveloperSettings_ = false;
     FDeveloperSettings developerSettings_;
@@ -127,17 +151,30 @@ private:
     FRenderQuality gameRS_;
     int            rsTab_ = 0;    // Render Settings window: 0 = Editor, 1 = Game
     FRenderQuality& activeRS() { return playing_ ? gameRS_ : editorRS_; }
+    FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
+    bool viewportMaximized_ = false;
+    bool showViewportGrid_ = true, showViewportLights_ = true, showViewportColliders_ = true;
+    bool translationSnap_ = false, rotationSnap_ = false;
+    float viewportImageX_ = 0.f, viewportImageY_ = 0.f;
     int  gizmoOp_    = 0;        // ImGuizmo op: 0=Translate 1=Rotate 2=Scale
     bool gizmoLocal_ = false;    // gizmo space: false=World, true=Local
     bool playing_    = false;    // Editor vs PIE (Stage 5)
     int  selected_   = -1;       // index into editorWorld_ actors
+    std::unique_ptr<UMesh> shapePreview_;
+    UMeshComponent* shapePreviewTarget_ = nullptr;
     static constexpr int DetailActor = 0;
     static constexpr int DetailMesh = 1;
     static constexpr int DetailCollision = 2;
     static constexpr int DetailLight = 3;
     static constexpr int DetailScriptBase = 4;
+    bool detailsLocked_ = false;
+    AActor* detailsLockedActor_ = nullptr;
+    AActor* detailsNameActor_ = nullptr;
+    AActor* detailsDisplayedActor_ = nullptr;
+    char detailsNameBuffer_[256] = {};
+    bool detailsNameEditing_ = false;
     int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
@@ -147,12 +184,18 @@ private:
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)
     UWorld*   pieWorld_    = nullptr;    // spawned on Play (deep copy of editorWorld_)
     AActor*   clipboard_   = nullptr;    // Ctrl+C/Ctrl+V actor clipboard (a clone)
-    UWorldRenderer worldRenderer_;
+    FSceneRenderer worldRenderer_;
+    FEditorViewportClient viewportClient_{*this};
+    int viewportWidth_ = 0, viewportHeight_ = 0;
+    bool viewportShown_ = false;
+    std::uint64_t viewportCallsOutsideUI_ = 0, viewportCallsInsideUI_ = 0;
+    ACamera renderedCamera_;
+    UWorld* renderedWorld_ = nullptr;
     FRenderTarget viewportTarget_;
 
-    std::vector<UMesh*>      meshAssets_;   // owned shared mesh assets
     std::vector<std::string> actorNames_;   // parallel to scene.Actors
 
+    std::vector<std::filesystem::path> contentFolders_;
     std::vector<FEditorContentAsset> content_; // recursive scan, paths relative to Content/
     std::string contentDir_ = "Content";    // dir ScanContent actually read from
     int  cbFilter_ = 0;                     // 0=All, then category tabs in DrawContentBrowser
@@ -167,4 +210,5 @@ private:
     float     camYaw_   = 0.0f;   // degrees; 0 looks into -Z
     float     camPitch_ = 0.0f;
     bool      flying_   = false;  // RMB held since pressed over the viewport
+    bool      viewportFocused_ = false;
 };

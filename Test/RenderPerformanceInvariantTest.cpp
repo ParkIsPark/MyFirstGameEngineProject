@@ -14,6 +14,7 @@
 #include "FRenderScene.h"
 #include "FRenderPipelinePlan.h"
 #include "IRayTracingBackend.h"
+#include "FShaderType.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include <algorithm>
 #include <cstdlib>
@@ -89,7 +90,7 @@ static void CheckFinalRendererSourceInvariants()
     Require(generatedHardware == std::string(HardwareRasterShaders::GeometryBeforePointLight) +
             evaluator + HardwareRasterShaders::GeometryAfterPointLight &&
         generatedRaster == std::string(RasterLightingShaders::LightingBeforePointLight) +
-            evaluator + RasterLightingShaders::LightingAfterPointLight &&
+            evaluator + SharedLightingShaderSource::PointShadowFunctions() + RasterLightingShaders::LightingAfterPointLight &&
         generatedFragment == std::string(RayEffectsFragmentShaders::EffectsBeforePointLight) +
             evaluator + RayEffectsFragmentShaders::EffectsAfterPointLight &&
         generatedCompute == std::string(RayEffectsComputeShaders::EffectsBeforePointLight) +
@@ -123,27 +124,25 @@ static void CheckFinalRendererSourceInvariants()
     const std::string rasterizerCpp = ReadSource("Engine/Render/UHardwareRasterizer.cpp");
     const std::string lightingCpp = ReadSource("Engine/Render/URasterLightingPass.cpp");
     const std::string presentationCpp = ReadSource("Engine/Render/UHybridPresentationPass.cpp");
-    const std::string gl33Cpp = ReadSource("Engine/Render/UGL33RayTracingBackend.cpp");
-    const std::string gl43Cpp = ReadSource("Engine/Render/UGL43RayTracingBackend.cpp");
-    const std::string rayCommon = ReadSource("Engine/Render/FRayEffectsBackendCommon.h");
+    const std::string gl33Cpp = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.cpp");
+    const std::string gl43Cpp = ReadSource("Engine/Render/OpenGL/UGL43RayTracingBackend.cpp");
+    const std::string rayCommon = ReadSource("Engine/Render/OpenGL/FRayEffectsBackendCommon.h");
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
+    const std::string reconstructionState = ReadSource("Engine/Render/OpenGL/FOpenGLReconstructionState.h");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
-        gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
-    const std::string rasterDraw = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene,\n                                         const FRenderQuality& quality");
-    const std::string lightingDraw = FunctionBody(lightingCpp,
-        "void ConfigureFullscreenState()");
-    const std::string presentationDraw = FunctionBody(presentationCpp,
-        "void ConfigureFullscreenState()");
+        gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp + reconstructionState;
+    const std::string rhiCommandCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.cpp");
+    const std::string rhiStateCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLStateScope.cpp");
+    const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
+    const std::string rhiRestore = FunctionBody(rhiStateCpp, "void RestoreState(");
+    const std::string presentationDraw = FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,\n                                      FRenderTarget& outputTarget,\n                                      const FRenderQuality& quality,\n                                      int expectedWidth");
+    const std::string rhiCommandHeader = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.h");
     const std::string gl33Draw = FunctionBody(gl33Cpp,
         "bool UGL33RayTracingBackend::RenderEffects(");
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
-        "bool URayEffectsReconstruction::Reconstruct(");
-    const std::string rasterRestore = FunctionBody(rasterizerCpp, "void RestoreGeometryState(");
-    const std::string lightingRestore = FunctionBody(lightingCpp, "void RestoreState(");
-    const std::string presentationRestore = FunctionBody(presentationCpp, "void RestoreState(");
+        "bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,FRHIDevice& device");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
-    const std::string reconstructionRestore = FunctionBody(reconstructionCpp, "~FState()");
+    const std::string reconstructionRestore = FunctionBody(reconstructionState, "~FState()");
     const auto operationalDisablesSRGB = [](const std::string& function) {
         return CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             function.find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos;
@@ -152,14 +151,18 @@ static void CheckFinalRendererSourceInvariants()
         return CountText(function, "glEnable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1;
     };
-    Require(operationalDisablesSRGB(rasterDraw) &&
-        operationalDisablesSRGB(lightingDraw) &&
-        operationalDisablesSRGB(presentationDraw) &&
+    Require(operationalDisablesSRGB(rhiDraw) &&
+        rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
+        rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
+        lightingCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
+        presentationCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
+        presentationDraw.find("commands->SetPipeline(shader.Pipeline())") != std::string::npos &&
+        presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
+        rhiCommandHeader.find("FOpenGLStateScope state_") != std::string::npos &&
         operationalDisablesSRGB(gl33Draw) &&
-        operationalDisablesSRGB(reconstructionDraw) &&
-        restoresSRGBBothWays(rasterRestore) &&
-        restoresSRGBBothWays(lightingRestore) &&
-        restoresSRGBBothWays(presentationRestore) &&
+        reconstructionDraw.find("commands.SetPipeline(accumulateShader.Pipeline())") != std::string::npos &&
+        reconstructionDraw.find("commands.SetPipeline(filterShader.Pipeline())") != std::string::npos &&
+        restoresSRGBBothWays(rhiRestore) &&
         restoresSRGBBothWays(gl33Restore) &&
         restoresSRGBBothWays(reconstructionRestore) &&
         (gl43Cpp + rayCommon).find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos &&
@@ -171,25 +174,36 @@ static void CheckFinalRendererSourceInvariants()
         renderSources.find("glEnable(GL_LIGHTING)") == std::string::npos,
         "each draw function disables framebuffer sRGB independently of restoration and no fixed-function path returns");
 
-    const std::string hardwareInit = FunctionBody(rasterizerCpp,
-        "bool UHardwareRasterizer::Init(");
-    const std::string lightingInit = FunctionBody(lightingCpp,
-        "bool URasterLightingPass::Init(");
+    const std::string shaderTypes = ReadSource("Engine/Render/Shaders/FShaderType.cpp");
     const std::string gl33Program = FunctionBody(gl33Cpp, "bool BuildProgram(");
     const std::string gl43Program = FunctionBody(gl43Cpp, "bool CompileComputeProgram(");
-    Require(CountText(hardwareInit,
-                "SharedLightingShaderSource::BuildHardwareGeometryShader()") == 1 &&
-        CountText(lightingInit,
-                "SharedLightingShaderSource::BuildRasterLightingFragmentShader()") == 1 &&
-        CountText(gl33Program,
-                "SharedLightingShaderSource::BuildRayEffectsFragmentShader()") == 1 &&
-        CountText(gl43Program,
-                "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
-        CountText(rasterizerCpp, "BuildHardwareGeometryShader()") == 1 &&
-        CountText(lightingCpp, "BuildRasterLightingFragmentShader()") == 1 &&
+    Require(CountText(shaderTypes, "BuildHardwareGeometryShader()") == 2 &&
+        CountText(shaderTypes, "BuildRasterLightingFragmentShader()") == 1 &&
+        CountText(gl33Program, "SharedLightingShaderSource::BuildRayEffectsFragmentShader()") == 1 &&
+        CountText(gl43Program, "SharedLightingShaderSource::BuildRayEffectsComputeShader()") == 1 &&
         CountText(gl33Cpp, "BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Cpp, "BuildRayEffectsComputeShader()") == 1,
         "each production shader initialization calls its one intended shared-lighting builder");
+    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(const FRenderScene& scene,\n                                 const FRenderQuality& quality,\n                                 const UHardwareGBuffer& gbuffer,\n                                 std::uint64_t contextGeneration,\n                                 FRasterLightingOutput& output,\n                                 FRHIDevice& device,");
+    const auto compositeRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::CompositeHDR(\n    const UHardwareGBuffer& gbuffer,\n    const FRasterLightingOutput& raster,\n    const FRayEffectOutputs& rayEffects,\n    const FRenderQuality& quality,\n    FRenderOutputView& hdrOutput,\n    FRHIDevice& device");
+    const auto presentRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(");
+    Require(lightingRender.find("GetOrCreatePipeline")==std::string::npos && lightingRender.find("UniformLocation")==std::string::npos &&
+        compositeRender.find("GetOrCreatePipeline")==std::string::npos && compositeRender.find("UniformLocation")==std::string::npos &&
+        presentRender.find("glGetUniformLocation")==std::string::npos,
+        "render paths reuse initialized pipelines and uniform bindings");
+    EnsureBuiltinShaderTypes();
+    const auto& registered=RegisteredGlobalShaders();
+    // FPresentShader adds presentation to the registered global shaders.
+    Require(registered.size() == 8 &&
+        std::find(registered.begin(),registered.end(),&FPresentShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FPointShadowShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FForwardShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FForwardBackgroundShader::StaticType()) != registered.end(),
+        "all global shaders register when linked through Engine.lib");
 
     const std::string outputs = ReadSource("Engine/Render/FRenderOutputs.h");
     const std::string hybrid = ReadSource(
@@ -199,7 +213,14 @@ static void CheckFinalRendererSourceInvariants()
         hybrid.find("raster * visibility") == std::string::npos,
         "shadows cannot regress to a whole-raster visibility multiply");
 
-    const std::string geometry = ReadSource("Engine/Render/UHardwareRasterizer.cpp");
+    const std::string geometry = FunctionBody(shaderTypes, "std::vector<FShaderParameterField> FBaseShader::Fields()");
+    Require(hardware.find("layout(location = 10) in uvec2 aIdentities") != std::string::npos &&
+        hardware.find("flat uvec2 identities") != std::string::npos &&
+        hardware.find("oIdentity = fsIn.identities") != std::string::npos &&
+        geometry.find("uObjectIdentity") == std::string::npos &&
+        geometry.find("uMaterialIdentity") == std::string::npos &&
+        rasterizerCpp.find("commands.DrawIndexedInstanced(") != std::string::npos,
+        "instanced identity remains integer and flat through geometry to the G-buffer");
     Require(geometry.find("uEnvironmentTint") == std::string::npos &&
         geometry.find("uSkyHorizon") == std::string::npos &&
         geometry.find("uSkyZenith") == std::string::npos &&
@@ -207,7 +228,7 @@ static void CheckFinalRendererSourceInvariants()
         geometry.find("uAmbientStrength") == std::string::npos &&
         geometry.find("uHasEnvironmentTexture") == std::string::npos &&
         geometry.find("uEnvironmentTexture") == std::string::npos,
-        "geometry pass does not upload obsolete environment/ambient uniforms");
+        "deferred geometry does not upload obsolete environment/ambient uniforms");
 
     const std::string rayCache = ReadSource("Engine/RayTracing/FRaySceneCache.cpp");
     Require(rasterizerCpp.find("material.texData.data()") == std::string::npos &&
@@ -229,8 +250,8 @@ static void CheckFinalRendererSourceInvariants()
         CountText(compute, "reflect(insideDirection,exitNormal)") == 1,
         "exit-boundary TIR continues inside the closed material with a finite budget");
 
-    const std::string gl33 = ReadSource("Engine/Render/UGL33RayTracingBackend.cpp");
-    const std::string gl33Header = ReadSource("Engine/Render/UGL33RayTracingBackend.h");
+    const std::string gl33 = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.cpp");
+    const std::string gl33Header = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.h");
     Require(gl33.find("instanceIdentityTexels") == std::string::npos &&
         gl33.find("instanceIdentityBuffer_") == std::string::npos &&
         gl33.find("instanceIdentityTexture_") == std::string::npos &&
@@ -248,7 +269,7 @@ public:
     {
         Require(view.vertexCount == 24 && view.indexCount == 36, "cube geometry upload is complete");
         ++uploads; ++live;
-        FGPUMeshResource result; result.vao = uploads; result.contextGeneration = generation; return result;
+        FGPUMeshResource result; result.uploadIdentity = uploads; result.contextGeneration = generation; return result;
     }
     bool Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string&) noexcept override { ++reuploads; return true; }
     void Destroy(FGPUMeshResource& resource) noexcept override { --live; resource = {}; }

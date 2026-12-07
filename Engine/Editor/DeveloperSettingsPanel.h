@@ -10,9 +10,18 @@ struct FDeveloperLegacyChoice
     std::string badge;
     std::string details;
 };
+struct FDeveloperRHIChoice
+{
+    ERHIBackend backend;
+    std::string label;
+    const FFeatureDescriptor* feature;
+    std::string badge;
+    std::string details;
+};
 struct FDeveloperSettingsDescription
 {
     std::vector<FDeveloperLegacyChoice> legacyChoices;
+    std::vector<FDeveloperRHIChoice> rhiChoices;
     std::string activeWarning;
     std::string experimentalWarning;
 };

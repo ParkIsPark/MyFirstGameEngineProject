@@ -1,8 +1,15 @@
 #include "UWorld.h"
 #include "AActor.h"
+#include "../Physics/UPrimitiveComponent.h"
+#include "../Mesh/UMeshComponent.h"
+#include "../Render/FScene.h"
+#include "../Render/FPrimitiveSceneProxy.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "../Render/RenderingThread.h"
+#include "../Threading/FTaskGraph.h"
 #include <algorithm>
+#include <cassert>
 #include <stdexcept>
 
 namespace
@@ -15,7 +22,109 @@ namespace
     };
 }
 
-UWorld::~UWorld() { EndPlay(); }
+UWorld::UWorld() = default;
+
+UWorld::~UWorld() {
+    EndPlay();
+    SetRenderScene(nullptr);
+    for (auto& subsystem : subsystems_) subsystem->Deinitialize();
+    for (AActor* actor : scene_.Actors) if (actor) actor->world_ = nullptr;
+    while (!endOfFrameUpdates_.empty()) ClearActorComponentEndOfFrameUpdate(endOfFrameUpdates_.back());
+}
+
+void UWorld::MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component)
+{
+    assert(IsInGameThread());
+    if (!component || component->bRegisteredForEndOfFrameUpdate_) return;
+    component->endOfFrameIndex_ = static_cast<int32_t>(endOfFrameUpdates_.size());
+    endOfFrameUpdates_.push_back(component);
+    component->registeredWorld_ = this;
+    component->bRegisteredForEndOfFrameUpdate_ = true;
+}
+
+void UWorld::ClearActorComponentEndOfFrameUpdate(UActorComponent* component)
+{
+    if (!component) return;
+    if (component->registeredWorld_ == this) {
+        const auto index = static_cast<size_t>(component->endOfFrameIndex_);
+        UActorComponent* moved = endOfFrameUpdates_.back();
+        endOfFrameUpdates_[index] = moved;
+        moved->endOfFrameIndex_ = static_cast<int32_t>(index);
+        endOfFrameUpdates_.pop_back();
+        component->registeredWorld_ = nullptr;
+        component->endOfFrameIndex_ = -1;
+        component->bRegisteredForEndOfFrameUpdate_ = false;
+    }
+    if (component->processingWorld_ == this) {
+        (*processingEndOfFrameUpdates_)[static_cast<size_t>(component->processingIndex_)] = nullptr;
+        component->processingWorld_ = nullptr;
+        component->processingIndex_ = -1;
+    }
+}
+
+void UWorld::SetRenderScene(FScene* scene)
+{
+    if (renderScene_ == scene) return;
+    for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get()))
+                if (renderScene_) renderScene_->RemovePrimitive(primitive);
+    renderScene_ = scene;
+    for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get()))
+                if (renderScene_) {
+                    renderScene_->AddPrimitive(primitive);
+                    if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+                }
+}
+
+void UWorld::SendAllEndOfFrameUpdates()
+{
+    if (renderScene_) for (AActor* actor : scene_.Actors) if (actor)
+        for (const auto& component : actor->Components())
+            if (auto* mesh = dynamic_cast<UMeshComponent*>(component.get()))
+                if (auto* proxy = static_cast<FMeshSceneProxy*>(mesh->SceneProxy))
+                    if (!(mesh->GetRenderDirtyFlags() & RD_RenderState) && proxy->MaterialChanged(*mesh))
+                        mesh->MarkRenderStateDirty();
+    endOfFrameStats_ = {};
+    auto processing = std::move(endOfFrameUpdates_);
+    processingEndOfFrameUpdates_ = &processing;
+    for (size_t i = 0; i < processing.size(); ++i) {
+        UActorComponent* component = processing[i];
+        component->registeredWorld_ = nullptr;
+        component->endOfFrameIndex_ = -1;
+        component->bRegisteredForEndOfFrameUpdate_ = false;
+        component->processingWorld_ = this;
+        component->processingIndex_ = static_cast<int32_t>(i);
+        component->redirtiedDuringProcessing_ = RD_None;
+        component->deferredUpdatePending_ = true;
+    }
+    const auto cleanup = [&] {
+        for (auto* component : processing) if (component && component->processingWorld_ == this) {
+            component->renderDirtyFlags_ |= component->redirtiedDuringProcessing_;
+            component->redirtiedDuringProcessing_ = RD_None;
+            component->deferredUpdatePending_ = false;
+            component->processingWorld_ = nullptr;
+            component->processingIndex_ = -1;
+        }
+        processingEndOfFrameUpdates_ = nullptr;
+    };
+    struct FProcessingGuard { const decltype(cleanup)& Cleanup; ~FProcessingGuard() { Cleanup(); } } guard{cleanup};
+    for (size_t i = 0; i < processing.size(); ++i) {
+        UActorComponent* component = processing[i];
+        if (!component) continue;
+        const uint8_t flags = component->GetRenderDirtyFlags();
+        if (flags & RD_RenderState) ++endOfFrameStats_.renderStateUpdates;
+        else if (flags & RD_Transform) ++endOfFrameStats_.transformUpdates;
+        component->DoDeferredRenderUpdates();
+        if (processing[i]) {
+            component->processingWorld_ = nullptr;
+            component->processingIndex_ = -1;
+            processing[i] = nullptr;
+        }
+    }
+}
 
 void UWorld::RequireMutationAllowed() const
 {
@@ -32,8 +141,19 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 void UWorld::Spawn(AActor* a)
 {
     RequireMutationAllowed();
+    if (a && (a == deletingActor_ || std::find(deferredDestroy_.begin(), deferredDestroy_.end(), a) != deferredDestroy_.end()))
+        throw std::logic_error("Cannot spawn an actor pending destruction");
     if (!a || std::find(scene_.Actors.begin(), scene_.Actors.end(), a) != scene_.Actors.end()) return;
     scene_.Actors.push_back(a);
+    a->world_ = this;
+    if (renderScene_) for (const auto& component : a->Components())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) {
+            renderScene_->AddPrimitive(primitive);
+            if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+        }
+    if (a->RootComponent->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(a->RootComponent);
+    for (const auto& component : a->Components())
+        if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
     if (playing_) { DispatchScope scope(dispatching_); BeginActor(a); }
 }
 
@@ -42,9 +162,13 @@ bool UWorld::Destroy(AActor* actor)
     RequireMutationAllowed();
     const auto found = std::find(scene_.Actors.begin(), scene_.Actors.end(), actor);
     if (found == scene_.Actors.end()) return false;
+    if (ticking_) deferredDestroy_.push_back(actor);
     if (playing_) { DispatchScope scope(dispatching_); EndActor(actor); }
+    if (renderScene_) for (const auto& component : actor->Components())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) renderScene_->RemovePrimitive(primitive);
     scene_.Actors.erase(found);
-    delete actor;
+    actor->world_ = nullptr;
+    if (!ticking_) delete actor;
     return true;
 }
 
@@ -53,16 +177,18 @@ void UWorld::BeginActor(AActor* actor)
     for (const auto& component : actor->Components())
         if (auto* script = dynamic_cast<UScriptComponent*>(component.get())) script->ConfigureRuntime(scripts_);
     actor->DispatchBeginPlay(/*propagateFailure=*/false);
+    actor->RegisterAllActorTickFunctions(true, true);
 }
 
 void UWorld::EndActor(AActor* actor) noexcept
 {
+    actor->RegisterAllActorTickFunctions(false, true);
     actor->DispatchEndPlay(/*propagateFailure=*/false);
 }
 
 void UWorld::BeginPlay()
 {
-    if (playing_ || dispatching_) return;
+    if (playing_ || dispatching_ || ticking_) return;
     if (scripts_) scripts_->ClearScriptCache();
     playing_ = true;
     DispatchScope scope(dispatching_);
@@ -71,19 +197,106 @@ void UWorld::BeginPlay()
 
 void UWorld::Tick(float dt)
 {
-    if (!playing_ || dispatching_) return;
-    DispatchScope scope(dispatching_);
-    // Physics first (gravity/integration/collision for actors with a primitive),
-    // then per-actor game logic. Controllers tick as actors too.
-    physics_.Tick(dt, scene_);
-    for (AActor* a : scene_.Actors)
-        a->DispatchTick(dt, /*propagateFailure=*/false);
+    if (!playing_ || dispatching_ || ticking_) return;
+    ticking_ = true;
+    physicsExecuted_ = false;
+    tickParallelStats_.physicsStepMs = tickParallelStats_.duringPhysicsGameThreadMs = tickParallelStats_.physicsOverlapMs = 0;
+    tickParallelStats_.anyThreadTicks = 0;
+    try {
+        spectator_.Tick(camera_, input_, dt);
+        const float worldDelta = dt * TimeDilation;
+        const ELevelTick tickType = paused_ ? LEVELTICK_PauseTick : LEVELTICK_All;
+        SetupPhysicsTickFunctions(worldDelta);
+        tickTaskManager_.StartFrame(worldDelta, tickType, paused_);
+        const auto afterCallback = [this] { FlushDeferredDestroy(); return !pendingEndPlay_; };
+        for (ETickingGroup group : {TG_PrePhysics, TG_StartPhysics, TG_DuringPhysics, TG_EndPhysics, TG_PostPhysics}) {
+            tickTaskManager_.RunTickGroup(group, afterCallback);
+            if (!afterCallback()) { FinishTick(); return; }
+        }
+        if (!paused_) timerManager_.Tick(worldDelta, afterCallback);
+        if (!afterCallback()) { FinishTick(); return; }
+        FTickableGameObject::TickObjects(this, tickType, paused_, worldDelta, afterCallback);
+        if (!afterCallback()) { FinishTick(); return; }
+        tickTaskManager_.RunTickGroup(TG_PostUpdateWork, afterCallback);
+    } catch (...) { FinishTick(); throw; }
+    FinishTick();
+}
+
+void UWorld::FlushDeferredDestroy() noexcept
+{
+    while (!deferredDestroy_.empty()) {
+        AActor* actor = deferredDestroy_.back();
+        deferredDestroy_.pop_back();
+        deletingActor_ = actor;
+        delete actor;
+        deletingActor_ = nullptr;
+    }
+}
+
+void UWorld::FinishTick() noexcept
+{
+    tickTaskManager_.EndFrame();
+    tickParallelStats_.anyThreadTicks = tickTaskManager_.AnyThreadTicks();
+    tickParallelStats_.workerTasksExecuted += tickTaskManager_.WorkerTasks() + (physicsExecuted_ ? 1 : 0);
+    using FClock = FTickTaskManager::FClock;
+    const auto millis = [](FClock::duration value) { return std::chrono::duration<double, std::milli>(value).count(); };
+    if (physicsExecuted_) tickParallelStats_.physicsStepMs = millis(physicsEnd_ - physicsStart_);
+    for (const auto& interval : tickTaskManager_.DuringIntervals()) {
+        tickParallelStats_.duringPhysicsGameThreadMs += millis(interval.second - interval.first);
+        if (physicsExecuted_) {
+            const auto begin = (std::max)(interval.first, physicsStart_);
+            const auto end = (std::min)(interval.second, physicsEnd_);
+            if (end > begin) tickParallelStats_.physicsOverlapMs += millis(end - begin);
+        }
+    }
+    physicsStepTask_ = nullptr;
+    physicsBodies_.clear();
+    FlushDeferredDestroy();
+    ticking_ = false;
+    if (pendingEndPlay_) { pendingEndPlay_ = false; EndPlay(); }
+}
+
+void UWorld::SetupPhysicsTickFunctions(float)
+{
+    StartPhysicsTickFunction.Target = this;
+    StartPhysicsTickFunction.TickGroup = TG_StartPhysics;
+    StartPhysicsTickFunction.bCanEverTick = true;
+    StartPhysicsTickFunction.RegisterTickFunction(this);
+    EndPhysicsTickFunction.Target = this;
+    EndPhysicsTickFunction.TickGroup = TG_EndPhysics;
+    EndPhysicsTickFunction.bCanEverTick = true;
+    EndPhysicsTickFunction.RegisterTickFunction(this);
+    EndPhysicsTickFunction.AddPrerequisite(&StartPhysicsTickFunction);
+}
+
+void UWorld::StartPhysics(float delta)
+{
+    physicsBodies_ = physics_.GatherBodies(scene_);
+    const auto params = physics_.StepParams();
+    auto* bodies = &physicsBodies_;
+    auto* start = &physicsStart_; auto* end = &physicsEnd_; auto* executed = &physicsExecuted_;
+    physicsStepTask_ = tickTaskManager_.CreateFrameTask([bodies, delta, params, start, end, executed] {
+        *start = FTickTaskManager::FClock::now();
+        UPhysicsWorld::Step(*bodies, delta, params);
+        *end = FTickTaskManager::FClock::now();
+        *executed = true;
+    }, &EndPhysicsTickFunction);
+}
+void UWorld::EndPhysics()
+{
+    if (physicsStepTask_) FTaskGraph::Get().WaitUntilTasksComplete({physicsStepTask_});
+    physics_.ApplyResults(scene_, physicsBodies_);
+    physicsBodies_.clear();
 }
 
 void UWorld::EndPlay() noexcept
 {
     if (!playing_ || dispatching_) return;
+    if (ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
+    StartPhysicsTickFunction.UnRegisterTickFunction();
+    EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);
     for (AActor* a : scene_.Actors) EndActor(a);
+    timerManager_.ClearAllTimers();
 }

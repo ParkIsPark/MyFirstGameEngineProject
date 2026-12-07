@@ -1,9 +1,11 @@
 #pragma once
 
 #include "FRenderOutputs.h"
+#include "RHIResources.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_set>
 
@@ -11,6 +13,9 @@ struct FRenderQuality;
 struct FRenderScene;
 class FRenderTarget;
 class UHardwareGBuffer;
+class FRHIDevice;
+class FRHICommandList;
+struct FPointShadowParameters;
 
 struct FRasterLightingPassStats
 {
@@ -34,7 +39,8 @@ public:
     URasterLightingPass(const URasterLightingPass&) = delete;
     URasterLightingPass& operator=(const URasterLightingPass&) = delete;
 
-    bool Init(std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
+    bool Init(std::uint64_t contextGeneration, FRHIDevice& device,
+              std::string* diagnostic = nullptr);
     bool Resize(int width, int height, std::uint64_t contextGeneration,
                 std::string* diagnostic = nullptr);
     bool PrepareEnvironment(const FRenderScene& scene,
@@ -45,13 +51,20 @@ public:
                 std::uint64_t contextGeneration,
                 FRasterLightingOutput& output,
                 std::string* diagnostic = nullptr);
+    bool Render(const FRenderScene& scene, const FRenderQuality& quality,
+                const UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
+                FRasterLightingOutput& output, FRHIDevice& device,
+                FRHICommandList& commands, std::string* diagnostic = nullptr,
+                const FPointShadowParameters* shadow = nullptr);
     void Shutdown() noexcept;
 
-    bool IsReady() const { return lightingProgram_ != 0; }
-    unsigned EnvironmentAmbientTexture() const { return environmentAmbientTexture_; }
-    unsigned UnshadowedDirectTexture() const { return unshadowedDirectTexture_; }
-    unsigned Framebuffer() const { return framebuffer_; }
-    unsigned EnvironmentTexture() const { return environmentTexture_; }
+    bool IsReady() const { return initialized_; }
+    FRHITexture* EnvironmentAmbientResource() const { return environmentAmbientTexture_.get(); }
+    FRHITexture* UnshadowedDirectResource() const { return unshadowedDirectTexture_.get(); }
+    unsigned EnvironmentAmbientTexture() const { return environmentAmbientTexture_ ? environmentAmbientTexture_->NativeHandle() : 0; }
+    unsigned UnshadowedDirectTexture() const { return unshadowedDirectTexture_ ? unshadowedDirectTexture_->NativeHandle() : 0; }
+    unsigned EnvironmentTexture() const { return environmentTexture_ ? environmentTexture_->NativeHandle() : 0; }
+    FRHITexture* EnvironmentResource() const { return environmentTexture_.get(); }
     int Width() const { return width_; }
     int Height() const { return height_; }
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
@@ -74,12 +87,11 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    unsigned lightingProgram_ = 0;
-    unsigned fullscreenVAO_ = 0;
-    unsigned framebuffer_ = 0;
-    unsigned environmentAmbientTexture_ = 0;
-    unsigned unshadowedDirectTexture_ = 0;
-    unsigned environmentTexture_ = 0;
+    bool initialized_ = false;
+    std::unique_ptr<FRHITexture> environmentAmbientTexture_;
+    std::unique_ptr<FRHITexture> unshadowedDirectTexture_;
+    std::unique_ptr<FRHITexture> environmentTexture_;
+    FRHIDevice* device_ = nullptr;
     int width_ = 0;
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;

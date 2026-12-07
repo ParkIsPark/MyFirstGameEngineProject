@@ -1,5 +1,6 @@
 #include "UFbxImporter.h"
 #include "UMesh.h"
+#include "UObjImporter.h"
 
 #include <iostream>
 #include <utility>
@@ -59,6 +60,20 @@ namespace
             mesh->indices.push_back(face.mIndices[2]);
         }
 
+        const bool hasFileNormals = m->HasNormals();
+        NormalizeImportedWinding(*mesh, std::vector<bool>(mesh->vertices.size(), hasFileNormals));
+        if (!hasFileNormals) {
+            std::vector<glm::vec3> normals(mesh->vertices.size(), glm::vec3(0.0f));
+            for (std::size_t i = 0; i + 2 < mesh->indices.size(); i += 3) {
+                const auto a = mesh->indices[i], b = mesh->indices[i + 1], c = mesh->indices[i + 2];
+                const auto face = glm::cross(mesh->vertices[b].position - mesh->vertices[a].position,
+                                             mesh->vertices[c].position - mesh->vertices[a].position);
+                normals[a] += face; normals[b] += face; normals[c] += face;
+            }
+            for (std::size_t i = 0; i < normals.size(); ++i)
+                mesh->vertices[i].normal = glm::length(normals[i]) > 1e-8f ? glm::normalize(normals[i]) : glm::vec3(0, 1, 0);
+        }
+
         if (m->mMaterialIndex < sc->mNumMaterials)
             ConvertMaterial(sc->mMaterials[m->mMaterialIndex], mesh->material);
 
@@ -75,9 +90,9 @@ std::vector<UMesh*> UFbxImporter::Load(const char* path, const LoadOptions& opt)
 
     Assimp::Importer importer;
     unsigned flags = aiProcess_Triangulate
-                   | aiProcess_GenSmoothNormals
                    | aiProcess_JoinIdenticalVertices
-                   | aiProcess_GlobalScale;
+                   | aiProcess_GlobalScale
+                   | aiProcess_PreTransformVertices;
     if (opt.flipUV) flags |= aiProcess_FlipUVs;
 
     const aiScene* sc = importer.ReadFile(path, flags);

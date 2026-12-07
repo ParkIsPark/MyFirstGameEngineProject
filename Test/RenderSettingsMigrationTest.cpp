@@ -52,6 +52,13 @@ namespace
                f.rayTracingBackend == ERayTracingBackend::Auto;
     }
 
+    FRenderFeatures Effective(const UWorld& world, const FRenderFeatures& defaults = {})
+    {
+        auto overrides = world.GetScene().renderOverrides;
+        overrides.shadingModel.reset(); // These migration checks inspect stored RT values.
+        return ResolveRenderFeatures(defaults, 2, std::nullopt, overrides).features;
+    }
+
     bool HasCorrectedQualityDefaults(const FIniFile& ini)
     {
         return ini.Has("Render", "SSAA") && ini.GetInt("Render", "SSAA") == 1 &&
@@ -71,6 +78,18 @@ namespace
 
 int main()
 {
+    {
+        FRenderFeatures profile; profile.rayTracing=false; profile.shadows=true;
+        std::unique_ptr<UWorld> old(FWorldSerializer::Load("WorldFormat = 3\n[RenderFeatures]\nRayTracing = 1\n"));
+        UWorld fresh;
+        Check("legacy override remains local to its world and fresh world follows profile",
+            old && ResolveRenderFeatures(profile,2,std::nullopt,old->GetScene().renderOverrides).features.rayTracing &&
+            !ResolveRenderFeatures(profile,2,std::nullopt,fresh.GetScene().renderOverrides).features.rayTracing &&
+            !fresh.GetScene().renderOverrides.rayTracing.has_value());
+        const auto saved=FWorldSerializer::Save(fresh);
+        Check("fresh world does not serialize absent render overrides",
+            saved.find("RayTracing =") == std::string::npos && saved.find("ShadingModel =") == std::string::npos);
+    }
     // Mutation caught: mapping any legacy mode to the wrong named RT state or
     // reporting more/less than one migration diagnostic per loaded world.
     for (int mode = 0; mode != 3; ++mode)
@@ -81,8 +100,8 @@ int main()
         std::unique_ptr<UWorld> world(FWorldSerializer::Load(Read(path.c_str())));
         FWorldSerializer::SetWarningSink({});
         const bool expected = world && (mode == 0
-            ? world->GetScene().renderFeatures.hardwareRaster && !world->GetScene().renderFeatures.rayTracing
-            : IsLegacyAllOn(world->GetScene().renderFeatures));
+            ? Effective(*world).hardwareRaster && !Effective(*world).rayTracing
+            : IsLegacyAllOn(Effective(*world)));
         Check(("world format 1 mode " + std::to_string(mode) + " migrates exactly").c_str(),
               expected && warnings.size() == 1 && warnings[0].find("RenderMode") != std::string::npos);
     }
@@ -94,7 +113,7 @@ int main()
         std::unique_ptr<UWorld> world(FWorldSerializer::Load(
             "WorldFormat = 2\n\n[World]\nRenderMode = 1\n"));
         FWorldSerializer::SetWarningSink({});
-        Check("world format 2 legacy mode migrates", world && IsLegacyAllOn(world->GetScene().renderFeatures) && warnings.size() == 1);
+        Check("world format 2 legacy mode migrates", world && IsLegacyAllOn(Effective(*world)) && warnings.size() == 1);
     }
 
     // Mutation caught: treating an unrecognized integer as a successful legacy migration.
@@ -108,8 +127,8 @@ int main()
             "WorldFormat = 2\n\n[World]\nRenderMode = 99\n", defaults));
         FWorldSerializer::SetWarningSink({});
         Check("unknown legacy world mode retains caller defaults without migration diagnostic",
-            world && world->GetScene().renderFeatures.rayTracing &&
-            !world->GetScene().renderFeatures.rayTracedShadows && warnings.empty());
+            world && Effective(*world, defaults).rayTracing &&
+            !Effective(*world, defaults).rayTracedShadows && warnings.empty());
     }
 
     // Mutation caught: permissive integer extraction turning malformed legacy
@@ -131,12 +150,12 @@ int main()
             std::unique_ptr<UWorld> world(FWorldSerializer::Load(
                 std::string("WorldFormat = 2\n\n[World]\nRenderMode = ") + token + "\n", defaults));
             FWorldSerializer::SetWarningSink({});
-            preserved &= world && world->GetScene().renderFeatures.rayTracing &&
-                !world->GetScene().renderFeatures.rayTracedShadows &&
-                !world->GetScene().renderFeatures.rayTracedGI &&
-                !world->GetScene().renderFeatures.rayTracedReflections &&
-                !world->GetScene().renderFeatures.rayTracedTranslucency &&
-                world->GetScene().renderFeatures.rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
+            preserved &= world && Effective(*world, defaults).rayTracing &&
+                !Effective(*world, defaults).rayTracedShadows &&
+                !Effective(*world, defaults).rayTracedGI &&
+                !Effective(*world, defaults).rayTracedReflections &&
+                !Effective(*world, defaults).rayTracedTranslucency &&
+                Effective(*world, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
                 warnings.empty();
         }
         Check("malformed legacy world mode tokens preserve caller defaults without migration diagnostic", preserved);
@@ -146,8 +165,8 @@ int main()
     // writing legacy state, or allowing hardware primary visibility to turn off.
     {
         UWorld source;
-        auto& f = source.GetScene().renderFeatures;
-        f.hardwareRaster = false;
+        auto& f = source.GetScene().renderOverrides;
+
         f.rayTracing = true;
         f.rayTracedShadows = false;
         f.rayTracedGI = true;
@@ -156,10 +175,10 @@ int main()
         f.rayTracingBackend = ERayTracingBackend::ComputeGL43;
         const std::string saved = FWorldSerializer::Save(source);
         std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved));
-        const auto& got = loaded->GetScene().renderFeatures;
+        const auto& got = Effective(*loaded);
         Check("format 3 save emits complete named normalized features",
             saved.find("WorldFormat = 3") == 0 && saved.find("[RenderFeatures]") != std::string::npos &&
-            saved.find("HardwareRaster = 1") != std::string::npos && saved.find("RayTracing = 1") != std::string::npos &&
+            saved.find("HardwareRaster = 1") == std::string::npos && saved.find("RayTracing = 1") != std::string::npos &&
             saved.find("RayTracedShadows = 0") != std::string::npos && saved.find("RayTracedGI = 1") != std::string::npos &&
             saved.find("RayTracedReflections = 0") != std::string::npos && saved.find("RayTracedTranslucency = 0") != std::string::npos &&
             saved.find("RayTracingBackend = Compute") != std::string::npos &&
@@ -173,7 +192,7 @@ int main()
     {
         std::unique_ptr<UWorld> world(FWorldSerializer::Load(
             "WorldFormat = 3\n\n[World]\nRenderMode = 2\n\n[RenderFeatures]\nRayTracing = 0\nRayTracingBackend = Compatible\n"));
-        const auto& f = world->GetScene().renderFeatures;
+        const auto& f = Effective(*world);
         Check("format 3 named fields override stray legacy mode", !f.rayTracing && f.rayTracingBackend == ERayTracingBackend::CompatibleGL33);
     }
 
@@ -191,13 +210,13 @@ int main()
         std::unique_ptr<UWorld> partial(FWorldSerializer::Load(
             "WorldFormat = 3\n\n[RenderFeatures]\nRayTracing = 0\n", defaults));
         Check("caller project defaults seed absent and partial feature fields",
-            absent && absent->GetScene().renderFeatures.rayTracing &&
-            absent->GetScene().renderFeatures.rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
-            partial && !partial->GetScene().renderFeatures.rayTracing &&
-            !partial->GetScene().renderFeatures.rayTracedShadows &&
-            !absent->GetScene().renderFeatures.rayTracedTranslucency &&
-            !partial->GetScene().renderFeatures.rayTracedTranslucency &&
-            partial->GetScene().renderFeatures.rayTracingBackend == ERayTracingBackend::ComputeGL43);
+            absent && Effective(*absent, defaults).rayTracing &&
+            Effective(*absent, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
+            partial && !Effective(*partial, defaults).rayTracing &&
+            !Effective(*partial, defaults).rayTracedShadows &&
+            !Effective(*absent, defaults).rayTracedTranslucency &&
+            !Effective(*partial, defaults).rayTracedTranslucency &&
+            Effective(*partial, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43);
     }
 
     // Mutation caught: accepting false mandatory hardware or an unknown backend.
@@ -208,8 +227,8 @@ int main()
             "WorldFormat = 3\n\n[RenderFeatures]\nHardwareRaster = 0\nRayTracingBackend = Vulkan\n"));
         FWorldSerializer::SetWarningSink({});
         Check("invalid named hardware and backend normalize with warnings",
-            world && world->GetScene().renderFeatures.hardwareRaster &&
-            world->GetScene().renderFeatures.rayTracingBackend == ERayTracingBackend::Auto && warnings.size() == 2);
+            world && Effective(*world).hardwareRaster &&
+            Effective(*world).rayTracingBackend == ERayTracingBackend::Auto && warnings.size() == 2);
     }
 
     // Mutation caught: legacy Mode winning over named fields, or losing normal

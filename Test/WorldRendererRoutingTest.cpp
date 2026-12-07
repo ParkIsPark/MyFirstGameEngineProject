@@ -12,7 +12,9 @@
 #include "FTransform.h"
 #include "UGBuffer.h"
 #include "URasterizer.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FScene.h"
+#include "FSceneView.h"
 
 #include "AActor.h"
 #include "ACamera.h"
@@ -23,6 +25,8 @@
 #include "UMeshComponent.h"
 #include "UWorld.h"
 
+#include <algorithm>
+#include <iterator>
 #include <cassert>
 #include <cmath>
 #include <cstdlib>
@@ -91,22 +95,67 @@ std::size_t CountOccurrences(const std::string& text, const char* needle)
     return count;
 }
 
+bool HasValidRenderRouting(const std::string& editor, const std::string& game)
+{
+    if (CountOccurrences(editor, "renderer.Render(") != 1 ||
+        CountOccurrences(game, "renderer.Render(") != 1 ||
+        CountOccurrences(editor, "worldRenderer_.Render(") != 0 ||
+        CountOccurrences(game, "worldRenderer_.Render(") != 0 ||
+        CountOccurrences(editor, "viewportClient_.Draw(worldRenderer_)") != 1 ||
+        CountOccurrences(game, "viewportClient_.Draw(worldRenderer_)") != 1) return false;
+
+    const auto declaration = editor.find("void EditorEngine::Render()");
+    if (declaration == std::string::npos) return false;
+    const auto open = editor.find('{', declaration);
+    if (open == std::string::npos) return false;
+    std::size_t close = open;
+    int depth = 0;
+    for (; close < editor.size(); ++close) {
+        if (editor[close] == '{') ++depth;
+        else if (editor[close] == '}' && --depth == 0) break;
+    }
+    if (close == editor.size()) return false;
+    const std::string body = editor.substr(open + 1, close - open - 1);
+    const auto draw = body.find("viewportClient_.Draw(worldRenderer_);");
+    const auto beginUI = body.find("uiFrame_.BeginFrame();");
+    const auto drawUI = body.find("DrawUI();");
+    const auto endUI = body.find("uiFrame_.EndFrame();");
+    return draw != std::string::npos && beginUI != std::string::npos &&
+        drawUI != std::string::npos && endUI != std::string::npos &&
+        draw < beginUI && beginUI < drawUI && drawUI < endUI;
+}
+
 void CheckNormalRouteSourceIsolation()
 {
     const std::string editor = ReadSource("Engine/Editor/EditorEngine.cpp");
     const std::string game = ReadSource("Engine/Framework/GameEngine.cpp");
-    const std::string renderer = ReadSource("Engine/Render/UWorldRenderer.cpp");
+    const std::string renderer = ReadSource("Engine/Render/FSceneRenderer.cpp");
     const std::string engine = ReadSource("Engine/Framework/Engine.cpp");
     const std::string deprecatedHeader =
-        ReadSource("Engine/Render/FDeprecatedWorldRenderExecutor.h");
+        ReadSource("Engine/Render/OpenGL/FDeprecatedWorldRenderExecutor.h");
     const std::string deprecatedSource =
-        ReadSource("Engine/Render/FDeprecatedWorldRenderExecutor.cpp");
-    const std::string softwareHeader = ReadSource("Engine/Render/URenderer.h");
+        ReadSource("Engine/Render/OpenGL/FDeprecatedWorldRenderExecutor.cpp");
+    const std::string softwareHeader = ReadSource("Engine/Render/OpenGL/URenderer.h");
     const std::string pureGPUHeader =
-        ReadSource("Engine/RayTracing/UMeshRayTracer.h");
+        ReadSource("Engine/Render/OpenGL/UMeshRayTracer.h");
 
-    assert(CountOccurrences(editor, "worldRenderer_.Render(") == 1);
-    assert(CountOccurrences(game, "worldRenderer_.Render(") == 1);
+    Require(HasValidRenderRouting(editor, game), "normal renderer routing and frame order");
+
+    // Exercise the source checks on copies; production files stay untouched.
+    auto withoutEnd = editor;
+    const auto endCall = withoutEnd.find("uiFrame_.EndFrame();", withoutEnd.find("void EditorEngine::Render()"));
+    Require(endCall != std::string::npos, "EndFrame mutation target exists");
+    withoutEnd.erase(endCall, std::char_traits<char>::length("uiFrame_.EndFrame();"));
+    Require(!HasValidRenderRouting(withoutEnd, game), "missing EndFrame must fail");
+    auto withoutDrawUI = editor;
+    const auto drawCall = withoutDrawUI.find("DrawUI();", withoutDrawUI.find("void EditorEngine::Render()"));
+    Require(drawCall != std::string::npos, "DrawUI mutation target exists");
+    withoutDrawUI.erase(drawCall, std::char_traits<char>::length("DrawUI();"));
+    Require(!HasValidRenderRouting(withoutDrawUI, game), "missing DrawUI must fail");
+    Require(!HasValidRenderRouting(editor + "\nworldRenderer_.Render(", game),
+            "direct editor renderer call must fail");
+    Require(!HasValidRenderRouting(editor, game + "\nworldRenderer_.Render("),
+            "direct game renderer call must fail");
 
     const char* duplicateRouteSymbols[] = {
         "RenderWorldGPU", "renderMode_", "vpTex_", "glDrawPixels",
@@ -121,7 +170,7 @@ void CheckNormalRouteSourceIsolation()
         Require(game.find(symbol) == std::string::npos,
                 std::string("Game normal route contains ") + symbol);
         Require(renderer.find(symbol) == std::string::npos,
-                std::string("UWorldRenderer normal route contains ") + symbol);
+                std::string("FSceneRenderer normal route contains ") + symbol);
     }
 
     const char* legacyDependencies[] = {
@@ -171,8 +220,6 @@ void CheckDeprecatedOverrideFactoryIsExplicitAndLazy()
     Require(pureGPU->OverrideKind() ==
                 ELegacyRendererOverride::PureGPURayTracer,
             "PureGPURayTracer factory branch returned the wrong implementation");
-    assert(software->RequiresOpenGLTargetBinding());
-    assert(pureGPU->RequiresOpenGLTargetBinding());
     assert(software->LifecycleStats().initializations == 0);
     assert(software->LifecycleStats().executions == 0);
     assert(software->LifecycleStats().shutdowns == 0);
@@ -208,6 +255,60 @@ public:
     FBackendSelection backend;
     std::vector<ERenderPass> plan;
 };
+
+void CheckHiddenActorsAndDepthPlan()
+{
+    auto meshA = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
+    auto meshB = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(2.f)));
+    FScene persistent; UWorld world;
+    auto* hidden = new AActor; auto* hiddenMesh = new UMeshComponent; hiddenMesh->mesh = meshA.get(); hidden->SetMesh(hiddenMesh); world.Spawn(hidden);
+    auto* visible = new AActor; auto* visibleMesh = new UMeshComponent; visibleMesh->mesh = meshB.get(); visible->SetMesh(visibleMesh); world.Spawn(visible);
+    auto* hiddenPoint = new ALight(); hiddenPoint->SetActorLocation(glm::vec3(1.f,2.f,3.f));
+    hiddenPoint->SetLightComponent(new PointLightComponent(glm::vec3(1.f,0.f,0.f), glm::vec3(2.f))); world.Spawn(hiddenPoint);
+    auto* visiblePoint = new ALight(); visiblePoint->SetActorLocation(glm::vec3(4.f,5.f,6.f));
+    visiblePoint->SetLightComponent(new PointLightComponent(glm::vec3(0.f,1.f,0.f), glm::vec3(3.f))); world.Spawn(visiblePoint);
+    auto* hiddenEnvironment = new ALight();
+    auto* environment = new EnvironmentLightComponent(glm::vec3(.2f,.4f,.6f), glm::vec3(2.f));
+    environment->skyTexPath = "Content/hidden.hdr"; environment->horizonColor = glm::vec3(.8f); environment->skyExp = 7.f;
+    hiddenEnvironment->SetLightComponent(environment); world.Spawn(hiddenEnvironment);
+    UWorld noEnvironment;
+    noEnvironment.GetScene().skyHDRI = world.GetScene().skyHDRI;
+    const auto emptyScene = ExtractRenderScene(noEnvironment, noEnvironment.GetCamera());
+    const auto defaultEnvironment = emptyScene.environment;
+    auto spy = std::make_unique<FSpyWorldRenderExecutor>(); auto* observed = spy.get();
+    FSceneRenderer renderer(std::move(spy)); FRenderTarget target = FRenderTarget::DefaultFramebuffer(64,64,9);
+    FRenderFeatures features; features.rayTracing = false; FRenderQuality quality; FBackendSelection backend;
+    FSceneViewOptions options; options.hiddenActors.insert(hidden);
+    options.hiddenActors.insert(hiddenPoint); options.hiddenActors.insert(hiddenEnvironment);
+    for (bool attach : {false, true}) {
+        world.SetRenderScene(attach ? &persistent : nullptr);
+        Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "hidden actor render request");
+        Require(observed->scene.meshes.size()==1 && observed->scene.meshes[0].mesh==meshB.get(), "hidden actor excluded; other actor retained");
+        Require(observed->scene.pointLights.size()==1 && observed->scene.pointLights[0].worldPosition==glm::vec3(4.f,5.f,6.f) &&
+                observed->scene.pointLights[0].sourceIntensity==glm::vec3(0.f,3.f,0.f), "hidden point light excluded; other light retained");
+        const auto& env = observed->scene.environment;
+        Require(env.skyPath==defaultEnvironment.skyPath && env.tint==defaultEnvironment.tint && env.horizon==defaultEnvironment.horizon &&
+                env.zenith==defaultEnvironment.zenith && env.exponent==defaultEnvironment.exponent, "hidden environment uses no-environment defaults");
+        const auto pre=std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::DepthPrePass);
+        Require(pre!=observed->plan.end() && std::next(pre)!=observed->plan.end() && *std::next(pre)==ERenderPass::HardwareGBuffer, "DepthPrePass immediately precedes GBuffer");
+        Require(std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(), "RT off omits ray pass");
+        options.hiddenActors.insert(visiblePoint);
+        Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options), "all lights hidden render request");
+        Require(observed->scene.usesDefaultPointLight == emptyScene.usesDefaultPointLight &&
+                observed->scene.pointLights.size() == emptyScene.pointLights.size() &&
+                observed->scene.pointLights[0].worldPosition == emptyScene.pointLights[0].worldPosition &&
+                observed->scene.pointLights[0].sourceIntensity == emptyScene.pointLights[0].sourceIntensity,
+                "all hidden point lights use the existing no-light fallback");
+        options.hiddenActors.erase(visiblePoint);
+    }
+    features.rayTracing = true; backend.rayTracingEnabled = true;
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options,0), "Flat render request");
+    Require(!observed->features.rayTracing &&
+            std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(),
+            "Flat shading suppresses ray effects without changing authored features");
+    Require(features.rayTracing, "Flat shading preserves authored RT setting");
+    world.SetRenderScene(nullptr);
+}
 
 void CheckSceneExtractionAndRouting()
 {
@@ -262,7 +363,6 @@ void CheckSceneExtractionAndRouting()
     skyActor->SetLightComponent(skyEnvironment);
     world.Spawn(skyActor);
     world.GetScene().skyHDRI = "Content/Sky/Scene.hdr";
-    world.GetScene().shadingModel = 1;
 
     ACamera& camera = world.GetCamera();
     camera.eye = {11.0f, 12.0f, 13.0f};
@@ -271,7 +371,7 @@ void CheckSceneExtractionAndRouting()
 
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
 
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(800, 400, 9);
     FRenderFeatures features;
@@ -291,13 +391,13 @@ void CheckSceneExtractionAndRouting()
     backend.available = true;
     backend.rayTracingEnabled = true;
 
-    assert(renderer.Render(world, camera, target, features, quality, backend));
+    assert(renderer.Render(world, camera, target, features, quality, backend, 0, nullptr, 1));
     assert(observed->calls == 1);
     assert(observed->target == &target);
     assert(observed->target->Width() == 800 && observed->target->Height() == 400);
     assert(observed->internalWidth == 1600 && observed->internalHeight == 800);
     assert(observed->features.hardwareRaster);
-    assert(observed->features.rayTracing);
+    assert(!observed->features.rayTracing); // Gouraud does not execute ray effects.
     assert(!observed->features.rayTracedShadows);
     assert(observed->features.rayTracedGI);
     assert(!observed->features.rayTracedReflections);
@@ -305,9 +405,9 @@ void CheckSceneExtractionAndRouting()
     assert(observed->quality.giSamples == 17);
     assert(observed->backend.available && observed->backend.rayTracingEnabled);
     assert(observed->plan == std::vector<ERenderPass>({
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
-        ERenderPass::RayTracedEffects,
         ERenderPass::Composite,
     }));
 
@@ -359,7 +459,7 @@ void CheckDefaultLightAndTargetValidation()
     UWorld world;
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderFeatures features;
     features.rayTracing = true;
     features.rayTracedShadows = false;
@@ -387,6 +487,7 @@ void CheckDefaultLightAndTargetValidation()
     assert(observed->scene.usesDefaultPointLight);
     assert(observed->scene.pointLights[0].worldPosition == glm::vec3(6.0f, 8.0f, 2.0f));
     assert(observed->plan == std::vector<ERenderPass>({
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
         ERenderPass::Composite,
@@ -432,7 +533,7 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     UWorld world;
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(64, 64, 3);
     FRenderFeatures features;
     features.rayTracing = true;
@@ -450,7 +551,7 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     assert(observed->backend.requested == ERayTracingBackend::ComputeGL43);
     assert(observed->features.rayTracingBackend == ERayTracingBackend::ComputeGL43);
     assert(observed->features.rayTracing); // authored request is preserved; plan is session-effective
-    assert(observed->plan.size() == 3);
+    assert(observed->plan.size() == 4);
 
     features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
     FBackendSelection compatible;
@@ -463,8 +564,8 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     assert(observed->calls == 2);
     assert(observed->backend.requested == ERayTracingBackend::CompatibleGL33);
     assert(observed->features.rayTracing);
-    assert(observed->plan.size() == 4);
-    assert(observed->plan[2] == ERenderPass::RayTracedEffects);
+    assert(observed->plan.size() == 5);
+    assert(observed->plan[3] == ERenderPass::RayTracedEffects);
 }
 
 UMesh* MakeTwoMaterialMesh()
@@ -504,7 +605,7 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
 
     auto spy = std::make_unique<FSpyWorldRenderExecutor>();
     FSpyWorldRenderExecutor* observed = spy.get();
-    UWorldRenderer renderer(std::move(spy));
+    FSceneRenderer renderer(std::move(spy));
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(64, 64, 5);
     FRenderFeatures features;
     FRenderQuality quality;
@@ -638,6 +739,38 @@ public:
     }
 };
 
+class FFakeDeprecatedExecutor final : public IDeprecatedWorldRenderExecutor
+{
+public:
+    explicit FFakeDeprecatedExecutor(FFakeRenderTargetAdapter& adapter) : adapter_(adapter) {}
+    bool Ready() const noexcept override { return true; }
+    ELegacyRendererOverride OverrideKind() const noexcept override { return ELegacyRendererOverride::SoftwareRasterizer; }
+    const FDeprecatedWorldRenderExecutorStats& LifecycleStats() const noexcept override { return stats_; }
+    bool ExecuteBound(const FWorldRenderRequest&) override {
+        observedBinding = adapter_.binds == 1 && adapter_.restores == 0;
+        return true;
+    }
+    bool observedBinding = false;
+private:
+    FFakeRenderTargetAdapter& adapter_;
+    FDeprecatedWorldRenderExecutorStats stats_;
+};
+
+void CheckLegacyTargetBinding()
+{
+    FFakeRenderTargetAdapter adapter;
+    FRenderTarget target=FRenderTarget::TextureViewport(32,16,1,adapter);
+    FRenderScene scene; FWorldRenderRequest request{scene,target,{}, {},32,16,{}, {}};
+    FFakeDeprecatedExecutor legacy(adapter);
+    Require(legacy.Execute(request) && legacy.observedBinding && adapter.restores == 1,
+            "legacy executor binds its target and restores it after drawing");
+    auto spy=std::make_unique<FSpyWorldRenderExecutor>(); auto* observed=spy.get();
+    FSceneRenderer renderer(std::move(spy)); UWorld world; FRenderFeatures features; FRenderQuality quality; FBackendSelection backend;
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,1) && observed->target == &target &&
+            adapter.binds == 1 && adapter.restores == 1,
+            "common renderer passes its target to the executor without GL binding");
+}
+
 void CheckRenderTargetGenerationAwareLifetime()
 {
     FFakeRenderTargetAdapter adapter;
@@ -695,12 +828,14 @@ int main()
 {
     CheckNormalRouteSourceIsolation();
     CheckDeprecatedOverrideFactoryIsExplicitAndLazy();
+    CheckHiddenActorsAndDepthPlan();
     CheckSceneExtractionAndRouting();
     CheckDefaultLightAndTargetValidation();
     CheckNeutralRayOutputs();
     CheckRuntimeBackendChangesUseCurrentWorldRequest();
     CheckMultiMaterialSlotsAndOverridePrecedence();
     CheckRenderTargetGenerationAwareLifetime();
+    CheckLegacyTargetBinding();
     std::cout << "WorldRendererRoutingTest passed\n";
     return 0;
 }

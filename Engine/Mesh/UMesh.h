@@ -9,8 +9,17 @@
 
 struct URay;
 class  BVH;
+struct FMeshRenderData;
+class UGPUMeshCache;
 
 using FMeshAssetId = std::uint64_t;
+
+struct FMeshSection
+{
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t materialSlot = 0;
+};
 
 // ---------------------------------------------------------------------------
 // UMesh — triangle mesh asset (Unreal StaticMesh analogue).
@@ -37,6 +46,9 @@ public:
 
     FMeshAssetId AssetId() const { return assetId_; }
     std::uint64_t GeometryRevision() const { return geometryRevision_; }
+    const std::vector<FMeshSection>& Sections() const { return sections_; }
+    bool HasValidGeometry() const { return validGeometry_; }
+    FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
 
@@ -95,8 +107,13 @@ public:
     // content path to a .mesh. Same ref returns the same instance. nullptr if
     // unresolvable. (The cache owns these; do not delete the result.)
     static UMesh* Resolve(const std::string& ref);
+    static void InvalidateResolved(const std::string& ref);
 
 private:
+    friend class UGPUMeshCache;
+    mutable std::unique_ptr<FMeshRenderData> renderData_;
     const FMeshAssetId assetId_;
     std::uint64_t geometryRevision_ = 1;
+    std::vector<FMeshSection> sections_;
+    bool validGeometry_ = false;
 };

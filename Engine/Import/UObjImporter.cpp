@@ -6,6 +6,8 @@
 #include <vector>
 #include <unordered_map>
 #include <glm/glm.hpp>
+#include <iostream>
+#include <algorithm>
 
 // ---------------------------------------------------------------------------
 // Face-token parser. Walks the token character by character so it handles every
@@ -115,6 +117,30 @@ namespace
     }
 }
 
+bool NormalizeImportedWinding(UMesh& mesh, const std::vector<bool>& normalProvided)
+{
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        const auto a = mesh.indices[i], b = mesh.indices[i + 1], c = mesh.indices[i + 2];
+        const glm::vec3 face = glm::cross(mesh.vertices[b].position - mesh.vertices[a].position,
+                                          mesh.vertices[c].position - mesh.vertices[a].position);
+        if (glm::length(face) <= 1e-8f) continue;
+        const glm::vec3 direction = glm::normalize(face);
+        for (auto index : {a, b, c}) {
+            if (index < normalProvided.size() && normalProvided[index] && glm::length(mesh.vertices[index].normal) > 1e-8f) {
+                sum += glm::dot(direction, glm::normalize(mesh.vertices[index].normal));
+                ++count;
+            }
+        }
+    }
+    if (!count || sum >= 0.0) return false;
+    for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+        std::swap(mesh.indices[i + 1], mesh.indices[i + 2]);
+    std::clog << "Importer: reversed triangle winding to match file normals\n";
+    return true;
+}
+
 UMesh* UObjImporter::Load(const char* path)
 {
     if (!path) return nullptr;
@@ -195,6 +221,7 @@ UMesh* UObjImporter::Load(const char* path)
         // mtllib / usemtl / o / g / s : ignored in this phase
     }
 
+    NormalizeImportedWinding(*mesh, normalProvided);
     ComputeMissingNormals(*mesh, normalProvided);
 
     if (!mesh->vertices.empty() || !mesh->indices.empty())
@@ -290,6 +317,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
     {
         auto it = matMap.find(g.mat);
         if (it != matMap.end()) g.mesh->material = it->second;
+        NormalizeImportedWinding(*g.mesh, g.normalProvided);
         ComputeMissingNormals(*g.mesh, g.normalProvided);
         if (!g.mesh->vertices.empty() || !g.mesh->indices.empty())
             g.mesh->FinalizeGeometry();

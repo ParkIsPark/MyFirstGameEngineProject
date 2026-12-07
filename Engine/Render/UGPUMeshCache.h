@@ -2,6 +2,7 @@
 
 #include "FGPUMeshResource.h"
 #include "UMesh.h"
+#include "FMeshRenderData.h"
 
 #include <cstdint>
 #include <unordered_map>
@@ -20,6 +21,8 @@ public:
     const FGPUMeshResource& Acquire(const UMesh& mesh,
                                     std::uint64_t contextGeneration);
 
+    void SetDevice(FRHIDevice* device) { uploadAdapter_.SetDevice(device); }
+    FRHIDevice* GetDevice() const noexcept { return uploadAdapter_.GetDevice(); }
     void BeginFrame();
     void ReleaseUnused() noexcept;
     void Clear() noexcept;
@@ -29,16 +32,16 @@ public:
 private:
     struct FEntry
     {
-        FGPUMeshResource resource;
-        std::uint64_t lastUsedFrame = 0;
+        FMeshRenderData* data = nullptr;
+        std::weak_ptr<void> lifetime;
     };
-
-    void Release(FEntry& entry) noexcept;
+    void PruneExpired() noexcept;
     void AbandonAll() noexcept;
 
     IMeshGPUUploadAdapter& uploadAdapter_;
     std::unordered_map<FMeshAssetId, FEntry> entries_;
     FMeshGPUCacheStats stats_;
+    std::shared_ptr<FMeshReleaseQueue> releaseQueue_;
     std::uint64_t frame_ = 1;
     std::uint64_t contextGeneration_ = 0;
     bool hasContextGeneration_ = false;

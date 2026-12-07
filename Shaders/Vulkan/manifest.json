@@ -1,0 +1,153 @@
+{
+  "shaders": [
+    {
+      "name": "TestCube",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": [
+            "DEPTH_AS_COLOR=0"
+          ]
+        },
+        {
+          "id": 1,
+          "defines": [
+            "DEPTH_AS_COLOR=1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ReflectionProbe",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareDepth",
+      "stages": [
+        "vert"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareRaster",
+      "stages": [
+        "vert",
+        "geom",
+        "frag"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "PointShadow",
+      "stages": [
+        "vert"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "RasterLighting",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "Composite",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": [
+            "GI_ON=0"
+          ]
+        },
+        {
+          "id": 1,
+          "defines": [
+            "GI_ON=1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Present",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareForward",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ],
+      "stages": [
+        "vert",
+        "geom",
+        "frag"
+      ],
+      "stageSources": {
+        "vert": "HardwareRaster"
+      }
+    },
+    {
+      "name": "ForwardBackground",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "RayEffects",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "ComputeProbe",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "ComputeProbeDisplay",
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "RayAccumulate",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "RayFilter",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    }
+  ]
+}

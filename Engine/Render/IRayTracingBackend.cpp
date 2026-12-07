@@ -1,6 +1,7 @@
 #include "IRayTracingBackend.h"
 
 #include <utility>
+#include <cstdio>
 
 namespace
 {
@@ -20,6 +21,12 @@ const char* BackendName(ERayTracingBackend backend)
         default: return "Auto";
     }
 }
+std::string RequestKey(const FBackendSelection& selection, std::uint64_t generation)
+{
+    return std::to_string(generation) + ":" + BackendName(selection.requested) + ":" +
+        BackendName(selection.selected) + ":" + (selection.available ? "available" : "unavailable") + ":" +
+        (selection.rayTracingEnabled ? "enabled" : "disabled");
+}
 } // namespace
 
 FRayEffectsScheduler::FRayEffectsScheduler(IRayTracingBackendFactory& factory,
@@ -31,6 +38,12 @@ FRayEffectsScheduler::FRayEffectsScheduler(IRayTracingBackendFactory& factory,
 FRayEffectsScheduler::~FRayEffectsScheduler()
 {
     Shutdown();
+}
+
+bool FRayEffectsScheduler::IsFailureLatched(const FBackendSelection& selection, std::uint64_t contextGeneration) const
+{
+    return contextGeneration == contextGeneration_ && !failureKey_.empty() &&
+           failureKey_ == RequestKey(selection, contextGeneration);
 }
 
 void FRayEffectsScheduler::WarnOnce(const std::string& key,
@@ -128,10 +141,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     if (inputs.contextGeneration != contextGeneration_)
         ResetForContext(inputs.contextGeneration);
 
-    const std::string requestKey = std::to_string(inputs.contextGeneration) + ":" +
-        BackendName(selection.requested) + ":" + BackendName(selection.selected) + ":" +
-        (selection.available ? "available" : "unavailable") + ":" +
-        (selection.rayTracingEnabled ? "enabled" : "disabled");
+    const std::string requestKey = RequestKey(selection, inputs.contextGeneration);
     if (failureKey_ == requestKey)
     {
         backendReason_ = failureReason_;
@@ -150,6 +160,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     }
 
     const bool automaticComputeRequest =
+        inputs.allowCompatibleFallback &&
         selection.requested == ERayTracingBackend::Auto &&
         selection.selected == ERayTracingBackend::ComputeGL43;
     if (!automaticComputeRequest) automaticComputeFallback_ = false;
@@ -160,7 +171,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     std::string diagnostic;
     if (!EnsureBackend(selected, inputs.contextGeneration, diagnostic))
     {
-        const bool automaticCompute = selection.requested == ERayTracingBackend::Auto &&
+        const bool automaticCompute = inputs.allowCompatibleFallback && selection.requested == ERayTracingBackend::Auto &&
             selected == ERayTracingBackend::ComputeGL43;
         if (automaticCompute)
         {
@@ -184,7 +195,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         {
             failureKey_ = requestKey;
             WarnOnce(requestKey + ":init-failed",
-                std::string("Ray-effects backend ") + BackendName(selected) +
+                std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
                 " failed to initialize: " + diagnostic);
             failureReason_ = backendReason_;
             return true;
@@ -200,7 +211,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         // Per-frame uploads and draws are transactional. Their failures are
         // recoverable, so keep the initialized backend and retry next frame.
         WarnOnce(requestKey + ":render-failed:" + diagnostic,
-            std::string("Ray-effects backend ") + BackendName(selected) +
+            std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
             " failed; retaining raster output: " + diagnostic);
         return true;
     }
@@ -211,7 +222,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         backendReason_ = automaticFallbackReason_;
     else
         backendReason_ = selection.fallbackReason.empty()
-            ? std::string("Selected ") + BackendName(selected) : selection.fallbackReason;
+            ? std::string("Selected ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") : selection.fallbackReason;
     return true;
 }
 
@@ -229,4 +240,9 @@ void FRayEffectsScheduler::Shutdown() noexcept
     backendReason_.clear();
     failureReason_.clear();
     automaticFallbackReason_.clear();
+}
+
+void FStderrRayEffectsWarningSink::Warn(const std::string& warning)
+{
+    std::fprintf(stderr, "[Renderer] warning: %s\n", warning.c_str());
 }

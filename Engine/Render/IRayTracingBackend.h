@@ -6,6 +6,8 @@
 #include "FRenderQuality.h"
 
 #include <cstdint>
+#include <functional>
+#include <utility>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +25,10 @@ struct FRayEffectInputs
     FRenderFeatures features;
     FRenderQuality quality;
     unsigned environmentTexture = 0;
+    // Only GL Auto may fall back from compute to the compatible backend.
+    bool allowCompatibleFallback = true;
+    FRHITexture* unshadowedDirectResource = nullptr;
+    FRHITexture* environmentResource = nullptr;
     int width = 0;
     int height = 0;
     std::uint64_t historySignature = 0;
@@ -132,6 +138,7 @@ public:
     void Shutdown() noexcept;
     const FRayEffectsSchedulerStats& Stats() const { return stats_; }
     const std::string& BackendReason() const { return backendReason_; }
+    bool IsFailureLatched(const FBackendSelection& selection, std::uint64_t contextGeneration) const;
     IRayTracingBackend* ActiveBackend() const { return backend_.get(); }
     ERayTracingBackend ActiveKind() const
     {
@@ -160,4 +167,10 @@ private:
     std::string automaticFallbackReason_;
     FRayTracingBackendStats observedBackendStats_;
     FRayEffectsSchedulerStats stats_;
+};
+
+class FStderrRayEffectsWarningSink final : public IRayEffectsWarningSink
+{
+public:
+    void Warn(const std::string& warning) override;
 };

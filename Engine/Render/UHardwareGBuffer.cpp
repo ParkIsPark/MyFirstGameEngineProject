@@ -1,260 +1,107 @@
+#include "RenderCommand.h"
 #include "UHardwareGBuffer.h"
-#include "FRenderTarget.h"
-#include "FPixelUnpackGuard.h"
-
-#include <GL/glew.h>
-
+#include "RHIDeviceFactory.h"
 #include <algorithm>
+#include <string>
 
-namespace
-{
-constexpr GLenum ColorAttachments[] = {
-    GL_COLOR_ATTACHMENT0,
-    GL_COLOR_ATTACHMENT1,
-    GL_COLOR_ATTACHMENT2,
-    GL_COLOR_ATTACHMENT3,
-    GL_COLOR_ATTACHMENT4,
-    GL_COLOR_ATTACHMENT5,
-    GL_COLOR_ATTACHMENT6,
-    GL_COLOR_ATTACHMENT7,
+namespace {
+constexpr ERHIPixelFormat ColorFormats[] = {
+    ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RGBA32F,
+    ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RGBA32F, ERHIPixelFormat::RG32UI,
+    ERHIPixelFormat::RGBA16F, ERHIPixelFormat::RGBA16F
 };
-
-constexpr GLint InternalFormats[] = {
-    GL_RGBA32F, // world position + coverage
-    GL_RGBA32F, // geometric normal
-    GL_RGBA32F, // shading normal + shading model
-    GL_RGBA32F, // resolved albedo + shininess
-    GL_RGBA32F, // specular color + mirror factor
-    GL_RG32UI,  // object + material identity
-    GL_RGBA16F, // flat/Gouraud precomputed lighting
-    GL_RGBA16F, // emissive color
-};
-
-constexpr GLenum ExternalFormats[] = {
-    GL_RGBA, GL_RGBA, GL_RGBA, GL_RGBA, GL_RGBA, GL_RG_INTEGER,
-    GL_RGBA, GL_RGBA,
-};
-
-constexpr GLenum ExternalTypes[] = {
-    GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_UNSIGNED_INT,
-    GL_FLOAT, GL_FLOAT,
-};
+FRHIRenderPassDesc GeometryPass(const UHardwareGBuffer& buffer, bool clear) {
+    FRHIRenderPassDesc pass; pass.width=buffer.Width(); pass.height=buffer.Height();
+    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,2},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
+    for (unsigned i=0;i<8;++i) { FRHIColorAttachment color; color.texture=buffer.ColorTexture(i);
+        color.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
+        for (unsigned j=0;j<4;++j) color.clear[j]=values[i][j]; pass.colors.push_back(color); }
+    pass.depth.texture=buffer.DepthTexture(); pass.depth.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
+    return pass;
 }
-
-UHardwareGBuffer::~UHardwareGBuffer() noexcept
-{
-    Release();
 }
-
-bool UHardwareGBuffer::Resize(int width, int height,
-                              std::uint64_t contextGeneration)
-{
-    if (boundForGeometry_ || width <= 0 || height <= 0 || contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-        return false;
-    if (complete_ && width == width_ && height == height_ &&
-        contextGeneration == contextGeneration_)
-        return true;
-
-    GLint maxColorAttachments = 0;
-    GLint maxDrawBuffers = 0;
-    GLint maxTextureSize = 0;
-    glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxColorAttachments);
-    glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDrawBuffers);
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
-    if (maxColorAttachments < static_cast<GLint>(ColorTextureCount) ||
-        maxDrawBuffers < static_cast<GLint>(ColorTextureCount) ||
-        width > maxTextureSize || height > maxTextureSize)
-        return false;
-
-    if (framebuffer_)
-    {
-        if (contextGeneration_ == contextGeneration) DeleteCurrentResources();
-        else ForgetCurrentResources(); // old names belong to the destroyed context
-    }
-
-    FPixelUnpackGuard unpack;
-    GLint previousDrawFramebuffer = 0;
-    GLint previousReadFramebuffer = 0;
-    GLint previousActiveTexture = 0;
-    GLint previousTexture = 0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &previousDrawFramebuffer);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousReadFramebuffer);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousActiveTexture);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
-
-    glGenFramebuffers(1, &framebuffer_);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-    glGenTextures(static_cast<GLsizei>(ColorTextureCount), colorTextures_);
-    for (std::size_t i = 0; i < ColorTextureCount; ++i)
-    {
-        glBindTexture(GL_TEXTURE_2D, colorTextures_[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, InternalFormats[i], width, height, 0,
-                     ExternalFormats[i], ExternalTypes[i], nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, ColorAttachments[i], GL_TEXTURE_2D,
-                               colorTextures_[i], 0);
-    }
-
-    glGenTextures(1, &depthTexture_);
-    glBindTexture(GL_TEXTURE_2D, depthTexture_);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, width, height, 0,
-                 GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-                           depthTexture_, 0);
-    glDrawBuffers(static_cast<GLsizei>(ColorTextureCount), ColorAttachments);
-
-    complete_ = framebuffer_ != 0 &&
-        std::all_of(std::begin(colorTextures_), std::end(colorTextures_),
-                    [](unsigned texture) { return texture != 0; }) &&
-        depthTexture_ != 0 &&
-        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-    resourceAllocations_ += (framebuffer_ ? 1u : 0u) + OwnedTextureCount();
-
-    glActiveTexture(static_cast<GLenum>(previousActiveTexture));
-    glBindTexture(GL_TEXTURE_2D, static_cast<unsigned>(previousTexture));
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<unsigned>(previousDrawFramebuffer));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned>(previousReadFramebuffer));
-
-    if (!complete_)
-    {
-        DeleteCurrentResources();
-        return false;
-    }
-
-    width_ = width;
-    height_ = height;
-    contextGeneration_ = contextGeneration;
-    ++resourceRevision_;
+UHardwareGBuffer::~UHardwareGBuffer() noexcept { Release(); }
+FRHITextureDesc UHardwareGBuffer::PooledColorDesc(unsigned index, int width, int height) {
+    FRHITextureDesc desc; desc.width=width; desc.height=height; desc.format=ColorFormats[index]; desc.renderTarget=true; return desc;
+}
+FRHITextureDesc UHardwareGBuffer::PooledDepthDesc(int width, int height) {
+    FRHITextureDesc desc; desc.width=width; desc.height=height; desc.format=ERHIPixelFormat::Depth24; desc.depthStencil=true; return desc;
+}
+bool UHardwareGBuffer::BindPooled(FRHITexture* const* colors, FRHITexture* depth, int width, int height, std::uint64_t generation, FRHIDevice& device) {
+    if (boundForGeometry_ || !colors || !depth || width<=0 || height<=0 || !generation || device.ContextGeneration()!=generation) return false;
+    for (unsigned i=0;i<ColorTextureCount;++i) if (!colors[i]) return false;
+    if (complete_ && (!borrowed_ || contextGeneration_!=generation)) Release();
+    bool changed=!complete_ || width_!=width || height_!=height;
+    for (unsigned i=0;i<ColorTextureCount;++i) changed |= borrowedColorIds_[i]!=colors[i]->ResourceId();
+    changed |= borrowedDepthId_!=depth->ResourceId();
+    borrowed_=true; borrowedDepth_=depth; borrowedDepthId_=depth->ResourceId(); device_=&device;
+    for (unsigned i=0;i<ColorTextureCount;++i) { borrowedColors_[i]=colors[i]; borrowedColorIds_[i]=colors[i]->ResourceId(); }
+    width_=width; height_=height; contextGeneration_=generation; complete_=true;
+    if (changed) ++resourceRevision_;
     return true;
 }
-
-bool UHardwareGBuffer::BindForGeometry()
-{
-    if (!complete_ || boundForGeometry_) return false;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &priorDrawFramebuffer_);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &priorReadFramebuffer_);
-    glGetIntegerv(GL_VIEWPORT, priorViewport_);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
-    glViewport(0, 0, width_, height_);
-    glDrawBuffers(static_cast<GLsizei>(ColorTextureCount), ColorAttachments);
-    boundForGeometry_ = true;
-    return true;
+bool UHardwareGBuffer::Resize(int width, int height, std::uint64_t generation) {
+    if (boundForGeometry_ || width<=0 || height<=0 || !generation) return false;
+    if (complete_ && width==width_ && height==height_ && contextGeneration_==generation) return true;
+    std::unique_ptr<FRHIDevice> candidate;
+    FRHIDevice* limitDevice=ownedDevice_.get();
+    if (!limitDevice || limitDevice->ContextGeneration()!=generation) {
+        std::string error; candidate=CreateRHIDevice(ERHIBackend::OpenGL,generation,error); if (!candidate) return false;
+        limitDevice=candidate.get();
+    }
+    int attachments=0,drawBuffers=0,size=0; limitDevice->RenderTargetLimits(attachments,drawBuffers,size);
+    if (attachments<int(ColorTextureCount) || drawBuffers<int(ColorTextureCount) || width>size || height>size) return false;
+    if (candidate) { if (complete_) Release(); ownedDevice_=std::move(candidate); }
+    if (complete_) { DeleteCurrentResources(); }
+    device_=ownedDevice_.get();
+    for (unsigned i=0;i<ColorTextureCount;++i) {
+        colorResources_[i]=device_->CreateTexture(PooledColorDesc(i,width,height));
+        if (!colorResources_[i]) { DeleteCurrentResources(); return false; }
+        ++resourceAllocations_;
+    }
+    depthResource_=device_->CreateTexture(PooledDepthDesc(width,height));
+    if (!depthResource_) { DeleteCurrentResources(); return false; }
+    ++resourceAllocations_; borrowed_=false; width_=width; height_=height; contextGeneration_=generation;
+    complete_=true; ++resourceRevision_; return true;
 }
-
-void UHardwareGBuffer::EndGeometry() noexcept
-{
+bool UHardwareGBuffer::BindForGeometry() {
+    if (!complete_ || boundForGeometry_ || !device_) return false;
+    boundCommands_=device_->CreateCommandList(); if (!boundCommands_) return false;
+    boundCommands_->BeginRenderPass(GeometryPass(*this,false)); boundForGeometry_=true; return true;
+}
+void UHardwareGBuffer::EndGeometry() noexcept {
     if (!boundForGeometry_) return;
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<unsigned>(priorDrawFramebuffer_));
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned>(priorReadFramebuffer_));
-    glViewport(priorViewport_[0], priorViewport_[1], priorViewport_[2], priorViewport_[3]);
-    boundForGeometry_ = false;
+    boundCommands_->EndRenderPass(); boundCommands_.reset(); boundForGeometry_=false;
 }
-
-void UHardwareGBuffer::Clear()
-{
-    const bool wasBound = boundForGeometry_;
-    if (!wasBound && !BindForGeometry()) return;
-
-    const GLfloat positionCoverage[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    const GLfloat normal[4] = {0.0f, 0.0f, 1.0f, 0.0f};
-    const GLfloat shadingNormalModel[4] = {0.0f, 0.0f, 1.0f, 2.0f};
-    const GLfloat albedoShininess[4] = {1.0f, 1.0f, 1.0f, 0.0f};
-    const GLfloat specularMirror[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    const GLuint identity[4] = {0u, 0u, 0u, 0u};
-    const GLfloat black[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    const GLfloat depth = 1.0f;
-    glClearBufferfv(GL_COLOR, 0, positionCoverage);
-    glClearBufferfv(GL_COLOR, 1, normal);
-    glClearBufferfv(GL_COLOR, 2, shadingNormalModel);
-    glClearBufferfv(GL_COLOR, 3, albedoShininess);
-    glClearBufferfv(GL_COLOR, 4, specularMirror);
-    glClearBufferuiv(GL_COLOR, 5, identity);
-    glClearBufferfv(GL_COLOR, 6, black);
-    glClearBufferfv(GL_COLOR, 7, black);
-    glClearBufferfv(GL_DEPTH, 0, &depth);
-
-    if (!wasBound) EndGeometry();
+void UHardwareGBuffer::Clear() {
+    if (!complete_ || !device_) return;
+    if (boundCommands_) { boundCommands_->BeginRenderPass(GeometryPass(*this,true)); return; }
+    auto commands=device_->CreateCommandList(); if (!commands) return;
+    commands->BeginRenderPass(GeometryPass(*this,true)); commands->EndRenderPass();
 }
-
-void UHardwareGBuffer::Release() noexcept
-{
-    EndGeometry();
-    if (contextGeneration_ != 0 &&
-        contextGeneration_ == ActiveRenderTargetContextGeneration())
-        DeleteCurrentResources();
-    else
-        ForgetCurrentResources();
+void UHardwareGBuffer::Release() noexcept {
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) { EnqueueRenderCommand("ReleaseGBuffer",[this] { Release(); }); FlushRenderingCommands(); return; }
+    EndGeometry(); DeleteCurrentResources(); ownedDevice_.reset(); device_=nullptr;
 }
-
-void UHardwareGBuffer::BindTexture(EHardwareGBufferSemantic semantic,
-                                    unsigned textureUnit) const
-{
-    glActiveTexture(GL_TEXTURE0 + textureUnit);
-    glBindTexture(GL_TEXTURE_2D, Texture(semantic));
+std::size_t UHardwareGBuffer::OwnedTextureCount() const {
+    std::size_t count=DepthTexture() ? 1u : 0u; for (unsigned i=0;i<ColorTextureCount;++i) if (ColorTexture(i)) ++count; return count;
 }
-
-void UHardwareGBuffer::BindDepthTexture(unsigned textureUnit) const
-{
-    glActiveTexture(GL_TEXTURE0 + textureUnit);
-    glBindTexture(GL_TEXTURE_2D, depthTexture_);
+std::uint64_t UHardwareGBuffer::ResourceIdentity() const {
+    std::uint64_t hash=1469598103934665603ull;
+    for (unsigned i=0;i<ColorTextureCount;++i) {
+        const auto id=borrowed_ ? borrowedColorIds_[i] : (colorResources_[i] ? colorResources_[i]->ResourceId() : 0);
+        hash=(hash^id)*1099511628211ull;
+    }
+    const auto depthId=borrowed_ ? borrowedDepthId_ : (depthResource_ ? depthResource_->ResourceId() : 0);
+    return (hash^depthId)*1099511628211ull;
 }
-
-std::size_t UHardwareGBuffer::OwnedTextureCount() const
-{
-    std::size_t count = depthTexture_ ? 1u : 0u;
-    for (unsigned texture : colorTextures_)
-        if (texture) ++count;
-    return count;
-}
-
-unsigned UHardwareGBuffer::Texture(EHardwareGBufferSemantic semantic) const
-{
-    const std::size_t index = static_cast<std::size_t>(semantic);
-    return index < ColorTextureCount ? colorTextures_[index] : 0;
-}
-
-unsigned UHardwareGBuffer::ColorAttachment(EHardwareGBufferSemantic semantic) const
-{
-    const std::size_t index = static_cast<std::size_t>(semantic);
-    return index < ColorTextureCount ? ColorAttachments[index] : GL_NONE;
-}
-
-std::uint64_t UHardwareGBuffer::ResourceIdentity() const
-{
-    std::uint64_t value = 1469598103934665603ull;
-    const auto mix = [&](unsigned name) { value = (value ^ name) * 1099511628211ull; };
-    mix(framebuffer_);
-    for (unsigned texture : colorTextures_) mix(texture);
-    mix(depthTexture_);
-    return value;
-}
-
-void UHardwareGBuffer::DeleteCurrentResources() noexcept
-{
-    releasedResources_ += (framebuffer_ ? 1u : 0u) + OwnedTextureCount();
-    if (depthTexture_) glDeleteTextures(1, &depthTexture_);
-    glDeleteTextures(static_cast<GLsizei>(ColorTextureCount), colorTextures_);
-    if (framebuffer_) glDeleteFramebuffers(1, &framebuffer_);
+void UHardwareGBuffer::DeleteCurrentResources() noexcept {
+    if (!borrowed_ && device_ && device_->IsContextActive()) { if (depthResource_) ++releasedResources_; for (const auto& tex:colorResources_) if (tex) ++releasedResources_; }
     ForgetCurrentResources();
 }
-
-void UHardwareGBuffer::ForgetCurrentResources() noexcept
-{
-    framebuffer_ = 0;
-    std::fill(std::begin(colorTextures_), std::end(colorTextures_), 0u);
-    depthTexture_ = 0;
-    width_ = 0;
-    height_ = 0;
-    contextGeneration_ = 0;
-    complete_ = false;
-    boundForGeometry_ = false;
+void UHardwareGBuffer::ForgetCurrentResources() noexcept {
+    depthResource_.reset(); for (auto& tex:colorResources_) tex.reset();
+    std::fill(std::begin(borrowedColors_),std::end(borrowedColors_),nullptr); borrowedDepth_=nullptr; borrowed_=false;
+    std::fill(std::begin(borrowedColorIds_),std::end(borrowedColorIds_),0); borrowedDepthId_=0;
+    width_=height_=0; contextGeneration_=0; complete_=false; boundForGeometry_=false;
 }

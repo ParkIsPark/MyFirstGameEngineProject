@@ -1,13 +1,28 @@
-#include "EditorEngine.h"
-#include "DeveloperSettingsPanel.h"
 
+#ifndef GAME_BUILD
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include "EditorEngine.h"
+#include "UI/FEditorPanels.h"
+#include "DeveloperSettingsPanel.h"
+#include "TickableEditorObject.h"
+
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "imgui_impl_opengl3.h"
+#endif
 #include "ImGuizmo.h"
 
 #include <glm/glm.hpp>
@@ -33,23 +48,40 @@
 #include "UFbxImporter.h"
 #include "FFileDialog.h"
 #include "FEditorAssetWorkflow.h"
+#include "FSceneView.h"
 #include "FProcess.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
+#include "../Render/RenderingThread.h"
+#include "FRenderQualityCVars.h"
+#include "FConsoleManager.h"
+#include "../RHI/FRHIDevice.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
 
 #include <cstdio>
+#include <cfloat>
 #include <cctype>
 #include <cmath>
 #include <sstream>
 #include <fstream>
+#include <iostream>
 #include <filesystem>
 #include <algorithm>
 #include <functional>
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 
+void EditorEngine::TickEditorObjects(float dt) {
+#ifndef GAME_BUILD
+    FTickableEditorObject::TickObjects(dt);
+#else
+    (void)dt;
+#endif
+}
+
 namespace {
+    EditorEngine* gQualityEditor = nullptr;
     const char* kShading[] = { "Flat", "Gouraud", "Phong" };
     const char* kBackends[] = { "Auto", "Compatible", "Compute" };
 
@@ -71,6 +103,7 @@ namespace {
     // raster's SampleDiffuse). stb impl is in USkyHDRI.cpp.
     bool LoadMaterialTexture(Material& m, const std::string& path)
     {
+        FlushRenderingCommands();
         int w = 0, h = 0, n = 0;
         stbi_set_flip_vertically_on_load(0);
         unsigned char* d = stbi_load(path.c_str(), &w, &h, &n, 0);
@@ -87,29 +120,31 @@ namespace {
 
 EditorEngine::~EditorEngine()
 {
+    StopRenderingThread();
+    FinalizeShapePreview();
     OnStop();
+    if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
-    worldRenderer_.Shutdown();
     viewportTarget_.Release();
+    worldRenderer_.Shutdown();
     if (imguiReady_)
     {
-        ImGui_ImplOpenGL3_Shutdown();
-        ImGui_ImplGlfw_Shutdown();
-        ImGui::DestroyContext();
+        uiFrame_.Shutdown();
     }
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
     for (UWorld* w : undoStack_) delete w;
     for (UWorld* w : redoStack_) delete w;
     delete clipboard_;
+    DetachRenderScene();                     // before the active world is destroyed
     delete editorWorld_;
-    for (UMesh* m : meshAssets_) delete m;   // UScene dtor deletes the actors
 }
 
 // ---------------------------------------------------------------------------
 void EditorEngine::SaveWorld()
 {
+    FinalizeShapePreview();
     const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
-    FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str());
+    if (FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) savedRevision_ = revision_;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
     std::printf("[Editor] Saved %s\n", path.string().c_str());
@@ -129,9 +164,17 @@ void EditorEngine::RebuildActorNames()
 void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
 {
     if (!w) return;
+    FlushRenderingCommands();
+    FinalizeShapePreview();
+    detailsLocked_ = false; detailsLockedActor_ = nullptr;
+    detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
+    scriptValidation_.clear();
     if (playing_) OnStop();                  // leave PIE before swapping worlds
+    DetachRenderScene();
     delete editorWorld_;
     editorWorld_ = w;
+    AttachRenderScene(editorWorld_);
+    renderedWorld_ = nullptr;
     worldName_   = name;
     RebuildActorNames();
     selected_    = editorWorld_->GetScene().Actors.empty() ? -1 : 0;
@@ -150,55 +193,55 @@ void EditorEngine::ClearHistory()
     for (UWorld* w : redoStack_) delete w;
     undoStack_.clear();
     redoStack_.clear();
+    undoRevisions_.clear(); redoRevisions_.clear();
 }
 
 void EditorEngine::PushUndo()
 {
+    FinalizeShapePreview();
     if (!editorWorld_) return;
+    undoRevisions_.push_back(revision_);
+    revision_ = nextRevision_++;
     undoStack_.push_back(CopyWorld(*editorWorld_));     // lossless in-memory snapshot
-    if (undoStack_.size() > 64) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); }
+    if (undoStack_.size() > 64) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
     for (UWorld* w : redoStack_) delete w;
-    redoStack_.clear();                                 // a new edit forks the timeline
+    redoStack_.clear(); redoRevisions_.clear();        // a new edit forks the timeline
 }
 
-// View settings (camera + render features/shading) are NOT part of undo history:
-// moving the camera or changing render features must not be reverted by Ctrl+Z, and
-// undoing an edit must not jump the camera. Capture them before a snapshot swap
-// and restore after.
+// The editor camera is local view state and must not jump on a snapshot swap.
+// World render overrides are part of the snapshot and therefore undo normally.
 void EditorEngine::Undo()
 {
+    FinalizeShapePreview();
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
-    const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
-    const int sm = editorWorld_->GetScene().shadingModel;
+    redoRevisions_.push_back(revision_);
+    revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
     redoStack_.push_back(CopyWorld(*editorWorld_));     // current -> redo
     UWorld* prev = undoStack_.back(); undoStack_.pop_back();
     SetEditorWorld(prev, worldName_);                   // adopts prev (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
-    editorWorld_->GetScene().renderFeatures = features;
-    editorWorld_->GetScene().shadingModel = sm;
 }
 
 void EditorEngine::Redo()
 {
+    FinalizeShapePreview();
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
-    const FRenderFeatures features = editorWorld_->GetScene().renderFeatures;
-    const int sm = editorWorld_->GetScene().shadingModel;
+    undoRevisions_.push_back(revision_);
+    revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
     undoStack_.push_back(CopyWorld(*editorWorld_));     // current -> undo
     UWorld* next = redoStack_.back(); redoStack_.pop_back();
     SetEditorWorld(next, worldName_);                   // adopts next (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
-    editorWorld_->GetScene().renderFeatures = features;
-    editorWorld_->GetScene().shadingModel = sm;
 }
 
 void EditorEngine::NewWorld()
 {
     UWorld* world = new UWorld();
-    world->GetScene().renderFeatures = proj_.defaultRenderFeatures;
     SetEditorWorld(world, "Untitled");
     ClearHistory();
+    revision_ = nextRevision_++; savedRevision_ = revision_;
 }
 
 void EditorEngine::LoadWorld(const std::string& path)
@@ -212,9 +255,10 @@ void EditorEngine::LoadWorld(const std::string& path)
     auto reload = [](Material& m) { if (!m.diffuseTexPath.empty() && m.texData.empty()) LoadMaterialTexture(m, m.diffuseTexPath); };
     for (AActor* act : editorWorld_->GetScene().Actors)
         if (UMeshComponent* mc = act->mesh)
-        { if (mc->hasMaterialOverride) reload(mc->materialOverride); if (mc->mesh) reload(mc->mesh->material); }
+        { if (mc->hasMaterialOverride) reload(mc->materialOverride); }
 
-    ClearHistory();                          // a freshly opened world starts clean
+    ClearHistory();
+    revision_ = nextRevision_++; savedRevision_ = revision_;                          // a freshly opened world starts clean
     std::printf("[Editor] Loaded %s (%d actors)\n", path.c_str(),
                 (int)editorWorld_->GetScene().Actors.size());
 }
@@ -240,11 +284,10 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
     }
     else if (t == "Cube" || t == "Sphere" || t == "Plane")
     {
-        UMesh* mesh; const char* ref;
-        if      (t == "Cube")  { mesh = UMesh::GenerateCube(glm::vec3(1.0f));        ref = "Cube 1 1 1"; }
-        else if (t == "Plane") { mesh = UMesh::GeneratePlane(glm::vec2(5.0f));       ref = "Plane 5 5"; }
-        else                   { mesh = UMesh::GenerateSphere(1.0f, 28, 14);         ref = "Sphere 1 28 14"; }
-        meshAssets_.push_back(mesh);
+        const char* ref = t == "Cube" ? "/Engine/BasicShapes/Cube.mesh" :
+                          t == "Plane" ? "/Engine/BasicShapes/Plane.mesh" :
+                                         "/Engine/BasicShapes/Sphere.mesh";
+        UMesh* mesh = UMesh::Resolve(ref);
         a = new AActor();
         UMeshComponent* mc = new UMeshComponent();
         mc->mesh = mesh;
@@ -269,6 +312,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
 
 void EditorEngine::CopySelected()
 {
+    FinalizeShapePreview();
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     delete clipboard_;
@@ -300,14 +344,17 @@ void EditorEngine::DeleteActorAt(int index)
     PushUndo();
 
     AActor* removed = actors[index];
+    if (detailsLockedActor_ == removed) { detailsLocked_ = false; detailsLockedActor_ = nullptr; }
+    if (detailsNameActor_ == removed) { detailsNameActor_ = nullptr; detailsNameEditing_ = false; }
+    if (detailsDisplayedActor_ == removed) { detailsDisplayedActor_ = nullptr; scriptValidation_.clear(); }
     // Capture every surviving actor attached to a scene node owned by the
     // removed actor before changing any links. Descendants keep their parents.
     std::vector<std::pair<AActor*, glm::mat4>> children;
     for (AActor* actor : actors)
     {
-        USceneComponent* parent = actor->rootComponent.attachParent;
+        USceneComponent* parent = actor->RootComponent->attachParent;
         if (actor != removed && parent && parent->GetOwner() == removed)
-            children.emplace_back(actor, actor->rootComponent.GetWorldMatrix());
+            children.emplace_back(actor, actor->RootComponent->GetWorldMatrix());
     }
     for (const auto& child : children)
     {
@@ -316,7 +363,7 @@ void EditorEngine::DeleteActorAt(int index)
         // its decomposition limits; no general affine transform is stored.
         ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(child.second),
                                               &location.x, &rotation.x, &scale.x);
-        child.first->rootComponent.Detach();
+        child.first->RootComponent->Detach();
         child.first->SetActorLocation(location);
         child.first->SetActorRotation(rotation);
         child.first->SetActorScale(scale);
@@ -331,9 +378,10 @@ void EditorEngine::ImportAsset(const std::string& path)
 {
     if (playing_) return;
     namespace fs = std::filesystem;
-    std::string ext = fs::path(path).extension().string();
+    const fs::path assetPath(path);
+    std::string ext = assetPath.extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    const std::string stem = fs::path(path).stem().string();
+    const std::string stem = assetPath.stem().string();
 
     if (ext == ".world") { LoadWorld(path); return; }
 
@@ -379,39 +427,10 @@ void EditorEngine::ImportAsset(const std::string& path)
                 path.c_str(), local.c_str(), mesh->triangleCount(), scale);
 }
 
-// Load a mesh asset by path/descriptor. Imported meshes (.obj/.fbx/.mesh) are
-// owned by meshAssets_; descriptors (Sphere/Cube/Plane) come from the shared
-// Resolve cache (not owned here). Returns nullptr on failure (never crashes).
+// Mesh assets and procedural descriptors share the Resolve cache.
 UMesh* EditorEngine::LoadMeshFile(const std::string& path)
 {
-    namespace fs = std::filesystem;
-    std::string ext = fs::path(path).extension().string();
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-
-    UMesh* mesh = nullptr;
-    if (ext == ".obj")
-    {
-        mesh = UObjImporter::Load(path.c_str());
-    }
-    else if (ext == ".fbx")
-    {
-        std::vector<UMesh*> parts = UFbxImporter::Load(path.c_str());
-        if (!parts.empty())
-        {
-            mesh = parts[0];
-            for (size_t i = 1; i < parts.size(); ++i) delete parts[i];  // keep first
-        }
-    }
-    else if (ext == ".mesh")
-    {
-        mesh = UMesh::LoadBinary(path.c_str());
-    }
-    else
-    {
-        return UMesh::Resolve(path);          // descriptor -> shared cache (not owned)
-    }
-    if (mesh) meshAssets_.push_back(mesh);    // own imported assets
-    return mesh;
+    return UMesh::Resolve(path);
 }
 
 AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
@@ -421,16 +440,21 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
     AActor* da = destination.get();
 
     da->name = sa->name;
+    da->PrimaryActorTick.TickGroup = sa->PrimaryActorTick.TickGroup;
+    da->PrimaryActorTick.TickInterval = sa->PrimaryActorTick.TickInterval;
+    da->PrimaryActorTick.bCanEverTick = sa->PrimaryActorTick.bCanEverTick;
+    da->PrimaryActorTick.bTickEvenWhenPaused = sa->PrimaryActorTick.bTickEvenWhenPaused;
+    da->PrimaryActorTick.bStartWithTickEnabled = sa->PrimaryActorTick.bStartWithTickEnabled;
+    da->CustomTimeDilation = sa->CustomTimeDilation;
     // Copy the RELATIVE transform directly (not GetActorLocation, which is world):
     // parented actors must keep their local transform so re-attaching reproduces
     // the same world position. CopyWorld re-establishes the parent links below.
-    da->rootComponent.relLocation = sa->rootComponent.relLocation;
-    da->rootComponent.relRotation = sa->rootComponent.relRotation;
-    da->rootComponent.relScale    = sa->rootComponent.relScale;
-    da->rootComponent.MarkDirty();
+    da->RootComponent->relLocation = sa->RootComponent->relLocation;
+    da->RootComponent->relRotation = sa->RootComponent->relRotation;
+    da->RootComponent->relScale    = sa->RootComponent->relScale;
+    da->RootComponent->UpdateComponentToWorld();
 
     std::vector<std::pair<USceneComponent*, USceneComponent*>> sceneCopies;
-    sceneCopies.emplace_back(&sa->rootComponent, &da->rootComponent);
     for (const auto& source : sa->Components())
     {
         std::unique_ptr<UActorComponent> copy;
@@ -443,24 +467,27 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
         else if (auto* c = dynamic_cast<UBoxComponent*>(source.get())) copy = std::make_unique<UBoxComponent>(*c);
         else if (auto* c = dynamic_cast<USceneComponent*>(source.get())) copy = std::make_unique<USceneComponent>(*c);
         if (!copy) throw std::runtime_error("Cannot clone unsupported Actor component");
-        if (auto* physics = dynamic_cast<UPrimitiveComponent*>(copy.get()))
+        if (auto* physics = dynamic_cast<UShapeComponent*>(copy.get()))
         {
             if (resetPhysics) physics->velocity = glm::vec3(0.0f);
             physics->force = glm::vec3(0.0f);
             physics->isGrounded = false;
         }
         auto* raw = copy.get();
-        if (source.get() == sa->mesh) da->SetMesh(static_cast<UMeshComponent*>(raw));
-        else if (source.get() == sa->physics) da->SetPhysics(static_cast<UPrimitiveComponent*>(raw));
-        else if (sourceLight && source.get() == sourceLight->lightComp)
-            static_cast<ALight*>(da)->SetLightComponent(static_cast<LightComponent*>(raw));
-        else da->AdoptComponent(raw);
+        if (dynamic_cast<UMeshComponent*>(raw)) raw->MarkRenderStateDirty();
+        da->AdoptComponent(raw);
+        if (source.get() == sa->RootComponent) da->SetRootComponent(static_cast<USceneComponent*>(raw));
+        if (source.get() == sa->mesh) da->mesh = static_cast<UMeshComponent*>(raw);
+        if (source.get() == sa->physics) da->physics = static_cast<UShapeComponent*>(raw);
+        if (sourceLight && source.get() == sourceLight->lightComp)
+            static_cast<ALight*>(da)->lightComp = static_cast<LightComponent*>(raw);
         copy.release();
         if (auto* srcScene = dynamic_cast<USceneComponent*>(source.get()))
             sceneCopies.emplace_back(srcScene, static_cast<USceneComponent*>(raw));
     }
-    for (size_t i = 1; i < sceneCopies.size(); ++i)
+    for (size_t i = 0; i < sceneCopies.size(); ++i)
     {
+        if (sceneCopies[i].first == sa->RootComponent) continue;
         auto* parent = sceneCopies[i].first->attachParent;
         sceneCopies[i].second->Detach();
         for (const auto& entry : sceneCopies)
@@ -473,8 +500,8 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
 {
     auto destination = std::make_unique<UWorld>();
     UWorld* dst = destination.get();
-    dst->GetScene().shadingModel = src.GetScene().shadingModel;
-    dst->GetScene().renderFeatures = src.GetScene().renderFeatures;
+    dst->TimeDilation = src.TimeDilation;
+    dst->GetScene().renderOverrides = src.GetScene().renderOverrides;
     dst->GetScene().skyHDRI      = src.GetScene().skyHDRI;
     dst->GetCamera() = src.GetCamera();                 // value copy of all camera fields
     dst->GetPhysics() = src.GetPhysics();               // floor/gravity settings
@@ -491,11 +518,19 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
     }
     for (size_t i = 0; i < srcActors.size(); ++i)       // re-link parents by position
     {
-        USceneComponent* sp = srcActors[i]->rootComponent.attachParent;
+        USceneComponent* sp = srcActors[i]->RootComponent->attachParent;
         if (!sp || !sp->GetOwner()) continue;
         for (size_t j = 0; j < srcActors.size(); ++j)
-            if (srcActors[j] == sp->GetOwner())
-            { dstActors[i]->rootComponent.AttachTo(&dstActors[j]->rootComponent); break; }
+            if (srcActors[j] == sp->GetOwner()) {
+                const auto& sourceComponents = srcActors[j]->Components();
+                const auto& destinationComponents = dstActors[j]->Components();
+                for (size_t k = 0; k < sourceComponents.size(); ++k)
+                    if (sourceComponents[k].get() == sp) {
+                        dstActors[i]->RootComponent->AttachTo(static_cast<USceneComponent*>(destinationComponents[k].get()));
+                        break;
+                    }
+                break;
+            }
     }
     return destination.release();
 }
@@ -503,31 +538,48 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
 void EditorEngine::OnPlay()
 {
     if (playing_ || !editorWorld_) return;
+    FlushRenderingCommands();
+    FinalizeShapePreview();
     std::unique_ptr<UWorld> candidate(CopyWorld(*editorWorld_, /*resetPhysics=*/true));
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
     candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
     candidate->BeginPlay();
     pieWorld_ = candidate.release();
+    AttachRenderScene(pieWorld_);
+    renderedWorld_ = nullptr;
+    if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
     playing_ = true;
 }
 
 void EditorEngine::OnShutdown()
 {
     OnStop();
+    if (gQualityEditor == this) gQualityEditor = nullptr;
     developerOverride_.Shutdown();
-    worldRenderer_.Shutdown();
     viewportTarget_.Release();
+    worldRenderer_.Shutdown();
+    if (VulkanDevice() && imguiReady_) { uiFrame_.Shutdown(); imguiReady_=false; }
 }
 
 void EditorEngine::OnStop()
 {
-    if (pieWorld_) { pieWorld_->EndPlay(); delete pieWorld_; pieWorld_ = nullptr; }
+    FlushRenderingCommands();
+    if (pieWorld_) {
+        pieWorld_->EndPlay();
+        DetachRenderScene();
+        delete pieWorld_;
+        pieWorld_ = nullptr;
+        AttachRenderScene(editorWorld_);
+        renderedWorld_ = nullptr;
+    }
     playing_ = false;
+    if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
 }
 
 void EditorEngine::LaunchGameProcess()
 {
+    FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(contentDir_, ec);
@@ -536,24 +588,40 @@ void EditorEngine::LaunchGameProcess()
 
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
-    const bool ok = FProcess::LaunchDetached(exe, "--game \"" + tmp + "\"");
+    const bool ok = FProcess::LaunchDetached(exe, "--game \"" + tmp + "\" --rhi=" +
+        (RHIBackend() == ERHIBackend::Vulkan ? "vulkan" : "gl"));
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
 }
 
 void EditorEngine::OnStartup()
 {
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGui::GetIO().IniFilename = nullptr;
-    ImGui::StyleColorsDark();
-    ImGui_ImplGlfw_InitForOpenGL(window_, true);
-    ImGui_ImplOpenGL3_Init("#version 330");
+    uiFrame_.Init(window_, VulkanDevice());
     imguiReady_ = true;
 
+    if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
     worldRenderer_.Init();
 
+    FRenderQualityCVars::Register("Editor");
+    FRenderQualityCVars::Register("Game");
+    gQualityEditor = this;
+    static bool sinkRegistered = false;
+    if (!sinkRegistered) {
+        FConsoleManager::Get().RegisterConsoleVariableSink([] {
+            if (gQualityEditor) {
+                gQualityEditor->editorRS_ = FRenderQualityCVars::Read("Editor");
+                if (!gQualityEditor->playing_)
+                    gQualityEditor->gameRS_ = FRenderQualityCVars::Read("Game");
+            }
+        });
+        sinkRegistered = true;
+    }
     LoadRenderSettings();
+    LoadEditorViewportShading();
     developerSettings_ = FDeveloperSettings::Load();
+    if (VulkanDevice() && developerSettings_.legacyOverride != ELegacyRendererOverride::None) {
+        std::cerr << "[Vulkan] legacy renderer override is unavailable; using the common renderer.\n";
+        developerSettings_.legacyOverride = ELegacyRendererOverride::None;
+    }
     if (!developerOverride_.Apply(developerSettings_.legacyOverride))
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
     // First launch creates the canonical local file; a rejected existing file
@@ -562,7 +630,6 @@ void EditorEngine::OnStartup()
     if (!std::filesystem::exists("Config/DeveloperSettings.ini", developerSettingsError) && !developerSettingsError)
         developerSettings_.Save();
     editorWorld_ = new UWorld();
-    editorWorld_->GetScene().renderFeatures = proj_.defaultRenderFeatures;
     ScanContent();
 
     // Boot into the configured DefaultWorld (Project Settings) if it exists,
@@ -571,6 +638,7 @@ void EditorEngine::OnStartup()
     { FIniFile ini; if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", ""); }
     const std::string defPath = def.empty() ? std::string() : contentDir_ + "/" + def + ".world";
     if (!def.empty() && std::filesystem::exists(defPath)) LoadWorld(defPath);
+    AttachRenderScene(editorWorld_);         // no-op when LoadWorld already attached it
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);
@@ -587,12 +655,33 @@ void EditorEngine::ScanContent()
 {
     namespace fs = std::filesystem;
     const char* dirs[] = { "Content", "bin/Content", "../bin/Content" };
+    contentFolders_.clear();
     for (const char* d : dirs)
     {
         std::error_code ec;
         if (!fs::is_directory(d, ec)) continue;
         contentDir_ = d;
         content_ = DiscoverEditorContent(d);
+        contentFolders_.clear();
+        const fs::path root = fs::absolute(fs::path(d), ec).lexically_normal();
+        if (!ec) {
+            bool safeRoot = true;
+            fs::path part = root.root_path();
+            for (const auto& component : root.relative_path()) {
+                part /= component;
+                const DWORD attrs = GetFileAttributesW(part.c_str());
+                if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) { safeRoot = false; break; }
+            }
+            if (safeRoot) {
+                contentFolders_.push_back({});
+                for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec; it.increment(ec)) {
+                    const DWORD attrs = GetFileAttributesW(it->path().c_str());
+                    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) { it.disable_recursion_pending(); continue; }
+                    if (attrs & FILE_ATTRIBUTE_DIRECTORY) contentFolders_.push_back(it->path().lexically_relative(root));
+                }
+                std::sort(contentFolders_.begin(), contentFolders_.end());
+            }
+        }
         break;                                   // first existing dir wins
     }
 }
@@ -615,7 +704,7 @@ std::string EditorEngine::CopyToContent(const std::string& src)
     if (localAsset.empty()) return src;
     // Existing nested Content assets retain their complete identity. In
     // particular, do not flatten Content/Textures/Foo.png onto Content/Foo.png.
-    if (!copied) return localAsset.string();
+    if (!copied) return localAsset.generic_string();
 
     auto copyOne = [&](const fs::path& from) -> bool {
         if (from.empty()) return false;
@@ -657,48 +746,59 @@ std::string EditorEngine::CopyToContent(const std::string& src)
             }
         }
     }
-    return localAsset.string();
+    return localAsset.generic_string();
 }
 
 void EditorEngine::SetActorParent(AActor* child, AActor* parent)
 {
     if (!child || child == parent) return;
-    USceneComponent* newParent = parent ? &parent->rootComponent : nullptr;
-    if (child->rootComponent.attachParent == newParent) return;   // no-op
+    USceneComponent* newParent = parent ? parent->RootComponent : nullptr;
+    if (child->RootComponent->attachParent == newParent) return;   // no-op
     // Reject cycles: the new parent must not be the child or one of its descendants.
     for (USceneComponent* p = newParent; p; p = p->attachParent)
-        if (p == &child->rootComponent) return;
+        if (p == child->RootComponent) return;
 
     PushUndo();
-    USceneComponent& rc = child->rootComponent;
+    USceneComponent& rc = *child->RootComponent;
     const glm::vec3 worldPos = rc.GetWorldLocation();      // keep world position
-    rc.AttachTo(parent ? &parent->rootComponent : nullptr);
+    rc.AttachTo(parent ? parent->RootComponent : nullptr);
     if (parent)
-        rc.relLocation = glm::vec3(glm::inverse(parent->rootComponent.GetWorldMatrix())
+        rc.relLocation = glm::vec3(glm::inverse(parent->RootComponent->GetWorldMatrix())
                                    * glm::vec4(worldPos, 1.0f));
     else
         rc.relLocation = worldPos;
-    rc.MarkDirty();
+    rc.UpdateComponentToWorld();
 }
 
+void FEditorViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }
 void EditorEngine::Render()
 {
     if (!imguiReady_) return;
-    ImGui_ImplOpenGL3_NewFrame();
-    ImGui_ImplGlfw_NewFrame();
-    ImGui::NewFrame();
-    ImGuizmo::BeginFrame();
-    if (playing_ && pieWorld_)
-        pieWorld_->Tick(ImGui::GetIO().DeltaTime);     // PIE: physics + actor ticks
+    viewportClient_.Draw(worldRenderer_);
+    uiFrame_.BeginFrame();
+    if (comparisonMode_) {
+        ImGui::GetIO().Framerate=60.f;
+        // NoMouse suppresses ImGui hovering but leaves MousePos available to overlays.
+        ImGui::GetIO().MousePos=ImVec2(-FLT_MAX,-FLT_MAX);
+    }
     DrawUI();
-    ImGui::Render(); // Rendering UI + Rendering World
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    uiFrame_.EndFrame();
+}
+
+void EditorEngine::FilterWorldInput(FInputState& input)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput || (!viewportFocused_ && io.WantCaptureKeyboard))
+        input.ClearKeyboard();
+    if (!flying_)
+        input.ClearMouse();
 }
 
 // ---------------------------------------------------------------------------
 void EditorEngine::DrawUI()
 {
-    DrawMenuBar();   // BeginMainMenuBar shrinks the viewport work area below
+    uiStats_ = worldRenderer_.Stats();
+    FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
 
     // Keyboard shortcuts (editor only; ignore while typing in a text field).
     {
@@ -715,49 +815,94 @@ void EditorEngine::DrawUI()
             DeleteSelected();
     }
 
-    const ImGuiViewport* vp = ImGui::GetMainViewport();
-    const ImVec2 pos = vp->WorkPos, sz = vp->WorkSize;
-    const float toolH = 40.0f, statusH = 24.0f, leftW = 230.0f, rightW = 300.0f, cbH = 168.0f;
-    const ImGuiWindowFlags fixed = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
-
-    ImGui::SetNextWindowPos(pos); ImGui::SetNextWindowSize(ImVec2(sz.x, toolH));
-    if (ImGui::Begin("##Toolbar", nullptr, fixed | ImGuiWindowFlags_NoTitleBar)) DrawToolbar();
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImGuiWindowFlags barFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings;
+    const bool narrowToolbar = vp->WorkSize.x < 1100.0f;
+    const ImGuiWindowFlags toolbarFlags = narrowToolbar
+        ? (barFlags & ~ImGuiWindowFlags_NoScrollbar) | ImGuiWindowFlags_HorizontalScrollbar
+        : barFlags;
+    if (ImGui::BeginViewportSideBar("##Toolbar", vp, ImGuiDir_Up, narrowToolbar ? 60.0f : 46.0f, toolbarFlags)) FEditorToolbar(*this).Draw();
     ImGui::End();
-
-    const float by = pos.y + toolH;
-    const float bh = sz.y - toolH - statusH;
-    const float centerW = sz.x - leftW - rightW;
-
-    ImGui::SetNextWindowPos(ImVec2(pos.x, by)); ImGui::SetNextWindowSize(ImVec2(leftW, bh));
-    if (ImGui::Begin("World Outliner", nullptr, fixed)) DrawOutliner();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 3));
+    if (ImGui::BeginViewportSideBar("##StatusBar", vp, ImGuiDir_Down, 24.0f, barFlags))
+        FEditorStatusBar(*this).Draw();
     ImGui::End();
+    ImGui::PopStyleVar();
 
-    ImGui::SetNextWindowPos(ImVec2(pos.x + leftW, by));
-    ImGui::SetNextWindowSize(ImVec2(centerW, bh - cbH));
-    if (ImGui::Begin("Viewport", nullptr, fixed)) DrawViewport();
+    const ImGuiID dockId = ImGui::GetID("EditorDockSpace");
+    bool focusContent = false;
+    if ((resetLayout_ || !ImGui::DockBuilderGetNode(dockId)) && vp->WorkSize.x > 0 && vp->WorkSize.y > 0)
+    {
+        resetLayout_ = false; focusContent = true;
+        ImGui::DockBuilderRemoveNode(dockId);
+        ImGui::DockBuilderAddNode(dockId, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(dockId, vp->WorkSize);
+        ImGuiID center = dockId, left, right, bottom;
+        const float leftWidth=comparisonMode_ && comparisonDockLeftWidth_>0.f ? comparisonDockLeftWidth_ : 260.f;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, std::clamp(leftWidth / vp->WorkSize.x, 0.05f, 0.45f), &left, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, std::clamp(320.f / std::max(1.f, vp->WorkSize.x - std::min(260.f, vp->WorkSize.x * 0.45f)), 0.05f, 0.45f), &right, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, std::clamp(236.f / vp->WorkSize.y, 0.05f, 0.45f), &bottom, &center);
+        ImGui::DockBuilderDockWindow(u8"\ue106 World Outliner###WorldOutliner", left);
+        ImGui::DockBuilderDockWindow(u8"\ue154 Details###Details", right);
+        ImGui::DockBuilderDockWindow("Viewport", center);
+        if (ImGuiDockNode* node = ImGui::DockBuilderGetNode(center)) node->LocalFlags |= ImGuiDockNodeFlags_NoTabBar;
+        ImGui::DockBuilderDockWindow(u8"\ue0d7 Content Browser###ContentBrowser", bottom);
+        ImGui::DockBuilderDockWindow(u8"\ue20a Build Log###BuildLog", bottom);
+        ImGui::DockBuilderFinish(dockId);
+    }
+    if ((resetLayout_ || !ImGui::DockBuilderGetNode(dockId)) && (vp->WorkSize.x <= 0 || vp->WorkSize.y <= 0)) resetLayout_ = true;
+    ImGui::DockSpaceOverViewport(dockId, vp);
+    ImGuiWindowClass panelClass;
+    panelClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin(u8"\ue106 World Outliner###WorldOutliner")) FEditorOutliner(*this).Draw();
     ImGui::End();
-
-    ImGui::SetNextWindowPos(ImVec2(pos.x + leftW, by + bh - cbH));
-    ImGui::SetNextWindowSize(ImVec2(centerW, cbH));
-    if (ImGui::Begin("Content Browser", nullptr, fixed)) DrawContentBrowser();
+    viewportFocused_ = false;
+    const bool maximized = viewportMaximized_;
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin("Viewport")) { if (!maximized) DrawViewport(); }
+    else if (!maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
     ImGui::End();
-
-    ImGui::SetNextWindowPos(ImVec2(pos.x + sz.x - rightW, by));
-    ImGui::SetNextWindowSize(ImVec2(rightW, bh));
-    if (ImGui::Begin("Details", nullptr, fixed)) DrawDetails();
+    ImGui::SetNextWindowClass(&panelClass);
+    if (focusContent) ImGui::SetNextWindowFocus();
+    if (ImGui::Begin(u8"\ue0d7 Content Browser###ContentBrowser")) FEditorContentBrowser(*this).Draw();
     ImGui::End();
-
-    DrawStatusBar(pos.x, by + bh, sz.x, statusH);
-
-    if (showBuildLog_) DrawBuildLog();
+    if (shapePreviewTarget_)
+    {
+        const AActor* detailsActor = DetailsActor();
+        if (!detailsActor || detailsActor->mesh != shapePreviewTarget_ || detailComp_ != DetailMesh)
+            FinalizeShapePreview();
+    }
+    ImGui::SetNextWindowClass(&panelClass);
+    if (ImGui::Begin(u8"\ue154 Details###Details")) FEditorDetailsPanel(*this).Draw();
+    ImGui::End();
+    if (shapePreviewTarget_ && !ImGui::IsAnyItemActive()) FinalizeShapePreview();
+    if (showBuildLog_) FEditorBottomTabs(*this).Draw();
+    if (maximized && vp->WorkSize.x > 0 && vp->WorkSize.y > 0)
+    {
+        ImGui::SetNextWindowPos(vp->WorkPos);
+        ImGui::SetNextWindowSize(vp->WorkSize);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        if (ImGui::Begin("##MaximizedViewport", nullptr, ImGuiWindowFlags_NoDecoration |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoMove)) DrawViewport();
+        else { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
+        ImGui::End();
+        ImGui::PopStyleVar();
+    }
+    else if (maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
     if (showRenderSettings_) DrawRenderSettings();
     if (showDeveloperSettings_)
     {
         const auto description = DescribeDeveloperSettings(developerSettings_,
-            ActiveWorld().GetScene().renderFeatures, worldRenderer_.Stats().activeRayBackend);
+            ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+                playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
+                ActiveWorld().GetScene().renderOverrides).features, uiStats_.activeRayBackend);
         if (DrawDeveloperSettingsPanel(showDeveloperSettings_, developerSettings_, description))
         {
+            if (VulkanDevice() && developerSettings_.legacyOverride != ELegacyRendererOverride::None) {
+                std::cerr << "[Vulkan] legacy renderer override is unavailable; using the common renderer.\n";
+                developerSettings_.legacyOverride = ELegacyRendererOverride::None;
+            }
             if (!developerOverride_.Apply(developerSettings_.legacyOverride))
                 developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
             developerSettings_.Save();
@@ -768,34 +913,7 @@ void EditorEngine::DrawUI()
     if (showDemo_) ImGui::ShowDemoWindow(&showDemo_);
 }
 
-void EditorEngine::DrawBuildLog()
-{
-    ImGui::SetNextWindowSize(ImVec2(620, 360), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("Build Log", &showBuildLog_))
-    {
-        const char* status = buildMgr_.IsRunning() ? "Building..."
-                           : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "Succeeded" : "Failed")
-                           : "Idle";
-        const ImVec4 col = buildMgr_.IsRunning() ? ImVec4(0.88f, 0.78f, 0.25f, 1)
-                         : (buildMgr_.Done() && buildMgr_.Succeeded()) ? ImVec4(0.30f, 0.78f, 0.42f, 1)
-                         : (buildMgr_.Done()) ? ImVec4(0.90f, 0.35f, 0.30f, 1)
-                                              : ImVec4(0.6f, 0.6f, 0.6f, 1);
-        ImGui::TextColored(col, "Status: %s", status);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(buildMgr_.IsRunning());
-        if (ImGui::SmallButton("Rebuild Engine")) buildMgr_.Start("Engine.sln", "Debug", "Engine");
-        ImGui::EndDisabled();
-        ImGui::Separator();
 
-        ImGui::BeginChild("##buildout", ImVec2(0, 0), true, ImGuiWindowFlags_HorizontalScrollbar);
-        for (const std::string& line : buildMgr_.Snapshot())
-            ImGui::TextUnformatted(line.c_str());
-        if (buildMgr_.IsRunning() && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f)
-            ImGui::SetScrollHereY(1.0f);     // autoscroll while building
-        ImGui::EndChild();
-    }
-    ImGui::End();
-}
 
 void EditorEngine::DrawRenderSettings()
 {
@@ -808,17 +926,73 @@ void EditorEngine::DrawRenderSettings()
         ImGui::SameLine(); if (ImGui::RadioButton("Editor", rsTab_ == 0)) rsTab_ = 0;
         ImGui::SameLine(); if (ImGui::RadioButton("Game",   rsTab_ == 1)) rsTab_ = 1;
         ImGui::Separator();
+        auto& overrides = ActiveWorld().GetScene().renderOverrides;
+        const bool anyOverride = overrides.shadingModel.has_value() || overrides.shadows.has_value() ||
+            overrides.rayTracing.has_value() || overrides.rayTracedShadows.has_value() ||
+            overrides.rayTracedGI.has_value() || overrides.rayTracedReflections.has_value() ||
+            overrides.rayTracedTranslucency.has_value() || overrides.rayTracingBackend.has_value();
+        const bool vulkan = VulkanDevice() != nullptr;
+        const char* backendItems[] = { "Auto", vulkan ? "Compatible (GL only)" : "Compatible", "Compute" };
+        ImGui::PushID("WorldOverrides");
+        if (ImGui::CollapsingHeader("World Override (this world only)", anyOverride ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+        {
+        if (playing_) ImGui::TextDisabled("World overrides are locked during PIE");
+        ImGui::BeginDisabled(playing_);
+        const FRenderQuality base = activeRS();
+        auto boolOverride = [&](const char* label, std::optional<bool>& option, bool fallback) {
+            ImGui::PushID(label); bool enabled=option.has_value();
+            if (ImGui::Checkbox("Override",&enabled)) { if(!playing_) PushUndo(); if(enabled) option=fallback; else option.reset(); }
+            ImGui::SameLine(); bool value=option.value_or(fallback); ImGui::BeginDisabled(!enabled);
+            if (ImGui::Checkbox(label,&value)) { if(!playing_) PushUndo(); option=value; }
+            ImGui::EndDisabled(); ImGui::PopID();
+        };
+        boolOverride("Shadows",overrides.shadows,base.features.shadows);
+        boolOverride("Ray Tracing",overrides.rayTracing,base.features.rayTracing);
+        boolOverride("Ray Shadows",overrides.rayTracedShadows,base.features.rayTracedShadows);
+        boolOverride("Ray GI",overrides.rayTracedGI,base.features.rayTracedGI);
+        boolOverride("Ray Reflections",overrides.rayTracedReflections,base.features.rayTracedReflections);
+        boolOverride("Ray Translucency",overrides.rayTracedTranslucency,base.features.rayTracedTranslucency);
+        bool shadingOverride=overrides.shadingModel.has_value();
+        if(ImGui::Checkbox("Override Shading",&shadingOverride)) { if(!playing_) PushUndo(); if(shadingOverride) overrides.shadingModel=playing_ ? base.shadingModel : EditorViewportShading(); else overrides.shadingModel.reset(); }
+        int shading=overrides.shadingModel.value_or(base.shadingModel); ImGui::BeginDisabled(!shadingOverride);
+        if(ImGui::Combo("Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
+        bool backendOverride=overrides.rayTracingBackend.has_value();
+        if(ImGui::Checkbox("Override Backend",&backendOverride)) { if(!playing_) PushUndo(); if(backendOverride) overrides.rayTracingBackend=base.features.rayTracingBackend; else overrides.rayTracingBackend.reset(); }
+        int worldBackend=BackendIndex(overrides.rayTracingBackend.value_or(base.features.rayTracingBackend)); ImGui::BeginDisabled(!backendOverride);
+        if(ImGui::Combo("Ray Backend",&worldBackend,backendItems,3)) { if(!playing_) PushUndo(); overrides.rayTracingBackend=BackendFromIndex(worldBackend); }
+        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        }
+        ImGui::PopID();
+        ImGui::Separator();
+        ImGui::TextUnformatted(rsTab_ == 0 ? "Defaults: Editor profile" : "Defaults: Game profile");
+        ImGui::PushID("ProfileDefaults");
 
         // The Editor profile edits live; the Game profile is frozen mid-play.
         const bool disabled = (rsTab_ == 1) && playing_;
         if (disabled) ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1), "PIE running -- Game settings frozen");
         ImGui::BeginDisabled(disabled);
 
-        FRenderQuality& rs = (rsTab_ == 0) ? editorRS_ : gameRS_;
+        const char* profile = (rsTab_ == 0) ? "Editor" : "Game";
+        FRenderQuality rs = disabled ? gameRS_ : FRenderQualityCVars::Read(profile);
         bool changed = false;
+        changed |= ImGui::Combo("Shading",&rs.shadingModel,kShading,3);
+        changed |= ImGui::Checkbox("Shadows",&rs.features.shadows);
+        changed |= ImGui::Checkbox("Ray Tracing",&rs.features.rayTracing);
+        changed |= ImGui::Checkbox("Ray Shadows",&rs.features.rayTracedShadows);
+        changed |= ImGui::Checkbox("Ray GI",&rs.features.rayTracedGI);
+        changed |= ImGui::Checkbox("Ray Reflections",&rs.features.rayTracedReflections);
+        changed |= ImGui::Checkbox("Ray Translucency",&rs.features.rayTracedTranslucency);
+        int profileBackend=BackendIndex(rs.features.rayTracingBackend);
+        if(ImGui::Combo("Ray Backend",&profileBackend,backendItems,3)) { rs.features.rayTracingBackend=BackendFromIndex(profileBackend); changed=true; }
+        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
         {
+            int shadowSize = rs.shadowMapResolution == 512 ? 0 : rs.shadowMapResolution == 2048 ? 2 : 1;
+            const char* shadowSizes[] = { "512", "1024", "2048" };
+            if (ImGui::Combo("Shadow Map Resolution", &shadowSize, shadowSizes, 3)) { rs.shadowMapResolution = shadowSize == 0 ? 512 : shadowSize == 2 ? 2048 : 1024; changed = true; }
             int aaIdx = (rs.ssaa >= 2) ? 1 : 0;
             const char* aaItems[] = { "Off (1x)", "SSAA 2x" };
             if (ImGui::Combo("Anti-Aliasing", &aaIdx, aaItems, 2)) { rs.ssaa = (aaIdx == 1) ? 2 : 1; changed = true; }
@@ -839,207 +1013,55 @@ void EditorEngine::DrawRenderSettings()
         }
 
         ImGui::EndDisabled();
-        if (changed) SaveRenderSettings();       // persist immediately to ini
+        ImGui::PopID();
+        if (changed) { FRenderQualityCVars::Write(profile, rs); SaveRenderSettings(); }       // persist immediately to ini
     }
     ImGui::End();
 }
 
 void EditorEngine::LoadRenderSettings()
 {
-    // EditorSettings.ini holds BOTH profiles ([Editor] drives the viewport,
-    // [Game] mirrors GameSettings.ini for editing here). Legacy single-[Render]
-    // files are still read as the Editor profile so old configs keep working.
+    // Legacy local settings are fallback; project profiles take precedence.
     FIniFile ini;
-    if (!ini.LoadFromFile("Config/EditorSettings.ini")) return;
-    editorRS_ = ReadRenderQuality(ini, "Editor", editorRS_);
-    editorRS_ = ReadRenderQuality(ini, "Render", editorRS_);   // legacy fallback
-    gameRS_   = ReadRenderQuality(ini, "Game",   gameRS_);
+    FRenderQuality editor{};
+    FRenderQuality game{};
+    editor.features = proj_.defaultRenderFeatures;
+    game.features = proj_.defaultRenderFeatures;
+    if (ini.LoadFromFile("Config/EditorSettings.ini")) {
+        editor = ReadRenderQuality(ini, "Editor", editor);
+        editor = ReadRenderQuality(ini, "Render", editor);   // legacy fallback
+        game = ReadRenderQuality(ini, "Game", game);
+    }
+    FIniFile project;
+    if (project.LoadFromFile("Setting/RenderProfiles.ini")) {
+        editor = ReadRenderQuality(project, "Editor", editor);
+        game = ReadRenderQuality(project, "Game", game);
+    }
+    FRenderQualityCVars::Write("Editor", editor);
+    FRenderQualityCVars::Write("Game", game);
+    editorRS_ = editor;
+    gameRS_ = game;
 }
 
 void EditorEngine::SaveRenderSettings()
 {
     namespace fs = std::filesystem;
-    std::error_code ec; fs::create_directories("Config", ec);
-    // Both profiles live in the editor's own ini...
+    std::error_code ec; fs::create_directories("Setting", ec);
+    // Profiles are project settings; viewport shading remains editor-local.
     {
-        std::ofstream f("Config/EditorSettings.ini");
+        std::ofstream f("Setting/RenderProfiles.ini");
         if (f) {
             f << "# Editor render preferences (auto-saved). Two profiles:\n"
                  "# [Editor] = live viewport, [Game] = packaged/PIE build.\n";
-            WriteRenderQuality(f, "Editor", editorRS_);
-            WriteRenderQuality(f, "Game",   gameRS_);
-        }
-    }
-    // ...and the Game profile is also written standalone for the shipped game.
-    {
-        std::ofstream f("Config/GameSettings.ini");
-        if (f) {
-            f << "# Game render settings consumed by the standalone build.\n";
-            WriteRenderQuality(f, "Render", gameRS_);
+            WriteRenderQuality(f, "Editor", FRenderQualityCVars::Read("Editor"));
+            WriteRenderQuality(f, "Game", FRenderQualityCVars::Read("Game"));
         }
     }
 }
 
-void EditorEngine::DrawMenuBar()
-{
-    if (!ImGui::BeginMainMenuBar()) return;
-    if (ImGui::BeginMenu("File"))
-    {
-        if (ImGui::MenuItem("New World")) NewWorld();
-        if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
-        if (ImGui::BeginMenu("Open World"))
-        {
-            bool any = false;
-            for (const FEditorContentAsset& e : content_)
-                if (e.category == "World")
-                { const std::string label = e.relativePath.generic_string();
-                  any = true; if (ImGui::MenuItem(label.c_str())) LoadWorld(ResolveEditorContentPath(contentDir_, e).string()); }
-            if (!any) ImGui::TextDisabled("(no .world in Content/)");
-            ImGui::EndMenu();
-        }
-        ImGui::Separator();
-        if (ImGui::MenuItem("Project Settings...")) showProjectSettings_ = true;
-        if (ImGui::MenuItem("Developer Settings...")) showDeveloperSettings_ = true;
-        ImGui::Separator();
-        if (ImGui::MenuItem("Quit")) glfwSetWindowShouldClose(window_, GL_TRUE);
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Edit"))
-    {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undoStack_.empty())) Undo();
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redoStack_.empty())) Redo();
-        ImGui::EndMenu();
-    }
-    if (ImGui::BeginMenu("Build"))
-    {
-        if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning()))
-        { buildMgr_.Start("Engine.sln", "Debug", "Engine"); showBuildLog_ = true; }
-        if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
-        ImGui::EndMenu();
-    }
 
-    const char* title = "MyEngine Editor -- DefaultWorld.world";
-    ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(title).x - 16);
-    ImGui::TextDisabled("%s", title);
-    ImGui::EndMainMenuBar();
-}
 
-void EditorEngine::DrawContentBrowser()
-{
-    namespace fs = std::filesystem;
-    const char* tabs[] = { "All", "World", "Mesh", "Material", "Texture", "Script" };
-    const int nTabs = (int)(sizeof(tabs) / sizeof(tabs[0]));
-    for (int i = 0; i < nTabs; ++i) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(tabs[i], cbFilter_ == i)) cbFilter_ = i; }
-    ImGui::SameLine(); if (ImGui::SmallButton("Refresh"))   { content_.clear(); ScanContent(); }
-    ImGui::SameLine(); bool importClicked = ImGui::SmallButton("Import...");
-    ImGui::SameLine(); ImGui::TextDisabled("  %s/", contentDir_.c_str());
-    ImGui::Separator();
 
-    const float cell = 96.0f;
-    const int cols = (int)(ImGui::GetContentRegionAvail().x / cell);
-    int shown = 0;
-    fs::path toDelete, renFrom, renTo;
-    for (int i = 0; i < (int)content_.size(); ++i)
-    {
-        const FEditorContentAsset& e = content_[i];
-        const std::string cat = e.category;
-        const std::string name = e.relativePath.generic_string();
-        if (cbFilter_ != 0 && cat != tabs[cbFilter_]) continue;
-        if (shown % (cols < 1 ? 1 : cols) != 0) ImGui::SameLine();
-        ImGui::PushID(i);
-        ImGui::BeginGroup();
-        ImGui::Button((e.icon + "##icon").c_str(), ImVec2(74, 52));
-
-        // Mesh / Material / Texture / HDRI assets are drag sources -> drop onto a
-        // slot. HDRI (.hdr) and Texture both drag as ASSET_TEX so an .hdr can be
-        // dropped onto an Environment Light's Sky Image slot.
-        if ((cat == "Mesh" || cat == "Material" || cat == "Texture" || cat == "HDRI" || cat == "Script") && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
-        {
-            std::string full = ResolveEditorContentPath(contentDir_, e).string();
-            const char* pl = cat == "Mesh" ? "ASSET_MESH" : cat == "Material" ? "ASSET_MAT" :
-                cat == "Script" ? "ASSET_LUA" : "ASSET_TEX";
-            ImGui::SetDragDropPayload(pl, full.c_str(), full.size() + 1);
-            ImGui::Text("%s %s", e.icon.c_str(), name.c_str());
-            ImGui::EndDragDropSource();
-        }
-
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-        {
-            const std::string full = ResolveEditorContentPath(contentDir_, e).string();
-            if      (cat == "World")    LoadWorld(full);
-            else if (cat == "Mesh")     ImportAsset(full);
-            else if (cat == "Material") { matEditPath_ = full; showMatEditor_ = true; }
-            // HDRI: assign via an Environment Light's Sky Image slot (drag the .hdr there).
-        }
-        if (ImGui::BeginPopupContextItem("ctx"))
-        {
-            const std::string full = ResolveEditorContentPath(contentDir_, e).string();
-            if (cat == "World"    && ImGui::MenuItem("Open"))          LoadWorld(full);
-            if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene"))  ImportAsset(full);
-            if (cat == "Material" && ImGui::MenuItem("Edit Material")) { matEditPath_ = full; showMatEditor_ = true; }
-            if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_)) ApplyMaterialToSelected(full);
-            if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
-            if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
-            if (ImGui::MenuItem("Rename")) { cbRename_ = i; std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", e.relativePath.filename().string().c_str()); }
-            if (ImGui::MenuItem("Delete")) toDelete = e.relativePath;
-            ImGui::EndPopup();
-        }
-
-        if (cbRename_ == i)
-        {
-            ImGui::SetNextItemWidth(80);
-            if (ImGui::InputText("##ren", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue))
-            {
-                const fs::path leaf(cbBuf_);
-                if (!leaf.empty() && leaf == leaf.filename() && leaf != "." && leaf != "..")
-                { renFrom = e.relativePath; renTo = e.relativePath.parent_path() / leaf; }
-                cbRename_ = -1;
-            }
-            if (ImGui::IsItemDeactivated()) cbRename_ = -1;
-        }
-        else
-        {
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 80);
-            ImGui::TextWrapped("%s", name.c_str());
-            ImGui::PopTextWrapPos();
-        }
-        ImGui::EndGroup();
-        ImGui::PopID();
-        ++shown;
-    }
-    if (shown == 0) ImGui::TextDisabled("(no assets in this filter)");
-
-    if (ImGui::BeginPopupContextWindow("cbWin",
-            ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
-    {
-        if (ImGui::MenuItem("New World"))         NewWorld();
-        if (ImGui::MenuItem("New Material"))      NewMaterial();
-        if (ImGui::MenuItem("Import OBJ/FBX...")) importClicked = true;
-        if (ImGui::MenuItem("Refresh"))           { content_.clear(); ScanContent(); }
-        ImGui::EndPopup();
-    }
-
-    // Native OS file picker (blocks until the user picks/cancels). Deferred to
-    // here so it is never invoked while an ImGui popup is mid-frame.
-    if (importClicked)
-    {
-        std::string p = FFileDialog::OpenAsset();
-        if (!p.empty()) ImportAsset(p);
-    }
-
-    if (!toDelete.empty())
-    {
-        std::string error;
-        DeleteEditorContentAsset(contentDir_, FEditorContentAsset{ toDelete, {}, {} }, error);
-        content_.clear(); ScanContent();
-    }
-    if (!renFrom.empty() && !renTo.empty() && renFrom != renTo)
-    {
-        std::string error;
-        RenameEditorContentAsset(contentDir_, FEditorContentAsset{ renFrom, {}, {} }, renTo.filename(), error);
-        content_.clear(); ScanContent();
-    }
-}
 
 void EditorEngine::NewMaterial()
 {
@@ -1080,100 +1102,12 @@ void EditorEngine::ApplyMaterialToSelected(const std::string& path)
     PushUndo();
     mc->materialRef = path;
     mc->sharedMaterial = UMaterial::Resolve(path);
+    mc->MarkRenderStateDirty();
 }
 
 // Shared kd/ks/shininess/mirror/texture widgets (Details + Material Editor).
 // Returns true if any field changed this frame.
-bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarget)
-{
-    FEditorMaterialDraft edited = MakeEditorMaterialDraft(m);
-    bool ch = false;
-    bool reloadTexture = false;
-    bool anyItemActive = false;
-    auto track = [&](bool changed)
-    {
-        anyItemActive |= ImGui::IsItemActive();
-        ch |= changed;
-    };
 
-    int blendMode = edited.blendMode == EMaterialBlendMode::Translucent ? 1 : 0;
-    const char* blendModes[] = { "Opaque", "Translucent" };
-    const bool blendChanged = ImGui::Combo("Blend Mode", &blendMode, blendModes, 2);
-    track(blendChanged);
-    if (blendChanged)
-        edited.blendMode = blendMode == 1 ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Opaque;
-
-    ImGui::BeginDisabled(edited.blendMode != EMaterialBlendMode::Translucent);
-    track(ImGui::SliderFloat("Opacity", &edited.opacity, 0.0f, 1.0f));
-    track(ImGui::DragFloat("Refraction", &edited.refraction, 0.01f, 1.0f, 2.42f, "%.2f"));
-    track(ImGui::ColorEdit3("Transmittance Color", &edited.transmittanceColor.x));
-    track(ImGui::DragFloat("Transmittance Distance", &edited.transmittanceDistance,
-                           0.05f, 0.0001f, 10000.0f, "%.3f"));
-    track(ImGui::Checkbox("Cast Ray Traced Shadows", &edited.castRayTracedShadows));
-    ImGui::EndDisabled();
-    if (edited.blendMode == EMaterialBlendMode::Translucent)
-    {
-        const FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
-        const bool available = features.rayTracing && features.rayTracedTranslucency &&
-            worldRenderer_.Stats().activeRayBackend != ERayTracingBackend::Auto;
-        if (!available)
-            ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1.0f),
-                "Ray-traced translucency unavailable: using safe opaque/local fallback.");
-    }
-
-    track(ImGui::ColorEdit3("Diffuse",   &edited.kd.x));
-    track(ImGui::ColorEdit3("Specular",  &edited.ks.x));
-    track(ImGui::DragFloat ("Shininess", &edited.shininess, 1.0f, 0.0f, 256.0f));
-    float mir = glm::max(edited.km.x, glm::max(edited.km.y, edited.km.z));
-    const bool mirrorChanged = ImGui::SliderFloat("Legacy Mirror", &mir, 0.0f, 1.0f);
-    track(mirrorChanged);
-    if (mirrorChanged) edited.km = glm::vec3(mir);
-    ImGui::TextDisabled("Legacy control; future PBR migration uses Metallic/Roughness.");
-
-    const std::string tex = edited.diffuseTexPath.empty() ? "(none)" : edited.diffuseTexPath;
-    ImGui::Text("Texture: %s", tex.c_str());
-    ImGui::Button("Set Diffuse Texture  (drop image / click)", ImVec2(-1, 0));
-    if (ImGui::BeginDragDropTarget())
-    {
-        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_TEX"))
-        { edited.diffuseTexPath = CopyToContent(std::string((const char*)pl->Data)); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
-        ImGui::EndDragDropTarget();
-    }
-    if (ImGui::IsItemClicked())
-    {
-        std::string p = FFileDialog::OpenAsset();
-        if (!p.empty()) { edited.diffuseTexPath = CopyToContent(p); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
-    }
-    if (!edited.diffuseTexPath.empty() && ImGui::SmallButton("Clear Texture"))
-    { edited.diffuseTexPath.clear(); reloadTexture = true; ch = true; }
-
-    if (componentTarget && activeMaterialUndoTarget_ != componentTarget)
-    {
-        activeMaterialUndoTarget_ = componentTarget;
-        materialUndoCaptured_ = false;
-    }
-    if (ch)
-    {
-        auto captureUndo = [&]
-        {
-            if (!materialUndoCaptured_)
-            {
-                PushUndo();
-                materialUndoCaptured_ = true;
-            }
-        };
-        if (componentTarget)
-            CommitEditorComponentMaterialEdit(*componentTarget, edited, reloadTexture, captureUndo);
-        else
-            CommitEditorMaterialEdit(m, edited, reloadTexture, {});
-    }
-    if (componentTarget && !anyItemActive)
-    {
-        activeMaterialUndoTarget_ = nullptr;
-        materialUndoCaptured_ = false;
-    }
-    return ch;
-}
 
 // Project Settings: choose the DefaultWorld loaded on editor startup (and by a
 // packaged game). Persisted to Setting/DefaultEngine.ini [Startup] DefaultWorld,
@@ -1192,9 +1126,7 @@ void EditorEngine::DrawProjectSettings()
             saveFailed = false;
             FIniFile ini; std::string def;
             if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", "");
-            FProjectDescriptor descriptor;
-            descriptor.LoadSettings("Setting/DefaultEngine.ini");
-            projectFeatures = descriptor.defaultRenderFeatures;
+            projectFeatures = FRenderQualityCVars::Read("Game").features;
             std::snprintf(buf, sizeof(buf), "%s", def.c_str());
         }
         ImGui::TextDisabled("DefaultWorld: loaded on editor startup (and by a packaged game).");
@@ -1226,9 +1158,11 @@ void EditorEngine::DrawProjectSettings()
         ImGui::TextDisabled("Requested backend: %s",
             projectFeatures.rayTracing ? FProjectDescriptor::RayTracingBackendName(projectFeatures.rayTracingBackend) : "Off");
         ImGui::TextWrapped("Current viewport: %s", DescribeRayTracingStatus(
-            ActiveWorld().GetScene().renderFeatures, worldRenderer_.Stats()).c_str());
-        if (!worldRenderer_.Stats().backendReason.empty())
-            ImGui::TextWrapped("Backend note: %s", worldRenderer_.Stats().backendReason.c_str());
+            ResolveRenderFeatures(activeRS().features,activeRS().shadingModel,
+                playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
+                ActiveWorld().GetScene().renderOverrides).features, uiStats_).c_str());
+        if (!uiStats_.backendReason.empty())
+            ImGui::TextWrapped("Backend note: %s", uiStats_.backendReason.c_str());
         ImGui::Separator();
         if (ImGui::Button("Save"))
         {
@@ -1237,6 +1171,10 @@ void EditorEngine::DrawProjectSettings()
             if (!saveFailed)
             {
                 proj_.defaultRenderFeatures = projectFeatures;
+                FRenderQuality gameProfile=FRenderQualityCVars::Read("Game");
+                gameProfile.features=projectFeatures;
+                FRenderQualityCVars::Write("Game",gameProfile);
+                SaveRenderSettings();
                 proj_.startupWorld = buf;
                 std::printf("[Editor] DefaultWorld = %s\n", buf);
             }
@@ -1272,265 +1210,13 @@ void EditorEngine::DrawMaterialEditor()
     ImGui::End();
 }
 
-void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
-{
-    const ImGuiWindowFlags f = ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoBringToFrontOnFocus;
-    ImGui::SetNextWindowPos(ImVec2(x, y)); ImGui::SetNextWindowSize(ImVec2(w, h));
-    if (ImGui::Begin("##StatusBar", nullptr, f))
-    {
-        ImGui::TextColored(playing_ ? ImVec4(0.88f, 0.55f, 0.20f, 1) : ImVec4(0.30f, 0.78f, 0.42f, 1),
-                           playing_ ? "Play-In-Editor" : "Editor Mode");
-        ImGui::SameLine(); ImGui::TextDisabled("|  Selected: %s",
-            (selected_ >= 0 && selected_ < (int)actorNames_.size()) ? actorNames_[selected_].c_str() : "(none)");
-        const FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
-        if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride()))
-        {
-            ImGui::SameLine(); ImGui::TextDisabled("|  %s (Deprecated)", legacy->displayName.c_str());
-        }
-        else {
-        ImGui::SameLine(); ImGui::TextDisabled("|  %s",
-            DescribeRayTracingStatus(features, worldRenderer_.Stats()).c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", worldRenderer_.Stats().backendReason.c_str());
-        }
-        ImGui::SameLine(ImGui::GetWindowWidth() - 150);
-        ImGui::TextDisabled("%.0f FPS", ImGui::GetIO().Framerate);
-    }
-    ImGui::End();
-}
 
-void EditorEngine::DrawToolbar()
-{
-    if (!playing_) { if (ImGui::Button("|>  Play")) OnPlay(); }
-    else           { if (ImGui::Button("[]  Stop")) OnStop(); }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(playing_);
-    if (ImGui::Button(">>  Play (Window)")) LaunchGameProcess();   // separate process
-    ImGui::EndDisabled();
 
-    // Undo / Redo (editor only; disabled when the stack is empty).
-    ImGui::SameLine(0, 16);
-    ImGui::BeginDisabled(playing_ || undoStack_.empty());
-    if (ImGui::Button("Undo")) Undo();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(playing_ || redoStack_.empty());
-    if (ImGui::Button("Redo")) Redo();
-    ImGui::EndDisabled();
 
-    FRenderFeatures& features = ActiveWorld().GetScene().renderFeatures;
-    features.hardwareRaster = true;
-    ImGui::SameLine(0, 16);
-    bool hardwareRaster = true;
-    ImGui::BeginDisabled(); ImGui::Checkbox("Hardware Raster", &hardwareRaster); ImGui::EndDisabled();
-    ImGui::SameLine(); ImGui::Checkbox("Ray Tracing", &features.rayTracing);
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!features.rayTracing);
-    ImGui::Checkbox("Shadows", &features.rayTracedShadows); ImGui::SameLine();
-    ImGui::Checkbox("GI", &features.rayTracedGI); ImGui::SameLine();
-    ImGui::Checkbox("Reflections", &features.rayTracedReflections); ImGui::SameLine();
-    ImGui::Checkbox("Ray-Traced Translucency", &features.rayTracedTranslucency);
-    ImGui::SameLine();
-    int backend = BackendIndex(features.rayTracingBackend);
-    ImGui::SetNextItemWidth(110.0f);
-    if (ImGui::Combo("##RTBackend", &backend, kBackends, 3)) features.rayTracingBackend = BackendFromIndex(backend);
-    ImGui::EndDisabled();
 
-    // Shading model (HW6 Q1-Q3) drives the CPU raster preview (editor + PIE raster).
-    ImGui::SameLine(0, 16);
-    ImGui::TextDisabled("Shading"); ImGui::SameLine();
-    int& sm = ActiveWorld().GetScene().shadingModel;     // 0=Flat 1=Gouraud 2=Phong
-    for (int i = 0; i < 3; ++i) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(kShading[i], sm == i)) sm = i; }
-    ImGui::SameLine(0, 12); ImGui::Checkbox("Depth", &depthView_);
 
-    // Transform gizmo op + space (ImGuizmo, editor only).
-    ImGui::SameLine(0, 16);
-    ImGui::TextDisabled("Gizmo"); ImGui::SameLine();
-    const char* gops[] = { "Move", "Rotate", "Scale" };
-    for (int i = 0; i < 3; ++i) { if (i) ImGui::SameLine(); if (ImGui::RadioButton(gops[i], gizmoOp_ == i)) gizmoOp_ = i; }
-    ImGui::SameLine(0, 8); ImGui::Checkbox("Local", &gizmoLocal_);
 
-    ImGui::SameLine(0, 16);
-    if (ImGui::Button("Render Settings")) showRenderSettings_ = true;
 
-    const float fps = ImGui::GetIO().Framerate;
-    ImGui::SameLine(ImGui::GetWindowWidth() - 210);
-    ImGui::Text("FPS %.0f  (%.2f ms)", fps, 1000.0f / fps);
-    ImGui::SameLine(); ImGui::Checkbox("Demo", &showDemo_);
-}
-
-void EditorEngine::DrawOutliner()
-{
-    auto& actors = ActiveWorld().GetScene().Actors;
-
-    ImGui::BeginDisabled(playing_);                 // structure edits are editor-only
-    if (ImGui::Button("+ Add Actor")) ImGui::OpenPopup("AddActorMenu");
-    if (ImGui::BeginPopup("AddActorMenu"))
-    {
-        if (ImGui::MenuItem("Empty Actor")) AddActor("Empty",   "Actor");
-        if (ImGui::MenuItem("Cube"))        AddActor("Cube",    "Cube");
-        if (ImGui::MenuItem("Sphere"))      AddActor("Sphere",  "Sphere");
-        if (ImGui::MenuItem("Plane"))       AddActor("Plane",   "Plane");
-        if (ImGui::MenuItem("Point Light")) AddActor("Light",   "PointLight");
-        if (ImGui::MenuItem("Env Light"))   AddActor("EnvLight","EnvLight");
-        ImGui::EndPopup();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine(); ImGui::TextDisabled("%d actors", (int)actors.size());
-    ImGui::Separator();
-
-    // Index of an actor in the parallel actors/actorNames_ arrays.
-    auto indexOf = [&](AActor* a) -> int {
-        for (int i = 0; i < (int)actors.size(); ++i) if (actors[i] == a) return i;
-        return -1;
-    };
-
-    int toDelete = -1;
-    AActor* reparentChild = nullptr; AActor* reparentParent = nullptr; bool doReparent = false;
-
-    // Recursive node draw: an actor's children are the actors whose root component
-    // is attached under this actor's root (the scene graph drives the tree). Tree
-    // nodes give free collapse/expand; moving a parent moves children via the
-    // attach chain.
-    std::function<void(AActor*)> drawNode = [&](AActor* a)
-    {
-        const int i = indexOf(a);
-        if (i < 0) return;
-        std::vector<AActor*> kids;
-        for (AActor* o : actors)
-            if (o != a && o->rootComponent.attachParent == &a->rootComponent) kids.push_back(o);
-
-        const char* icon = a->mesh ? "[M]" : (dynamic_cast<ALight*>(a) ? "[L]" : "[*]");
-        ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth
-                                 | ImGuiTreeNodeFlags_DefaultOpen;
-        if (selected_ == i) flags |= ImGuiTreeNodeFlags_Selected;
-        if (kids.empty())   flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-
-        char label[160];
-        std::snprintf(label, sizeof(label), "%s %s##act%d", icon, actorNames_[i].c_str(), i);
-        const bool open = ImGui::TreeNodeEx(label, flags);
-        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) selected_ = i;
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            FocusActor(i);                       // double-click -> fly camera to it
-
-        // Drag an actor onto another to parent it; the payload carries the pointer.
-        if (!playing_ && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
-        {
-            ImGui::SetDragDropPayload("OUTLINER_ACTOR", &a, sizeof(AActor*));
-            ImGui::Text("%s", actorNames_[i].c_str());
-            ImGui::EndDragDropSource();
-        }
-        if (!playing_ && ImGui::BeginDragDropTarget())
-        {
-            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("OUTLINER_ACTOR"))
-            { reparentChild = *(AActor**)pl->Data; reparentParent = a; doReparent = true; }
-            ImGui::EndDragDropTarget();
-        }
-
-        if (!playing_ && ImGui::BeginPopupContextItem())
-        {
-            selected_ = i;
-            if (ImGui::IsWindowAppearing())
-                std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", actorNames_[i].c_str());
-            if (ImGui::InputText("Name", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue))
-            { PushUndo(); actorNames_[i] = cbBuf_; actors[i]->name = cbBuf_; ImGui::CloseCurrentPopup(); }
-            ImGui::Separator();
-            if (a->rootComponent.attachParent && ImGui::MenuItem("Unparent"))
-            { reparentChild = a; reparentParent = nullptr; doReparent = true; }
-            if (ImGui::MenuItem("Delete")) toDelete = i;
-            ImGui::EndPopup();
-        }
-
-        if (open && !kids.empty())
-        {
-            for (AActor* k : kids) drawNode(k);
-            ImGui::TreePop();
-        }
-    };
-
-    for (AActor* a : actors)
-        if (a && a->rootComponent.attachParent == nullptr) drawNode(a);
-
-    // Empty area below the tree = drop target to unparent (detach to world root).
-    ImGui::Dummy(ImVec2(-1.0f, std::max(20.0f, ImGui::GetContentRegionAvail().y)));
-    if (!playing_ && ImGui::BeginDragDropTarget())
-    {
-        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("OUTLINER_ACTOR"))
-        { reparentChild = *(AActor**)pl->Data; reparentParent = nullptr; doReparent = true; }
-        ImGui::EndDragDropTarget();
-    }
-
-    if (doReparent && reparentChild)               // deferred: applied after the tree
-        SetActorParent(reparentChild, reparentParent);
-
-    if (toDelete >= 0)                              // deferred: never mutate mid-iteration
-        DeleteActorAt(toDelete);
-}
-
-void EditorEngine::DrawDetails()
-{
-    auto& actors = ActiveWorld().GetScene().Actors;
-    if (selected_ < 0 || selected_ >= (int)actors.size())
-    { ImGui::TextDisabled("Select an actor in the World Outliner."); return; }
-
-    AActor* a = actors[selected_];
-    UMeshComponent*      mc    = a->mesh;
-    UPrimitiveComponent* phys  = a->physics;
-    ALight*              light = dynamic_cast<ALight*>(a);
-
-    ImGui::Text("%s", actorNames_[selected_].c_str());
-    if (playing_) { ImGui::SameLine(); ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1), "(PIE read-only)"); }
-    ImGui::Separator();
-
-    // ---- Component selector: click a component to inspect it ----
-    ImGui::TextDisabled("Components");
-    if (ImGui::Selectable("Actor (Root)", detailComp_ == DetailActor)) detailComp_ = DetailActor;
-    if (mc    && ImGui::Selectable("Mesh Component", detailComp_ == DetailMesh)) detailComp_ = DetailMesh;
-    if (phys)
-    {
-        const char* cs = phys->GetShape() == EShape::Sphere ? "Collision (Sphere)"
-                       : phys->GetShape() == EShape::Box    ? "Collision (Box)" : "Collision";
-        if (ImGui::Selectable(cs, detailComp_ == DetailCollision)) detailComp_ = DetailCollision;
-    }
-    if (light && light->lightComp && ImGui::Selectable("Light Component", detailComp_ == DetailLight)) detailComp_ = DetailLight;
-    for (size_t componentIndex = 0; componentIndex < a->Components().size(); ++componentIndex)
-    {
-        auto* script = dynamic_cast<UScriptComponent*>(a->Components()[componentIndex].get());
-        if (!script) continue;
-        const std::string path = script->ScriptPath().empty() ? "Unassigned" : script->ScriptPath().generic_string();
-        const std::string label = "Script [" + std::to_string(componentIndex) + "] -- " + path;
-        ImGui::PushID(static_cast<int>(componentIndex));
-        if (ImGui::Selectable(label.c_str(), detailComp_ == static_cast<int>(DetailScriptBase + componentIndex)))
-        {
-            detailComp_ = static_cast<int>(DetailScriptBase + componentIndex);
-            scriptValidation_.clear();
-        }
-        ImGui::PopID();
-    }
-    UScriptComponent* selectedScript = detailComp_ >= DetailScriptBase
-        ? ScriptComponentAt(*a, static_cast<size_t>(detailComp_ - DetailScriptBase)) : nullptr;
-    // fall back to Root if the selected component does not exist on this actor
-    if ((detailComp_ == DetailMesh && !mc) || (detailComp_ == DetailCollision && !phys) ||
-        (detailComp_ == DetailLight && !(light && light->lightComp)) || (detailComp_ >= DetailScriptBase && !selectedScript))
-        detailComp_ = DetailActor;
-    ImGui::Separator();
-
-    ImGui::BeginDisabled(playing_);
-    if (detailComp_ == DetailActor)
-        DrawActorTransformDetails(*a);
-    else if (detailComp_ == DetailMesh && mc)
-        DrawMeshDetails(*mc);
-    else if (detailComp_ == DetailCollision && phys)
-        DrawCollisionDetails(*phys);
-    else if (detailComp_ == DetailLight && light && light->lightComp)
-        DrawLightDetails(*light);
-    else if (selectedScript)
-        DrawScriptDetails(*a, *selectedScript);
-
-    DrawAddComponentDetails(*a);
-    ImGui::EndDisabled();
-}
 
 void EditorEngine::SnapshotDetailsEditStart()
 {
@@ -1538,382 +1224,173 @@ void EditorEngine::SnapshotDetailsEditStart()
     if (ImGui::IsItemActivated()) PushUndo();
 }
 
-void EditorEngine::DrawActorTransformDetails(AActor& actor)
+
+
+void EditorEngine::FinalizeShapePreview()
 {
-    ImGui::SeparatorText(actor.rootComponent.attachParent ? "Transform (Actor, local)" : "Transform (Actor)");
-    glm::vec3 loc = actor.rootComponent.relLocation;   // relative to parent (== world if unparented)
-    if (ImGui::DragFloat3("Position", &loc.x, 0.05f))               actor.SetActorLocation(loc);
-    SnapshotDetailsEditStart();
-    glm::vec3 rot = actor.GetActorRotation();
-    if (ImGui::DragFloat3("Rotation", &rot.x, 1.0f))                actor.SetActorRotation(rot);
-    SnapshotDetailsEditStart();
-    glm::vec3 scl = actor.GetActorScale();
-    if (ImGui::DragFloat3("Scale",    &scl.x, 0.05f, 0.01f, 100.0f)) actor.SetActorScale(scl);
-    SnapshotDetailsEditStart();
+    if (!shapePreviewTarget_) return;
+    shapePreviewTarget_->mesh = UMesh::Resolve(shapePreviewTarget_->meshRef);
+    shapePreviewTarget_->MarkRenderStateDirty();
+    shapePreviewTarget_ = nullptr;
 }
 
-void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
+
+
+
+
+
+
+
+
+
+
+void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 {
-    ImGui::SeparatorText("Mesh Component");
-    const std::string ref = mc.meshRef.empty()
-        ? (mc.mesh ? "(in-memory mesh)" : "(none)") : mc.meshRef;
-    ImGui::Text("Mesh: %s", ref.c_str());
-    if (mc.mesh) ImGui::Text("Triangles: %d", mc.mesh->triangleCount());
-
-    // Procedural primitive tessellation: a sphere's polygon count is its
-    // segment counts. Editing regenerates the (cached) mesh via the descriptor.
-    {
-        std::istringstream iss(mc.meshRef);
-        std::string kind; iss >> kind;
-        float r = 1.0f; int sw = 32, sh = 16;
-        if (kind == "Sphere" && (iss >> r >> sw >> sh))
-        {
-            ImGui::SeparatorText("Tessellation (Sphere)");
-            bool ch = false;
-            ch |= ImGui::SliderInt("Segments W", &sw, 3, 128);  if (ImGui::IsItemActivated()) PushUndo();
-            ch |= ImGui::SliderInt("Segments H", &sh, 2, 128);  if (ImGui::IsItemActivated()) PushUndo();
-            ch |= ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f); if (ImGui::IsItemActivated()) PushUndo();
-            if (ch)
-            {
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "Sphere %g %d %d", r, sw, sh);
-                mc.meshRef = buf;
-                mc.mesh = UMesh::Resolve(buf);            // cached generate/share
-            }
-        }
-        else if (kind == "Cube")
-            ImGui::TextDisabled("Cube: 12 triangles (fixed)");
-    }
-
-    glm::vec3 mloc = mc.relLocation;
-    if (ImGui::DragFloat3("Position", &mloc.x, 0.05f)) { mc.relLocation = mloc; mc.MarkDirty(); }
-    SnapshotDetailsEditStart();
-    glm::vec3 mrot = mc.relRotation;
-    if (ImGui::DragFloat3("Rotation", &mrot.x, 1.0f))  { mc.relRotation = mrot; mc.MarkDirty(); }
-    SnapshotDetailsEditStart();
-    glm::vec3 mscl = mc.relScale;
-    if (ImGui::DragFloat3("Scale",    &mscl.x, 0.05f, 0.01f, 100.0f)) { mc.relScale = mscl; mc.MarkDirty(); }
-    SnapshotDetailsEditStart();
-
-    ImGui::Button(mc.mesh ? "Replace Mesh  (drop asset / click)"
-                           : "Assign Mesh  (drop asset / click)", ImVec2(-1, 0));
-    if (ImGui::BeginDragDropTarget())
-    {
-        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH"))
-        {
-            std::string p = CopyToContent(std::string((const char*)pl->Data));
-            if (UMesh* nm = LoadMeshFile(p))
-            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
-        }
-        ImGui::EndDragDropTarget();
-    }
-    if (ImGui::IsItemClicked())
-    {
-        std::string p = FFileDialog::OpenAsset();
-        if (!p.empty())
-        {
-            p = CopyToContent(p);
-            if (UMesh* nm = LoadMeshFile(p))
-            { PushUndo(); mc.mesh = nm; mc.meshRef = p; content_.clear(); ScanContent(); }
-        }
-    }
-    if (mc.mesh)
-    {
-        // ---- Shared Material ASSET slot (Content/*.material) ----
-        ImGui::SeparatorText("Material");
-        ImGui::Text("Asset: %s", mc.materialRef.empty() ? "(none -- using override/mesh)" : mc.materialRef.c_str());
-        ImGui::Button(mc.materialRef.empty() ? "Assign Material  (drop / pick)"
-                                              : "Change Material  (drop / pick)", ImVec2(-1, 0));
-        if (ImGui::BeginDragDropTarget())
-        {
-            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-            { PushUndo(); mc.materialRef = std::string((const char*)pl->Data);
-              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
-            ImGui::EndDragDropTarget();
-        }
-        if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickMat");
-        if (ImGui::BeginPopup("PickMat"))
-        {
-            bool any = false;
-            for (const FEditorContentAsset& e : content_)
-                if (e.category == "Material")
-                { const std::string label = e.relativePath.generic_string();
-                  any = true; if (ImGui::MenuItem(label.c_str()))
-                    { PushUndo(); mc.materialRef = ResolveEditorContentPath(contentDir_, e).string();
-                      mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); } }
-            if (!any) ImGui::TextDisabled("(no .material in Content/)");
-            ImGui::EndPopup();
-        }
-        if (!mc.materialRef.empty())
-        {
-            ImGui::SameLine(); if (ImGui::SmallButton("Edit")) { matEditPath_ = mc.materialRef; showMatEditor_ = true; }
-            ImGui::SameLine(); if (ImGui::SmallButton("Clear"))
-            { PushUndo(); mc.materialRef.clear(); mc.sharedMaterial = nullptr; }
-        }
-
-        // Per-instance texture repeat (this object only, not the shared material).
-        glm::vec2 tiling = mc.uvTiling;
-        if (ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f))
-        { mc.uvTiling = tiling; }
-        SnapshotDetailsEditStart();
-        ImGui::Separator();
-
-        if (mc.sharedMaterial)   // editing the shared asset -> affects every user
-        {
-            ImGui::TextColored(ImVec4(0.7f, 0.8f, 0.9f, 1), "Shared asset -- edits affect all users.");
-            DrawMaterialFields(*mc.sharedMaterial);
-            if (ImGui::Button("Save to .material"))
-            { mc.materialRef = SaveMaterialAsset(mc.materialRef, *mc.sharedMaterial);
-              mc.sharedMaterial = UMaterial::Resolve(mc.materialRef); }
-        }
-        else                      // per-instance override (or the mesh's own default)
-        {
-            Material& displayed = mc.hasMaterialOverride ? mc.materialOverride : mc.mesh->material;
-            DrawMaterialFields(displayed, &mc);
-        }
-    }
-}
-
-void EditorEngine::DrawCollisionDetails(UPrimitiveComponent& phys)
-{
-    ImGui::SeparatorText("Collision Transform");
-    glm::vec3 off = phys.localOffset;
-    if (ImGui::DragFloat3("Position", &off.x, 0.05f)) phys.localOffset = off;
-    SnapshotDetailsEditStart();
-    if (phys.GetShape() == EShape::Sphere)
-    { ImGui::DragFloat ("Radius (size)", &static_cast<USphereComponent*>(&phys)->radius, 0.05f, 0.01f, 1000.0f); SnapshotDetailsEditStart(); }
-    else if (phys.GetShape() == EShape::Box)
-    { ImGui::DragFloat3("Half Extents (size)", &static_cast<UBoxComponent*>(&phys)->halfExtents.x, 0.05f, 0.01f, 1000.0f); SnapshotDetailsEditStart(); }
-
-    ImGui::SeparatorText("Rigid Body");
-    bool simulate = phys.bSimulate;
-    if (ImGui::Checkbox("Simulate Physics", &simulate))
-    { PushUndo(); phys.bSimulate = simulate; }
-    ImGui::SameLine(); ImGui::TextDisabled(phys.IsStatic() ? "(static)" : "(dynamic)");
-    ImGui::BeginDisabled(!phys.bSimulate);
-    ImGui::DragFloat("Mass",        &phys.mass,        0.1f,  0.0f, 100.0f); SnapshotDetailsEditStart();
-    ImGui::DragFloat("Restitution", &phys.restitution, 0.01f, 0.0f, 1.0f);  SnapshotDetailsEditStart();
-    ImGui::DragFloat("Friction",    &phys.friction,    0.01f, 0.0f, 1.0f);  SnapshotDetailsEditStart();
-    bool affectedByGravity = phys.bAffectedByGravity;
-    if (ImGui::Checkbox("Affected by Gravity", &affectedByGravity))
-    { PushUndo(); phys.bAffectedByGravity = affectedByGravity; }
-    ImGui::EndDisabled();
-}
-
-void EditorEngine::DrawLightDetails(ALight& light)
-{
-    LightComponent* lc = light.lightComp;
-    if (dynamic_cast<EnvironmentLightComponent*>(lc)) ImGui::SeparatorText("Environment Light (GI)");
-    else                                              ImGui::SeparatorText("Point Light");
-    ImGui::ColorEdit3("Light Color", &lc->LightColor.x);                       SnapshotDetailsEditStart();
-    ImGui::DragFloat3("Intensity",   &lc->LightIntensity.x, 0.05f, 0.0f, 50.0f); SnapshotDetailsEditStart();
-
-    if (auto* el = dynamic_cast<EnvironmentLightComponent*>(lc))
-    {
-        // Sky image (HDRI / image): an actor-placed sky texture. Dropping or
-        // picking copies it into Content/ so it serializes with the world and
-        // is restored on reload. When set, it overrides the gradient + the
-        // global sky in every render mode.
-        ImGui::SeparatorText("Sky Image (HDRI)");
-        ImGui::Text("Image: %s", el->skyTexPath.empty() ? "(none -- gradient)" : el->skyTexPath.c_str());
-        ImGui::Button("Set Sky Image  (drop image / click)", ImVec2(-1, 0));
-        if (ImGui::BeginDragDropTarget())
-        {
-            if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_TEX"))
-            { PushUndo(); el->skyTexPath = CopyToContent(std::string((const char*)pl->Data)); content_.clear(); ScanContent(); }
-            ImGui::EndDragDropTarget();
-        }
-        if (ImGui::IsItemClicked())
-        {
-            std::string p = FFileDialog::OpenAsset();
-            if (!p.empty()) { PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
-        }
-        if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { PushUndo(); el->skyTexPath.clear(); }
-        ImGui::Separator();
-
-        // Time of day (sun position): one slider drives the whole day look
-        // (sky gradient + light color/intensity) via applyTimeOfDay.
-        ImGui::SeparatorText("Time of Day (sun position)");
-        float tod = el->timeOfDay;
-        const bool timeOfDayChanged = ImGui::SliderFloat("Hour (0=night 12=noon 24=night)", &tod, 0.0f, 24.0f, "%.1f h");
-        SnapshotDetailsEditStart();
-        if (timeOfDayChanged)
-        { el->timeOfDay = tod; EnvironmentLightComponent::applyTimeOfDay(*el, tod); }
-        auto preset = [&](const char* label, float h)
-        {
-            if (ImGui::SmallButton(label))
-            { PushUndo(); el->timeOfDay = h; EnvironmentLightComponent::applyTimeOfDay(*el, h); }
-        };
-        preset("Sunrise", 7.0f);  ImGui::SameLine();
-        preset("Noon",   12.0f);  ImGui::SameLine();
-        preset("Sunset", 17.0f);  ImGui::SameLine();
-        preset("Night",   0.0f);
-        ImGui::Separator();
-
-        ImGui::ColorEdit3("Sky Horizon", &el->horizonColor.x);  SnapshotDetailsEditStart();
-        ImGui::ColorEdit3("Sky Zenith",  &el->zenithColor.x);   SnapshotDetailsEditStart();
-        ImGui::DragFloat ("Sky Exponent", &el->skyExp, 0.02f, 0.05f, 8.0f); SnapshotDetailsEditStart();
-        ImGui::TextDisabled("Drives hemisphere GI + sky (all render modes)");
-    }
-    else
-        ImGui::TextDisabled("Position = actor transform (Root)");
-}
-
-void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
-{
-    ImGui::SeparatorText("Script Component");
-    bool enabled = script.IsEnabled();
-    if (ImGui::Checkbox("Enabled", &enabled))
-    { PushUndo(); script.SetEnabled(enabled); }
-
-    const std::string current = script.ScriptPath().empty()
-        ? "Unassigned" : script.ScriptPath().generic_string();
-    ImGui::TextWrapped("Script: %s", current.c_str());
-    if (!scriptValidation_.empty())
-        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.30f, 1.0f), "%s", scriptValidation_.c_str());
-    else if (script.ScriptPath().empty())
-        ImGui::TextDisabled("Validation: unassigned (valid; it will not execute)");
-    else
-        ImGui::TextDisabled("Validation: assigned for the next Play session");
-
-    auto assign = [&](const std::filesystem::path& selected)
-    {
-        const auto result = AssignEditorLuaScript(script, selected, contentDir_, [&] { PushUndo(); });
-        scriptValidation_ = result.validationMessage;
-        if (result.succeeded) { content_.clear(); ScanContent(); }
-    };
-
-    ImGui::Button(script.ScriptPath().empty()
-        ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));
-    if (ImGui::BeginDragDropTarget())
-    {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA"))
-            assign(std::string(static_cast<const char*>(payload->Data)));
-        ImGui::EndDragDropTarget();
-    }
-    if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickScriptAsset");
-    std::filesystem::path pickedScript;
-    if (ImGui::BeginPopup("PickScriptAsset"))
-    {
-        bool any = false;
-        for (size_t assetIndex = 0; assetIndex < content_.size(); ++assetIndex)
-        {
-            const FEditorContentAsset& entry = content_[assetIndex];
-            if (entry.category == "Script")
-            {
-                any = true;
-                const std::string label = entry.relativePath.generic_string();
-                if (ImGui::MenuItem(label.c_str()))
-                    pickedScript = SelectEditorScriptAsset(contentDir_, content_, assetIndex);
-            }
-        }
-        if (!any) ImGui::TextDisabled("(no .lua files beneath Content/Scripts)");
-        ImGui::EndPopup();
-    }
-    // Assignment refreshes content_; do it only after iteration has ended so
-    // the popup never retains an invalidated vector reference/iterator.
-    if (!pickedScript.empty()) assign(pickedScript);
-
-    if (ImGui::Button("Import External .lua..."))
-    {
-        const std::string selected = FFileDialog::OpenLuaScript();
-        if (!selected.empty()) assign(selected);
-    }
-    if (!script.ScriptPath().empty())
-    {
-        ImGui::SameLine();
-        if (ImGui::Button("Clear"))
-        { PushUndo(); script.ClearScriptPath(); scriptValidation_.clear(); }
-    }
-    if (ImGui::Button("Remove Component"))
-    {
-        PushUndo();
-        if (actor.RemoveNonSpatialComponent(&script))
-        { detailComp_ = DetailActor; scriptValidation_.clear(); }
-    }
-}
-
-void EditorEngine::DrawAddComponentDetails(AActor& actor)
-{
-    ImGui::Spacing();
-    if (ImGui::Button("+ Add Component")) ImGui::OpenPopup("AddComponent");
-    if (ImGui::BeginPopup("AddComponent"))
-    {
-        if (!actor.physics && ImGui::MenuItem("Sphere Collision"))
-        { PushUndo(); auto* s = new USphereComponent(&actor); s->radius = 1.0f; actor.SetPhysics(s); detailComp_ = DetailCollision; }
-        if (!actor.physics && ImGui::MenuItem("Box Collision"))
-        { PushUndo(); auto* b = new UBoxComponent(&actor); b->halfExtents = glm::vec3(1.0f); actor.SetPhysics(b); detailComp_ = DetailCollision; }
-        if (actor.physics) ImGui::TextDisabled("(already has a collider)");
-        if (ImGui::MenuItem("Script Component"))
-        {
-            PushUndo();
-            actor.AddComponent<UScriptComponent>();
-            detailComp_ = static_cast<int>(DetailScriptBase + actor.Components().size() - 1);
-            scriptValidation_.clear();
-        }
-        ImGui::EndPopup();
-    }
-}
-
-void EditorEngine::DrawViewport()
-{
-    const FRenderFeatures& viewportFeatures = ActiveWorld().GetScene().renderFeatures;
-    DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_,
-        viewportFeatures, worldRenderer_.Stats().activeRayBackend));
-    if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride()))
-        ImGui::TextDisabled("[%s] %s", legacy->displayName.c_str(), playing_ ? "Playing (PIE)" : "Editor World");
-    else {
-        const auto& stats = worldRenderer_.Stats();
-        ImGui::TextDisabled("[%s] %s", DescribeRayTracingStatus(viewportFeatures, stats).c_str(),
-                           playing_ ? "Playing (PIE)" : "Editor World");
-        ImGui::TextWrapped("RT status: %s", stats.backendReason.empty()
-            ? "Awaiting first rendered frame" : stats.backendReason.c_str());
-    }
-    ImGui::Separator();
-
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const int w = (int)avail.x, h = (int)avail.y;
-    if (w < 16 || h < 16) return;
-
+    if (viewportWidth_ <= 0 || viewportHeight_ <= 0) { viewportShown_ = false; return; }
+    const int w = viewportWidth_, h = viewportHeight_;
     // Apply the editor fly-camera to the active world's camera for this render.
     UWorld& world = ActiveWorld();
-    ACamera& cam = world.GetCamera();
-    cam.eye = camEye_;
-    cam.SetOrientation(camYaw_, camPitch_);
+    ACamera cam = world.GetCamera();
+    if (!playing_)
+    {
+        cam.eye = camEye_;
+        cam.SetOrientation(camYaw_, camPitch_);
+    }
     cam.SetFOV(60.0f, (float)w / (float)h);
+    world.GetCamera() = cam;
 
     if (viewportTarget_.Kind() != ERenderTargetKind::TextureViewport ||
         !viewportTarget_.Resize(w, h, ContextGeneration()))
-        viewportTarget_ = FRenderTarget::TextureViewport(w, h, ContextGeneration());
+        viewportTarget_ = FRenderTarget::TextureViewport(*worldRenderer_.Device(), w, h, ContextGeneration());
 
     FRenderQuality frameQuality = activeRS();
     frameQuality.depthView = depthView_;
+    const auto resolved = ResolveRenderFeatures(frameQuality.features, frameQuality.shadingModel,
+        playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, world.GetScene().renderOverrides);
+    FRenderFeatures requestFeatures = resolved.features;
     const FBackendSelection& backend =
-        ResolveRayTracingBackend(world.GetScene().renderFeatures.rayTracingBackend);
+        ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
-        &world.GetScene().renderFeatures, &frameQuality, &backend, ContextGeneration()};
-    const bool shown = developerOverride_.Render(developerFrame, [&] { return worldRenderer_.Render(
-        world, cam, viewportTarget_, world.GetScene().renderFeatures,
-        frameQuality, backend, ContextGeneration()); });
+        &requestFeatures, &frameQuality, &backend, ContextGeneration(), resolved.shadingModel};
+    FSceneViewOptions viewOptions;
+    if (!playing_) for (AActor* actor : world.GetScene().Actors)
+        if (FEditorOutliner::IsActorHidden(actor)) viewOptions.hiddenActors.insert(actor);
+    if (ImGui::GetCurrentContext() && ImGui::GetCurrentContext()->WithinFrameScope) ++viewportCallsInsideUI_;
+    else ++viewportCallsOutsideUI_;
+    viewportShown_ = developerOverride_.Render(developerFrame, [&] { return renderer.Render(
+        world, cam, viewportTarget_, requestFeatures,
+        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions, resolved.shadingModel); });
     if (developerSettings_.legacyOverride != developerOverride_.ActiveOverride())
     {
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();
         developerSettings_.Save();
     }
-    if (shown)
-        ImGui::Image((ImTextureID)(intptr_t)viewportTarget_.ColorTexture(),
-                     avail, ImVec2(0, 1), ImVec2(1, 0));
+    renderedCamera_ = cam;
+    renderedWorld_ = &world;
+}
+
+void EditorEngine::DrawViewport()
+{
+    viewportFocused_ = ImGui::IsWindowFocused();
+    const auto resolvedViewport = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
+        playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides);
+    const FRenderFeatures viewportFeatures = resolvedViewport.features;
+
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const int w = (int)avail.x, h = (int)avail.y;
+    if (w <= 0 || h <= 0) { viewportWidth_ = viewportHeight_ = 0; flying_ = false; return; }
+
+    viewportWidth_ = w; viewportHeight_ = h;
+    UWorld& world = ActiveWorld();
+    const ACamera& cam = renderedCamera_;
+    const bool shown = viewportShown_ && renderedWorld_ == &world;
+    if (shown && viewportTarget_.ColorResource() && !viewportTarget_.UITextureHandle()) {
+        ImGui::Dummy(avail); flying_ = false; return;
+    }
+    if (shown && viewportTarget_.ColorResource()) {
+        const auto uv=worldRenderer_.Device()->UITextureUV();
+        ImGui::Image(static_cast<ImTextureID>(viewportTarget_.UITextureHandle()), avail, ImVec2(uv.u0,uv.v0), ImVec2(uv.u1,uv.v1));
+    }
+    else { flying_ = false; return; }
+    const ImVec2 imageMin = ImGui::GetItemRectMin();
+    viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;
+    const bool imageHovered = ImGui::IsItemHovered();
 
     // Content Browser -> viewport drops: a mesh spawns a new actor; a material is
     // applied to the actor under the cursor (ray-picked at the drop point).
     if (!playing_ && ImGui::BeginDragDropTarget())
     {
-        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH"))
-            ImportAsset(std::string((const char*)pl->Data));
+        if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH")) {
+            std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) ImportAsset(path);
+        }
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-        { PickActor(w, h); ApplyMaterialToSelected(std::string((const char*)pl->Data)); }
+        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { PickActor(w, h); ApplyMaterialToSelected(path); } }
         ImGui::EndDragDropTarget();
     }
+
+    if (!playing_) DrawViewportOverlays(cam, imageMin.x, imageMin.y, w, h);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float fps = ImGui::GetIO().Framerate;
+    char fpsText[64]; std::snprintf(fpsText, sizeof(fpsText), u8"%.0f FPS  \u00b7  %.2f ms", fps, fps > 0.f ? 1000.f / fps : 0.f);
+    const std::string rtText = DescribeRayTracingStatus(viewportFeatures, uiStats_);
+    const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
+    const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
+    draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
+    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
+    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
+    const char* help = u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
+    const ImVec2 helpSize = ImGui::CalcTextSize(help);
+    const ImVec2 helpMin(imageMin.x + std::max(0.f, (float)w - helpSize.x - 8.f), imageMin.y + h - helpSize.y - 5.f);
+    if (!playing_) draw->AddText(helpMin, IM_COL32(122,122,122,255), help);
+
+    ImGui::SetCursorScreenPos(ImVec2(imageMin.x + 6.f, imageMin.y + 6.f));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(20/255.f,20/255.f,20/255.f,.82f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1,1,1,.06f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(3,1));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6,3));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4,0));
+    const float barW = std::max(1.f, (float)w - 12.f);
+    const bool popupWasOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    ImGui::BeginChild("##ViewportBar", ImVec2(barW, 26.f), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    if (ImGui::Button(u8"\ue115")) ImGui::OpenPopup("ViewportMenu");
+    if (ImGui::BeginPopup("ViewportMenu")) {
+        DrawDeveloperLifecycleBadges(DescribeDeveloperSettings(developerSettings_, viewportFeatures, uiStats_.activeRayBackend));
+        if (const auto* legacy = LegacyFeature(developerOverride_.ActiveOverride())) ImGui::TextDisabled("%s", legacy->displayName.c_str());
+        ImGui::TextWrapped("RT status: %s", uiStats_.backendReason.empty() ? "Awaiting first rendered frame" : uiStats_.backendReason.c_str());
+        ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button(u8"\ue1a5 Perspective \ue06d")) ImGui::OpenPopup("ViewportProjection");
+    if (ImGui::BeginPopup("ViewportProjection")) {
+        ImGui::MenuItem("Perspective", nullptr, true); ImGui::MenuItem("Top", nullptr, false, false);
+        ImGui::MenuItem("Front", nullptr, false, false); ImGui::MenuItem("Side", nullptr, false, false); ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+    const int shading = resolvedViewport.shadingModel;
+    ImGui::Text(u8"\ue178 Lit \u00b7 %s", kShading[shading]);
+    ImGui::SameLine(); ImGui::Checkbox("Depth View", &depthView_);
+    ImGui::SameLine(); if (ImGui::Button(u8"\ue0ba Show \ue06d")) ImGui::OpenPopup("ViewportShow");
+    if (ImGui::BeginPopup("ViewportShow")) {
+        ImGui::MenuItem("Colliders", nullptr, &showViewportColliders_);
+        ImGui::MenuItem("Light icons", nullptr, &showViewportLights_);
+        ImGui::MenuItem("Grid", nullptr, &showViewportGrid_); ImGui::EndPopup();
+    }
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), barW-170.f));
+    if (ImGui::Selectable(u8"\ue0e9 0.5", translationSnap_, 0, ImVec2(57,22))) translationSnap_ = !translationSnap_;
+    ImGui::SameLine(); if (ImGui::Selectable(u8"\ue527 15\u00b0", rotationSnap_, 0, ImVec2(55,22))) rotationSnap_ = !rotationSnap_;
+    ImGui::SameLine(); if (ImGui::Button(viewportMaximized_ ? u8"\ue11a" : u8"\ue112")) viewportMaximized_ = !viewportMaximized_;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(viewportMaximized_ ? "Restore viewport" : "Maximize viewport");
+    const bool barHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    ImGui::EndChild();
+    ImGui::PopStyleVar(4); ImGui::PopStyleColor(2);
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const auto inside = [&](ImVec2 lo, ImVec2 hi) { return mouse.x >= lo.x && mouse.x < hi.x && mouse.y >= lo.y && mouse.y < hi.y; };
+    const bool popupOpen = popupWasOpen || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    const bool overlayBlocked = barHovered || inside(statsMin, statsMax) ||
+        (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
+    if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }
 
     if (shown)
     {
@@ -1924,12 +1401,12 @@ void EditorEngine::DrawViewport()
         // rendered image in screen space. Edits decompose back into actor TRS.
         bool gizmoBusy = false;
         auto& actors = world.GetScene().Actors;
-        if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size())
+        if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size() && !FEditorOutliner::IsActorHidden(actors[selected_]))
         {
             ImGuizmo::SetOrthographic(false);
             ImGuizmo::AllowAxisFlip(false);   // keep axes fixed (no camera-facing flip)
             ImGuizmo::SetDrawlist();
-            const ImVec2 rmin = ImGui::GetItemRectMin();
+            const ImVec2 rmin = imageMin;
             ImGuizmo::SetRect(rmin.x, rmin.y, (float)w, (float)h);
 
             const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
@@ -1943,9 +1420,14 @@ void EditorEngine::DrawViewport()
             const ImGuizmo::MODE mode = gizmoLocal_ ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
 
             AActor* a = actors[selected_];
-            glm::mat4 model = a->rootComponent.GetWorldMatrix();
+            glm::mat4 model = a->RootComponent->GetWorldMatrix();
+            const float translation[3] = { .5f, .5f, .5f };
+            const float rotation[3] = { 15.f, 15.f, 15.f };
+            const float* snap = gizmoOp_ == 0 && translationSnap_ ? translation : gizmoOp_ == 1 && rotationSnap_ ? rotation : nullptr;
+            ImGuizmo::Enable(!overlayBlocked || (!popupOpen && ImGuizmo::IsUsing()));
             const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
-                                                      op, mode, glm::value_ptr(model));
+                                                      op, mode, glm::value_ptr(model), nullptr, snap);
+            ImGuizmo::Enable(true);
 
             // Snapshot once at drag start: Manipulate only edits the local `model`
             // here -- the actor's TRS is still the pre-edit state until SetActor*
@@ -1959,35 +1441,33 @@ void EditorEngine::DrawViewport()
                 // The gizmo edits the WORLD matrix; convert back to the parent's
                 // local space so a parented actor's relative TRS stays correct.
                 glm::mat4 local = model;
-                if (a->rootComponent.attachParent)
-                    local = glm::inverse(a->rootComponent.attachParent->GetWorldMatrix()) * model;
+                if (a->RootComponent->attachParent)
+                    local = glm::inverse(a->RootComponent->attachParent->GetWorldMatrix()) * model;
                 glm::vec3 t, r, s;
                 ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(local), &t.x, &r.x, &s.x);
-                a->SetActorLocation(t);
-                a->SetActorRotation(r);
-                a->SetActorScale(s);
+                a->RootComponent->SetRelativeTransform(t, r, s);
             }
             gizmoBusy = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         }
 
         // Green collision wireframes over the viewport (box edges + sphere rings).
-        { const ImVec2 rm = ImGui::GetItemRectMin(); DrawColliders(cam, rm.x, rm.y, w, h); }
+        if (showViewportColliders_) DrawColliders(cam, imageMin.x, imageMin.y, w, h);
 
         // Latch fly-mode while RMB is held (so hover flicker during a drag does
         // not interrupt simultaneous rotate + WASD movement).
-        if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+        if (!overlayBlocked && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
             flying_ = true;
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
             flying_ = false;
 
-        if (flying_)
+        if (flying_ && !playing_)
             UpdateEditorCamera(w, h);
-        else if (!playing_ && !gizmoBusy && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+        else if (!playing_ && !overlayBlocked && !gizmoBusy && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             PickActor(w, h);
 
         // Mouse wheel over the viewport: dolly the camera along its forward axis
         // (zoom in/out). Shift = faster. -w is forward (ACamera convention).
-        if (ImGui::IsItemHovered() && !flying_)
+        if (!playing_ && !overlayBlocked && imageHovered && !flying_)
         {
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f)
@@ -2023,20 +1503,21 @@ void EditorEngine::UpdateEditorCamera(int /*w*/, int /*h*/)
 
 void EditorEngine::PickActor(int w, int h)
 {
-    const ImVec2 mn = ImGui::GetItemRectMin();
+    const ImVec2 mn(viewportImageX_, viewportImageY_);
     const ImVec2 mp = ImGui::GetIO().MousePos;
     const float fx = (mp.x - mn.x) / (float)w;          // 0..1 left->right
     const float fy = (mp.y - mn.y) / (float)h;          // 0..1 top->bottom
     const int px = (int)(fx * w);
     const int py = (int)((1.0f - fy) * h);              // FBO/ray origin = bottom-left
 
-    const ACamera& cam = ActiveWorld().GetCamera();
+    const ACamera& cam = renderedCamera_;
     const URay ray = cam.generateRay(px, py, w, h);
 
     auto& actors = ActiveWorld().GetScene().Actors;
     float best = 1e30f; int bestIdx = -1;
     for (int i = 0; i < (int)actors.size(); ++i)
     {
+        if (!playing_ && FEditorOutliner::IsActorHidden(actors[i])) continue;
         UMeshComponent* mc = actors[i]->mesh;
         if (!mc || !mc->mesh) continue;
         float t, u, v; int tri;
@@ -2045,13 +1526,62 @@ void EditorEngine::PickActor(int w, int h)
     if (bestIdx >= 0) selected_ = bestIdx;
 }
 
+void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)
+{
+    const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
+    const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+    const glm::mat4 vp = proj * view;
+    auto project = [&](const glm::vec3& p, ImVec2& out) {
+        const glm::vec4 c = vp * glm::vec4(p, 1.f);
+        if (c.w <= 1e-4f) return false;
+        const glm::vec3 n = glm::vec3(c) / c.w;
+        out = ImVec2(imgX + (n.x * .5f + .5f) * w, imgY + (1.f - (n.y * .5f + .5f)) * h);
+        return true;
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(ImVec2(imgX, imgY), ImVec2(imgX+w, imgY+h), true);
+    if (showViewportGrid_) {
+        auto gridLine = [&](const glm::vec3& p, const glm::vec3& q, ImU32 color) {
+            glm::vec4 a=vp*glm::vec4(p,1.f), b=vp*glm::vec4(q,1.f);
+            const float nearW=.01f;
+            if (a.w<=nearW && b.w<=nearW) return;
+            if (a.w<=nearW) a += (b-a)*((nearW-a.w)/(b.w-a.w));
+            if (b.w<=nearW) b += (a-b)*((nearW-b.w)/(a.w-b.w));
+            const ImVec2 x(imgX+(a.x/a.w*.5f+.5f)*w,imgY+(1.f-(a.y/a.w*.5f+.5f))*h);
+            const ImVec2 y(imgX+(b.x/b.w*.5f+.5f)*w,imgY+(1.f-(b.y/b.w*.5f+.5f))*h);
+            draw->AddLine(x,y,color);
+        };
+        for (int i=-50; i<=50; ++i) {
+            const ImU32 color = i == 0 ? IM_COL32(110,135,110,125) : IM_COL32(120,130,145,60);
+            gridLine(glm::vec3((float)i,0,-50),glm::vec3((float)i,0,50),color);
+            gridLine(glm::vec3(-50,0,(float)i),glm::vec3(50,0,(float)i),color);
+        }
+    }
+    if (showViewportLights_) {
+        for (AActor* actor : ActiveWorld().GetScene().Actors) {
+            const auto* light = dynamic_cast<const ALight*>(actor);
+            if (!light || !light->lightComp || (!playing_ && FEditorOutliner::IsActorHidden(actor))) continue;
+            ImVec2 at;
+            if (!project(light->lightComp->GetWorldLocation(),at) || at.x<imgX || at.y<imgY || at.x>imgX+w || at.y>imgY+h) continue;
+            draw->AddCircle(at, 13.f, IM_COL32(242,193,78,180), 20, 1.f);
+            draw->AddText(ImVec2(at.x-7.f,at.y-7.f), IM_COL32(242,210,122,255), u8"\ue1c2");
+            const ImVec2 size = ImGui::CalcTextSize(actor->name.c_str());
+            const ImVec2 label(at.x-size.x*.5f,at.y+16.f);
+            draw->AddRectFilled(ImVec2(label.x-3.f,label.y-1.f), ImVec2(label.x+size.x+3.f,label.y+size.y+1.f), IM_COL32(0,0,0,160), 3.f);
+            draw->AddText(label, IM_COL32(230,230,230,255), actor->name.c_str());
+        }
+    }
+    draw->PopClipRect();
+}
+
 void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int w, int h)
 {
     // Only the SELECTED actor's collider, and only while its Collision component
     // is the one selected in Details (Unreal-style: collision shown on select).
     auto& actors = ActiveWorld().GetScene().Actors;
     if (detailComp_ != DetailCollision || selected_ < 0 || selected_ >= (int)actors.size()) return;
-    UPrimitiveComponent* sel = actors[selected_]->physics;
+    if (!playing_ && FEditorOutliner::IsActorHidden(actors[selected_])) return;
+    UShapeComponent* sel = actors[selected_]->physics;
     if (!sel) return;
 
     const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
@@ -2076,17 +1606,17 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     };
 
     {
-        UPrimitiveComponent* p = sel;
-        const glm::vec3 c = p->WorldCenter();                // collider center (actor loc + offset)
+    UShapeComponent* p = sel;
+        const glm::mat4& transform = p->GetWorldMatrix();
 
         if (p->GetShape() == EShape::Box)
         {
             const glm::vec3 he = static_cast<UBoxComponent*>(p)->halfExtents;
             glm::vec3 v[8];
             for (int i = 0; i < 8; ++i)
-                v[i] = c + glm::vec3((i & 1) ? he.x : -he.x,
+                v[i] = glm::vec3(transform * glm::vec4(glm::vec3((i & 1) ? he.x : -he.x,
                                      (i & 2) ? he.y : -he.y,
-                                     (i & 4) ? he.z : -he.z);
+                                     (i & 4) ? he.z : -he.z), 1.f));
             const int edges[12][2] = {{0,1},{1,3},{3,2},{2,0}, {4,5},{5,7},{7,6},{6,4},
                                       {0,4},{1,5},{2,6},{3,7}};
             for (auto& e : edges) line(v[e[0]], v[e[1]]);
@@ -2104,7 +1634,7 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
                     if (ring == 0) { p0 = {std::cos(t0), std::sin(t0), 0}; p1 = {std::cos(t1), std::sin(t1), 0}; }
                     else if (ring == 1) { p0 = {std::cos(t0), 0, std::sin(t0)}; p1 = {std::cos(t1), 0, std::sin(t1)}; }
                     else { p0 = {0, std::cos(t0), std::sin(t0)}; p1 = {0, std::cos(t1), std::sin(t1)}; }
-                    line(c + p0 * r, c + p1 * r);
+                    line(glm::vec3(transform * glm::vec4(p0 * r, 1.f)), glm::vec3(transform * glm::vec4(p1 * r, 1.f)));
                 }
         }
     }
@@ -2135,3 +1665,5 @@ void EditorEngine::FocusActor(int idx)
     const glm::vec3 fwd(sy * cp, sp, -cy * cp);
     camEye_ = target - fwd * dist;                                       // look at the actor
 }
+
+#endif // GAME_BUILD

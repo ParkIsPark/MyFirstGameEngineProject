@@ -64,6 +64,7 @@ void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
     hash.Float(material.refraction); hash.Vector(material.transmittanceColor);
     hash.Float(material.transmittanceDistance);
     hash.Scalar(material.castRayTracedShadows);
+    hash.Scalar(material.twoSided);
     hash.Scalar(material.runtimeRevision);
     hash.String(material.diffuseTexturePath);
     hash.Scalar(FileStamp(material.diffuseTexturePath));
@@ -114,6 +115,7 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Vector(scene.environment.tint); hash.Vector(scene.environment.horizon);
     hash.Vector(scene.environment.zenith); hash.Float(scene.environment.exponent);
     hash.Scalar(features.hardwareRaster); hash.Scalar(features.rayTracing);
+    hash.Scalar(features.shadows);
     hash.Scalar(features.rayTracedShadows); hash.Scalar(features.rayTracedGI);
     hash.Scalar(features.rayTracedReflections); hash.Scalar(features.rayTracedTranslucency);
     hash.Scalar(features.rayTracingBackend);
@@ -121,6 +123,7 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Scalar(quality.giSamples); hash.Scalar(quality.giBounces);
     hash.Float(quality.giStrength); hash.Float(quality.reflStrength);
     hash.Float(quality.shininess); hash.Scalar(quality.shadowSamples);
+    hash.Scalar(quality.shadowMapResolution);
     hash.Float(quality.shadowSoftness); hash.Float(quality.exposureEV);
     hash.Scalar(quality.temporalFrames); hash.Float(quality.anisotropy);
     hash.Scalar(quality.depthView);

@@ -1,12 +1,13 @@
 #pragma once
 #include "Engine.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
+#include "FViewportClient.h"
 #include <string>
 
 // ---------------------------------------------------------------------------
 // GameEngine (P9) — the standalone GAME runtime: an Engine with NO editor/ImGui.
 // It loads a .world, runs the world lifecycle (BeginPlay -> physics + actor tick),
-// and renders it with the world's named render features via UWorldRenderer.
+// and renders it with the world's named render features via FSceneRenderer.
 //
 // This is what `Test.exe --game <world>` launches, what the editor's
 // "Play (Window)" spawns as a separate process, and what a packaged game
@@ -16,17 +17,22 @@ class GameEngine : public Engine
 {
 public:
     explicit GameEngine(std::string worldPath) : worldPath_(std::move(worldPath)) {}
-    const FWorldRendererStats& RendererStats() const { return worldRenderer_.Stats(); }
+    ~GameEngine() override;
+    FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
 
 protected:
     void    OnStartup() override;     // init the world renderer (GPU passes)
     void    OnShutdown() override;
     UWorld* WorldSetting() override;  // load worldPath_ (.world) -> UWorld
     void    Render() override;        // render per the world's render mode
+    bool    DrawsVulkanScene() const override { return true; }
 
 private:
+    friend class FGameViewportClient;
+    void RenderViewport(FSceneRenderer& renderer);
     std::string    worldPath_;
-    UWorldRenderer worldRenderer_;
+    FSceneRenderer worldRenderer_;
+    FGameViewportClient viewportClient_{*this};
     FRenderTarget  backbufferTarget_;
     FRenderQuality renderQuality_;
 };

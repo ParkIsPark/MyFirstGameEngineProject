@@ -1,5 +1,7 @@
 #include "USceneComponent.h"
 #include "FArchive.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -26,6 +28,7 @@ USceneComponent::USceneComponent(const USceneComponent& other)
     : UActorComponent(other), name(other.name), relLocation(other.relLocation),
       relRotation(other.relRotation), relScale(other.relScale)
 {
+    UpdateComponentToWorld();
 }
 
 USceneComponent& USceneComponent::operator=(const USceneComponent& other)
@@ -36,7 +39,7 @@ USceneComponent& USceneComponent::operator=(const USceneComponent& other)
     relLocation = other.relLocation;
     relRotation = other.relRotation;
     relScale = other.relScale;
-    MarkDirty();
+    UpdateComponentToWorld();
     return *this;
 }
 
@@ -52,7 +55,7 @@ USceneComponent::~USceneComponent()
     for (USceneComponent* c : children)
     {
         c->attachParent = nullptr;
-        c->MarkDirty();
+        c->UpdateComponentToWorld();
     }
     children.clear();
 }
@@ -64,15 +67,7 @@ glm::mat4 USceneComponent::GetRelativeMatrix() const
 
 const glm::mat4& USceneComponent::GetWorldMatrix() const
 {
-    if (worldDirty_)
-    {
-        cachedWorld_ = attachParent
-            ? attachParent->GetWorldMatrix() * GetRelativeMatrix()
-            : GetRelativeMatrix();
-        worldDirty_ = false;
-        ++s_recomputeCount;
-    }
-    return cachedWorld_;
+    return componentToWorld_;
 }
 
 glm::vec3 USceneComponent::GetWorldLocation() const
@@ -80,10 +75,20 @@ glm::vec3 USceneComponent::GetWorldLocation() const
     return glm::vec3(GetWorldMatrix()[3]);
 }
 
-void USceneComponent::MarkDirty()
+void USceneComponent::UpdateComponentToWorld()
 {
-    worldDirty_ = true;
-    for (USceneComponent* c : children) c->MarkDirty();
+    assert(IsInGameThread());
+    componentToWorld_ = attachParent ? attachParent->GetWorldMatrix() * GetRelativeMatrix() : GetRelativeMatrix();
+    ++s_recomputeCount;
+    MarkRenderTransformDirty();
+    for (USceneComponent* c : children) c->UpdateComponentToWorld();
+}
+
+void USceneComponent::SetRelativeTransform(const glm::vec3& loc, const glm::vec3& rotDeg, const glm::vec3& scale)
+{
+    assert(IsInGameThread());
+    relLocation = loc; relRotation = rotDeg; relScale = scale;
+    UpdateComponentToWorld();
 }
 
 void USceneComponent::AttachTo(USceneComponent* parent)
@@ -96,7 +101,7 @@ void USceneComponent::AttachTo(USceneComponent* parent)
     }
     attachParent = parent;
     if (parent) parent->children.push_back(this);
-    MarkDirty();
+    UpdateComponentToWorld();
 }
 
 void USceneComponent::Detach()
@@ -116,5 +121,5 @@ void USceneComponent::Serialize(FArchive& ar)
     ar.Field("Loc",   relLocation);
     ar.Field("Rot",   relRotation);
     ar.Field("Scale", relScale);
-    if (ar.IsLoading()) MarkDirty();
+    if (ar.IsLoading()) UpdateComponentToWorld();
 }

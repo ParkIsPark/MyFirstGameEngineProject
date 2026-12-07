@@ -1,7 +1,11 @@
 #include "AActor.h"
-#include "../Physics/UPrimitiveComponent.h"
+#include "../Physics/UShapeComponent.h"
 #include "../Mesh/UMeshComponent.h"
+#include "../Light/ALight.h"
 #include "FArchive.h"
+#include "UWorld.h"
+#include "../Render/FScene.h"
+#include "../Script/UScriptComponent.h"
 #include <algorithm>
 #include <stdexcept>
 #include <exception>
@@ -27,26 +31,74 @@ namespace
         }
         catch (...) {} // Diagnostic failure cannot interrupt healthy callbacks.
     }
-    // Restore the prior state on normal return and exception unwinding, including
-    // nested dispatches that must leave the outer dispatch protected.
+    // Concurrent and nested dispatches each hold one guard until they return.
     class ComponentDispatchScope
     {
     public:
-        explicit ComponentDispatchScope(bool& active) : active_(active), previous_(active)
-        { active_ = true; }
-        ~ComponentDispatchScope() { active_ = previous_; }
+        explicit ComponentDispatchScope(std::atomic<int>& active) : active_(active) { ++active_; }
+        ~ComponentDispatchScope() { --active_; }
         ComponentDispatchScope(const ComponentDispatchScope&) = delete;
         ComponentDispatchScope& operator=(const ComponentDispatchScope&) = delete;
     private:
-        bool& active_;
-        bool previous_;
+        std::atomic<int>& active_;
     };
 }
 
 AActor::AActor()
 {
-    rootComponent.owner_ = this;
-    rootComponent.name  = "Root";
+    PrimaryActorTick.Target = this;
+    RootComponent = new USceneComponent();
+    RootComponent->name = "DefaultSceneRoot";
+    AdoptComponent(RootComponent);
+}
+
+void AActor::SetRootComponent(USceneComponent* component)
+{
+    RequireComponentMutationAllowed();
+    if (!component || component == RootComponent) return;
+    AdoptComponent(component);
+    USceneComponent* old = RootComponent;
+    if (old) {
+        const auto loc = old->relLocation, rot = old->relRotation, scale = old->relScale;
+        USceneComponent* parent = old->attachParent;
+        component->Detach();
+        const auto children = old->children;
+        for (USceneComponent* child : children) child->AttachTo(component);
+        old->Detach();
+        component->SetRelativeTransform(loc, rot, scale);
+        component->AttachTo(parent);
+    }
+    RootComponent = component;
+    const auto* light = dynamic_cast<ALight*>(this);
+    if (old && old->TypeName() == "Scene" && old->name == "DefaultSceneRoot" &&
+        old != mesh && old != physics && (!light || old != light->lightComp)) RemoveOwnedComponent(old);
+    else if (old) { old->SetRelativeTransform(glm::vec3(0.f), glm::vec3(0.f), glm::vec3(1.f)); old->AttachTo(component); }
+}
+
+void AActor::RegisterAllActorTickFunctions(bool bRegister, bool bIncludeComponents)
+{
+    if (bRegister) { PrimaryActorTick.Target = this; PrimaryActorTick.RegisterTickFunction(world_); }
+    else PrimaryActorTick.UnRegisterTickFunction();
+    if (bIncludeComponents) for (const auto& component : components_) {
+        if (bRegister && dynamic_cast<UScriptComponent*>(component.get()))
+            component->PrimaryComponentTick.TickGroup = PrimaryActorTick.TickGroup;
+        component->RegisterComponentTickFunctions(bRegister);
+    }
+}
+
+void AActor::TickActor(float delta, ELevelTick, FActorTickFunction&) { Tick(delta); }
+void AActor::DispatchActorTick(float delta, ELevelTick type, FActorTickFunction& tick)
+{
+    ComponentDispatchScope scope(dispatchingComponents_);
+    if (!nativeTickFailed_) try { TickActor(delta, type, tick); }
+    catch (...) { nativeTickFailed_ = true; ReportNativeFailure(*this, nullptr, "Tick"); }
+}
+void AActor::DispatchComponentTick(UActorComponent& component, float delta, ELevelTick type, FActorComponentTickFunction& tick)
+{
+    ComponentDispatchScope scope(dispatchingComponents_);
+    if (component.IsEnabled() && !component.nativeTickFailed_)
+        try { component.TickComponent(delta, type, &tick); }
+        catch (...) { component.nativeTickFailed_ = true; ReportNativeFailure(*this, &component, "Tick"); }
 }
 
 AActor::~AActor()
@@ -64,8 +116,6 @@ void AActor::AdoptComponent(UActorComponent* component)
     if (!component) return;
     if (component->GetOwner() && component->GetOwner() != this)
         throw std::invalid_argument("Component belongs to a different actor");
-    if (component == &rootComponent)
-        throw std::invalid_argument("The actor root is not a heap component");
     for (const auto& owned : components_)
         if (owned.get() == component) return;
     // Allocate the slot before taking ownership, so allocation failure leaves
@@ -73,6 +123,12 @@ void AActor::AdoptComponent(UActorComponent* component)
     components_.emplace_back();
     components_.back().reset(component);
     component->owner_ = this;
+    if (world_ && world_->GetRenderScene())
+        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component)) {
+            world_->GetRenderScene()->AddPrimitive(primitive);
+            if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+        }
+    if (world_ && component->GetRenderDirtyFlags()) world_->MarkActorComponentForNeededEndOfFrameUpdate(component);
 }
 
 void AActor::RemoveOwnedComponent(UActorComponent* component)
@@ -100,25 +156,44 @@ bool AActor::RemoveNonSpatialComponent(UActorComponent* component)
 
 void AActor::SetMesh(UMeshComponent* m)
 {
+    RequireComponentMutationAllowed();
+    if (m == mesh) return;
     // Reserve before adoption: AttachTo then cannot allocate after the actor
     // becomes owner, so an allocation failure leaves the caller's component
     // untouched and avoids ambiguous ownership during unwinding.
-    if (m && m->attachParent != &rootComponent)
-        rootComponent.ReserveChildAttachment();
+    if (m && mesh != RootComponent && m != RootComponent && m->attachParent != RootComponent)
+        RootComponent->ReserveChildAttachment();
     AdoptComponent(m);
-    if (mesh != m) RemoveOwnedComponent(mesh);
+    UMeshComponent* previous = mesh;
+    if (previous && previous == RootComponent) {
+        USceneComponent* replacement = m;
+        if (!replacement) { replacement = new USceneComponent(); replacement->name = "DefaultSceneRoot"; }
+        SetRootComponent(replacement);
+    }
+    if (previous) RemoveOwnedComponent(previous);
     mesh = m;
-    if (m)
+    if (m) m->MarkRenderStateDirty();
+    if (m && m != RootComponent)
     {
-        m->AttachTo(&rootComponent);
+        m->AttachTo(RootComponent);
     }
 }
 
-void AActor::SetPhysics(UPrimitiveComponent* p)
+void AActor::SetPhysics(UShapeComponent* p)
 {
+    RequireComponentMutationAllowed();
+    if (p == physics) return;
     AdoptComponent(p);
-    if (physics != p) RemoveOwnedComponent(physics);
+    UShapeComponent* previous = physics;
+    if (previous == RootComponent) {
+        USceneComponent* replacement = p;
+        if (!replacement) { replacement = new USceneComponent(); replacement->name = "DefaultSceneRoot"; }
+        SetRootComponent(replacement);
+    }
+    if (previous) RemoveOwnedComponent(previous);
     physics = p;
+    if (p && RootComponent->name == "DefaultSceneRoot") SetRootComponent(p);
+    else if (p && p != RootComponent) p->AttachTo(RootComponent);
 }
 
 void AActor::DispatchBeginPlay(bool propagateFailure)
@@ -173,18 +248,23 @@ void AActor::RequireComponentMutationAllowed() const
 void AActor::Serialize(FArchive& ar)
 {
     ar.Field("Name", name);
-    glm::vec3 loc = rootComponent.relLocation;
-    glm::vec3 rot = rootComponent.relRotation;
-    glm::vec3 scl = rootComponent.relScale;
+    int tickGroup = static_cast<int>(PrimaryActorTick.TickGroup);
+    if (ar.IsLoading() || tickGroup != TG_PrePhysics) ar.Field("TickGroup", tickGroup);
+    if (ar.IsLoading() && tickGroup >= 0 && tickGroup < TG_MAX) PrimaryActorTick.TickGroup = static_cast<ETickingGroup>(tickGroup);
+    if (ar.IsLoading() || PrimaryActorTick.TickInterval != 0.f) ar.Field("TickInterval", PrimaryActorTick.TickInterval);
+    if (ar.IsLoading() || CustomTimeDilation != 1.f) ar.Field("CustomTimeDilation", CustomTimeDilation);
+    glm::vec3 loc = RootComponent->relLocation;
+    glm::vec3 rot = RootComponent->relRotation;
+    glm::vec3 scl = RootComponent->relScale;
     ar.Field("Loc",   loc);
     ar.Field("Rot",   rot);
     ar.Field("Scale", scl);
     if (ar.IsLoading())
     {
-        rootComponent.relLocation = loc;
-        rootComponent.relRotation = rot;
-        rootComponent.relScale    = scl;
-        rootComponent.MarkDirty();
+        RootComponent->relLocation = loc;
+        RootComponent->relRotation = rot;
+        RootComponent->relScale    = scl;
+        RootComponent->UpdateComponentToWorld();
     }
 }
 

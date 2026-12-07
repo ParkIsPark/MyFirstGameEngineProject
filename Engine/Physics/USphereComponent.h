@@ -10,5 +10,7 @@ public:
     using UShapeComponent::UShapeComponent;
 
     EShape GetShape() const override { return EShape::Sphere; }
-    void   GetWorldAABB(glm::vec3& outMin, glm::vec3& outMax) const override;
+    std::string_view TypeName() const override { return "Sphere"; }
+    void Serialize(FArchive& ar) override;
+    void   GetWorldBounds(glm::vec3& outMin, glm::vec3& outMax) const override;
 };

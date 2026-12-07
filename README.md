@@ -1,8 +1,12 @@
 # MyFirstGameEngine
 
-An OpenGL engine and editor for Konkuk University Computer Graphics coursework. Editor and Game share one hardware renderer with two normal modes: **Raster** and **Raster + Ray Effects**. Indexed mesh draws create primary visibility in a GPU G-buffer; optional secondary shadows, GI, reflection, and clear-glass transport augment that raster image. Ray effects are off by default. CPU software raster and whole-frame pure GPU ray tracing are deprecated, developer-only teaching routes.
+A Vulkan engine and editor for Konkuk University Computer Graphics coursework. Editor and Game share one hardware renderer with two normal modes: **Raster** and **Raster + Ray Effects**. Indexed mesh draws create primary visibility in a GPU G-buffer; optional secondary shadows, GI, reflection, and clear-glass transport augment that raster image. Ray effects are off by default. CPU software raster and whole-frame pure GPU ray tracing are deprecated, developer-only teaching routes.
 
-The supported build is Windows, Visual Studio 2022, C++17, **Win32 (32-bit)**. Install the VS C++ workload and Windows SDK. Dependency headers, libraries, runtime DLLs, and upstream Lua 5.4.9 are vendored; no separate dependency package installation is needed. A driver providing **OpenGL 3.3 compatibility** is the minimum; **4.3 compatibility** is preferred for Compute. Context creation tries 4.3 then 3.3; an actual context below 3.3 is a fatal startup error.
+The supported build is Windows, Visual Studio 2022, C++17, **Win32 (32-bit)**. Install the VS C++ workload and Windows SDK. Dependency headers, libraries, runtime DLLs, and upstream Lua 5.4.9 are vendored; no separate dependency package installation is needed. Vulkan is the default RHI. OpenGL is deprecated and remains available for diagnostics via `--rhi=gl`; it requires **OpenGL 3.3 compatibility**, with **4.3 compatibility** preferred for Compute. Context creation tries 4.3 then 3.3; an actual context below 3.3 is a fatal startup error.
+
+Select the backend with `--rhi=vulkan` or `--rhi=gl`. The editor also supports `[Rendering] RHI=OpenGL` in Developer Settings; command-line selection takes precedence. An unavailable Vulkan implementation falls back to OpenGL with a deprecation warning.
+
+The default build includes the diagnostic OpenGL backend. Build Engine or Template with `/p:EngineWithGL=false` for Vulkan-only binaries; the Test project always keeps OpenGL for reference gates. In a Vulkan-only build, an OpenGL request warns and uses Vulkan, and an unavailable Vulkan implementation exits with its reason.
 
 ## Build and run
 
@@ -18,7 +22,7 @@ msbuild Engine.sln /t:Build /p:Configuration=Debug /p:Platform=Win32 /m:1 /nr:fa
 
 The editor provides an Outliner, Details, Content Browser and viewport. Click to select; hold RMB with WASD/QE to fly; scroll to move the camera; double-click an Outliner Actor to focus it. Move/Rotate/Scale gizmos edit transforms. Ctrl+S saves, Ctrl+Z/Y undo/redo, Ctrl+C/V copy/paste, and Delete removes the selection. Parenting preserves world position and rejects cycles.
 
-**Add / Cube** creates a cube eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. Cube rotation in the assignment/demo is C++ `AActor::Tick` behavior, not a Lua transform binding.
+**Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own, and Lua has no transform binding.
 
 ## Rendering
 

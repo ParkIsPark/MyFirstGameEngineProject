@@ -3,6 +3,7 @@
 std::vector<ERenderPass> BuildRenderPipelinePlan(const FRenderFeatures& features)
 {
     std::vector<ERenderPass> plan = {
+        ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
         ERenderPass::RasterLighting,
     };

@@ -1,6 +1,10 @@
 #include "GameEngine.h"
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #include <cstdio>
 
 #include "UWorld.h"
@@ -10,21 +14,49 @@
 #include "FWorldSerializer.h"
 #include "FIniFile.h"
 #include "FRenderQualitySettings.h"
+#include "FRenderQualityCVars.h"
+#include "FConsoleManager.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
+
+namespace { FRenderQuality* gGameQuality = nullptr; }
+
+GameEngine::~GameEngine()
+{
+    if (gGameQuality == &renderQuality_) gGameQuality = nullptr;
+}
 
 void GameEngine::OnStartup()
 {
-    worldRenderer_.Init();   // compile GPU passes now that GL is ready
-    backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration());
+    if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
+    worldRenderer_.Init();
+    backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration(), !VulkanDevice());
+    FRenderQualityCVars::Register("Game");
+    gGameQuality = &renderQuality_;
+    static bool sinkRegistered = false;
+    if (!sinkRegistered) {
+        FConsoleManager::Get().RegisterConsoleVariableSink([] {
+            if (gGameQuality) *gGameQuality = FRenderQualityCVars::Read("Game");
+        });
+        sinkRegistered = true;
+    }
+    FRenderQuality quality{};
+    quality.features = proj_.defaultRenderFeatures;
     FIniFile defaults;
     if (defaults.LoadFromFile("Setting/DefaultGame.ini"))
-        renderQuality_ = ReadRenderQuality(defaults, "Render", renderQuality_);
+        quality = ReadRenderQuality(defaults, "Render", quality);
     FIniFile overrides;
     if (overrides.LoadFromFile("Config/GameSettings.ini"))
-        renderQuality_ = ReadRenderQuality(overrides, "Render", renderQuality_);
+        quality = ReadRenderQuality(overrides, "Render", quality);
+    FIniFile profiles;
+    if (profiles.LoadFromFile("Setting/RenderProfiles.ini"))
+        quality = ReadRenderQuality(profiles, "Game", quality);
+    FRenderQualityCVars::Write("Game", quality);
+    renderQuality_ = quality;
 }
 
 void GameEngine::OnShutdown()
 {
+    if (gGameQuality == &renderQuality_) gGameQuality = nullptr;
     worldRenderer_.Shutdown();
     backbufferTarget_.Release();
 }
@@ -42,7 +74,6 @@ UWorld* GameEngine::WorldSetting()
     {
         std::printf("[Game] could not load '%s' -- starting empty.\n", worldPath_.c_str());
         w = new UWorld();
-        w->GetScene().renderFeatures = proj_.defaultRenderFeatures;
         return w;
     }
     std::printf("[Game] loaded '%s' (%d actors)\n",
@@ -50,10 +81,12 @@ UWorld* GameEngine::WorldSetting()
     return w;
 }
 
-void GameEngine::Render()
+void FGameViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }
+void GameEngine::Render() { viewportClient_.Draw(worldRenderer_); }
+void GameEngine::RenderViewport(FSceneRenderer& renderer)
 {
     UWorld* w = World();
-    if (!w) return;
+    if (!w || Width() <= 0 || Height() <= 0) return;
 
     UScene&  scene = w->GetScene();
     ACamera& cam   = w->GetCamera();
@@ -66,8 +99,10 @@ void GameEngine::Render()
     cam.SetFOV(cam.fov, (float)Width() / (float)Height());
 
     if (!backbufferTarget_.Resize(Width(), Height(), ContextGeneration())) return;
-    const FBackendSelection& backend =
-        ResolveRayTracingBackend(scene.renderFeatures.rayTracingBackend);
-    worldRenderer_.Render(*w, cam, backbufferTarget_, scene.renderFeatures,
-                          renderQuality_, backend, ContextGeneration());
+    const auto resolved = ResolveRenderFeatures(renderQuality_.features, renderQuality_.shadingModel,
+                                                std::nullopt, scene.renderOverrides);
+    auto features=resolved.features;
+    const FBackendSelection& backend = ResolveRayTracingBackend(features.rayTracingBackend);
+    renderer.Render(*w, cam, backbufferTarget_, features,
+                    renderQuality_, backend, ContextGeneration(), nullptr, resolved.shadingModel);
 }

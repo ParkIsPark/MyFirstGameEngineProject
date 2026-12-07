@@ -2,7 +2,7 @@
 // Prerequisite: Engine.sln Debug|Win32. Older direct compile examples follow.
 // & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./include -I./Engine/Render -I./Engine/Core Test/RayEffectsSchedulingTest.cpp Engine/Render/IRayTracingBackend.cpp -o RayEffectsSchedulingTest.exe; if ($LASTEXITCODE -eq 0) { .\RayEffectsSchedulingTest.exe }
 #include "IRayTracingBackend.h"
-#include "UWorldRenderer.h"
+#include "FSceneRenderer.h"
 
 #include <cassert>
 #include <iostream>
@@ -286,10 +286,15 @@ void CheckPermanentInitFailureIsNeutralWarnedAndLatched()
     const FBackendSelection selection = Selection(
         ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33);
 
+    assert(!scheduler.IsFailureLatched(selection, 7));
     SeedNonNeutralOutputs(outputs);
     assert(scheduler.Execute(Inputs(features), selection, outputs));
     AssertNeutralOutputs(outputs);
     assert(factory.initCalls == 1 && factory.renderCalls == 0);
+    assert(scheduler.IsFailureLatched(selection, 7));
+    assert(!scheduler.IsFailureLatched(selection, 8));
+    auto changedSelection=selection; changedSelection.selected=ERayTracingBackend::ComputeGL43;
+    assert(!scheduler.IsFailureLatched(changedSelection, 7));
     assert(warnings.messages.size() == 1);
     CheckStatus(scheduler, features, "Disabled", "injected initialization failure");
     SeedNonNeutralOutputs(outputs);
@@ -304,6 +309,7 @@ void CheckPermanentInitFailureIsNeutralWarnedAndLatched()
     factory.initResult = true;
     assert(scheduler.Execute(nextContext, selection, outputs));
     assert(factory.initCalls == 2 && factory.renderCalls == 1);
+    assert(!scheduler.IsFailureLatched(selection, 8));
 }
 
 void CheckAvailabilityChangeInvalidatesPermanentFailureLatch()

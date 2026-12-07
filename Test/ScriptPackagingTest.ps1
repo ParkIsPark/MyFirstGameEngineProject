@@ -70,6 +70,10 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $fakeEngine 'Config\DeveloperSettings.ini') "[Rendering]`nLegacyOverride=PureGPURayTracer`nShowDeprecatedFeatures=false`nShowExperimentalWarnings=false"
     Write-Utf8 (Join-Path $fakeEngine 'ThirdParty\Lua\5.4.9\src\lua.h') 'vendored lua marker'
     Write-Utf8 (Join-Path $fakeEngine 'OpenglViewer.props') '<Project />'
+    Write-Utf8 (Join-Path $fakeEngine 'Shaders\Vulkan\TestCube.vert.glsl') 'shader source marker'
+    Write-Utf8 (Join-Path $fakeEngine 'Scripts\CompileVulkanShaders.ps1') 'shader build marker'
+    Write-Utf8 (Join-Path $fakeEngine 'Scripts\RemapVulkanBindings.cpp') 'shader remap marker'
+    Write-Utf8 (Join-Path $fakeEngine 'bin\Shaders\TestCube.p0.vert.spv') 'shader binary marker'
     $engineForProps = $fakeEngine
     if (-not $engineForProps.EndsWith('\')) { $engineForProps += '\' }
     Write-Utf8 (Join-Path $projectDir 'EngineRoot.props') @"
@@ -80,6 +84,11 @@ Script = Content/Scripts/Referenced.lua
 "@
     $regularOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir)
     Assert-True ($LASTEXITCODE -eq 0) 'regular package freeze succeeds against a minimal engine root with spaces'
+    Assert-True ((Get-Content -LiteralPath (Join-Path $projectDir 'Shaders\Vulkan\TestCube.vert.glsl') -Raw) -ceq 'shader source marker' -and
+                 (Get-Content -LiteralPath (Join-Path $projectDir 'Scripts\RemapVulkanBindings.cpp') -Raw) -ceq 'shader remap marker' -and
+                 (Get-Content -LiteralPath (Join-Path $projectDir 'Scripts\CompileVulkanShaders.ps1') -Raw) -ceq 'shader build marker' -and
+                 (Get-Content -LiteralPath (Join-Path $projectDir 'bin\Shaders\TestCube.p0.vert.spv') -Raw) -ceq 'shader binary marker') `
+        'package copies Vulkan shaders, SPIR-V, and the shader build tools'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $projectDir 'Config\DeveloperSettings.ini')) -and
                  -not (Test-Path -LiteralPath (Join-Path $projectDir 'bin\DeveloperSettings.ini'))) `
         'package freeze never copies local Developer Settings from the engine into project or bin'

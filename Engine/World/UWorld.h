@@ -1,10 +1,26 @@
 #pragma once
 #include "UScene.h"
 #include "ACamera.h"
+#include "../Input/FInputState.h"
+#include "../Player/ASpectatorCamera.h"
 #include "../Physics/UPhysicsWorld.h"
+#include "FTickTaskManager.h"
+#include "FTimerManager.h"
+#include "UWorldSubsystem.h"
+#include <memory>
+#include <type_traits>
+#include <vector>
 
+class FScene;
 class AActor;
+class UActorComponent;
 class UScriptSubsystem;
+struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; };
+struct FTickParallelStats {
+    double physicsStepMs = 0, duringPhysicsGameThreadMs = 0, physicsOverlapMs = 0;
+    unsigned anyThreadTicks = 0;
+    std::uint64_t workerTasksExecuted = 0;
+};
 
 // ---------------------------------------------------------------------------
 // UWorld (E4) — runtime scene container (Unreal UWorld analogue).
@@ -19,6 +35,7 @@ class UScriptSubsystem;
 class UWorld
 {
 public:
+    UWorld();
     ~UWorld();
     void Spawn(AActor* a);     // add an actor (UScene takes ownership / deletes it)
     bool Destroy(AActor* actor);
@@ -26,23 +43,75 @@ public:
     void SetScriptSubsystem(UScriptSubsystem* subsystem);
 
     void BeginPlay();          // dispatch BeginPlay() to every actor once
+    void SetInput(const FInputState& input) { input_ = input; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
 
+    void SetRenderScene(FScene* scene);
+    FScene* GetRenderScene() const { return renderScene_; }
     UScene&        GetScene()   { return scene_; }
     const UScene&  GetScene() const { return scene_; }
     ACamera&       GetCamera()  { return camera_; }
     const ACamera& GetCamera() const { return camera_; }
     UPhysicsWorld& GetPhysics() { return physics_; }
+    FTickTaskManager& GetTickTaskManager() { return tickTaskManager_; }
+    FTimerManager& GetTimerManager() { return timerManager_; }
+    void MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component);
+    void ClearActorComponentEndOfFrameUpdate(UActorComponent* component);
+    void SendAllEndOfFrameUpdates();
+    const FEndOfFrameStats& LastEndOfFrameStats() const { return endOfFrameStats_; }
+    FStartPhysicsTickFunction StartPhysicsTickFunction;
+    FEndPhysicsTickFunction EndPhysicsTickFunction;
+    void SetupPhysicsTickFunctions(float DeltaSeconds);
+    void StartPhysics(float DeltaSeconds);
+    void EndPhysics();
+    const FTickParallelStats& TickParallelStats() const { return tickParallelStats_; }
+    void SetPaused(bool paused) { paused_ = paused; }
+    bool IsPaused() const { return paused_; }
+    float TimeDilation = 1.f;
+    template<class T> T* GetSubsystem() const {
+        for (const auto& subsystem : subsystems_) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
+        return nullptr;
+    }
+    template<class T> T* AddSubsystem() {
+        static_assert(std::is_base_of_v<UWorldSubsystem, T>, "T must be a world subsystem");
+        if (auto* existing = GetSubsystem<T>()) return existing;
+        auto subsystem = std::make_unique<T>();
+        T* result = subsystem.get();
+        subsystem->Initialize(*this);
+        subsystems_.push_back(std::move(subsystem));
+        return result;
+    }
 
 private:
     void BeginActor(AActor* actor);
     void EndActor(AActor* actor) noexcept;
+    void FlushDeferredDestroy() noexcept;
+    void FinishTick() noexcept;
     void RequireMutationAllowed() const;
     UScriptSubsystem* scripts_ = nullptr;
     bool playing_ = false;
     bool dispatching_ = false;
+    bool ticking_ = false;
+    bool pendingEndPlay_ = false;
+    bool paused_ = false;
+    FScene* renderScene_ = nullptr;
     UScene        scene_;
     ACamera       camera_;
+    FInputState input_;
+    ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
+    std::vector<FPhysicsBodyState> physicsBodies_;
+    FTask* physicsStepTask_ = nullptr;
+    FTickTaskManager::FClock::time_point physicsStart_, physicsEnd_;
+    bool physicsExecuted_ = false;
+    FTickParallelStats tickParallelStats_;
+    FTickTaskManager tickTaskManager_;
+    FTimerManager timerManager_;
+    std::vector<AActor*> deferredDestroy_;
+    AActor* deletingActor_ = nullptr;
+    std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
+    std::vector<UActorComponent*> endOfFrameUpdates_;
+    std::vector<UActorComponent*>* processingEndOfFrameUpdates_ = nullptr;
+    FEndOfFrameStats endOfFrameStats_;
 };

@@ -1,8 +1,15 @@
+#include "FMeshRenderData.h"
+#include "../Render/RenderingThread.h"
 #include "UMesh.h"
 #include "URay.h"
 #include "BVH.h"
 #include "UObjImporter.h"
 #include "UFbxImporter.h"
+#include "FEnginePaths.h"
+#include "stb_image.h"
+#include <filesystem>
+#include <algorithm>
+#include <cstdio>
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -16,6 +23,7 @@
 #include <unordered_map>
 #include <atomic>
 #include <stdexcept>
+#include <numeric>
 
 namespace
 {
@@ -41,13 +49,47 @@ UMesh::UMesh()
     : assetId_(NextMeshAssetId())
 {
 }
-UMesh::~UMesh() = default;
+UMesh::~UMesh()
+{
+    if (IsRenderingThreadRunning() && !IsInRenderingThread()) FlushRenderingCommands();
+}
 
 void UMesh::MarkGeometryDirty()
 {
-    bvh.reset();
+    FlushRenderingCommands();
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
+    const std::size_t triangles = indices.size() / 3;
+    if (!triMaterial.empty() && triangles) {
+        std::vector<std::size_t> order(triangles);
+        std::iota(order.begin(), order.end(), 0);
+        auto slot = [&](std::size_t i) {
+            const std::uint32_t value = i < triMaterial.size() ? triMaterial[i] : 0;
+            return value < materials.size() ? value : 0u;
+        };
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return slot(a) < slot(b); });
+        std::vector<std::uint32_t> sortedIndices; sortedIndices.reserve(indices.size());
+        std::vector<std::uint32_t> sortedSlots; sortedSlots.reserve(triangles);
+        for (std::size_t i : order) {
+            sortedIndices.insert(sortedIndices.end(), indices.begin() + i * 3, indices.begin() + i * 3 + 3);
+            sortedSlots.push_back(slot(i));
+        }
+        sortedIndices.insert(sortedIndices.end(), indices.begin() + triangles * 3, indices.end());
+        indices.swap(sortedIndices); triMaterial.swap(sortedSlots);
+    }
+    sections_.clear();
+    if (indices.size() % 3 == 0) {
+        for (std::size_t i = 0; i < triangles; ++i) {
+            const std::uint32_t slot = triMaterial.empty() ? 0u : triMaterial[i];
+            if (sections_.empty() || sections_.back().materialSlot != slot)
+                sections_.push_back({static_cast<std::uint32_t>(i * 3), 0, slot});
+            sections_.back().indexCount += 3;
+        }
+    }
+    validGeometry_ = !vertices.empty() && !indices.empty() && indices.size() % 3 == 0 &&
+        indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
+        std::all_of(indices.begin(), indices.end(), [&](std::uint32_t i) { return i < vertices.size(); });
+    bvh.reset();
     ++geometryRevision_;
 }
 
@@ -163,8 +205,8 @@ UMesh* UMesh::GenerateCube(const glm::vec3& h)
         m->vertices.push_back({ c + U + V, f.n, {1.0f, 1.0f} });
         m->vertices.push_back({ c - U + V, f.n, {0.0f, 1.0f} });
 
-        m->indices.push_back(base + 0); m->indices.push_back(base + 1); m->indices.push_back(base + 2);
-        m->indices.push_back(base + 0); m->indices.push_back(base + 2); m->indices.push_back(base + 3);
+        m->indices.push_back(base + 0); m->indices.push_back(base + 2); m->indices.push_back(base + 1);
+        m->indices.push_back(base + 0); m->indices.push_back(base + 3); m->indices.push_back(base + 2);
         base += 4;
     }
     m->FinalizeGeometry();
@@ -188,7 +230,7 @@ UMesh* UMesh::GeneratePlane(const glm::vec2& size)
         { { sx, 0.0f,  sz}, n, {1.0f, 1.0f} },
         { {-sx, 0.0f,  sz}, n, {0.0f, 1.0f} },
     };
-    m->indices = { 0, 1, 2, 0, 2, 3 };
+    m->indices = { 0, 2, 1, 0, 3, 2 };
     m->FinalizeGeometry();
     return m;
 }
@@ -285,17 +327,51 @@ const Material& UMesh::materialForTri(int tri) const
     return materials[idx];
 }
 
+namespace
+{
+std::unordered_map<std::string, UMesh*> resolvedMeshes;
+std::string MeshKey(const std::string& ref)
+{
+    std::string key = ref;
+    if (!FEnginePaths::IsEngineVirtualPath(ref))
+    {
+        const auto path = FEnginePaths::RelativeOrAbsolute(ref, std::filesystem::current_path());
+        key = path.generic_string();
+    }
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return key;
+}
+void LoadMeshTexture(Material& material)
+{
+    if (material.diffuseTexPath.empty() || !material.texData.empty()) return;
+    int w = 0, h = 0, channels = 0;
+    stbi_set_flip_vertically_on_load(0);
+    unsigned char* pixels = stbi_load(material.diffuseTexPath.c_str(), &w, &h, &channels, 0);
+    if (!pixels) { std::printf("[Mesh] texture load failed: %s\n", material.diffuseTexPath.c_str()); return; }
+    material.texData.assign(pixels, pixels + static_cast<size_t>(w) * h * channels);
+    material.texWidth = w; material.texHeight = h; material.texChannels = channels;
+    stbi_image_free(pixels);
+    material.MarkRuntimeDirty();
+}
+}
+
+void UMesh::InvalidateResolved(const std::string& ref)
+{
+    // Existing components may still reference the old asset.
+    resolvedMeshes.erase(MeshKey(ref));
+}
+
 UMesh* UMesh::Resolve(const std::string& ref)
 {
-    static std::unordered_map<std::string, UMesh*> cache;
     if (ref.empty()) return nullptr;
-    auto it = cache.find(ref);
-    if (it != cache.end()) return it->second;
+    std::istringstream is(ref);
+    std::string kind; is >> kind;
+    const bool descriptor = kind == "Sphere" || kind == "Cube" || kind == "Plane";
+    const std::string key = descriptor ? ref : MeshKey(ref);
+    auto it = resolvedMeshes.find(key);
+    if (it != resolvedMeshes.end()) return it->second;
 
     UMesh* m = nullptr;
-    std::istringstream is(ref);
-    std::string kind;
-    is >> kind;
     if (kind == "Sphere")
     {
         float r = 1.0f; int sw = 32, sh = 16;
@@ -309,33 +385,40 @@ UMesh* UMesh::Resolve(const std::string& ref)
     }
     else if (kind == "Plane")
     {
-        glm::vec2 s(1.0f); is >> s.x >> s.y;
-        m = GeneratePlane(s);
+        glm::vec2 size(1.0f); is >> size.x >> size.y;
+        m = GeneratePlane(size);
     }
     else
     {
-        // Treat the ref as a content file path; dispatch by extension so imported
-        // .obj/.fbx assets round-trip when a saved world is reopened.
-        std::string ext;
-        size_t dot = ref.find_last_of('.');
-        if (dot != std::string::npos) ext = ref.substr(dot);
-        for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-
-        if (ext == ".obj")
-            m = UObjImporter::Load(ref.c_str());
-        else if (ext == ".fbx")
+        const bool enginePath = FEnginePaths::IsEngineVirtualPath(ref);
+        const std::string path = enginePath ? FEnginePaths::ResolveEngineContent(ref) : ref;
+        std::string ext = std::filesystem::path(ref).extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (!path.empty())
         {
-            std::vector<UMesh*> parts = UFbxImporter::Load(ref.c_str());
-            if (!parts.empty())
+            if (ext == ".obj") m = UObjImporter::Load(path.c_str());
+            else if (ext == ".fbx")
             {
-                m = parts[0];
-                for (size_t i = 1; i < parts.size(); ++i) delete parts[i];
+                std::vector<UMesh*> parts = UFbxImporter::Load(path.c_str());
+                if (!parts.empty()) m = MergeWithSlots(parts);
+                for (UMesh* part : parts) delete part;
             }
+            else if (ext == ".mesh") m = LoadBinary(path.c_str());
         }
-        else
-            m = LoadBinary(ref.c_str());   // .mesh binary
+        if (!m && enginePath)
+        {
+            std::printf("[Mesh] basic shape asset unavailable: %s; generating fallback\n", ref.c_str());
+            if (key == "/engine/basicshapes/cube.mesh") m = GenerateCube(glm::vec3(1.0f));
+            else if (key == "/engine/basicshapes/plane.mesh") m = GeneratePlane(glm::vec2(5.0f));
+            else if (key == "/engine/basicshapes/sphere.mesh") m = GenerateSphere(1.0f, 28, 14);
+        }
     }
-    cache[ref] = m;                    // cache even nullptr (avoid re-resolving bad refs)
+    if (m)
+    {
+        LoadMeshTexture(m->material);
+        for (Material& slot : m->materials) LoadMeshTexture(slot);
+        resolvedMeshes[key] = m;
+    }
     return m;
 }
 
@@ -359,7 +442,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 1)
+// .mesh binary I/O   (magic 'UMSH', version 2; version 1 remains readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -397,7 +480,7 @@ bool UMesh::SaveBinary(const char* path) const
     if (!f) return false;
 
     f.write("UMSH", 4);
-    uint32_t version = 1; wr(f, version);
+    uint32_t version = 2; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
     for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); }
@@ -413,6 +496,11 @@ bool UMesh::SaveBinary(const char* path) const
     uint32_t tn = (uint32_t)triMaterial.size(); wr(f, tn);
     for (uint32_t t : triMaterial) wr(f, t);
 
+    uint32_t sectionCount = static_cast<uint32_t>(sections_.size()); wr(f, sectionCount);
+    for (const FMeshSection& section : sections_) {
+        wr(f, section.firstIndex); wr(f, section.indexCount); wr(f, section.materialSlot);
+    }
+
     return (bool)f;
 }
 
@@ -423,7 +511,7 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || version != 1) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2)) return nullptr;
 
     UMesh* m = new UMesh();
 
@@ -444,6 +532,29 @@ UMesh* UMesh::LoadBinary(const char* path)
     uint32_t tn = 0; if (!rd(f, tn) || tn > (1u << 29)) { delete m; return nullptr; }
     m->triMaterial.resize(tn);
     for (uint32_t i = 0; i < tn; ++i) if (!rd(f, m->triMaterial[i])) { delete m; return nullptr; }
+
+    if (version == 2) {
+        uint32_t count = 0;
+        if (!rd(f, count) || m->indices.size() % 3 != 0 || count > m->indices.size() / 3 ||
+            (!m->triMaterial.empty() && m->triMaterial.size() != m->indices.size() / 3)) { delete m; return nullptr; }
+        std::vector<FMeshSection> stored(count);
+        for (auto& section : stored)
+            if (!rd(f, section.firstIndex) || !rd(f, section.indexCount) || !rd(f, section.materialSlot)) { delete m; return nullptr; }
+        std::size_t cursor = 0;
+        for (std::size_t i = 0; i < stored.size(); ++i) {
+            const auto& section = stored[i];
+            if (section.firstIndex != cursor || section.indexCount == 0 || section.indexCount % 3 ||
+                section.indexCount > m->indices.size() - cursor || section.materialSlot >= m->materials.size() ||
+                (i && stored[i-1].materialSlot >= section.materialSlot)) { delete m; return nullptr; }
+            for (std::size_t j = cursor; j < cursor + section.indexCount; j += 3) {
+                const std::uint32_t slot = m->triMaterial.empty() ? 0u : m->triMaterial[j / 3];
+                if (slot != section.materialSlot) { delete m; return nullptr; }
+            }
+            cursor += section.indexCount;
+        }
+        if (cursor != m->indices.size() ||
+            std::any_of(m->indices.begin(), m->indices.end(), [&](uint32_t i) { return i >= m->vertices.size(); })) { delete m; return nullptr; }
+    }
 
     if (!m->vertices.empty() || !m->indices.empty()) m->FinalizeGeometry();
     return m;

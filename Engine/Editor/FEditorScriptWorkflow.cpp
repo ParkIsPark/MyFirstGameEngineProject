@@ -28,7 +28,7 @@ namespace
     bool SamePathPart(const fs::path& left, const fs::path& right)
     {
 #ifdef _WIN32
-        return Lower(left.generic_string()) == Lower(right.generic_string());
+        return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 #else
         return left == right;
 #endif
@@ -96,7 +96,7 @@ FEditorScriptAssignment AssignEditorLuaScript(
 {
     fs::path copiedDestination;
     if (selectedFile.empty()) return Reject("Choose a Lua file.");
-    if (Lower(selectedFile.extension().string()) != ".lua")
+    if (Lower(selectedFile.extension().generic_u8string()) != ".lua")
         return Reject("Script assets must use the .lua extension.");
 
     std::error_code ec;
@@ -110,7 +110,7 @@ FEditorScriptAssignment AssignEditorLuaScript(
 
     const fs::path source = fs::weakly_canonical(selectedFile, ec);
     if (ec) return Reject("Could not resolve the selected Lua file: " + ec.message());
-    if (Lower(source.extension().string()) != ".lua")
+    if (Lower(source.extension().generic_u8string()) != ".lua")
         return Reject("The resolved script target must use the .lua extension.");
     fs::path projectRoot = contentRoot.parent_path();
     if (projectRoot.empty()) projectRoot = fs::current_path(ec);
@@ -143,7 +143,7 @@ FEditorScriptAssignment AssignEditorLuaScript(
         copySource = source;
         copyDestination = scriptsRoot / lexicalSource.filename();
         if (fs::exists(copyDestination, ec))
-            return Reject("A script named '" + lexicalSource.filename().string() + "' already exists in Content/Scripts.");
+            return Reject("A script named '" + lexicalSource.filename().u8string() + "' already exists in Content/Scripts.");
         projectRelative = fs::path("Content/Scripts") / lexicalSource.filename();
     }
 
@@ -153,7 +153,7 @@ FEditorScriptAssignment AssignEditorLuaScript(
         // Validate the exact serialized identity before copying or changing the
         // component. A reparse may never turn Alias.lua into Payload.txt here.
         projectRelative = NormalizeScriptProjectPath(projectRelative);
-        if (Lower(projectRelative.extension().string()) != ".lua")
+        if (Lower(projectRelative.extension().generic_u8string()) != ".lua")
             throw std::invalid_argument("The assigned script path must use the .lua extension.");
         if (!copySource.empty())
         {

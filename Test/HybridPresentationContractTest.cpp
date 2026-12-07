@@ -36,6 +36,10 @@ void CheckInternalRenderSize()
     assert(ResolveInternalRenderSize(0, 450, 1, 4096).width == 0);
     assert(ResolveInternalRenderSize(800, 450, 3, 4096).width == 0);
     assert(ResolveInternalRenderSize(3000, 450, 2, 4096).width == 0);
+    // The forward graph validates the already supersampled internal dimensions.
+    const auto forwardInternal = ResolveInternalRenderSize(3000, 450, 2, 0x7fffffff);
+    assert(forwardInternal.width == 6000 && forwardInternal.height == 900);
+    assert(ResolveInternalRenderSize(forwardInternal.width, forwardInternal.height, 1, 4096).width == 0);
     assert(ResolveInternalRenderSize(0x40000000, 2, 2, 0x7fffffff).width == 0);
 }
 

@@ -11,4 +11,5 @@ class UShapeComponent : public UPrimitiveComponent
 {
 public:
     using UPrimitiveComponent::UPrimitiveComponent;
+    virtual EShape GetShape() const = 0;
 };

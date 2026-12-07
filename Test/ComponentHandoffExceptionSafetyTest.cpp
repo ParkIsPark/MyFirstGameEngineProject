@@ -17,6 +17,7 @@
 #include "UMeshComponent.h"
 #include "UBoxComponent.h"
 #include "LightComponent.h"
+#include "UScriptComponent.h"
 
 #include <cassert>
 #include <cstdio>
@@ -33,10 +34,10 @@ namespace
     bool LeavesIncomingOutsideActorOnAttachmentAllocationFailure(Actor& actor,
         std::unique_ptr<Component>& incoming)
     {
-        // Reserve actor component capacity without placing any scene child.
-        actor.SetPhysics(new UBoxComponent());
-        actor.SetPhysics(nullptr);
-        assert(actor.Components().empty() && actor.rootComponent.children.empty());
+        // Grow only the ownership vector; root attachment capacity remains empty.
+        auto& pad = actor.AddComponent<UScriptComponent>();
+        actor.RemoveNonSpatialComponent(&pad);
+        assert(actor.Components().size() == 1 && actor.RootComponent->children.empty());
 
         failNextAllocation = true;
         bool threw = false;
@@ -48,7 +49,7 @@ namespace
         catch (const std::bad_alloc&) { threw = true; }
 
         const bool safe = threw && incoming->GetOwner() == nullptr &&
-            actor.Components().empty() && actor.rootComponent.children.empty();
+            actor.Components().size() == 1 && actor.RootComponent->children.empty();
         // Preserve process safety while running against the known-broken code:
         // it has already transferred ownership before the throwing attachment.
         if (incoming->GetOwner() == &actor) incoming.release();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FRenderOutputs.h"
+#include "FMeshDrawCommand.h"
 
 #include <glm/glm.hpp>
 
@@ -9,11 +10,14 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 class ACamera;
 struct Material;
 class UMesh;
 class UWorld;
+struct FSceneViewOptions;
+struct FMeshSection;
 
 struct FRenderCamera
 {
@@ -28,6 +32,8 @@ struct FRenderCamera
     float nearDistance = 1.0f;
     float fovDegrees = 60.0f;
 };
+
+glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection);
 
 struct FResolvedRenderMaterial
 {
@@ -46,6 +52,7 @@ struct FResolvedRenderMaterial
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
+    bool twoSided = false;
     std::uint64_t runtimeRevision = 0;
     std::string diffuseTexturePath;
 };
@@ -60,6 +67,13 @@ enum class ERenderMaterialOverrideKind
 struct FRenderMeshInstance
 {
     const UMesh* mesh = nullptr;
+    const FMeshSection* sections = nullptr;
+    std::uint32_t sectionCount = 0;
+    glm::vec3 boundsMin = glm::vec3(0.0f);
+    glm::vec3 boundsMax = glm::vec3(0.0f);
+    std::uint64_t boundsRevision = 0;
+    bool hasBounds = false;
+    bool rasterVisible = true;
     glm::mat4 modelTransform = glm::mat4(1.0f);
     glm::mat3 normalTransform = glm::mat3(1.0f);
     // Component-wide shared/override material. Empty means the mesh's
@@ -80,6 +94,7 @@ struct FRenderMeshInstance
     glm::vec2 uvTiling = glm::vec2(1.0f);
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::uint32_t objectIdentity = 0;
+    std::vector<FMeshDrawCommand> drawCommands;
 };
 
 struct FRenderPointLight
@@ -103,6 +118,10 @@ struct FRenderScene
     FRenderCamera camera;
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::vector<FRenderMeshInstance> meshes;
+    // Raster-only visibility; meshes retains the complete ray input.
+    std::vector<std::size_t> visibleMeshIndices;
+    std::size_t culledInstances = 0;
+    std::uint64_t drawCommandRebuilds = 0;
     // Dense scalar-only material table. Identity N is stored at index N-1.
     std::vector<FResolvedRenderMaterial> materialsByIdentity;
     std::vector<FRenderPointLight> pointLights;
@@ -110,4 +129,11 @@ struct FRenderScene
     FRenderEnvironment environment;
 };
 
-FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera);
+FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr, int shadingModel = 2);
+FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel);
+class FScene;
+void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::unordered_set<std::uintptr_t>& hiddenActors);
+
+class UMeshComponent;
+FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance);

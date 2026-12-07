@@ -3,6 +3,8 @@
 #include <vector>
 
 class UMesh;
+// Returns true when imported winding was reversed to match supplied normals.
+bool NormalizeImportedWinding(UMesh& mesh, const std::vector<bool>& normalProvided);
 
 // ---------------------------------------------------------------------------
 // UObjImporter — hand-written Wavefront .obj parser (NO external library).
