@@ -7013,12 +7013,13 @@ static int RunRHISelectionGates()
     FDeveloperSettings settings; settings.rhi = ERHIBackend::Vulkan;
     check(settings.Save("Config/DeveloperSettings.ini"), "save Vulkan Developer Settings");
     check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor settings Vulkan");
-    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::Vulkan, "Game ignores Editor settings");
     check(ResolveRHIBackend(2, glArgs, true, reason) == ERHIBackend::OpenGL, "command-line GL overrides Vulkan setting");
     check(ResolveRHIBackend(2, vkArgs, false, reason) == ERHIBackend::Vulkan, "Game command-line Vulkan");
     settings.rhi = ERHIBackend::OpenGL;
     check(settings.Save("Config/DeveloperSettings.ini"), "save OpenGL Developer Settings");
     check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "Editor settings OpenGL");
+    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::Vulkan, "Game ignores Editor settings");
+    check(ResolveRHIBackend(2, vkArgs, true, reason) == ERHIBackend::Vulkan, "command-line Vulkan overrides OpenGL settings");
     settings.rhi = ERHIBackend::Vulkan;
     check(settings.Save("Config/DeveloperSettings.ini"), "save default Vulkan");
     { std::ifstream in("Config/DeveloperSettings.ini"); const std::string text((std::istreambuf_iterator<char>(in)), {});
@@ -7035,7 +7036,7 @@ static int RunRHISelectionGates()
     check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "invalid settings resolve to Vulkan");
     {
         const std::string warning = "OpenGL RHI is deprecated (diagnostic only); use Vulkan";
-        auto checkGLWarning = [&](int count, char** args, Engine::Role role, const char* label) {
+        auto checkGLWarning = [&](int count, char** args, Engine::Role role, const char* expectedReason, const char* label) {
             char** oldArgs = __argv; const int oldCount = __argc;
             __argv = args; __argc = count;
             std::ostringstream diagnostic; auto* oldBuffer = std::cerr.rdbuf(diagnostic.rdbuf());
@@ -7043,11 +7044,11 @@ static int RunRHISelectionGates()
             { Engine app(role); selected = app.Init(64, 64, "RHI selection selftest") && app.RHIBackend() == ERHIBackend::OpenGL; }
             std::cerr.rdbuf(oldBuffer); __argv = oldArgs; __argc = oldCount;
             const std::string text = diagnostic.str(); const auto pos = text.find(warning);
-            check(selected && pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos, label);
+            check(selected && pos != std::string::npos && text.find(warning, pos + warning.size()) == std::string::npos && text.find(expectedReason) != std::string::npos, label);
         };
-        checkGLWarning(2, glArgs, Engine::Role::Game, "command-line OpenGL emits one deprecation warning");
+        checkGLWarning(2, glArgs, Engine::Role::Game, "command line: OpenGL", "command-line OpenGL emits one deprecation warning");
         { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=OpenGL\n"; }
-        checkGLWarning(1, none, Engine::Role::Editor, "settings OpenGL emits one deprecation warning");
+        checkGLWarning(1, none, Engine::Role::Editor, "Editor Developer Settings", "settings OpenGL emits one deprecation warning");
     }
     {
         char force[] = "--vulkan-force-unavailable";
@@ -7074,13 +7075,33 @@ public:
     GLFWwindow* Window() const { return window_; }
 };
 
+static bool VulkanDeviceUnavailable(const Engine& app) {
+    const auto result=app.VulkanInitResult();
+    return result==EVulkanInitResult::Unavailable || result==EVulkanInitResult::RequestedDeviceNotFound;
+}
+
+// Returns -1 while the requested backend is available, otherwise an exit code.
+static int CheckRequestedVulkan(const Engine& app, bool requested, FEngineLoop* loop = nullptr) {
+    if (!requested || app.RHIBackend() == ERHIBackend::Vulkan) return -1;
+    const bool unavailable = VulkanDeviceUnavailable(app);
+    if (loop) loop->Exit();
+    if (unavailable) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+    std::fprintf(stderr, "Vulkan backend requested but unavailable after initialization\n"); return 1;
+}
+static bool RequestedVulkan(bool editor = false) {
+    std::string reason;
+    return ResolveRHIBackend(__argc, __argv, editor, reason) == ERHIBackend::Vulkan;
+}
+
 static int RunVulkanValidationSelfTest() {
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
     FVulkanSmokeApp app;
-    if (!app.Init(320, 240, "Vulkan validation selftest") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    if (!app.Init(320, 240, "Vulkan validation selftest")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
     FEngineLoop loop;
     try {
         if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         loop.Exit();
         const auto count = app.VulkanValidationMessageCount();
         std::printf("[Vulkan validation selftest] validation=%u\n", count);
@@ -7096,10 +7117,12 @@ static int RunVulkanValidationSelfTest() {
 static int RunVulkanSyncValidationProbe() {
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set("0");
     FVulkanSmokeApp app;
-    if(!app.Init(64,64,"Synchronization validation probe") || app.RHIBackend()!=ERHIBackend::Vulkan) return 1;
+    if (!app.Init(64,64,"Synchronization validation probe")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
     FEngineLoop loop;
     try {
         if(loop.Init(app)!=0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         auto* device=app.VulkanDevice(); const auto info=device->NativeInfo();
         VkBuffer buffer=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE;
         VkBufferCreateInfo desc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -7130,10 +7153,12 @@ static int RunVulkanSyncValidationProbe() {
 static int RunVulkanRHISelfTest() {
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
     FVulkanSmokeApp app;
-    if (!app.Init(320, 240, "Vulkan RHI selftest") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    if (!app.Init(320, 240, "Vulkan RHI selftest")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
     FEngineLoop loop;
     try {
         if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         auto* device = app.VulkanDevice();
         struct Vertex { float p[3], color[3]; };
         const Vertex vertices[] = {{{-0.5f,-0.5f,0.5f},{1,0,0}}, {{0.5f,-0.5f,0.5f},{0,1,0}}, {{0,0.5f,0.5f},{0,0,1}}};
@@ -7232,9 +7257,11 @@ static int RunRHICubeCompare(int argc, char** argv) {
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
     FVulkanSmokeApp app;
     if (!app.Init(320, 240, "RHI cube compare")) return 1;
+    if (const int status=CheckRequestedVulkan(app, RequestedVulkan()); status>=0) return status;
     FEngineLoop loop;
     try {
         if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, RequestedVulkan(), &loop); status>=0) return status;
         bool success = false; std::string error;
         SubmitRenderingCommand("RHICubeCompare", [&] {
             std::unique_ptr<FOpenGLDevice> gl;
@@ -7340,10 +7367,6 @@ static bool WriteGBufferFiles(const std::string& directory, const std::vector<st
     return true;
 }
 
-static bool VulkanDeviceUnavailable(const Engine& app) {
-    const auto result=app.VulkanInitResult();
-    return result==EVulkanInitResult::Unavailable || result==EVulkanInitResult::RequestedDeviceNotFound;
-}
 
 static int RunRHIGBufferCompare(int argc, char** argv) {
     int sceneNumber = 0; bool threaded = true; std::string output, deviceName;
@@ -7359,7 +7382,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
     if (sceneNumber < 1 || sceneNumber > 3 || output.empty()) { std::fprintf(stderr, "G-buffer comparison requires scene 1..3 and output-dir\n"); return 2; }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(deviceName.c_str());
-    const bool requestedVulkan = std::any_of(__argv + 1, __argv + __argc, [](const char* arg) { return std::string(arg) == "--rhi=vulkan"; });
+    const bool requestedVulkan = RequestedVulkan();
     FVulkanSmokeApp app;
     if (!app.Init(320, 240, "RHI G-buffer comparison")) { std::fprintf(stderr, "window initialization failed\n"); return 1; }
     if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) {
@@ -7370,6 +7393,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
     try {
         if (loop.Init(app) != 0) throw std::runtime_error("engine initialization failed");
         started = true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
         auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         FRenderScene scene; scene.camera.left = -.65f; scene.camera.rightPlane = .65f;
         scene.camera.bottom = -.4875f; scene.camera.top = .4875f;
@@ -7443,10 +7467,12 @@ static int RunVulkanSmoke(int argc, char** argv) {
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(device.c_str());
     FVulkanSmokeApp app;
-    if (!app.Init(640, 480, "Vulkan smoke") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    if (!app.Init(640, 480, "Vulkan smoke")) return 1;
+    if (const int status=CheckRequestedVulkan(app, true); status>=0) return status;
     FEngineLoop loop;
     try {
         if (loop.Init(app) != 0) return 1;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         std::shared_ptr<Engine::FScreenshotResult> screenshot;
         for (int frame = 0; frame < 120; ++frame) {
             if (frame == 20) glfwSetWindowSize(app.Window(), 800, 600);
@@ -7502,6 +7528,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     try {
         if(loop.Init(app)!=0) return 1;
         started=true;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         std::shared_ptr<Engine::FScreenshotResult> screenshot;
         for(int frame=0;frame<120;++frame) {
             if(frame==20) glfwSetWindowSize(app.Window(),800,600);
@@ -7558,7 +7585,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
-    const bool requestedVulkan=std::any_of(__argv+1,__argv+__argc,[](const char* arg){return std::string(arg)=="--rhi=vulkan";});
+    const bool requestedVulkan = RequestedVulkan();
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
     FVulkanSmokeApp app;
@@ -7573,6 +7600,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
     FEngineLoop loop; bool started=false;
     try {
         if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
         auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,32,16));
@@ -7707,6 +7735,7 @@ static int RunVulkanRayCounters(int argc, char** argv) {
     std::string error; bool okay=true;
     try {
         if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         if(!IsRenderingThreadRunning()) throw std::runtime_error("ray counter gate requires the render thread");
         SubmitRenderingCommand("InitRayCounters",[&] {
             try {
@@ -7823,7 +7852,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
-    const bool requestedVulkan=std::any_of(__argv+1,__argv+__argc,[](const char* arg) { return std::string(arg)=="--rhi=vulkan"; });
+    const bool requestedVulkan = RequestedVulkan();
     FVulkanSmokeApp app;
     if (!app.Init(320,240,"RHI final comparison")) return 1;
     if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
@@ -7833,6 +7862,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     FEngineLoop loop; bool started=false;
     try {
         if (loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         Material material=cube->material;
@@ -7960,7 +7990,7 @@ static int RunEditorCompare(int argc, char** argv) {
     std::filesystem::current_path(root/"work");
     FRenderThreadTestEditor app;
     if(!app.Init(1280,800,"Editor comparison")) return 1;
-    const bool requestedVulkan=std::any_of(rawArgs.begin(),rawArgs.end()-1,[](const char* value){return std::string(value)=="--rhi=vulkan";});
+    const bool requestedVulkan=RequestedVulkan(true);
     if(requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
         if(VulkanDeviceUnavailable(app)) {std::printf("SKIP: Vulkan backend unavailable\n"); return 0;}
         std::fprintf(stderr,"editor comparison: Vulkan initialization fell back to OpenGL\n"); return 1;

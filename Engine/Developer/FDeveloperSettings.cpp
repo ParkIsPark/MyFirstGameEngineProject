@@ -31,6 +31,7 @@ const char* OverrideName(ELegacyRendererOverride kind)
 }
 std::string Details(const FFeatureDescriptor& feature)
 {
+    if (feature.lifecycle != EFeatureLifecycle::Deprecated) return feature.purpose;
     return "Deprecated: " + feature.deprecatedVersion + " | Replacement: " + feature.replacement +
         " | Removal: " + (feature.removalPolicy == EFeatureRemovalPolicy::None ? "none" : "planned") +
         "\n" + feature.purpose;
@@ -189,6 +190,11 @@ FDeveloperSettingsDescription DescribeDeveloperSettings(
     const FDeveloperSettings& settings, const FRenderFeatures& features, ERayTracingBackend activeBackend)
 {
     FDeveloperSettingsDescription result;
+    for (const auto& choice : {std::pair<ERHIBackend, const char*>{ERHIBackend::Vulkan, "rhi.vulkan"},
+                               {ERHIBackend::OpenGL, "rhi.opengl"}}) {
+        const auto& feature = FFeatureLifecycleRegistry::Require(choice.second);
+        result.rhiChoices.push_back({choice.first, feature.displayName, &feature, LifecycleLabel(feature.lifecycle), Details(feature)});
+    }
     if (settings.showDeprecatedFeatures) {
         result.legacyChoices.push_back({ELegacyRendererOverride::None,"None",nullptr,"",""});
         for (auto kind : {ELegacyRendererOverride::SoftwareRasterizer,ELegacyRendererOverride::PureGPURayTracer}) {

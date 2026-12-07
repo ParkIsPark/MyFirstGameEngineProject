@@ -8,6 +8,7 @@
 #include "../Script/UScriptSubsystem.h"
 #include "FRenderTarget.h"
 #include "FIniFile.h"
+#include "../Core/FFeatureLifecycle.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
 
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <atomic>
 #include <algorithm>
+#include <cctype>
 #include <GL/glew.h>
 #include "../RHI/Vulkan/VulkanInclude.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
@@ -102,8 +104,10 @@ ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& 
         if (argv[i] && std::string(argv[i]).rfind("--rhi=", 0) == 0) selected = argv[i] + 6;
     if (selected) {
         const std::string value(selected);
-        if (value == "gl" || value == "OpenGL") { outReason = "command line: OpenGL"; return ERHIBackend::OpenGL; }
-        if (value == "vulkan" || value == "Vulkan") { outReason = "command line: Vulkan"; return ERHIBackend::Vulkan; }
+        std::string normalized = value;
+        std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (normalized == "gl" || normalized == "opengl") { outReason = "command line: OpenGL"; return ERHIBackend::OpenGL; }
+        if (normalized == "vulkan") { outReason = "command line: Vulkan"; return ERHIBackend::Vulkan; }
         outReason = "invalid command-line RHI; using Vulkan";
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true)) std::cerr << "[RHI] Unknown backend '" << value << "'; using Vulkan.\n";
@@ -180,12 +184,9 @@ bool Engine::Init(int width, int height, const char* title)
               << " (" << rhiReason << ")\n";
     if (rhiBackend_ == ERHIBackend::Vulkan) {
         const bool forcedUnavailable = std::any_of(__argv + 1, __argv + __argc, [](const char* arg) { return std::string(arg) == "--vulkan-force-unavailable"; });
-        FVulkanShaderModuleSet shader; std::string shaderError;
         if (forcedUnavailable) {
             vulkanInitResult_ = EVulkanInitResult::Unavailable;
             rhiReason = "Vulkan fallback: forced unavailable";
-        } else if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
-            std::cerr << "[RHI] " << shaderError << "\n"; cleanupGraphics(); return false;
         } else if (!glfwVulkanSupported()) {
             vulkanInitResult_ = EVulkanInitResult::Unavailable;
             rhiReason = "Vulkan fallback: GLFW loader unavailable";
@@ -194,6 +195,10 @@ bool Engine::Init(int width, int height, const char* title)
             rhiReason = "Vulkan fallback: volk initialization failed";
         } else {
             volkInitialized_ = true;
+            FVulkanShaderModuleSet shader; std::string shaderError;
+            if (!LoadVulkanShader("TestCube", 0, shader, shaderError) || !LoadVulkanShader("TestCube", 1, shader, shaderError)) {
+                std::cerr << "[RHI] " << shaderError << "\n"; cleanupGraphics(); return false;
+            }
             glfwDefaultWindowHints();
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             window_ = glfwCreateWindow(width_, height_, title, nullptr, nullptr);
@@ -211,14 +216,12 @@ bool Engine::Init(int width, int height, const char* title)
                 return true;
             }
             std::cerr << "[RHI] Vulkan window creation failed.\n";
-            volkFinalize();
-            volkInitialized_ = false;
             cleanupGraphics(); return false;
         }
         rhiBackend_ = ERHIBackend::OpenGL;
     }
 
-    std::cerr << "[RHI] OpenGL RHI is deprecated (diagnostic only); use Vulkan (" << rhiReason << ")\n";
+    std::cerr << "[RHI] " << FFeatureLifecycleRegistry::Require("rhi.opengl").warning << " (" << rhiReason << ")\n";
     // Prefer a 4.3 compatibility context for the optional Compute backend,
     // then recreate at the supported 3.3 minimum. Compatibility is temporary
     // while the deprecated fixed-function renderers remain available.
