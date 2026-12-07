@@ -182,6 +182,7 @@
 | 2026-12-07 | **에디터 UI 정리**(사용자 "이 ui 리팩토링도 같이 진행하면서 잘 해보도록"): Figma Proposal A 시안 적용, 기능 보존. Details는 섹션을 한 화면에 쌓기, PBR 버튼 비활성, 포워드면 RT 비활성. 패널을 `Engine/Editor/UI/`로 나눈 뒤 꾸밈, UI-A(R5와 병렬)·UI-B(R6와 병렬)·UI-C(R6 다음). 끝난 뒤 구조도·그래프 보고서 → 11 | 확정(시안·보고) / 제안(방법·순서·글꼴) |
 | 2026-12-07 | **메시 GPU 버퍼는 에셋 수명 동안 유지**(6묶음 Task 4, `FMeshRenderData`): 한 프레임 안 쓰인 메시를 지우던 조기 퇴거를 없애고, `UMesh`가 파괴될 때 지연 해제 큐로 넘겨 다음 프레임에 지운다(GL 없음·세대 변경이면 버림). `residentResources`는 살아 있는 고유 메시 수가 된다. 대가: 안 쓰는 메시도 에셋이 살아 있는 동안 VRAM을 차지한다(언리얼 `FStaticMeshRenderData`와 같은 모델) → 07 | 제 판단 |
 | 2026-12-07 | **R6b의 GL 범위**: GL 3.3 하한이라 반사는 `glGetProgramResource*`(4.3) 대신 `glGetActiveUniform`·`glGetUniformLocation`, GLSL 330에 `set`/`binding`이 없으므로 텍스처 유닛은 엔진이 반사 순서로 배정한다. set 묶음·SPIR-V 반사는 V2. 배리어는 GL에서 RHI 호출 없이 그래프 덤프에만 전이를 남긴다. 레이 패스는 `NoCommandList` 플래그로 그 동안 커맨드 리스트를 닫는다. Flat·Gouraud·Depth View는 R6c까지 기존 경로 → 06 R6b, 7묶음 계획 | 제 판단 |
+| 2026-12-07 | **R6c(8묶음) 판단**: 열린 질문 3의 CPU 절두체 컬링을 R6c에 넣는다(레이 백엔드 인스턴스 목록은 컬링하지 않음). Flat·Gouraud·Depth View를 포워드 그래프로 옮기고 기존 `passPlan` 경로는 지운다. 섀도는 첫 방향광 정사영 한 장(점광원 큐브·CSM은 뒤), `[RenderFeatures] Shadows` 없으면 켬. RT on + RT 그림자면 섀도 맵을 샘플하지 않는다. 양면 플래그는 키 없으면 false, 월드 포맷 번호는 올리지 않음 → 06 R6c, 8묶음 계획 | 제 판단 |
 | 2026-12-02 | PBR | 미승인 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
