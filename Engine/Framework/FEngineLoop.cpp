@@ -1,6 +1,7 @@
 #include "FEngineLoop.h"
 #include "Engine.h"
 #include "UWorld.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 
 #include <algorithm>
 #include <exception>
@@ -42,6 +43,26 @@ void FEngineLoop::Tick()
          glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
     {
         glfwSetWindowShouldClose(engine_->window_, GL_TRUE);
+        return;
+    }
+
+    if (engine_->RHIBackend() == ERHIBackend::Vulkan) {
+        const bool minimized = glfwGetWindowAttrib(engine_->window_, GLFW_ICONIFIED) == GLFW_TRUE;
+        if (minimized && (engine_->width_ != 0 || engine_->height_ != 0)) {
+            engine_->handleResize(0, 0);
+            std::cout << "[Vulkan] minimized; skipping presentation\n";
+        } else if (!minimized && (engine_->width_ == 0 || engine_->height_ == 0)) {
+            int width = 0, height = 0;
+            glfwGetFramebufferSize(engine_->window_, &width, &height);
+            if (width > 0 && height > 0) engine_->handleResize(width, height);
+        }
+        engine_->Tick(dt);
+        auto* device = engine_->vulkanDevice_.get();
+        SubmitRenderingCommand("VulkanClearPresent", [device] {
+            static constexpr float color[4] = {0.05f, 0.15f, 0.30f, 1.0f};
+            if (device->BeginFrame()) device->ClearAndPresent(color);
+        });
+        frameSync_.Sync();
         return;
     }
 
@@ -111,6 +132,17 @@ int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* proje
         result = 1;
     }
 
+    if (engine.RHIBackend() == ERHIBackend::Vulkan && result == 0) {
+        for (int i = 1; i < __argc; ++i) {
+            const std::string arg(__argv[i]);
+            if (arg.rfind("--vk-capture=", 0) == 0) {
+                std::string error;
+                if (!engine.CaptureVulkan(arg.substr(13), error)) {
+                    std::cerr << "[Vulkan] capture failed: " << error << '\n'; result = 1;
+                }
+            }
+        }
+    }
     try { loop.Exit(); }
     catch (const std::exception& error)
     {

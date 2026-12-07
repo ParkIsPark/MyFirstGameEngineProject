@@ -9,3 +9,5 @@ Downloaded: 2026-12-06. Common tag: `vulkan-sdk-1.4.363.0`.
 | SPIRV-Reflect | https://github.com/KhronosGroup/SPIRV-Reflect | `f3e261fda74ca81b44d1941931c6b7b5fe236d0e` | Apache-2.0 (see `../SPIRV-Reflect/LICENSE`) |
 
 V0: compile volk as C, define `VK_NO_PROTOTYPES`, and register the necessary files in all six project files. Decide the shader compiler in V2.
+
+Win32 validation layer: run `Scripts/BuildVulkanValidationLayers32.ps1` to build the official Vulkan-ValidationLayers `vulkan-sdk-1.4.363.0` tag into ignored `Tools/VulkanLayers32/bin`; see [Vulkan notes](../../docs/rendering/vulkan-notes.md) for use and shader-probe results.

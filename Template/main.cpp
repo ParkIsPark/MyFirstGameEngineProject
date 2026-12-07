@@ -10,6 +10,7 @@
 // (Engine::Run wires this); GAME_BUILD selects the Game-only compilation.
 
 #include <string>
+#include <vector>
 #include "EditorEngine.h"
 #include "GameEngine.h"
 #include "FEngineLoop.h"
@@ -18,6 +19,14 @@ static const char* kProj = "__PROJECT_NAME__.proj";
 
 int main(int argc, char** argv)
 {
+    std::vector<char*> filtered;
+    filtered.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i)
+        if (i == 0 || (std::string(argv[i]).rfind("--rhi=", 0) != 0 &&
+                       std::string(argv[i]).rfind("--vk-capture=", 0) != 0)) filtered.push_back(argv[i]);
+    argc = static_cast<int>(filtered.size());
+    filtered.push_back(nullptr);
+    argv = filtered.data();
     const std::string arg = (argc > 1) ? argv[1] : "";
 
     // Explicit standalone game request (editor Play-in-new-window spawns this).

@@ -14,9 +14,17 @@ int main() {
     assert(calls == 0);
     manager.CallAllConsoleVariableSinks();
     assert(calls == 1);
+
+    auto* device = manager.RegisterConsoleVariable("test.Device", "", "device name");
+    assert(device->GetString().empty());
+    device->Set("AMD");
+    assert(device->GetString() == "AMD");
+    assert(manager.FindConsoleVariable("test.Device") == device);
+    manager.CallAllConsoleVariableSinks();
+    assert(calls == 2);
     variable->Set("3");
     manager.CallAllConsoleVariableSinks();
-    assert(calls == 1);
+    assert(calls == 2);
 
     int observed = 0;
     manager.RegisterConsoleVariableSink([count = 0, &observed]() mutable { observed = ++count; });

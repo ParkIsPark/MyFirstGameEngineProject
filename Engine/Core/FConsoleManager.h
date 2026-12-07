@@ -20,6 +20,7 @@ public:
     IConsoleVariable* RegisterConsoleVariable(const char* Name, int Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, float Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, bool Default, const char* Help);
+    IConsoleVariable* RegisterConsoleVariable(const char* Name, const char* Default, const char* Help);
     IConsoleVariable* FindConsoleVariable(const char* Name) const;
     void RegisterConsoleVariableSink(std::function<void()> Sink);
     void CallAllConsoleVariableSinks();

@@ -195,6 +195,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerController.cpp" />
     <!-- Engine: RayTracing -->
     <ClCompile Include="$(EngineRootDir)Engine\RayTracing\UMeshRayTracer.cpp" />
+    <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
     <!-- Third-party: Lua 5.4.9 library (lua.c and luac.c intentionally excluded) -->
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c" />
     <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lauxlib.c" />
@@ -302,6 +305,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIDefinitions.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.h"></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\RHI\Vulkan\stb_image_write.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\RHIResources.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHIDevice.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\RHI\FRHICommandList.h"></ClInclude>

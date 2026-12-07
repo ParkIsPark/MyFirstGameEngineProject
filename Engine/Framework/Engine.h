@@ -3,6 +3,7 @@
 #include "FProjectDescriptor.h"
 #include "USubsystemManager.h"
 #include "../Render/FGraphicsCapabilities.h"
+#include "../RHI/RHIDefinitions.h"
 #include <cstdint>
 #include <memory>
 
@@ -10,6 +11,7 @@ struct GLFWwindow;
 class  UWorld;
 class FScene;
 class FEngineLoop;
+class FVulkanDevice;
 class IUIFrame;
 struct FInputState;
 
@@ -41,6 +43,10 @@ public:
     virtual ~Engine();
 
     bool Init(int width = 1024, int height = 1024, const char* title = "Engine");
+    ERHIBackend RHIBackend() const { return rhiBackend_; }
+    bool CaptureVulkan(const std::string& path, std::string& error);
+    std::uint32_t VulkanValidationMessageCount() const;
+    std::uint32_t VulkanMinimizedFrameCount() const;
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
@@ -91,6 +97,10 @@ private:
     void Stop();
     bool startupBegun_ = false;
     bool glfwInitialized_ = false;
+    ERHIBackend rhiBackend_ = ERHIBackend::OpenGL;
+    bool volkInitialized_ = false;
+    std::unique_ptr<FVulkanDevice> vulkanDevice_;
+    std::uint32_t vulkanValidationMessages_ = 0;
     FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;
     FBackendSelection backendSelection_;

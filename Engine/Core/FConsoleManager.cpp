@@ -34,6 +34,26 @@ REGISTER(int)
 REGISTER(float)
 REGISTER(bool)
 #undef REGISTER
+namespace {
+class FStringConsoleVariable final : public IConsoleVariable {
+public:
+    FStringConsoleVariable(const char* value, bool& dirty) : value_(value), dirty_(dirty) {}
+    void Set(const char* value) override { if (value_ != value) { value_ = value; dirty_ = true; } }
+    int GetInt() const override { return static_cast<int>(std::strtol(value_.c_str(), nullptr, 10)); }
+    float GetFloat() const override { return std::strtof(value_.c_str(), nullptr); }
+    bool GetBool() const override { return value_ == "true" || GetInt() != 0; }
+    std::string GetString() const override { return value_; }
+private:
+    std::string value_; bool& dirty_;
+};
+}
+IConsoleVariable* FConsoleManager::RegisterConsoleVariable(const char* name, const char* value, const char* help) {
+    (void)help;
+    auto found = variables_.find(name);
+    if (found != variables_.end()) return found->second.get();
+    auto variable = std::make_unique<FStringConsoleVariable>(value, dirty_);
+    auto* result = variable.get(); variables_.emplace(name, std::move(variable)); return result;
+}
 IConsoleVariable* FConsoleManager::FindConsoleVariable(const char* Name) const {
     auto it = variables_.find(Name); return it == variables_.end() ? nullptr : it->second.get();
 }

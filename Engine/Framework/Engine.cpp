@@ -15,7 +15,14 @@
 #include <exception>
 #include <filesystem>
 #include <cstdint>
+#include <atomic>
 #include <GL/glew.h>
+#include "../RHI/Vulkan/VulkanInclude.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
+#include <stdexcept>
+#ifndef GAME_BUILD
+#include "../Developer/FDeveloperSettings.h"
+#endif
 
 #define GLFW_INCLUDE_GLU
 #define GLFW_DLL
@@ -82,6 +89,33 @@ public:
 };
 } // namespace
 
+ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& outReason)
+{
+    const char* selected = nullptr;
+    for (int i = 1; i < argc; ++i)
+        if (argv[i] && std::string(argv[i]).rfind("--rhi=", 0) == 0) selected = argv[i] + 6;
+    if (selected) {
+        const std::string value(selected);
+        if (value == "gl" || value == "OpenGL") { outReason = "command line: OpenGL"; return ERHIBackend::OpenGL; }
+        if (value == "vulkan" || value == "Vulkan") { outReason = "command line: Vulkan"; return ERHIBackend::Vulkan; }
+        outReason = "invalid command-line RHI; using OpenGL";
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) std::cerr << "[RHI] Unknown backend '" << value << "'; using OpenGL.\n";
+        return ERHIBackend::OpenGL;
+    }
+#ifndef GAME_BUILD
+    if (bEditor && std::filesystem::exists("Config/DeveloperSettings.ini")) {
+        const auto settings = FDeveloperSettings::Load("Config/DeveloperSettings.ini", [](const std::string&) {});
+        outReason = "Editor Developer Settings";
+        return settings.rhi;
+    }
+#else
+    (void)bEditor;
+#endif
+    outReason = "default: OpenGL";
+    return ERHIBackend::OpenGL;
+}
+
 Engine::Engine(Role role) : role_(role)
 {
     subsystems_.Register(new UScriptSubsystem());
@@ -129,6 +163,36 @@ bool Engine::Init(int width, int height, const char* title)
     }
     glfwInitialized_ = true;
 
+    std::string rhiReason;
+    rhiBackend_ = ResolveRHIBackend(__argc, __argv, role_ == Role::Editor, rhiReason);
+    std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
+              << " (" << rhiReason << ")\n";
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        if (!glfwVulkanSupported()) {
+            std::cerr << "[RHI] GLFW Vulkan loader unavailable; falling back to OpenGL.\n";
+        } else if (volkInitialize() != VK_SUCCESS) {
+            std::cerr << "[RHI] volk initialization failed; falling back to OpenGL.\n";
+        } else {
+            volkInitialized_ = true;
+            glfwDefaultWindowHints();
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            window_ = glfwCreateWindow(width_, height_, title, nullptr, nullptr);
+            if (window_) {
+                std::cout << "[RHI] effective Vulkan\n";
+                FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
+                FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device name substring");
+                FTaskGraph::Get().Startup(0);
+                glfwSetWindowUserPointer(window_, this);
+                glfwSetFramebufferSizeCallback(window_, &Engine::resizeTrampoline);
+                return true;
+            }
+            std::cerr << "[RHI] Vulkan window creation failed; falling back to OpenGL.\n";
+            volkFinalize();
+            volkInitialized_ = false;
+        }
+        rhiBackend_ = ERHIBackend::OpenGL;
+    }
+
     // Prefer a 4.3 compatibility context for the optional Compute backend,
     // then recreate at the supported 3.3 minimum. Compatibility is temporary
     // while the deprecated fixed-function renderers remain available.
@@ -171,6 +235,7 @@ bool Engine::Init(int width, int height, const char* title)
         proj_.defaultRenderFeatures.rayTracingBackend, graphicsCapabilities_);
     std::cout << "[Engine] OpenGL " << graphicsCapabilities_.major << "."
               << graphicsCapabilities_.minor << " initialized\n";
+    std::cout << "[RHI] effective OpenGL\n";
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -187,6 +252,7 @@ void Engine::cleanupGraphics()
 {
     FlushRenderingCommands();
     StopRenderingThread();
+    if (vulkanDevice_) { vulkanDevice_->Shutdown(); vulkanDevice_.reset(); }
     SetActiveRenderTargetContextGeneration(0);
     if (window_)
     {
@@ -198,6 +264,7 @@ void Engine::cleanupGraphics()
         glfwTerminate();
         glfwInitialized_ = false;
     }
+    if (volkInitialized_) { volkFinalize(); volkInitialized_ = false; }
     graphicsCapabilities_ = FGraphicsCapabilities{};
     backendSelection_ = FBackendSelection{};
     contextGeneration_ = 0;
@@ -249,6 +316,10 @@ void Engine::handleResize(int w, int h)
     FlushRenderingCommands();
     width_  = w;
     height_ = h;
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        if (vulkanDevice_) SubmitRenderingCommand("VulkanResize", [this, w, h] { vulkanDevice_->RequestResize(w, h); });
+        return;
+    }
     SubmitRenderingCommand("ResizeViewport", [w, h] { glViewport(0, 0, w, h); });
     OnResize(w, h);
 }
@@ -256,6 +327,12 @@ void Engine::handleResize(int w, int h)
 void Engine::Tick(float dt)
 {
     FConsoleManager::Get().CallAllConsoleVariableSinks();
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        subsystems_.TickAll(dt);
+        if (UWorld* world = TickWorld()) world->Tick(dt);
+        if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
+        return;
+    }
     TickEditorObjects(dt);
     subsystems_.TickAll(dt);
     if (UWorld* world = TickWorld()) world->Tick(dt);
@@ -271,6 +348,36 @@ int Engine::Run(const char* projPath)
 
 void Engine::Start(const char* projPath)
 {
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        if (projPath) {
+            FIniFile renderIni;
+            const auto renderPath = std::filesystem::path(projPath).parent_path() / "Setting/DefaultEngine.ini";
+            if (renderIni.LoadFromFile(renderPath.string().c_str())) {
+                auto* setting = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+                if (setting) setting->Set(renderIni.GetInt("Render", "RenderThread", 1) ? "1" : "0");
+            }
+        }
+        int framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
+        const auto* thread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+        StartRenderingThread(thread && thread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off, {});
+        vulkanDevice_ = std::make_unique<FVulkanDevice>();
+        bool initialized = false; std::string error;
+        SubmitRenderingCommand("VulkanInit", [this, &initialized, &error, framebufferWidth, framebufferHeight] {
+#ifdef _DEBUG
+            constexpr bool validation = true;
+#else
+            constexpr bool validation = false;
+#endif
+            initialized = vulkanDevice_->Initialize(window_, validation, error);
+            if (initialized) vulkanDevice_->RequestResize(framebufferWidth, framebufferHeight);
+        });
+        FlushRenderingCommands();
+        if (!initialized) throw std::runtime_error("Vulkan initialization failed: " + error);
+        if (role_ == Role::Editor) std::cerr << "[Vulkan] Editor UI unavailable on Vulkan until V5.\n";
+        BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
+        return;
+    }
     // Two-stage data-driven boot (P7): the .proj manifest (ProjectName/Engine
     // Version) + the project's Setting/DefaultEngine.ini ([Display]/[Render]/
     // [Startup]); fall back to a legacy flat .proj. Missing/garbage -> defaults
@@ -331,6 +438,11 @@ void Engine::Stop()
 {
     FlushRenderingCommands();
     StopRenderingThread();
+    if (vulkanDevice_) {
+        vulkanDevice_->Shutdown();
+        vulkanValidationMessages_ = vulkanDevice_->ValidationMessageCount();
+        vulkanDevice_.reset();
+    }
     if (world_) world_->EndPlay();
     std::exception_ptr firstError;
     if (startupBegun_)
@@ -345,6 +457,21 @@ void Engine::Stop()
     delete world_;
     world_ = nullptr;
     if (firstError) std::rethrow_exception(firstError);
+}
+
+bool Engine::CaptureVulkan(const std::string& path, std::string& error) {
+    if (!vulkanDevice_) { error = "Vulkan device unavailable"; return false; }
+    bool ok = false;
+    SubmitRenderingCommand("VulkanCapture", [this, &path, &error, &ok] { ok = vulkanDevice_->CaptureLastPresented(path, error); });
+    FlushRenderingCommands(); return ok;
+}
+std::uint32_t Engine::VulkanValidationMessageCount() const {
+    if (!vulkanDevice_) return vulkanValidationMessages_;
+    FlushRenderingCommands(); return vulkanDevice_->ValidationMessageCount();
+}
+std::uint32_t Engine::VulkanMinimizedFrameCount() const {
+    if (!vulkanDevice_) return 0;
+    FlushRenderingCommands(); return vulkanDevice_->MinimizedFrameCount();
 }
 
 void Engine::BootWorld(const std::string& projectRoot)

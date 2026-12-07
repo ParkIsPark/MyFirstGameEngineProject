@@ -77,13 +77,21 @@ FDeveloperSettings FDeveloperSettings::Load(const std::filesystem::path& path,
             const auto equal=line.find('=');
             if (equal==std::string::npos) throw std::runtime_error("expected Key=Value");
             const auto key=Trim(line.substr(0,equal));
-            if (key!="LegacyOverride" && key!="ShowDeprecatedFeatures" && key!="ShowExperimentalWarnings")
+            if (key!="LegacyOverride" && key!="ShowDeprecatedFeatures" && key!="ShowExperimentalWarnings" && key!="RHI")
                 throw std::runtime_error("unknown key " + key);
             if (!values.emplace(key,Trim(line.substr(equal+1))).second)
                 throw std::runtime_error("duplicate key " + key);
         }
         if (in.bad()) throw std::runtime_error("read failed");
-        if (values.size()!=3) throw std::runtime_error("incomplete file; expected LegacyOverride, ShowDeprecatedFeatures, ShowExperimentalWarnings");
+        if (values.size() == 1 && values.count("RHI")) {
+            FDeveloperSettings result;
+            if (values.at("RHI") == "Vulkan") result.rhi = ERHIBackend::Vulkan;
+            else if (values.at("RHI") != "OpenGL")
+                EmitDeveloperWarning(warning, "DeveloperSettings.ini: RHI must be OpenGL or Vulkan; using OpenGL.");
+            return result;
+        }
+        if (!values.count("LegacyOverride") || !values.count("ShowDeprecatedFeatures") || !values.count("ShowExperimentalWarnings"))
+            throw std::runtime_error("incomplete file; expected LegacyOverride, ShowDeprecatedFeatures, ShowExperimentalWarnings");
         FDeveloperSettings result;
         const auto& value=values.at("LegacyOverride");
         if (value=="None") result.legacyOverride=ELegacyRendererOverride::None;
@@ -97,6 +105,12 @@ FDeveloperSettings FDeveloperSettings::Load(const std::filesystem::path& path,
         };
         result.showDeprecatedFeatures=boolean("ShowDeprecatedFeatures");
         result.showExperimentalWarnings=boolean("ShowExperimentalWarnings");
+        const auto rhi = values.find("RHI");
+        if (rhi != values.end()) {
+            if (rhi->second == "Vulkan") result.rhi = ERHIBackend::Vulkan;
+            else if (rhi->second != "OpenGL")
+                EmitDeveloperWarning(warning, "DeveloperSettings.ini: RHI must be OpenGL or Vulkan; using OpenGL.");
+        }
         return result;
     } catch (const std::exception& e) {
         EmitDeveloperWarning(warning, std::string("DeveloperSettings.ini: ")+e.what()+"; using None/true/true defaults.");
@@ -117,7 +131,8 @@ bool FDeveloperSettings::Save(const std::filesystem::path& path,
 #ifdef _WIN32
         const std::string contents = std::string("[Rendering]\nLegacyOverride=") + name +
             "\nShowDeprecatedFeatures=" + (showDeprecatedFeatures?"true":"false") +
-            "\nShowExperimentalWarnings=" + (showExperimentalWarnings?"true":"false") + "\n";
+            "\nShowExperimentalWarnings=" + (showExperimentalWarnings?"true":"false") + "\n" +
+            (rhi == ERHIBackend::Vulkan ? "RHI=Vulkan\n" : "");
         HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
             CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
@@ -136,7 +151,8 @@ bool FDeveloperSettings::Save(const std::filesystem::path& path,
         ownsTemporary=true;
         out << "[Rendering]\nLegacyOverride=" << name
             << "\nShowDeprecatedFeatures=" << (showDeprecatedFeatures?"true":"false")
-            << "\nShowExperimentalWarnings=" << (showExperimentalWarnings?"true":"false") << "\n";
+            << "\nShowExperimentalWarnings=" << (showExperimentalWarnings?"true":"false") << "\n"
+            << (rhi == ERHIBackend::Vulkan ? "RHI=Vulkan\n" : "");
         out.flush();
         if (!out) throw std::runtime_error("temporary write failed");
         out.close();

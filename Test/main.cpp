@@ -6817,9 +6817,103 @@ static int RunRenderThreadDefaultEvidence()
     return ok ? 0 : 1;
 }
 
+static int RunRHISelectionGates()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() /
+        ("rhi-selection-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(root / "Config");
+    struct Cleanup { std::filesystem::path original, root; ~Cleanup() {
+        std::error_code ec; std::filesystem::current_path(original, ec); std::filesystem::remove_all(root, ec);
+    }} cleanup{original, root};
+    std::filesystem::current_path(root);
+    int checks = 0, failures = 0;
+    auto check = [&](bool value, const char* label) {
+        std::printf("[%s] %s\n", value ? "PASS" : "FAIL", label);
+        ++checks; if (!value) ++failures;
+    };
+    char exe[] = "test", gl[] = "--rhi=gl", vk[] = "--rhi=vulkan", bad[] = "--rhi=bogus";
+    char* none[] = {exe, nullptr}; char* glArgs[] = {exe, gl, nullptr};
+    char* vkArgs[] = {exe, vk, nullptr}; char* badArgs[] = {exe, bad, nullptr};
+    std::string reason;
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "Editor default OpenGL");
+    FDeveloperSettings settings; settings.rhi = ERHIBackend::Vulkan;
+    check(settings.Save("Config/DeveloperSettings.ini"), "save Vulkan Developer Settings");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "Editor settings Vulkan");
+    check(ResolveRHIBackend(1, none, false, reason) == ERHIBackend::OpenGL, "Game ignores Editor settings");
+    check(ResolveRHIBackend(2, glArgs, true, reason) == ERHIBackend::OpenGL, "command-line GL overrides Vulkan setting");
+    check(ResolveRHIBackend(2, vkArgs, false, reason) == ERHIBackend::Vulkan, "Game command-line Vulkan");
+    check(ResolveRHIBackend(2, badArgs, true, reason) == ERHIBackend::OpenGL, "unknown command-line RHI falls back to GL");
+    { std::ofstream out("Config/DeveloperSettings.ini"); out << "[Rendering]\nRHI=Vulkan\n"; }
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::Vulkan, "RHI-only Editor settings");
+    { std::ofstream out("Config/DeveloperSettings.ini");
+      out << "[Rendering]\nLegacyOverride=None\nShowDeprecatedFeatures=true\nShowExperimentalWarnings=true\nRHI=bad\n"; }
+    std::vector<std::string> warnings;
+    const auto invalid = FDeveloperSettings::Load("Config/DeveloperSettings.ini", [&](const std::string& warning) { warnings.push_back(warning); });
+    check(invalid.rhi == ERHIBackend::OpenGL && warnings.size() == 1, "invalid settings RHI warns once and falls back");
+    check(ResolveRHIBackend(1, none, true, reason) == ERHIBackend::OpenGL, "invalid settings resolve to GL");
+    std::printf("RHI selection: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
+
+class FVulkanSmokeApp final : public Engine {
+public:
+    GLFWwindow* Window() const { return window_; }
+};
+
+static int RunVulkanSmoke(int argc, char** argv) {
+    std::string capture, device;
+    bool threaded = true;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--vk-capture=", 0) == 0) capture = arg.substr(13);
+        else if (arg.rfind("--device=", 0) == 0) device = arg.substr(9);
+        else if (arg == "--thread=0") threaded = false;
+    }
+    if (capture.empty()) { std::fprintf(stderr, "missing --vk-capture\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set(threaded ? "1" : "0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device", "", "Vulkan device")->Set(device.c_str());
+    FVulkanSmokeApp app;
+    if (!app.Init(640, 480, "Vulkan smoke") || app.RHIBackend() != ERHIBackend::Vulkan) return 1;
+    FEngineLoop loop;
+    try {
+        if (loop.Init(app) != 0) return 1;
+        for (int frame = 0; frame < 120; ++frame) {
+            if (frame == 20) glfwSetWindowSize(app.Window(), 800, 600);
+            if (frame == 40) glfwSetWindowSize(app.Window(), 512, 384);
+            if (frame == 60) glfwSetWindowSize(app.Window(), 640, 480);
+            if (frame == 80) glfwIconifyWindow(app.Window());
+            if (frame == 85) glfwRestoreWindow(app.Window());
+            loop.Tick();
+            if (frame == 81) std::printf("[Vulkan smoke] iconified=%d\n", glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
+            if (frame == 86) std::printf("[Vulkan smoke] restored=%d\n", !glfwGetWindowAttrib(app.Window(), GLFW_ICONIFIED));
+        }
+        std::string error;
+        bool captured = app.CaptureVulkan(capture, error);
+        const auto skipped = app.VulkanMinimizedFrameCount();
+        loop.Exit();
+        const auto warnings = app.VulkanValidationMessageCount();
+        std::printf("[Vulkan smoke] minimized-skips=%u\n", skipped);
+        std::printf("[Vulkan smoke] frames=120 validation=%u capture=%s\n", warnings, captured ? "ok" : error.c_str());
+        return captured && warnings == 0 && skipped > 0 ? 0 : 1;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[Vulkan smoke] %s\n", e.what());
+        loop.Exit(); return 1;
+    }
+}
+
 int main(int argc, char** argv)
 {
+    std::vector<char*> filtered;
+    filtered.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i)
+        if (i == 0 || std::string(argv[i]).rfind("--rhi=", 0) != 0) filtered.push_back(argv[i]);
+    argc = static_cast<int>(filtered.size());
+    filtered.push_back(nullptr);
+    argv = filtered.data();
     const std::string arg = (argc > 1) ? argv[1] : "";
+    if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
+    if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
     if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
     if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();

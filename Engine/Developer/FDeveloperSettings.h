@@ -1,5 +1,6 @@
 #pragma once
 #include "../Render/FRenderFeatures.h"
+#include "../RHI/RHIDefinitions.h"
 #include "../Core/FFeatureLifecycle.h"
 #include <cstdint>
 #include <filesystem>
@@ -15,6 +16,7 @@ struct FDeveloperSettings
     ELegacyRendererOverride legacyOverride = ELegacyRendererOverride::None;
     bool showDeprecatedFeatures = true;
     bool showExperimentalWarnings = true;
+    ERHIBackend rhi = ERHIBackend::OpenGL;
     static FDeveloperSettings Load(const std::filesystem::path& path = "Config/DeveloperSettings.ini",
                                    const FDeveloperWarningSink& warning = {}) noexcept;
     bool Save(const std::filesystem::path& path = "Config/DeveloperSettings.ini",
