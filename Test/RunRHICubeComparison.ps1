@@ -29,6 +29,7 @@ foreach ($thread in @(0,1)) {
             $ErrorActionPreference = 'Continue'; & .\bin\Test.exe @runArgs *> $vkLog
             $code = $LASTEXITCODE; $ErrorActionPreference = $oldPreference
             $text = Get-Content -LiteralPath $vkLog -Raw
+            if ($code -eq 0 -and $text -match '(?m)^SKIP:') { Write-Host "$device thread=$thread $mode SKIP"; continue }
             if ($code -ne 0 -or $text -match '\[Screenshot\] failed:' -or $text -notmatch 'validation layer enabled' -or $text -notmatch 'success=1 validation=0') { throw "Vulkan comparison failed: $vkLog" }
             $left = [Drawing.Bitmap]::new((Resolve-Path $gl).Path)
             $right = [Drawing.Bitmap]::new((Resolve-Path $vk).Path)

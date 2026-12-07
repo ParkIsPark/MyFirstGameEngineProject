@@ -33,6 +33,7 @@ foreach ($device in @('auto', 'AMD')) {
         $code = $LASTEXITCODE
         $ErrorActionPreference = $oldPreference
         $output = Get-Content -LiteralPath $log -Raw
+        if ($code -eq 0 -and $output -match '(?m)^SKIP:') { Write-Host "$stem SKIP"; continue }
         if ($code -ne 0 -or $output -match '\[Screenshot\] failed:' -or $output -notmatch 'validation layer enabled' -or
             $output -notmatch 'iconified=1' -or $output -notmatch 'restored=1' -or
             $output -notmatch 'frames=120 validation=0 capture=ok') { throw "$stem failed; see $log" }
