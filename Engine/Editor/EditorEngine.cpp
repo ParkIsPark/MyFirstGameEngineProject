@@ -926,10 +926,18 @@ void EditorEngine::DrawRenderSettings()
         ImGui::SameLine(); if (ImGui::RadioButton("Editor", rsTab_ == 0)) rsTab_ = 0;
         ImGui::SameLine(); if (ImGui::RadioButton("Game",   rsTab_ == 1)) rsTab_ = 1;
         ImGui::Separator();
-        ImGui::TextUnformatted("World settings");
+        auto& overrides = ActiveWorld().GetScene().renderOverrides;
+        const bool anyOverride = overrides.shadingModel.has_value() || overrides.shadows.has_value() ||
+            overrides.rayTracing.has_value() || overrides.rayTracedShadows.has_value() ||
+            overrides.rayTracedGI.has_value() || overrides.rayTracedReflections.has_value() ||
+            overrides.rayTracedTranslucency.has_value() || overrides.rayTracingBackend.has_value();
+        const bool vulkan = VulkanDevice() != nullptr;
+        const char* backendItems[] = { "Auto", vulkan ? "Compatible (GL only)" : "Compatible", "Compute" };
+        ImGui::PushID("WorldOverrides");
+        if (ImGui::CollapsingHeader("World Override (this world only)", anyOverride ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+        {
         if (playing_) ImGui::TextDisabled("World overrides are locked during PIE");
         ImGui::BeginDisabled(playing_);
-        auto& overrides = ActiveWorld().GetScene().renderOverrides;
         const FRenderQuality base = activeRS();
         auto boolOverride = [&](const char* label, std::optional<bool>& option, bool fallback) {
             ImGui::PushID(label); bool enabled=option.has_value();
@@ -947,13 +955,19 @@ void EditorEngine::DrawRenderSettings()
         bool shadingOverride=overrides.shadingModel.has_value();
         if(ImGui::Checkbox("Override Shading",&shadingOverride)) { if(!playing_) PushUndo(); if(shadingOverride) overrides.shadingModel=playing_ ? base.shadingModel : EditorViewportShading(); else overrides.shadingModel.reset(); }
         int shading=overrides.shadingModel.value_or(base.shadingModel); ImGui::BeginDisabled(!shadingOverride);
-        if(ImGui::Combo("World Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
+        if(ImGui::Combo("Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
         bool backendOverride=overrides.rayTracingBackend.has_value();
         if(ImGui::Checkbox("Override Backend",&backendOverride)) { if(!playing_) PushUndo(); if(backendOverride) overrides.rayTracingBackend=base.features.rayTracingBackend; else overrides.rayTracingBackend.reset(); }
         int worldBackend=BackendIndex(overrides.rayTracingBackend.value_or(base.features.rayTracingBackend)); ImGui::BeginDisabled(!backendOverride);
-        if(ImGui::Combo("World Backend",&worldBackend,kBackends,3)) { if(!playing_) PushUndo(); overrides.rayTracingBackend=BackendFromIndex(worldBackend); } ImGui::EndDisabled();
+        if(ImGui::Combo("Ray Backend",&worldBackend,backendItems,3)) { if(!playing_) PushUndo(); overrides.rayTracingBackend=BackendFromIndex(worldBackend); }
+        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
         ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        }
+        ImGui::PopID();
         ImGui::Separator();
+        ImGui::TextUnformatted(rsTab_ == 0 ? "Defaults: Editor profile" : "Defaults: Game profile");
+        ImGui::PushID("ProfileDefaults");
 
         // The Editor profile edits live; the Game profile is frozen mid-play.
         const bool disabled = (rsTab_ == 1) && playing_;
@@ -963,15 +977,16 @@ void EditorEngine::DrawRenderSettings()
         const char* profile = (rsTab_ == 0) ? "Editor" : "Game";
         FRenderQuality rs = disabled ? gameRS_ : FRenderQualityCVars::Read(profile);
         bool changed = false;
-        changed |= ImGui::Combo("Profile Shading",&rs.shadingModel,kShading,3);
-        changed |= ImGui::Checkbox("Profile Shadows",&rs.features.shadows);
-        changed |= ImGui::Checkbox("Profile Ray Tracing",&rs.features.rayTracing);
-        changed |= ImGui::Checkbox("Profile Ray Shadows",&rs.features.rayTracedShadows);
-        changed |= ImGui::Checkbox("Profile Ray GI",&rs.features.rayTracedGI);
-        changed |= ImGui::Checkbox("Profile Ray Reflections",&rs.features.rayTracedReflections);
-        changed |= ImGui::Checkbox("Profile Ray Translucency",&rs.features.rayTracedTranslucency);
+        changed |= ImGui::Combo("Shading",&rs.shadingModel,kShading,3);
+        changed |= ImGui::Checkbox("Shadows",&rs.features.shadows);
+        changed |= ImGui::Checkbox("Ray Tracing",&rs.features.rayTracing);
+        changed |= ImGui::Checkbox("Ray Shadows",&rs.features.rayTracedShadows);
+        changed |= ImGui::Checkbox("Ray GI",&rs.features.rayTracedGI);
+        changed |= ImGui::Checkbox("Ray Reflections",&rs.features.rayTracedReflections);
+        changed |= ImGui::Checkbox("Ray Translucency",&rs.features.rayTracedTranslucency);
         int profileBackend=BackendIndex(rs.features.rayTracingBackend);
-        if(ImGui::Combo("Profile Backend",&profileBackend,kBackends,3)) { rs.features.rayTracingBackend=BackendFromIndex(profileBackend); changed=true; }
+        if(ImGui::Combo("Ray Backend",&profileBackend,backendItems,3)) { rs.features.rayTracingBackend=BackendFromIndex(profileBackend); changed=true; }
+        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -998,6 +1013,7 @@ void EditorEngine::DrawRenderSettings()
         }
 
         ImGui::EndDisabled();
+        ImGui::PopID();
         if (changed) { FRenderQualityCVars::Write(profile, rs); SaveRenderSettings(); }       // persist immediately to ini
     }
     ImGui::End();
