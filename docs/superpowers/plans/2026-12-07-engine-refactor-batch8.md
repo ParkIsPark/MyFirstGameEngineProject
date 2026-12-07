@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Flat·Gouraud(와 Depth View)를 포워드 렌더 그래프(`BuildForwardGraph`)로 옮겨 모든 셰이딩이 그래프를 타게 하고, Backface Culling(음수 행렬식 뒤집기·양면 재질·임포트 감김 정리·CPU 절두체 컬링 포함)과 방향광 섀도 맵을 넣는다.
+**Goal:** Flat·Gouraud(와 Depth View)를 포워드 렌더 그래프(`BuildForwardGraph`)로 옮겨 모든 셰이딩이 그래프를 타게 하고, Backface Culling(음수 행렬식 뒤집기·양면 재질·임포트 감김 정리·CPU 절두체 컬링 포함)과 점광원 큐브 섀도 맵을 넣는다.
 
 **Architecture:**
 - `FSceneRenderer`는 셰이딩으로 그래프를 고른다: Phong(Lit) → `BuildDeferredPhongGraph`(7묶음), Flat·Gouraud → `BuildForwardGraph`, Depth View → 포워드 그래프의 디버그 출력. 기존 `passPlan` 스위치 경로는 이번에 없앤다.
 - 두 그래프가 공유하는 패스는 같은 함수(`AddShadowDepthPass`, `AddCompositePass` 등)를 쓴다.
 - 컬링 상태는 RHI 파이프라인 기술자의 래스터 상태(`cullMode`, `frontFace`)로 표현한다. 인스턴스별 행렬식 부호는 front face를 고른다.
-- 섀도 맵은 `ShadowDepth` 패스(방향광 정사영 한 장)가 그래프 전이 텍스처로 쓰고, Lighting(디퍼드)·포워드 BasePass가 `Read`로 받아 비교한다.
+- 섀도 맵은 `ShadowDepth` 패스(첫 그림자 대상 PointLight의 큐브 6면)가 그래프 전이 텍스처로 쓰고, Lighting(디퍼드)·포워드 BasePass가 `Read`로 받아 비교한다.
 
 **Tech Stack:** Win32 VS2022 C++17, OpenGL 3.3/4.3 compatibility, GLSL 330.
 
@@ -33,7 +33,7 @@
 2. **양면 재질:** 평면(Plane) 양면 재질은 뒤에서도 보이고, 양면이 아닌 평면은 뒤에서 안 보인다.
 3. **임포트 감김:** 감김이 뒤집힌 OBJ를 불러와도 바깥면이 보인다(정리 규칙이 뒤집힌 법선 기준으로 동작).
 4. **절두체 컬링:** 카메라 뒤·옆 인스턴스는 드로우 0, 화면 가장자리에 걸친 인스턴스는 그려진다(보수적 바운드).
-5. **섀도 경계:** 라이트 방향이 거의 수평이거나 장면이 빈 경우에도 NaN·검은 화면 없이 동작한다(정사영 범위가 장면 바운드를 따름, 빈 장면이면 섀도 패스 생략).
+5. **섀도 경계:** 라이트가 물체에 아주 가깝거나 화면 밖이거나 장면이 빈 경우에도 NaN·검은 화면 없이 동작한다(큐브 6면 경계에서 이음새 없음, 라이트 없음·빈 장면이면 섀도 패스 생략).
 
 ---
 
@@ -80,9 +80,11 @@ struct FForwardSceneTextures { FRDGTextureHandle SceneColorHDR; FRDGTextureHandl
 - [ ] `UHardwareRasterizer`에 있던 "일부러 끔" 주석·코드 정리.
 - 확인: 5모드 픽셀 차이 0, samples, 새 장면 스크린샷 3장(x=-1 큐브, 양면/단면 평면 뒤에서, 뒤집힌 감김 OBJ), 삼각형 수 Stats(뒷면 컬링 전후).
 
-### Task 3: 방향광 섀도 맵 (W-R)
+### Task 3: 점광원 큐브 섀도 맵 (W-R)
 
-- [ ] `AddShadowDepthPass(FRDGBuilder&, request, light) → FRDGTextureHandle`: 첫 방향광 하나, 정사영 범위는 보이는 장면 바운드(빈 장면이면 패스 생략), 2048² Depth24(설정으로 1024/2048/4096), 컬링·행렬식 규칙 동일, 깊이 바이어스와 기울기 바이어스.
-- [ ] 디퍼드 Lighting과 포워드 BasePass가 같은 셰이더 함수로 섀도 비교(PCF 3x3). 섀도 켬/끔은 `[RenderFeatures]`의 `Shadows` 키(없으면 켬), Render Settings와 툴바 RT 옆에 토글.
+> 판단(2026-12-07): 엔진에는 방향광이 없고(PointLight·EnvironmentLight만) 레이 백엔드를 이번에 바꾸지 않으므로, 방향광을 새로 넣으면 RT 조명과 래스터 조명이 어긋난다. 방향광은 신설하지 않고 스펙 06 R6c (2)의 "점광원은 큐브맵"을 따른다.
+
+- [ ] `AddShadowDepthPass(FRDGBuilder&, request, light) → FRDGTextureHandle`: 영향 범위가 화면에 닿는 PointLight 중 첫 번째(추출 순서) 하나의 전방향 큐브 섀도. GL 3.3 범위(지오메트리 셰이더 없이 6면을 6번 그림). 거리 저장(R32F 큐브 + 깊이) 또는 깊이 큐브 중 택1하고 이유는 report에. 기본 1024²(설정 512/1024/2048). 라이트 없음·빈 장면이면 패스 생략. 컬링·행렬식 규칙 동일, 바이어스.
+- [ ] 디퍼드 Lighting과 포워드 BasePass가 같은 셰이더 함수로 섀도 비교(큐브 방향 샘플 몇 개의 PCF). 섀도 켬/끔은 `[RenderFeatures]`의 `Shadows` 키(없으면 켬), Render Settings와 툴바 RT 옆에 토글.
 - [ ] RT on + RT 그림자 켬이면 섀도 맵 샘플 안 함, ShadowDepth 컬링.
-- 확인: 섀도 끔에서 5모드 픽셀 차이 0, 섀도 켬 새 기준 이미지(Flat·Gouraud·Phong), RT on 이미지 변화 없음, 거의 수평인 라이트·빈 장면에서 NaN·검은 화면 없음, GL 게이트 4종, 에디터 스크린샷.
+- 확인: 섀도 끔에서 5모드 픽셀 차이 0, 섀도 켬 새 기준 이미지(Flat·Gouraud·Phong), RT on 이미지 변화 없음, 물체에 아주 가까운 라이트·라이트 없음·빈 장면에서 NaN·검은 화면 없음, GL 게이트 4종, 에디터 스크린샷.

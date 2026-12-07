@@ -183,6 +183,7 @@
 | 2026-12-07 | **메시 GPU 버퍼는 에셋 수명 동안 유지**(6묶음 Task 4, `FMeshRenderData`): 한 프레임 안 쓰인 메시를 지우던 조기 퇴거를 없애고, `UMesh`가 파괴될 때 지연 해제 큐로 넘겨 다음 프레임에 지운다(GL 없음·세대 변경이면 버림). `residentResources`는 살아 있는 고유 메시 수가 된다. 대가: 안 쓰는 메시도 에셋이 살아 있는 동안 VRAM을 차지한다(언리얼 `FStaticMeshRenderData`와 같은 모델) → 07 | 제 판단 |
 | 2026-12-07 | **R6b의 GL 범위**: GL 3.3 하한이라 반사는 `glGetProgramResource*`(4.3) 대신 `glGetActiveUniform`·`glGetUniformLocation`, GLSL 330에 `set`/`binding`이 없으므로 텍스처 유닛은 엔진이 반사 순서로 배정한다. set 묶음·SPIR-V 반사는 V2. 배리어는 GL에서 RHI 호출 없이 그래프 덤프에만 전이를 남긴다. 레이 패스는 `NoCommandList` 플래그로 그 동안 커맨드 리스트를 닫는다. Flat·Gouraud·Depth View는 R6c까지 기존 경로 → 06 R6b, 7묶음 계획 | 제 판단 |
 | 2026-12-07 | **R6c(8묶음) 판단**: 열린 질문 3의 CPU 절두체 컬링을 R6c에 넣는다(레이 백엔드 인스턴스 목록은 컬링하지 않음). Flat·Gouraud·Depth View를 포워드 그래프로 옮기고 기존 `passPlan` 경로는 지운다. 섀도는 첫 방향광 정사영 한 장(점광원 큐브·CSM은 뒤), `[RenderFeatures] Shadows` 없으면 켬. RT on + RT 그림자면 섀도 맵을 샘플하지 않는다. 양면 플래그는 키 없으면 false, 월드 포맷 번호는 올리지 않음 → 06 R6c, 8묶음 계획 | 제 판단 |
+| 2026-12-07 | **섀도는 점광원 큐브로 바꿈**(위 줄의 "첫 방향광" 대체): 엔진에 방향광이 없고(PointLight·EnvironmentLight만) 레이 백엔드를 이번에 바꾸지 않으므로, 방향광을 새로 넣으면 RT 조명과 래스터 조명이 어긋난다. 영향 범위가 화면에 닿는 첫 PointLight 하나의 전방향 큐브 섀도(GL 3.3, 지오메트리 셰이더 없이 6면, 기본 1024). 대가: 해·CSM 같은 방향광 그림자는 방향광을 레이 백엔드와 함께 넣을 때까지 뒤로 → 06 R6c (2), 8묶음 계획 Task 3 | 제 판단 |
 | 2026-12-02 | PBR | 미승인 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
