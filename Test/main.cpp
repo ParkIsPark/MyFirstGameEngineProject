@@ -7593,13 +7593,20 @@ static int RunEditorCompare(int argc, char** argv) {
                 if(previousWidth>=0 && w!=previousWidth) ++panelChanges;
                 previousWidth=w;
             }
+            int initialWidth=0, initialHeight=0, resizedWidth=0, resizedHeight=0;
+            glfwGetFramebufferSize(app.Window(),&initialWidth,&initialHeight);
             glfwSetWindowSize(app.Window(),1000,700); loop.Tick(); loop.Tick();
+            glfwGetFramebufferSize(app.Window(),&resizedWidth,&resizedHeight);
             glfwIconifyWindow(app.Window()); loop.Tick(); loop.Tick();
             const bool iconified=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_TRUE;
+            const auto minimizedFrames=app.VulkanMinimizedFrameCount();
             glfwRestoreWindow(app.Window()); loop.Tick(); loop.Tick(); loop.Tick();
             const bool restored=glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED)==GLFW_FALSE;
             std::printf("[Editor resize] panel-changes=%d iconified=%d restored=%d\n",panelChanges,iconified,restored);
-            if(panelChanges!=10 || !iconified || !restored) throw std::runtime_error("editor resize/minimize actions failed");
+            std::printf("[Editor resize] framebuffer=%dx%d->%dx%d minimized-frames=%u\n",initialWidth,initialHeight,resizedWidth,resizedHeight,minimizedFrames);
+            if(panelChanges!=10 || !iconified || !restored || resizedWidth<=0 || resizedHeight<=0 ||
+                (initialWidth==resizedWidth && initialHeight==resizedHeight) || minimizedFrames==0)
+                throw std::runtime_error("editor resize/minimize actions failed");
         }
         FlushRenderingCommands();
         int width=0,height=0,x=0,y=0,w=0,h=0;

@@ -86,5 +86,5 @@ try {
         }
     }
     if(!$layerChecked){Write-Host 'SKIP: all requested Vulkan devices unavailable'}
-    if($failures.Count){throw "editor viewport comparison failed: $($failures -join ', ')"}
+    if($failures.Count){throw "editor comparison failed: $($failures -join ', ')"}
 } finally {$env:VK_LAYER_PATH=$oldLayer; $env:VK_ADD_LAYER_PATH=$oldAddLayer}

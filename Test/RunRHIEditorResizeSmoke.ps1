@@ -17,6 +17,7 @@ try {
         if($text -match '(?m)^SKIP:'){Write-Host "$gpu SKIP"; continue}
         if($text -notmatch 'validation layer enabled' -or $text -notmatch '\[Editor comparison\] PASS validation=0' -or
            $text -notmatch '\[Editor resize\] panel-changes=10 iconified=1 restored=1' -or
+           $text -notmatch '\[Editor resize\] framebuffer=\d+x\d+->\d+x\d+ minimized-frames=[1-9]\d*' -or
            $text -notmatch '\[Editor resize\] descriptors registered=(\d+) released=\1 live=0 pending=0' -or
            $text -match '\[Renderer\]') {throw "editor resize checks failed: $log"}
         Write-Host "$gpu editor resize PASS"

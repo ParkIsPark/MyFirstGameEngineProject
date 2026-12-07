@@ -78,6 +78,7 @@ int main() {
     device.RequestResize(64, 64);
     {
         ImGui::CreateContext();
+        ImGui::GetIO().IniFilename = nullptr;
         FImGuiVulkanRenderer ui;
         if (!ui.Init(device,error)) { std::cerr << "ImGui Vulkan init: " << error << '\n'; return 1; }
         const std::uint8_t red[]={255,0,0,255};
