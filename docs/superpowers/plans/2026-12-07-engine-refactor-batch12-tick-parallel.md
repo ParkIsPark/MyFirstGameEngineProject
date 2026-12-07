@@ -57,7 +57,8 @@
      - `Step(bodies, dt)` on a worker: pure, touches no `UObject`.
      - `ApplyResults(bodies)` on the game thread, in `FEndPhysicsTickFunction`: setters plus the `isGrounded`/velocity write-back.
    - Gather runs in `FStartPhysicsTickFunction`, which then launches Step and returns.
-   - In stage 1, the same three calls run back to back on the game thread. This proves the split before any thread is involved.
+   - In stage 1, the same three calls run back to back on the game thread, all inside `FStartPhysicsTickFunction`. `FEndPhysicsTickFunction` only marks completion. Applying at End in stage 1 would let stale physics values overwrite DuringPhysics edits and break "stage 1 equals R3" (amended 2026-12-07 after a worker question).
+   - In stage 2, Apply moves to `FEndPhysicsTickFunction`. While a step is in flight, physics owns the transforms of simulating bodies, as in UE. A DuringPhysics tick that moves a simulating body is overwritten at End. This behaviour difference is documented, not hidden.
 2. **Physics position in the frame.** End physics is a real tick function in TG_EndPhysics. TG_DuringPhysics game-thread ticks run while the solver works, and that is the overlap the spec asks us to measure.
 3. **Script ticks.** Lua and script component ticks always run on the game thread. `bRunOnAnyThread` is forced off for them; the force-off is asserted in debug builds.
 
