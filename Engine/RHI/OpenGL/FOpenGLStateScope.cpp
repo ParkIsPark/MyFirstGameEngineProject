@@ -20,6 +20,7 @@ struct FOpenGLSavedState
     GLint drawBuffers[DrawBufferCount] = {};
     GLint depthFunction = GL_LESS;
     GLint frontFace = GL_CCW;
+    GLint cullFace = GL_BACK;
     GLint scissorBox[4] = {};
     GLint polygonMode[2] = {GL_FILL, GL_FILL};
     GLdouble depthRange[2] = {0.0, 1.0};
@@ -63,6 +64,7 @@ FOpenGLSavedState CaptureState()
     glActiveTexture(static_cast<GLenum>(state.activeTexture));
     glGetIntegerv(GL_DEPTH_FUNC, &state.depthFunction);
     glGetIntegerv(GL_FRONT_FACE, &state.frontFace);
+    glGetIntegerv(GL_CULL_FACE_MODE, &state.cullFace);
     glGetIntegerv(GL_SCISSOR_BOX, state.scissorBox);
     glGetIntegerv(GL_POLYGON_MODE, state.polygonMode);
     glGetDoublev(GL_DEPTH_RANGE, state.depthRange);
@@ -143,6 +145,7 @@ void RestoreState(const FOpenGLSavedState& state)
     glPolygonMode(GL_FRONT, static_cast<GLenum>(state.polygonMode[0]));
     glPolygonMode(GL_BACK, static_cast<GLenum>(state.polygonMode[1]));
     glFrontFace(static_cast<GLenum>(state.frontFace));
+    glCullFace(static_cast<GLenum>(state.cullFace));
 }
 
 }

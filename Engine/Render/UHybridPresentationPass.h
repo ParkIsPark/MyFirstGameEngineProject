@@ -51,6 +51,11 @@ public:
                  FRenderTarget& outputTarget,
                  const FRenderQuality& quality,
                  std::string* diagnostic = nullptr);
+    bool Present(const FRenderOutputView& hdrInput,
+                 FRenderTarget& outputTarget,
+                 const FRenderQuality& quality,
+                 int expectedWidth, int expectedHeight,
+                 std::string* diagnostic = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return presentationProgram_ != 0; }

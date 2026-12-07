@@ -81,6 +81,14 @@ public:
                         UGPUMeshCache& meshCache, UHardwareGBuffer& gbuffer,
                         std::uint64_t contextGeneration, FRHIDevice& device,
                         FRHICommandList& commands, std::string* diagnostic = nullptr);
+    bool RenderDepthPrePass(const FRenderScene&, UGPUMeshCache&, FRHITexture& depth,
+                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string* diagnostic = nullptr);
+    bool RenderForwardBasePass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&,
+                               FRHITexture& color, FRHITexture& depth, unsigned sky,
+                               std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
+    bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
+                                 FRHITexture& depth, unsigned sky, bool depthView,
+                                 FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
 
     bool IsReady() const { return program_ != 0; }
     unsigned Program() const { return program_; }
@@ -104,6 +112,10 @@ public:
     }
 
 private:
+    bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
+                           std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
+    bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
+                          unsigned sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
     void UploadMaterial(const FRenderMeshInstance& instance,
                         const FResolvedRenderMaterial& material,
                         std::uint32_t materialIdentity, FRHITexture* texture, FBaseShader::FParameters& params) const;
@@ -117,8 +129,14 @@ private:
     std::unique_ptr<FRHIDevice> ownedDevice_;
     FRHIDevice* device_ = nullptr;
     FRHIGraphicsPipeline* depthPipeline_ = nullptr;
+    FRHIGraphicsPipeline* forwardDepthPipeline_ = nullptr;
     FRHIGraphicsPipeline* opaquePipeline_ = nullptr;
     FRHIGraphicsPipeline* translucentPipeline_ = nullptr;
+    FRHIGraphicsPipeline* forwardOpaquePipeline_ = nullptr;
+    FRHIGraphicsPipeline* forwardTranslucentPipeline_ = nullptr;
+    std::array<FRHIGraphicsPipeline*,3> depthVariants_{}, forwardDepthVariants_{};
+    std::array<FRHIGraphicsPipeline*,3> opaqueVariants_{}, translucentVariants_{};
+    std::array<FRHIGraphicsPipeline*,3> forwardOpaqueVariants_{}, forwardTranslucentVariants_{};
     unsigned program_ = 0;
     unsigned depthProgram_ = 0;
     static constexpr int ShaderPointLightCapacity = 16;

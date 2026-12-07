@@ -68,6 +68,7 @@ void Material::Serialize(FArchive& ar)
     ar.Color("transmittanceColor", transmittanceColor);
     ar.Field("transmittanceDistance", transmittanceDistance);
     ar.Field("castRayTracedShadows", castRayTracedShadows);
+    ar.Field("twoSided", twoSided);
     if (ar.IsLoading())
     {
         SanitizeOptics();

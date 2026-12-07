@@ -168,6 +168,7 @@ namespace
         target.transmittanceColor = edited.transmittanceColor;
         target.transmittanceDistance = edited.transmittanceDistance;
         target.castRayTracedShadows = edited.castRayTracedShadows;
+        target.twoSided = edited.twoSided;
         target.SanitizeOptics();
         if (reloadTexture) UMaterial::LoadTexture(target);
         else target.MarkRuntimeDirty();
@@ -192,6 +193,7 @@ FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source)
     draft.transmittanceColor = source.transmittanceColor;
     draft.transmittanceDistance = source.transmittanceDistance;
     draft.castRayTracedShadows = source.castRayTracedShadows;
+    draft.twoSided = source.twoSided;
     return draft;
 }
 

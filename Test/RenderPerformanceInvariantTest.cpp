@@ -190,11 +190,13 @@ static void CheckFinalRendererSourceInvariants()
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
-    Require(registered.size() == 4 &&
+    Require(registered.size() == 6 &&
         std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&
-        std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end(),
+        std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FForwardShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FForwardBackgroundShader::StaticType()) != registered.end(),
         "all global shaders register when linked through Engine.lib");
 
     const std::string outputs = ReadSource("Engine/Render/FRenderOutputs.h");
@@ -205,7 +207,7 @@ static void CheckFinalRendererSourceInvariants()
         hybrid.find("raster * visibility") == std::string::npos,
         "shadows cannot regress to a whole-raster visibility multiply");
 
-    const std::string geometry = ReadSource("Engine/Render/UHardwareRasterizer.cpp");
+    const std::string geometry = FunctionBody(shaderTypes, "std::vector<FShaderParameterField> FBaseShader::Fields()");
     Require(geometry.find("uEnvironmentTint") == std::string::npos &&
         geometry.find("uSkyHorizon") == std::string::npos &&
         geometry.find("uSkyZenith") == std::string::npos &&
@@ -213,7 +215,7 @@ static void CheckFinalRendererSourceInvariants()
         geometry.find("uAmbientStrength") == std::string::npos &&
         geometry.find("uHasEnvironmentTexture") == std::string::npos &&
         geometry.find("uEnvironmentTexture") == std::string::npos,
-        "geometry pass does not upload obsolete environment/ambient uniforms");
+        "deferred geometry does not upload obsolete environment/ambient uniforms");
 
     const std::string rayCache = ReadSource("Engine/RayTracing/FRaySceneCache.cpp");
     Require(rasterizerCpp.find("material.texData.data()") == std::string::npos &&

@@ -13,6 +13,7 @@
 #include "UMeshComponent.h"
 #include "UScene.h"
 #include "UWorld.h"
+#include "FTransform.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 
@@ -53,17 +54,65 @@ FResolvedRenderMaterial ResolveMaterial(const Material& material)
     result.transmittanceColor = optics.transmittanceColor;
     result.transmittanceDistance = optics.transmittanceDistance;
     result.castRayTracedShadows = optics.castRayTracedShadows;
+    result.twoSided = material.twoSided;
     result.runtimeRevision = material.RuntimeRevision();
     result.diffuseTexturePath = material.diffuseTexPath;
     return result;
 }
 } // namespace
 
+namespace
+{
+void UpdateBounds(FRenderMeshInstance& instance)
+{
+    if (!instance.mesh) return;
+    instance.boundsRevision = instance.mesh->GeometryRevision();
+    instance.hasBounds = !instance.mesh->vertices.empty();
+    if (!instance.hasBounds) return;
+    instance.boundsMin = instance.boundsMax = instance.mesh->vertices.front().position;
+    for (const auto& vertex : instance.mesh->vertices) {
+        instance.boundsMin = glm::min(instance.boundsMin, vertex.position);
+        instance.boundsMax = glm::max(instance.boundsMax, vertex.position);
+    }
+}
+}
+
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    if (!instance.hasBounds) return true;
+    ACamera viewCamera;
+    viewCamera.eye = camera.eye; viewCamera.u = camera.right; viewCamera.v = camera.up;
+    viewCamera.w = camera.backward;
+    const float nearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
+    const glm::mat4 clipMatrix = -FTransform::MakeProjFCG(camera.left, camera.rightPlane,
+        camera.bottom, camera.top, -nearDistance, -1000.0f) *
+        FTransform::MakeView(viewCamera) * instance.modelTransform;
+    glm::vec4 corners[8];
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 point((i & 1) ? instance.boundsMax.x : instance.boundsMin.x,
+            (i & 2) ? instance.boundsMax.y : instance.boundsMin.y,
+            (i & 4) ? instance.boundsMax.z : instance.boundsMin.z);
+        corners[i] = clipMatrix * glm::vec4(point, 1.0f);
+        corners[i].z = -corners[i].z;
+    }
+    for (int plane = 0; plane < 6; ++plane) {
+        bool outside = true;
+        for (const auto& p : corners) {
+            const float coordinate = plane < 2 ? p.x : plane < 4 ? p.y : p.z;
+            const float distance = p.w + ((plane & 1) ? -coordinate : coordinate);
+            if (!std::isfinite(distance) || distance >= -0.0001f) { outside = false; break; }
+        }
+        if (outside) return false;
+    }
+    return true;
+}
+
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
 {
     FRenderMeshInstance instance;
     instance.mesh = component.mesh;
     if (!component.mesh) return instance;
+    UpdateBounds(instance);
     if (const Material* material = component.EffectiveOverride()) {
         instance.materialOverride = ResolveMaterial(*material);
         instance.materialOverrideKind = component.sharedMaterial ? ERenderMaterialOverrideKind::SharedMaterial : ERenderMaterialOverrideKind::ComponentOverride;
@@ -108,11 +157,15 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
         };
         instance.modelTransform = transform;
         instance.normalTransform = normal;
+        if (instance.mesh && instance.boundsRevision != instance.mesh->GeometryRevision()) UpdateBounds(instance);
         if (instance.materialOverride) instance.materialOverrideIdentity = identityFor(*instance.materialOverride);
         instance.materialSlotIdentities.clear();
         for (const auto& slot : instance.materialSlots) instance.materialSlotIdentities.push_back(identityFor(slot));
         instance.shadingModel = shading;
         instance.objectIdentity = nextObjectIdentity++;
+        instance.rasterVisible = IsRenderMeshVisible(result.camera, instance);
+        if (instance.rasterVisible) result.visibleMeshIndices.push_back(result.meshes.size());
+        else ++result.culledInstances;
         result.meshes.push_back(std::move(instance));
     };
     if (const FScene* renderScene = world.GetRenderScene()) {

@@ -169,8 +169,8 @@ UMesh* UMesh::GenerateCube(const glm::vec3& h)
         m->vertices.push_back({ c + U + V, f.n, {1.0f, 1.0f} });
         m->vertices.push_back({ c - U + V, f.n, {0.0f, 1.0f} });
 
-        m->indices.push_back(base + 0); m->indices.push_back(base + 1); m->indices.push_back(base + 2);
-        m->indices.push_back(base + 0); m->indices.push_back(base + 2); m->indices.push_back(base + 3);
+        m->indices.push_back(base + 0); m->indices.push_back(base + 2); m->indices.push_back(base + 1);
+        m->indices.push_back(base + 0); m->indices.push_back(base + 3); m->indices.push_back(base + 2);
         base += 4;
     }
     m->FinalizeGeometry();
@@ -194,7 +194,7 @@ UMesh* UMesh::GeneratePlane(const glm::vec2& size)
         { { sx, 0.0f,  sz}, n, {1.0f, 1.0f} },
         { {-sx, 0.0f,  sz}, n, {0.0f, 1.0f} },
     };
-    m->indices = { 0, 1, 2, 0, 2, 3 };
+    m->indices = { 0, 2, 1, 0, 3, 2 };
     m->FinalizeGeometry();
     return m;
 }

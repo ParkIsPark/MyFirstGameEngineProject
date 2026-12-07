@@ -91,6 +91,7 @@ struct FWorldRendererStats
     // Current live ownership, refreshed by Stats(); target is independently
     // owned by the caller and exposes FRenderTarget::OwnedAttachmentCount().
     std::size_t residentGeometryResources = 0;
+    std::size_t culledInstances = 0;
     std::size_t liveGBufferTextures = 0;
     std::size_t liveGBufferFramebuffers = 0;
     std::size_t liveMaterialTextures = 0;

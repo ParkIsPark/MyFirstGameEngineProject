@@ -16,6 +16,7 @@
 #include "UGPUMeshCache.h"
 #include "UWorld.h"
 
+#include <GL/glew.h>
 #include <algorithm>
 #include <array>
 #include <iostream>
@@ -27,6 +28,7 @@
 
 namespace
 {
+struct FForwardSceneTextures { FRDGTextureHandle SceneColorHDR; FRDGTextureHandle SceneDepth; };
 struct FSceneTextures {
     FRDGTextureHandle GBuffer[8];
     FRDGTextureHandle SceneDepth;
@@ -100,28 +102,7 @@ public:
         }
         FPassContext frame{request, generation};
         if (UseDeferredGraph(request)) return BuildDeferredPhongGraph(frame);
-        pool_.BeginFrame(generation);
-        std::array<FRHITexture*,9> pooled{};
-        try {
-            for (unsigned i=0;i<8;++i) pooled[i]=pool_.Acquire(*device_,UHardwareGBuffer::PooledColorDesc(i,request.internalWidth,request.internalHeight));
-            pooled[8]=pool_.Acquire(*device_,UHardwareGBuffer::PooledDepthDesc(request.internalWidth,request.internalHeight));
-            if (!gbuffer_.BindPooled(pooled.data(),pooled[8],request.internalWidth,request.internalHeight,generation)) throw std::runtime_error("G-buffer pool binding failed");
-        } catch (const std::exception& e) { for (auto* t:pooled) if(t) pool_.Release(t); LogFailure(e.what()); return false; }
-        struct FRelease { FRDGResourcePool& pool; std::array<FRHITexture*,9>& textures; ~FRelease() { for (auto* t:textures) if(t) pool.Release(t); } } release{pool_,pooled};
-        frame.ownedCommands = std::make_unique<FOpenGLCommandList>(generation);
-        frame.commands = frame.ownedCommands.get();
-        for (ERenderPass pass : request.passPlan) {
-            bool ok = false;
-            switch (pass) {
-            case ERenderPass::DepthPrePass: ok = RunDepthPrePass(frame); break;
-            case ERenderPass::HardwareGBuffer: ok = RunBasePass(frame); break;
-            case ERenderPass::RasterLighting: ok = RunLighting(frame); break;
-            case ERenderPass::RayTracedEffects: frame.ownedCommands.reset(); frame.commands=nullptr; ok = RunRayEffects(frame); break;
-            case ERenderPass::Composite: ok = RunComposite(frame); break;
-            }
-            if (!ok) return false;
-        }
-        return true;
+        return BuildForwardGraph(frame);
     }
 
 private:
@@ -129,7 +110,6 @@ private:
         const FWorldRenderRequest& request;
         std::uint64_t generation;
         std::string diagnostic;
-        std::unique_ptr<FOpenGLCommandList> ownedCommands;
         FRHICommandList* commands = nullptr;
         FRasterLightingOutput rasterOutput;
         FRayEffectOutputs rayOutputs;
@@ -180,19 +160,28 @@ private:
         graph.AddPass("RayEffects",&ray,ERDGPassFlags::NoCommandList|ERDGPassFlags::NeverCull,[this,f]() { f->commands=nullptr; if(!RunRayEffects(*f)) throw std::runtime_error("RayEffects failed"); });
     }
     void AddCompositePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle output) {
-        FRDGPassParameters composite, present;
+        FRDGPassParameters composite;
         composite.accesses.push_back({scene.GBuffer[0],ERDGAccess::Read});
         // Raster lighting's emissive output aliases this G-buffer texture.
         composite.accesses.push_back({scene.GBuffer[7],ERDGAccess::Read});
         composite.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
-        present.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Read});
-        present.accesses.push_back({output,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("Composite",&composite,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
             if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
         });
-        graph.AddPass("Present",&present,ERDGPassFlags::NoCommandList,[this,f]() {
-            if (!presentation_.Present(f->presentationInput,f->request.target,f->request.quality,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Present failed"); }
+        AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
+    }
+    void AddPresentPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr, FRDGTextureHandle output, bool forward) {
+        FRDGPassParameters present;
+        present.accesses.push_back({hdr,ERDGAccess::Read});
+        present.accesses.push_back({output,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
+        auto* f=&frame; auto* g=&graph;
+        graph.AddPass(forward ? "Composite" : "Present",&present,ERDGPassFlags::NoCommandList,[this,f,g,hdr,forward]() {
+            if (forward) { auto* texture=g->GetTexture(hdr); f->presentationInput={texture->NativeHandle(),texture->Desc().width,texture->Desc().height,true}; }
+            const bool ok = forward
+                ? presentation_.Present(f->presentationInput,f->request.target,f->request.quality,f->request.internalWidth,f->request.internalHeight,&f->diagnostic)
+                : presentation_.Present(f->presentationInput,f->request.target,f->request.quality,&f->diagnostic);
+            if (!ok) { LogFailure(f->diagnostic); throw std::runtime_error("Present failed"); }
             ++stats_.compositePasses;
         });
     }
@@ -217,6 +206,59 @@ private:
             if (dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([generation=frame.generation]() -> std::unique_ptr<FRHICommandList> { return std::make_unique<FOpenGLCommandList>(generation); });
             return true;
+        } catch(const std::exception& e) { LogFailure(e.what()); return false; }
+    }
+    bool BuildForwardGraph(FPassContext& frame) {
+        const auto& request=frame.request;
+        try {
+            GLint maxTextureSize=0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE,&maxTextureSize);
+            const auto validSize=ResolveInternalRenderSize(request.internalWidth,request.internalHeight,1,maxTextureSize);
+            if (!validSize.width || !validSize.height) {
+                LogFailure("Forward HDR output exceeds GL_MAX_TEXTURE_SIZE");
+                return false;
+            }
+            FRDGBuilder graph(*device_,pool_,frame.generation);
+            FRHITextureDesc color; color.width=request.internalWidth; color.height=request.internalHeight; color.format=ERHIPixelFormat::RGBA16F; color.renderTarget=true;
+            color.minFilter=ERHITextureFilter::Linear; color.magFilter=ERHITextureFilter::Linear;
+            FRHITextureDesc depthDesc; depthDesc.width=request.internalWidth; depthDesc.height=request.internalHeight; depthDesc.format=ERHIPixelFormat::Depth24; depthDesc.depthStencil=true;
+            FForwardSceneTextures scene{graph.CreateTexture(color,"ForwardSceneColorHDR"),graph.CreateTexture(depthDesc,"SceneDepth")};
+            FRHITextureDesc defaultDesc; defaultDesc.width=request.target.Width(); defaultDesc.height=request.target.Height();
+            FOpenGLExternalTexture defaultTarget(defaultDesc,0); auto* target=request.target.ColorResource() ? request.target.ColorResource() : &defaultTarget;
+            auto output=graph.RegisterExternalTexture(target,"Viewport");
+            FRDGPassParameters depth,background,base,debug;
+            depth.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Clear,ERHIStoreOp::Store});
+            background.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
+            background.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+            base.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
+            // Translucent surfaces use depth writes after the opaque equal-depth phase.
+            base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
+            debug=background;
+            auto* f=&frame; auto* g=&graph;
+            graph.AddPass("DepthPrePass",&depth,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
+                meshCache_.BeginFrame();
+                if (!lighting_.PrepareEnvironment(f->request.scene,f->generation,&f->diagnostic) ||
+                    !rasterizer_.RenderDepthPrePass(f->request.scene,meshCache_,*g->GetTexture(scene.SceneDepth),f->generation,*device_,commands,f->request.quality.depthView,&f->diagnostic)) {
+                    meshCache_.ReleaseUnused(); LogFailure(f->diagnostic); throw std::runtime_error("Forward depth failed");
+                }
+                if (f->request.quality.depthView) meshCache_.ReleaseUnused();
+            });
+            if (!request.quality.depthView) {
+            graph.AddPass("ForwardBackground",&background,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
+                if (!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture(),false,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Forward background failed"); }
+            });
+            graph.AddPass("ForwardBasePass",&base,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
+                bool ok=rasterizer_.RenderForwardBasePass(f->request.scene,f->request.quality,meshCache_,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture(),f->generation,*device_,commands,&f->diagnostic);
+                meshCache_.ReleaseUnused(); if(!ok) { LogFailure(f->diagnostic); throw std::runtime_error("Forward base failed"); }
+            });
+            }
+            if(request.quality.depthView) graph.AddPass("DepthView",&debug,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
+                if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentTexture(),true,*device_,commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }
+            });
+            AddPresentPass(graph,frame,scene.SceneColorHDR,output,true);
+            const auto dump=graph.Dump(); if(dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
+            graph.Execute([generation=frame.generation]() -> std::unique_ptr<FRHICommandList> { return std::make_unique<FOpenGLCommandList>(generation); });
+            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0; return true;
         } catch(const std::exception& e) { LogFailure(e.what()); return false; }
     }
     void LogFailure(const std::string& diagnostic) const {
@@ -282,26 +324,6 @@ private:
                 frame.rayOutputs = reconstructed;
             else { reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic); }
         }
-        return true;
-    }
-    bool RunComposite(FPassContext& frame) {
-        const auto& request = frame.request;
-        if (!presentation_.Resize(request.internalWidth, request.internalHeight, frame.generation, &frame.diagnostic)) {
-            LogFailure(frame.diagnostic); return false;
-        }
-        frame.ownedCommands.reset(); frame.commands=nullptr;
-        FRenderOutputView presentationInput;
-        if (request.quality.depthView) presentationInput = frame.rasterOutput.environmentAmbientTarget;
-        else {
-            FOpenGLCommandList commands(frame.generation);
-            if (!presentation_.CompositeHDR(gbuffer_, frame.rasterOutput, frame.rayOutputs, request.quality, presentationInput, *device_, commands, &frame.diagnostic)) {
-                LogFailure(frame.diagnostic); return false;
-            }
-        }
-        if (!presentation_.Present(presentationInput, request.target, request.quality, &frame.diagnostic)) {
-            LogFailure(frame.diagnostic); return false;
-        }
-        ++stats_.compositePasses;
         return true;
     }
 
@@ -467,9 +489,10 @@ bool FSceneRenderer::Render(UWorld& world,
     if (!executor_ || !target.IsValidForContext(generation)) return false;
 
     const FRenderScene scene = ExtractRenderScene(world, camera, viewOptions);
+    stats_.culledInstances = scene.culledInstances;
     FRenderFeatures normalized = features;
     normalized.hardwareRaster = true;
-    if (scene.shadingModel != ERenderShadingModel::Phong) normalized.rayTracing = false;
+    if (scene.shadingModel != ERenderShadingModel::Phong || quality.depthView) normalized.rayTracing = false;
     FRenderFeatures effective = normalized;
     if (!backendSelection.rayTracingEnabled) effective.rayTracing = false;
     const std::vector<ERenderPass> passPlan = BuildRenderPipelinePlan(effective);

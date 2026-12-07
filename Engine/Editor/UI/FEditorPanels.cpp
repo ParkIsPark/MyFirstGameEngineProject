@@ -499,6 +499,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     if (MatchesDetail("Blend Mode")) { blendChanged = ImGui::Combo("Blend Mode", &blendMode, blendModes, 2); track(blendChanged); }
     if (blendChanged)
         edited.blendMode = blendMode == 1 ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Opaque;
+    if (MatchesDetail("Two Sided")) track(ImGui::Checkbox("Two Sided", &edited.twoSided));
 
     ImGui::BeginDisabled(edited.blendMode != EMaterialBlendMode::Translucent);
     if (MatchesDetail("Opacity")) track(ImGui::SliderFloat("Opacity", &edited.opacity, 0.0f, 1.0f));

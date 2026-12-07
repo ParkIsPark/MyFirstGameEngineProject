@@ -57,7 +57,9 @@ void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
     if(d.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     glDepthFunc(d.depthCompare==ERHIDepthCompare::Equal ? GL_EQUAL : d.depthCompare==ERHIDepthCompare::Always ? GL_ALWAYS : GL_LESS);
     glDepthMask(d.depthWrite ? GL_TRUE : GL_FALSE); glDepthRange(0.0,1.0);
-    glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_STENCIL_TEST);
+    if (d.cullMode==ERHICullMode::Back) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); } else glDisable(GL_CULL_FACE);
+    glFrontFace(d.frontFace==ERHIFrontFace::CCW ? GL_CCW : GL_CW);
+    glDisable(GL_SCISSOR_TEST); glDisable(GL_RASTERIZER_DISCARD); glDisable(GL_STENCIL_TEST);
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE); glDisable(GL_FRAMEBUFFER_SRGB); glDisable(GL_DITHER);
     glDisable(GL_PRIMITIVE_RESTART); glDisable(GL_DEPTH_CLAMP); glDisable(GL_POLYGON_OFFSET_FILL);
     glPolygonMode(GL_FRONT_AND_BACK,d.polygonMode==ERHIPolygonMode::Line ? GL_LINE : GL_FILL);

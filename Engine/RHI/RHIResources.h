@@ -62,6 +62,8 @@ struct FRHIGraphicsPipelineDesc
     ERHIDepthCompare depthCompare = ERHIDepthCompare::Less;
     std::array<unsigned char, 8> colorWriteMask = {{15,15,15,15,15,15,15,15}};
     ERHIPolygonMode polygonMode = ERHIPolygonMode::Fill;
+    ERHICullMode cullMode = ERHICullMode::None;
+    ERHIFrontFace frontFace = ERHIFrontFace::CCW;
 };
 class FRHIGraphicsPipeline
 {

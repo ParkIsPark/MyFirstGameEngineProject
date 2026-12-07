@@ -66,6 +66,7 @@ int main()
     requireChange([](FRenderScene& s) { s.camera.fovDegrees += 1.0f; });
     requireChange([](FRenderScene& s) { s.meshes[0].modelTransform[3][1] += 1.0f; });
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].albedo.x += 0.1f; });
+    requireChange([](FRenderScene& s) { s.materialsByIdentity[0].twoSided = true; });
     requireChange([](FRenderScene& s) { ++s.materialsByIdentity[0].runtimeRevision; });
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].diffuseTexturePath += ".other"; });
     requireChange([](FRenderScene& s) { s.pointLights[0].worldPosition.x += 1.0f; });

@@ -465,9 +465,18 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
                                       const FRenderQuality& quality,
                                       std::string* diagnostic)
 {
+    return Present(hdrInput, outputTarget, quality, width_, height_, diagnostic);
+}
+
+bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
+                                      FRenderTarget& outputTarget,
+                                      const FRenderQuality& quality,
+                                      int expectedWidth, int expectedHeight,
+                                      std::string* diagnostic)
+{
     if (!IsReady() || contextGeneration_ != outputTarget.ContextGeneration() ||
         !outputTarget.IsValidForContext(contextGeneration_) ||
-        !MatchesSize(hdrInput, width_, height_))
+        !MatchesSize(hdrInput, expectedWidth, expectedHeight))
     {
         if (diagnostic) *diagnostic = "Hybrid presentation rejected invalid input/target/context";
         return false;
@@ -481,6 +490,7 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
     glBindVertexArray(fullscreenVAO_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(hdrInput.identity));
+
     glBindSampler(0, 0);
     glUniform1f(presentationExposure_, quality.exposureEV);
     glUniform1i(presentationDepthView_, quality.depthView ? 1 : 0);

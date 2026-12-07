@@ -1889,6 +1889,30 @@ public:
             lighting.UnshadowedDirectTexture();
         GLint maximumTextureSize = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
+        {
+            FOpenGLDevice device(ContextGeneration());
+            FRHITextureDesc oversized; oversized.width = maximumTextureSize + 1; oversized.height = 1;
+            GLint priorTexture = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &priorTexture);
+            const auto failedTexture = device.CreateTexture(oversized);
+            GLint restoredTexture = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &restoredTexture);
+            check("RHI oversized texture returns no wrapper and restores binding",
+                  !failedTexture && restoredTexture == priorTexture && glGetError() == GL_NO_ERROR);
+        }
+        {
+            UWorld oversizedWorld;
+            oversizedWorld.GetScene().shadingModel = 0;
+            FSceneRenderer oversizedRenderer; oversizedRenderer.Init();
+            const auto allocationsBefore = oversizedRenderer.Stats().primaryResourceAllocations;
+            FRenderTarget oversizedTarget = FRenderTarget::DefaultFramebuffer(maximumTextureSize / 2 + 1, 450, ContextGeneration());
+            FRenderQuality oversizedQuality; oversizedQuality.ssaa = 2;
+            FRenderFeatures oversizedFeatures;
+            FBackendSelection oversizedSelection;
+            const bool rejected = !oversizedRenderer.Render(oversizedWorld, oversizedWorld.GetCamera(), oversizedTarget,
+                oversizedFeatures, oversizedQuality, oversizedSelection, ContextGeneration());
+            check("forward SSAA2 over-limit size is rejected before graph allocation",
+                  rejected && oversizedRenderer.Stats().primaryResourceAllocations == allocationsBefore);
+            oversizedRenderer.Shutdown();
+        }
         check("failed lighting resize preserves both committed HDR targets",
               !lighting.Resize(maximumTextureSize + 1, 48, ContextGeneration(),
                                &diagnostic) &&

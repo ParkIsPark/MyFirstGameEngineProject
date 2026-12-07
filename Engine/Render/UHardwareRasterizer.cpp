@@ -66,13 +66,18 @@ std::vector<const FRenderMeshInstance*> FrontToBack(const FRenderScene& scene)
 {
     std::vector<const FRenderMeshInstance*> result;
     result.reserve(scene.meshes.size());
-    for (const auto& instance : scene.meshes) result.push_back(&instance);
+    for (const auto& instance : scene.meshes) if (instance.rasterVisible) result.push_back(&instance);
     std::stable_sort(result.begin(), result.end(), [&](const auto* a, const auto* b) {
         const glm::vec3 da = glm::vec3(a->modelTransform[3]) - scene.camera.eye;
         const glm::vec3 db = glm::vec3(b->modelTransform[3]) - scene.camera.eye;
         return glm::dot(da, da) < glm::dot(db, db);
     });
     return result;
+}
+std::size_t CullVariant(const FRenderMeshInstance& instance, const FResolvedRenderMaterial& material)
+{
+    if (material.twoSided) return 2;
+    return glm::determinant(glm::mat3(instance.modelTransform)) < 0.0f ? 1u : 0u;
 }
 void SceneMatrices(const FRenderScene& scene, glm::mat4& view, glm::mat4& projection)
 {
@@ -232,10 +237,27 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Global shader map unavailable" : error; contextGeneration_=0; device_=nullptr; return false; }
     TShaderRef<FDepthShader> depth(*map); TShaderRef<FBaseShader> base(*map);
     if (!depth || !base) { if (diagnostic) *diagnostic="Raster shaders unavailable"; contextGeneration_=0; device_=nullptr; return false; }
-    depthPipeline_=&depth.Pipeline(); opaquePipeline_=&base.Pipeline();
-    auto translucent=FBaseShader::Description(); translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
-    translucentPipeline_=device.GetOrCreatePipeline(translucent,error);
-    if (!translucentPipeline_) { if (diagnostic) *diagnostic=error; depthPipeline_=opaquePipeline_=nullptr; contextGeneration_=0; device_=nullptr; return false; }
+    TShaderRef<FForwardShader> forward(*map);
+    if (!forward) { if (diagnostic) *diagnostic="Forward shader unavailable"; contextGeneration_=0; device_=nullptr; return false; }
+    const auto variants=[&](FRHIGraphicsPipelineDesc desc, std::array<FRHIGraphicsPipeline*,3>& result) {
+        desc.cullMode=ERHICullMode::Back; desc.frontFace=ERHIFrontFace::CCW;
+        result[0]=device.GetOrCreatePipeline(desc,error);
+        desc.frontFace=ERHIFrontFace::CW; result[1]=device.GetOrCreatePipeline(desc,error);
+        desc.cullMode=ERHICullMode::None; desc.frontFace=ERHIFrontFace::CCW;
+        result[2]=device.GetOrCreatePipeline(desc,error);
+        return result[0] && result[1] && result[2];
+    };
+    auto depthDesc=FDepthShader::Description(); auto forwardDepth=depthDesc; forwardDepth.colorFormats.clear();
+    auto baseDesc=FBaseShader::Description(); auto translucent=baseDesc; translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
+    auto forwardDesc=FForwardShader::Description(); auto forwardTranslucent=forwardDesc; forwardTranslucent.depthWrite=true; forwardTranslucent.depthCompare=ERHIDepthCompare::Less;
+    if (!variants(depthDesc,depthVariants_) || !variants(forwardDepth,forwardDepthVariants_) ||
+        !variants(baseDesc,opaqueVariants_) || !variants(translucent,translucentVariants_) ||
+        !variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)) {
+        if (diagnostic) *diagnostic=error; contextGeneration_=0; device_=nullptr; return false;
+    }
+    depthPipeline_=depthVariants_[0]; forwardDepthPipeline_=forwardDepthVariants_[0];
+    opaquePipeline_=opaqueVariants_[0]; translucentPipeline_=translucentVariants_[0];
+    forwardOpaquePipeline_=forwardOpaqueVariants_[0]; forwardTranslucentPipeline_=forwardTranslucentVariants_[0];
     program_=opaquePipeline_->NativeHandle(); depthProgram_=depthPipeline_->NativeHandle();
     if (diagnostic) diagnostic->clear(); return true;
 }
@@ -243,7 +265,8 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
 void UHardwareRasterizer::Shutdown() noexcept
 {
     ClearMaterialTextures();
-    program_=depthProgram_=0; depthPipeline_=opaquePipeline_=translucentPipeline_=nullptr;
+    program_=depthProgram_=0; depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
+    depthVariants_={}; forwardDepthVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
 
@@ -384,12 +407,25 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
                                               UHardwareGBuffer& gbuffer, std::uint64_t generation,
                                               FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
+    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) { if(diagnostic) *diagnostic="Hardware depth G-buffer or context is invalid"; return false; }
+    return RenderDepthToPass(scene,cache,GeometryPass(gbuffer,true),generation,device,commands,false,diagnostic);
+}
+bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMeshCache& cache, FRHITexture& depth,
+                                              std::uint64_t generation, FRHIDevice& device, FRHICommandList& commands, bool includeTranslucent, std::string* diagnostic)
+{
+    FRHIRenderPassDesc pass; pass.width=depth.Desc().width; pass.height=depth.Desc().height;
+    pass.depth.texture=&depth; pass.depth.load=ERHILoadOp::Clear;
+    return RenderDepthToPass(scene,cache,pass,generation,device,commands,includeTranslucent,diagnostic);
+}
+bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshCache& cache, const FRHIRenderPassDesc& pass,
+                                            std::uint64_t generation, FRHIDevice& device, FRHICommandList& commands, bool includeTranslucent, std::string* diagnostic)
+{
     if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
-    if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
-        if(diagnostic) *diagnostic="Hardware depth G-buffer or context is invalid"; return false;
-    }
+    if (!generation || generation!=ActiveRenderTargetContextGeneration()) { if(diagnostic) *diagnostic="Hardware depth context is invalid"; return false; }
     cache.SetDevice(&device);
-    commands.BeginRenderPass(GeometryPass(gbuffer,true)); FEndPass end{commands}; commands.SetPipeline(*depthPipeline_);
+    commands.BeginRenderPass(pass); FEndPass end{commands};
+    if (pass.colors.empty()) commands.SetPipeline(*forwardDepthPipeline_);
+    else commands.SetPipeline(*depthPipeline_);
     FDepthShader::FParameters params; SceneMatrices(scene,params.uView,params.uProjection);
     TShaderRef<FDepthShader> shader(*device.GlobalShaderMap());
     try {
@@ -398,7 +434,6 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
             const auto& resource=cache.Acquire(*instance->mesh,generation);
             if(!resource.vao || !resource.indexCount) continue;
             BindMesh(commands,*instance->mesh->RenderData()); params.uModel=instance->modelTransform;
-            commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
             const std::size_t count=resource.indexCount/3;
             const bool mapped=instance->triangleMaterialSlots && instance->triangleMaterialSlotCount>=count;
             for(std::size_t first=0;first<count;) {
@@ -407,8 +442,13 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
                 if(mapped) while(endTriangle<count && (*instance->triangleMaterialSlots)[endTriangle]==slot) ++endTriangle;
                 else endTriangle=count;
                 std::uint32_t identity=0;
-                if(MaterialFor(*instance,slot,identity).blendMode==EMaterialBlendMode::Opaque)
+                const auto& material=MaterialFor(*instance,slot,identity);
+                if(includeTranslucent || material.blendMode==EMaterialBlendMode::Opaque) {
+                    auto& variants=pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
+                    auto& pipeline=*variants[CullVariant(*instance,material)];
+                    commands.SetPipeline(pipeline); commands.SetParameters(pipeline,&params,shader.Layout());
                     commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
+                }
                 first=endTriangle;
             }
         }
@@ -419,15 +459,36 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                                          UGPUMeshCache& cache, UHardwareGBuffer& gbuffer, std::uint64_t generation,
                                          FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
+    if (!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) { if(diagnostic) *diagnostic="Hardware raster G-buffer or context is invalid"; return false; }
+    return RenderBaseToPass(scene,quality,cache,GeometryPass(gbuffer,false),0,false,generation,device,commands,diagnostic);
+}
+bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
+                                                FRHITexture& color, FRHITexture& depth, unsigned sky, std::uint64_t generation,
+                                                FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+{
+    FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
+    FRHIColorAttachment attachment; attachment.texture=&color; attachment.load=ERHILoadOp::Load; pass.colors.push_back(attachment);
+    pass.depth.texture=&depth; pass.depth.load=ERHILoadOp::Load;
+    return RenderBaseToPass(scene,quality,cache,pass,sky,true,generation,device,commands,diagnostic);
+}
+bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
+                                           const FRHIRenderPassDesc& pass, unsigned sky, bool forward, std::uint64_t generation,
+                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+{
     if ((!program_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
-    if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
-        if(diagnostic) *diagnostic="Hardware raster G-buffer or context is invalid"; return false;
-    }
+    if (!generation || generation!=ActiveRenderTargetContextGeneration()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
     cache.SetDevice(&device);
-    commands.BeginRenderPass(GeometryPass(gbuffer,false)); FEndPass end{commands}; commands.SetPipeline(*opaquePipeline_);
+    commands.BeginRenderPass(pass); FEndPass end{commands};
+    if (forward) commands.SetPipeline(*forwardOpaquePipeline_);
+    else commands.SetPipeline(*opaquePipeline_);
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
-    FBaseShader::FParameters params; params.uEye=scene.camera.eye;
+    FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; params.uEye=scene.camera.eye;
+    FOpenGLExternalTexture environmentTexture(FRHITextureDesc{},sky);
+    forwardParams.uSky=&environmentTexture; forwardParams.uHasSky=sky ? 1 : 0;
+    forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
+    forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
+    forwardParams.uAmbientStrength=quality.ambientStrength;
     const int lights=std::min<int>(pointLightLimit_,static_cast<int>(scene.pointLights.size()));
     params.uPointLightCount=lights;
     for(int i=0;i<lights;++i) {
@@ -436,13 +497,14 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
     }
     SceneMatrices(scene,params.uView,params.uProjection);
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
+    TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
     FRHITextureDesc emptyDesc; FOpenGLExternalTexture emptyTexture(emptyDesc,0);
     try {
         const auto sorted=FrontToBack(scene); bool hasTranslucent=false;
         for(int phase=0;phase<2 && (phase==0 || hasTranslucent);++phase)
-        for(std::size_t index=0;index<scene.meshes.size();++index) {
+        for(std::size_t index=0;index<(phase==0 ? sorted.size() : scene.meshes.size());++index) {
             const auto& instance=phase==0 ? *sorted[index] : scene.meshes[index];
-            if(!instance.mesh || !ValidMesh(*instance.mesh)) continue;
+            if(!instance.rasterVisible || !instance.mesh || !ValidMesh(*instance.mesh)) continue;
             const auto& resource=cache.Acquire(*instance.mesh,generation); if(!resource.vao || !resource.indexCount) continue;
             BindMesh(commands,*instance.mesh->RenderData());
             params.uModel=instance.modelTransform; params.uNormalTransform=instance.normalTransform;
@@ -458,7 +520,8 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                 const bool opaque=material.blendMode==EMaterialBlendMode::Opaque;
                 if(phase==0 && !opaque) hasTranslucent=true;
                 if(opaque!=(phase==0)) { first=endTriangle; continue; }
-                FRHIGraphicsPipeline& pipeline=opaque ? *opaquePipeline_ : *translucentPipeline_;
+                auto& variants=forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
+                FRHIGraphicsPipeline& pipeline=*variants[CullVariant(instance,material)];
                 commands.SetPipeline(pipeline);
                 FRHITexture* texture=nullptr; std::string error;
                 if(!ResolveMaterialTexture(material.source,generation,quality.anisotropy,texture,device,commands,error)) {
@@ -466,7 +529,8 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                 }
                 UploadMaterial(instance,material,identity,texture,params);
                 if (!params.uDiffuseTexture) params.uDiffuseTexture=&emptyTexture;
-                commands.SetParameters(pipeline,&params,shader.Layout());
+                if (forward) commands.SetParameters(pipeline,&forwardParams,forwardShader.Layout());
+                else commands.SetParameters(pipeline,&params,shader.Layout());
                 commands.DrawIndexed(static_cast<std::uint32_t>((endTriangle-first)*3),static_cast<std::uint32_t>(first*3));
                 ++indexedDrawCalls_; first=endTriangle;
             }
@@ -475,4 +539,24 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
     ReleaseUnusedMaterialTextures(); std::string error;
     if(!commands.CheckError("Hardware raster geometry",error)) { if(diagnostic) *diagnostic=error; return false; }
     if(diagnostic) diagnostic->clear(); return true;
+}
+
+bool UHardwareRasterizer::RenderForwardBackground(const FRenderScene& scene, const FRenderQuality&, FRHITexture& color,
+                                                   FRHITexture& depth, unsigned sky, bool depthView,
+                                                   FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+{
+    auto* map=device.GlobalShaderMap(); if (!map) { if(diagnostic) *diagnostic="Forward shader map unavailable"; return false; }
+    TShaderRef<FForwardBackgroundShader> shader(*map); if(!shader) { if(diagnostic) *diagnostic="Forward background shader unavailable"; return false; }
+    FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
+    FRHIColorAttachment attachment; attachment.texture=&color; attachment.load=ERHILoadOp::DontCare; pass.colors.push_back(attachment);
+    commands.BeginRenderPass(pass); FEndPass end{commands}; commands.SetPipeline(shader.Pipeline());
+    FOpenGLExternalTexture env(FRHITextureDesc{},sky); FForwardBackgroundShader::FParameters p;
+    p.uSky=&env; p.uDepth=&depth; p.uHasSky=sky ? 1 : 0; p.uDepthView=depthView ? 1 : 0;
+    p.uCameraRight=scene.camera.right; p.uCameraUp=scene.camera.up; p.uCameraBackward=scene.camera.backward;
+    p.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
+    p.uNearDistance=std::max(scene.camera.nearDistance,0.0001f); p.uSkyHorizon=scene.environment.horizon;
+    p.uSkyZenith=scene.environment.zenith; p.uSkyExponent=scene.environment.exponent;
+    commands.SetParameters(shader.Pipeline(),&p,shader.Layout()); commands.Draw(3);
+    std::string error; if(!commands.CheckError("Forward background",error)) { if(diagnostic) *diagnostic=error; return false; }
+    return true;
 }

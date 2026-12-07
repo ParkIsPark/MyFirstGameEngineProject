@@ -47,6 +47,7 @@ struct FResolvedRenderMaterial
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
+    bool twoSided = false;
     std::uint64_t runtimeRevision = 0;
     std::string diffuseTexturePath;
 };
@@ -61,6 +62,11 @@ enum class ERenderMaterialOverrideKind
 struct FRenderMeshInstance
 {
     const UMesh* mesh = nullptr;
+    glm::vec3 boundsMin = glm::vec3(0.0f);
+    glm::vec3 boundsMax = glm::vec3(0.0f);
+    std::uint64_t boundsRevision = 0;
+    bool hasBounds = false;
+    bool rasterVisible = true;
     glm::mat4 modelTransform = glm::mat4(1.0f);
     glm::mat3 normalTransform = glm::mat3(1.0f);
     // Component-wide shared/override material. Empty means the mesh's
@@ -104,6 +110,9 @@ struct FRenderScene
     FRenderCamera camera;
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::vector<FRenderMeshInstance> meshes;
+    // Raster-only visibility; meshes retains the complete ray input.
+    std::vector<std::size_t> visibleMeshIndices;
+    std::size_t culledInstances = 0;
     // Dense scalar-only material table. Identity N is stored at index N-1.
     std::vector<FResolvedRenderMaterial> materialsByIdentity;
     std::vector<FRenderPointLight> pointLights;
@@ -115,3 +124,4 @@ FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, cons
 
 class UMeshComponent;
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance);

@@ -44,6 +44,7 @@ struct Material
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
+    bool twoSided = false;
 
     // Bidirectional serialization (numeric Blinn-Phong + diffuse-texture fields).
     void Serialize(class FArchive& ar);

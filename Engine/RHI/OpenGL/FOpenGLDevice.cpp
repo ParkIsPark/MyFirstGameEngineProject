@@ -139,13 +139,22 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
 }
 std::unique_ptr<FRHITexture> FOpenGLDevice::CreateTexture(const FRHITextureDesc& d)
 {
-    if (!Current(generation_) || d.width <= 0 || d.height <= 0) return {};
+    if (!Current(generation_) || d.width <= 0 || d.height <= 0 || !DrainGLErrors()) return {};
     FPixelUnpackGuard unpack;
     GLint prior=0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &prior);
     GLuint n=0; glGenTextures(1, &n);
     if (!n) return {};
     glBindTexture(GL_TEXTURE_2D, n); const auto f=Format(d.format);
     glTexImage2D(GL_TEXTURE_2D, 0, f.internal, d.width, d.height, 0, f.external, f.type, d.initialData);
+    const GLenum error=glGetError();
+    if (error != GL_NO_ERROR) {
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prior));
+        glDeleteTextures(1, &n);
+        DrainGLErrors();
+        std::cerr << "[OpenGL] texture allocation failed " << d.width << 'x' << d.height
+                  << " (GL error " << error << ")\n";
+        return {};
+    }
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, Filter(d.minFilter));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, Filter(d.magFilter));
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Address(d.addressU));
@@ -180,7 +189,7 @@ FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
         auto& p=*e->pipeline; auto& q=p.desc;
         if (p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry == d.geometrySource) && bool(q.fragmentSource)==bool(d.fragmentSource) && (!d.fragmentSource || p.fragment == d.fragmentSource)
             && q.depthTest==d.depthTest && q.depthWrite==d.depthWrite && q.blend==d.blend && q.depthCompare==d.depthCompare
-            && q.colorWriteMask==d.colorWriteMask && q.polygonMode==d.polygonMode
+            && q.colorWriteMask==d.colorWriteMask && q.polygonMode==d.polygonMode && q.cullMode==d.cullMode && q.frontFace==d.frontFace
             && EqualLayout(q.vertexLayout,d.vertexLayout) && q.colorFormats==d.colorFormats && q.depthFormat==d.depthFormat) return &p;
     }
     for (auto& e : pipelines_) {

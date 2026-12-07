@@ -95,3 +95,26 @@ struct FCompositeShader {
     };
     DECLARE_GLOBAL_SHADER(FCompositeShader)
 };
+struct FForwardShader {
+    struct FParameters {
+        FBaseShader::FParameters base;
+        FRHITexture* uSky{};
+        int uHasSky{};
+        glm::vec3 uEnvironmentTint{}, uSkyHorizon{}, uSkyZenith{};
+        float uSkyExponent{}, uAmbientStrength{};
+    };
+    DECLARE_GLOBAL_SHADER(FForwardShader)
+};
+struct FForwardBackgroundShader {
+    struct FParameters {
+        FRHITexture* uSky{};
+        FRHITexture* uDepth{};
+        int uHasSky{}, uDepthView{};
+        glm::vec3 uCameraRight{}, uCameraUp{}, uCameraBackward{};
+        glm::vec4 uFrustum{};
+        float uNearDistance{};
+        glm::vec3 uSkyHorizon{}, uSkyZenith{};
+        float uSkyExponent{};
+    };
+    DECLARE_GLOBAL_SHADER(FForwardBackgroundShader)
+};

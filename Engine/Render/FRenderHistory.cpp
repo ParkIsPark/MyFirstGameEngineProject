@@ -64,6 +64,7 @@ void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
     hash.Float(material.refraction); hash.Vector(material.transmittanceColor);
     hash.Float(material.transmittanceDistance);
     hash.Scalar(material.castRayTracedShadows);
+    hash.Scalar(material.twoSided);
     hash.Scalar(material.runtimeRevision);
     hash.String(material.diffuseTexturePath);
     hash.Scalar(FileStamp(material.diffuseTexturePath));
