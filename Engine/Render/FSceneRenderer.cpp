@@ -91,12 +91,13 @@ public:
                                  UHardwareRasterizer& rasterizer,
                                  URasterLightingPass& lighting,
                                  UHybridPresentationPass& presentation,
+                                 FSceneRayBackendFactory& rayBackendFactory,
                                  FRayEffectsScheduler& rayEffects,
                                  URayEffectsReconstruction& reconstruction,
                                  FTemporalSequence& temporalSequence,
                                  FWorldRendererStats& stats)
         : device_(device), externalDevice_(externalDevice), framebufferAllocations_(framebufferAllocations), framebufferReleases_(framebufferReleases), pool_(pool), meshCache_(meshCache), gbuffer_(gbuffer), rasterizer_(rasterizer),
-          lighting_(lighting), presentation_(presentation), rayEffects_(rayEffects),
+          lighting_(lighting), presentation_(presentation), rayBackendFactory_(rayBackendFactory), rayEffects_(rayEffects),
           reconstruction_(reconstruction), temporalSequence_(temporalSequence),
           stats_(stats)
     {
@@ -115,6 +116,7 @@ public:
         }
         auto* device=CurrentDevice();
         if (!device || !device->IsContextActive()) throw std::runtime_error(diagnostic.empty() ? "Renderer device unavailable" : diagnostic);
+        if (!externalDevice_) rayBackendFactory_.BindGL();
         meshCache_.SetDevice(device);
         if (!rasterizer_.Init(*device,generation,&diagnostic) || !lighting_.Init(generation,*device,&diagnostic) ||
             !presentation_.Init(generation,*device,&diagnostic)) {
@@ -458,6 +460,7 @@ private:
     UHardwareRasterizer& rasterizer_;
     URasterLightingPass& lighting_;
     UHybridPresentationPass& presentation_;
+    FSceneRayBackendFactory& rayBackendFactory_;
     FRayEffectsScheduler& rayEffects_;
     URayEffectsReconstruction& reconstruction_;
     FTemporalSequence& temporalSequence_;
@@ -483,7 +486,7 @@ FSceneRenderer::FSceneRenderer()
 {
     executor_ = std::make_unique<FHardwareWorldRenderExecutor>(
         renderDevice_, comparisonDevice_, framebufferAllocationsBeforeDevice_, framebufferReleasesBeforeDevice_, *graphPool_, *hardwareMeshCache_, *hardwareGBuffer_, *hardwareRasterizer_,
-        *rasterLightingPass_, *hybridPresentationPass_, *rayEffectsScheduler_,
+        *rasterLightingPass_, *hybridPresentationPass_, *rayBackendFactory_, *rayEffectsScheduler_,
         *rayEffectsReconstruction_, *temporalSequence_, stats_);
 }
 
@@ -588,7 +591,6 @@ void FSceneRenderer::Init()
         return;
     }
     if (initialized_ || !executor_) return;
-    if (rayBackendFactory_ && !comparisonDevice_) rayBackendFactory_->BindGL();
     executor_->Init();
     initialized_ = true;
     PublishStats();

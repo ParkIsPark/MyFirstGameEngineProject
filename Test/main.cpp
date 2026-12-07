@@ -6066,7 +6066,23 @@ public:
             initialized ? "PASS" : "FAIL",
             diagnostic.empty() ? "" : ": ", diagnostic.c_str());
         backend.Shutdown();
-        return initialized ? 0 : 1;
+        UWorld world;
+        world.GetCamera().SetFOV(60, 1);
+        auto mesh = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        auto* actor = new AActor; auto* component = new UMeshComponent;
+        component->mesh = mesh.get(); actor->SetMesh(component);
+        actor->SetActorLocation(glm::vec3(0, 0, -5)); world.Spawn(actor);
+        FSceneRenderer renderer;
+        auto target = FRenderTarget::DefaultFramebuffer(8, 8, ContextGeneration());
+        FRenderFeatures features; features.rayTracing = true;
+        FRenderQuality quality;
+        const auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
+        const bool rendered = renderer.Render(world, world.GetCamera(), target, features, quality, selection, ContextGeneration());
+        const auto stats = renderer.Stats();
+        const bool implicitRay = rendered && stats.rayBackendInitializations > 0 && stats.rayBackendCalls > 0;
+        std::printf("[%s] first default-target render without Init initializes and invokes ray backend\n", implicitRay ? "PASS" : "FAIL");
+        renderer.Shutdown();
+        return initialized && implicitRay ? 0 : 1;
     }
 };
 
