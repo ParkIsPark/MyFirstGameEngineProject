@@ -9,7 +9,12 @@
 #include "FGlobalShaderMap.h"
 #include "UGPUMeshCache.h"
 #include "FImGuiVulkanRenderer.h"
+#include "FOpenGLDevice.h"
+#include "FRenderTarget.h"
+#include "FConsoleManager.h"
 #include "imgui.h"
+#include <GL/glew.h>
+#include <glm/gtc/packing.hpp>
 #include "../ThirdParty/SPIRV-Reflect/spirv_reflect.h"
 #define GLFW_DLL
 #define GLFW_INCLUDE_NONE
@@ -23,6 +28,86 @@
 #include <iostream>
 
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
+static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std::uint8_t>& bytes, std::string& error) {
+    bool called=false,ok=false;
+    device.ReadbackTexture(texture,[&](FRHIReadbackResult&& result) {called=true; ok=result.ok; bytes=std::move(result.bytes); error=std::move(result.error);});
+    device.FlushReadbacks(); return called && ok;
+}
+static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
+    int unsupportedCalls=0; FRHIReadbackResult unsupported;
+    assert(!device.RequestBackbufferReadback([&](FRHIReadbackResult&& r){++unsupportedCalls;unsupported=std::move(r);}));
+    assert(unsupportedCalls==0); device.PumpReadbacks();
+    assert(unsupportedCalls==1 && !unsupported.ok && unsupported.error.find("Task 3")!=std::string::npos);
+    const std::uint8_t rows[]={255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255,
+        255,255,255,255, 0,0,255,255, 0,255,0,255, 255,0,0,255};
+    std::uint8_t input[32];
+    std::memcpy(input,rows,32);
+    if(gl) { std::memcpy(input,rows+16,16); std::memcpy(input+16,rows,16); }
+    FRHITextureDesc desc; desc.width=4; desc.height=2; desc.initialData=input;
+    auto texture=device.CreateTexture(desc); assert(texture);
+    int calls=0; FRHIReadbackResult result;
+    assert(device.ReadbackTexture(*texture,[&](FRHIReadbackResult&& r){ ++calls; result=std::move(r); }));
+    assert(calls==0); texture.reset(); device.FlushReadbacks();
+    assert(calls==1 && result.ok && result.bytes.size()==32 && std::memcmp(result.bytes.data(),rows,32)==0);
+    device.PumpReadbacks(); assert(calls==1);
+    const std::uint8_t rgb[]={10,20,30,200,150,100};
+    desc.width=2; desc.height=1; desc.format=ERHIPixelFormat::RGB8; desc.initialData=rgb;
+    texture=device.CreateTexture(desc); assert(texture);
+    std::vector<std::uint8_t> packed; std::string error;
+    assert(ReadAsync(device,*texture,packed,error) && packed.size()==sizeof(rgb) && std::memcmp(packed.data(),rgb,sizeof(rgb))==0);
+    if(gl) {
+        auto external=device.RegisterExternalTexture(desc,texture->NativeHandle()); assert(external);
+        assert(ReadAsync(device,*external,packed,error) && packed.size()==sizeof(rgb) && std::memcmp(packed.data(),rgb,sizeof(rgb))==0);
+    }
+    const float floats[]={1.f,.5f,.25f,2.f,0.f,.125f};
+    const std::uint16_t half[]={glm::packHalf1x16(1.f),glm::packHalf1x16(.5f),glm::packHalf1x16(.25f),glm::packHalf1x16(2.f),glm::packHalf1x16(0.f),glm::packHalf1x16(.125f)};
+    desc.format=ERHIPixelFormat::RGB16F; desc.initialData=floats;
+    texture=device.CreateTexture(desc); assert(texture);
+    assert(ReadAsync(device,*texture,packed,error) && packed.size()==sizeof(half) && std::memcmp(packed.data(),half,sizeof(half))==0);
+    if(gl) {
+        desc={}; desc.width=desc.height=2; desc.cube=true;
+        texture=device.CreateTexture(desc); assert(texture);
+        glBindTexture(GL_TEXTURE_CUBE_MAP,texture->NativeHandle());
+        for(unsigned face=0;face<6;++face) {
+            const std::uint8_t pixels[]={static_cast<std::uint8_t>(face),0,0,255, static_cast<std::uint8_t>(face),0,0,255,
+                static_cast<std::uint8_t>(face),255,0,255, static_cast<std::uint8_t>(face),255,0,255};
+            glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+face,0,0,0,2,2,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+        }
+        assert(ReadAsync(device,*texture,packed,error) && packed.size()==96);
+        for(unsigned face=0;face<6;++face) {
+            assert(packed[face*16]==face && packed[face*16+1]==255);
+            assert(packed[face*16+8]==face && packed[face*16+9]==0);
+        }
+    }
+    std::cout << (gl ? "GL" : "Vulkan") << " ReadbackOrder and OutlivesTexture: PASS\n";
+}
+static void CheckReadbackFrames(FVulkanDevice& device) {
+    const float clear[4]={0,0,0,1};
+    {
+        FRHITextureDesc undefined; undefined.width=undefined.height=1;
+        auto image=device.CreateTexture(undefined); assert(image);
+        int calls=0; FRHIReadbackResult failure;
+        assert(!device.ReadbackTexture(*image,[&](FRHIReadbackResult&& r){++calls;failure=std::move(r);}));
+        assert(calls==0); device.PumpReadbacks(); assert(calls==1 && !failure.ok && !failure.error.empty());
+    }
+    auto before=device.ReadbackStats();
+    for(int i=0;i<100;++i) { assert(device.BeginFrame()); device.ClearAndPresent(clear); }
+    auto after=device.ReadbackStats();
+    assert(before.requests==after.requests && before.stagingAllocations==after.stagingAllocations && before.copies==after.copies);
+    FRHITextureDesc desc; desc.width=4; desc.height=2; desc.renderTarget=true;
+    auto texture=device.CreateTexture(desc); assert(texture); assert(device.BeginFrame());
+    auto commands=device.CreateCommandList(); FRHIRenderPassDesc pass; pass.width=4; pass.height=2;
+    FRHIColorAttachment color; color.texture=texture.get(); color.load=ERHILoadOp::Clear; color.clear={.25f,.5f,.75f,1.f}; pass.colors.push_back(color);
+    commands->BeginRenderPass(pass); commands->EndRenderPass(); commands.reset();
+    int calls=0; FRHIReadbackResult result; before=device.ReadbackStats();
+    assert(device.ReadbackTexture(*texture,[&](FRHIReadbackResult&& r){++calls;result=std::move(r);}));
+    after=device.ReadbackStats(); assert(after.copies==before.copies+1 && after.immediateSubmissions==before.immediateSubmissions && calls==0);
+    texture.reset(); device.ClearAndPresent(clear);
+    device.WaitIdle(); assert(device.BeginFrame()); assert(calls==1); device.ClearAndPresent(clear);
+    device.FlushReadbacks(); assert(calls==1 && result.ok && result.bytes.size()==32);
+    assert(std::abs(int(result.bytes[0])-64)<=1 && std::abs(int(result.bytes[1])-128)<=1 && std::abs(int(result.bytes[2])-191)<=1);
+    std::cout << "Vulkan ReadbackMidFrame and ReadbackIdle: PASS\n";
+}
 static bool CheckCompute(FVulkanDevice& device, std::string& error) {
     const auto require=[&](bool ok,const char* label) { if (!ok) std::cerr << "Compute probe " << label << ": " << error << '\n'; return ok; };
     RegisterLazyComputeShader("ComputeProbe");
@@ -80,7 +165,7 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
         if (!require(commands->CheckError("compute probe",error),"commands")) return false;
         commands.reset(); device.PresentRendered(); device.WaitIdle();
         std::vector<std::uint8_t> bytes;
-        if (!require(device.DebugReadbackTexture(*target,bytes,error) && bytes.size()==16,"readback")) return false;
+        if (!require(ReadAsync(device,*target,bytes,error) && bytes.size()==16,"readback")) return false;
         float result[4]; std::memcpy(result,bytes.data(),sizeof(result));
         const float expected0[4]={7.5f,4.5f,4.f,6.f}, expected1[4]={8.5f,6.5f,6.f,10.f};
         const auto* expected=iteration ? expected1 : expected0;
@@ -132,6 +217,8 @@ int main() {
     if (!window) {
         glfwTerminate(); volkFinalize(); std::cout << "SKIP: Vulkan window unavailable\n"; return 0;
     }
+    if(const char* requested=std::getenv("V7_READBACK_DEVICE"))
+        FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan test device")->Set(requested);
     FVulkanDevice device; std::string error;
     const auto initResult=device.Initialize(window, true, error);
     if (initResult != EVulkanInitResult::Ok) {
@@ -141,6 +228,8 @@ int main() {
         std::cerr << "Vulkan initialization failure: " << error << '\n'; return 1;
     }
     device.RequestResize(64, 64);
+    CheckReadbackOrder(device,false);
+    CheckReadbackFrames(device);
     {
         ImGui::CreateContext();
         ImGui::GetIO().IniFilename = nullptr;
@@ -176,7 +265,7 @@ int main() {
         image.reset();
         device.WaitIdle();
         std::vector<std::uint8_t> uiPixels;
-        assert(device.DebugReadbackTexture(*target,uiPixels,error));
+        assert(ReadAsync(device,*target,uiPixels,error));
         const auto center=static_cast<std::size_t>((32*64+32)*4);
         assert(uiPixels.size()==64u*64u*4u && uiPixels[center]<8 && uiPixels[center+1]<8 && uiPixels[center+2]>247 && uiPixels[center+3]>247);
         std::cout << "ImGui Vulkan registered texture BGRA8 readback: PASS\n";
@@ -196,7 +285,7 @@ int main() {
     FRHITextureDesc textureDesc; textureDesc.width = 2; textureDesc.height = 2;
     textureDesc.initialData = pixels; textureDesc.format = ERHIPixelFormat::RGBA8;
     auto uploaded = device.CreateTexture(textureDesc); assert(uploaded);
-    std::vector<std::uint8_t> readback; assert(device.DebugReadbackTexture(*uploaded, readback, error));
+    std::vector<std::uint8_t> readback; assert(ReadAsync(device,*uploaded,readback,error));
     assert(readback.size() == sizeof(pixels) && std::equal(readback.begin(), readback.end(), pixels));
     const float clear[4] = {0, 0, 0, 1};
     const float vertices[] = {0, 1, 2, 3};
@@ -244,7 +333,7 @@ int main() {
         }
         commands->Transition(*cube,ERHIAccess::DepthWrite,ERHIAccess::ShaderRead);
         assert(commands->CheckError("cube",error)); commands.reset(); device.PresentRendered(); device.WaitIdle();
-        std::vector<uint8_t> data; assert(device.DebugReadbackTexture(*cube,data,error)); assert(data.size()==6*16*sizeof(float));
+        std::vector<uint8_t> data; assert(ReadAsync(device,*cube,data,error)); assert(data.size()==6*16*sizeof(float));
         for (unsigned face=0;face<6;++face) for (unsigned pixel=0;pixel<16;++pixel) {
             float value=0; std::memcpy(&value,data.data()+(face*16+pixel)*sizeof(float),sizeof(value));
             const float expected=(pixel/4<2 ? 0.1f : 0.05f)*(face+1);
@@ -290,11 +379,11 @@ int main() {
         commands->EndRenderPass();
         if (!commands->CheckError("raster", error)) { std::cerr << error << '\n'; return 1; }
         commands.reset(); device.PresentRendered(); device.WaitIdle();
-        std::vector<uint8_t> identity; assert(device.DebugReadbackTexture(*colors[5], identity, error));
+        std::vector<uint8_t> identity; assert(ReadAsync(device,*colors[5],identity,error));
         bool found = false;
         for (size_t i = 0; i + 8 <= identity.size(); i += 8) { uint32_t id; std::memcpy(&id, identity.data() + i, sizeof(id)); if (id == 38) found = true; }
         assert(found);
-        std::vector<uint8_t> albedo; assert(device.DebugReadbackTexture(*colors[3],albedo,error));
+        std::vector<uint8_t> albedo; assert(ReadAsync(device,*colors[3],albedo,error));
         bool sampled=false;
         for (size_t i=0;i+16<=albedo.size();i+=16) { float red=0; std::memcpy(&red,albedo.data()+i,sizeof(red)); if (std::abs(red-64.0f/255.0f)<0.001f) { sampled=true; break; } }
         assert(sampled);
@@ -320,6 +409,13 @@ int main() {
     rasterizer.Shutdown();
     device.Shutdown();
     assert(device.ValidationMessageCount() == 0);
-    glfwDestroyWindow(window); glfwTerminate(); volkFinalize();
+    glfwDestroyWindow(window);
+    glfwDefaultWindowHints(); glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    GLFWwindow* glWindow=glfwCreateWindow(16,16,"GL readback order",nullptr,nullptr); assert(glWindow);
+    glfwMakeContextCurrent(glWindow); glewExperimental=GL_TRUE; assert(glewInit()==GLEW_OK); glGetError();
+    SetActiveRenderTargetContextGeneration(1);
+    { FOpenGLDevice gl(1); CheckReadbackOrder(gl,true); }
+    SetActiveRenderTargetContextGeneration(0); glfwDestroyWindow(glWindow);
+    glfwTerminate(); volkFinalize();
     std::cout << "Vulkan RHI interface and active-frame upload retirement: PASS\n";
 }

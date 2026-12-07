@@ -47,6 +47,11 @@ public:
     glm::mat4 ClipSpaceCorrection() const override;
     std::uint64_t GetUITextureHandle(FRHITexture& texture) override { return texture.NativeHandle(); }
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
+    bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
+    bool RequestBackbufferReadback(FRHIReadbackCallback) override;
+    void PumpReadbacks() override;
+    void FlushReadbacks() override;
+    FRHIReadbackStats ReadbackStats() const override { return readbackStats_; }
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc& desc, std::uint64_t handle) override { return std::make_unique<FOpenGLExternalTexture>(desc, static_cast<unsigned>(handle)); }
@@ -72,4 +77,6 @@ private:
     struct FPipelineEntry;
     std::uint64_t generation_;
     std::vector<std::unique_ptr<FPipelineEntry>> pipelines_;
+    std::vector<std::pair<FRHIReadbackCallback, FRHIReadbackResult>> readbacks_;
+    FRHIReadbackStats readbackStats_;
 };

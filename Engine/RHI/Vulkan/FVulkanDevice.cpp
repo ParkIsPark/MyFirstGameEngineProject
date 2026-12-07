@@ -161,6 +161,17 @@ struct FVulkanDevice::FState {
         uint64_t serial = 0;
     } slots[2];
     uint64_t completedSerial = 0;
+    struct FReadback {
+        FRHIReadbackCallback callback;
+        FRHIReadbackResult result;
+        FBufferHandles staging{};
+        VkCommandPool pool=VK_NULL_HANDLE;
+        VkFence fence=VK_NULL_HANDLE;
+        uint64_t serial=0;
+        size_t size=0;
+    };
+    std::vector<FReadback> readbacks;
+    FRHIReadbackStats readbackStats;
     uint32_t slot = 0, image = 0;
     bool resize = true, begun = false;
     FVulkanCommandList* activeCommands = nullptr;
@@ -247,7 +258,7 @@ bool CreateNativeBuffer(FBufferOwner& owner, VkDeviceSize bytes, VkBufferUsageFl
     }
     return true;
 }
-bool SubmitImmediate(VkDevice device, VkQueue queue, uint32_t family, const std::function<void(VkCommandBuffer)>& record) {
+bool SubmitImmediate(VkDevice device, VkQueue queue, uint32_t family, const std::function<void(VkCommandBuffer)>& record, std::uint64_t& submissions) {
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; poolInfo.queueFamilyIndex = family;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -261,6 +272,7 @@ bool SubmitImmediate(VkDevice device, VkQueue queue, uint32_t family, const std:
     if (ok) { record(command); ok = vkEndCommandBuffer(command) == VK_SUCCESS; }
     if (ok) {
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.commandBufferCount = 1; submit.pCommandBuffers = &command;
+        ++submissions;
         ok = vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS && vkQueueWaitIdle(queue) == VK_SUCCESS;
     }
     vkDestroyCommandPool(device, pool, nullptr); return ok;
@@ -271,6 +283,107 @@ bool SubmitImmediate(VkDevice device, VkQueue queue, uint32_t family, const std:
 FVulkanDevice::FVulkanDevice() : state_(std::make_unique<FState>()) {}
 FVulkanDevice::~FVulkanDevice() { Shutdown(); }
 std::unique_ptr<FRHICommandList> FVulkanDevice::CreateCommandList() { return std::make_unique<FVulkanCommandList>(*this); }
+FRHIReadbackStats FVulkanDevice::ReadbackStats() const { return state_->readbackStats; }
+bool FVulkanDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
+    auto& s=*state_; ++s.readbackStats.requests; FState::FReadback item; item.callback=std::move(callback);
+    item.result.error="not implemented until Task 3"; s.readbacks.push_back(std::move(item));
+    s.readbackStats.pending=s.readbacks.size(); return false;
+}
+bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
+    auto& s=*state_; ++s.readbackStats.requests;
+    FState::FReadback item; item.callback=std::move(callback);
+    const auto& desc=texture.Desc(); item.result.width=desc.width; item.result.height=desc.height;
+    item.result.layers=desc.cube ? 6u : (std::max)(1u,desc.arrayLayers); item.result.format=desc.format;
+    auto fail=[&](const char* error) {
+        item.result.error=error;
+        if(item.staging.buffer) DestroyBuffer(s.device,item.staging);
+        if(item.fence) vkDestroyFence(s.device,item.fence,nullptr);
+        if(item.pool) vkDestroyCommandPool(s.device,item.pool,nullptr);
+        item.staging={}; item.fence=VK_NULL_HANDLE; item.pool=VK_NULL_HANDLE;
+        s.readbacks.push_back(std::move(item)); s.readbackStats.pending=s.readbacks.size(); return false;
+    };
+    auto* image=dynamic_cast<FVulkanTexture*>(&texture);
+    if(!s.device || !image || !image->IsValidFor(s.bufferOwner) || image->layout==VK_IMAGE_LAYOUT_UNDEFINED)
+        return fail("Vulkan readback requires an initialized texture");
+    const size_t stride=desc.format==ERHIPixelFormat::RGBA32F ? 16 :
+        desc.format==ERHIPixelFormat::RGB16F || desc.format==ERHIPixelFormat::RGBA16F || desc.format==ERHIPixelFormat::RG32UI ? 8 : 4;
+    item.size=static_cast<size_t>(desc.width)*desc.height*item.result.layers*stride;
+    if(!CreateNativeBuffer(*s.bufferOwner,item.size,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,item.staging))
+        return fail("Vulkan readback staging allocation failed");
+    ++s.readbackStats.stagingAllocations;
+    VkCommandBuffer command=VK_NULL_HANDLE;
+    auto* active=s.activeCommands;
+    if(s.begun) {
+        if(active && !active->SuspendForTransfer()) return fail("cannot suspend active pass for readback");
+        command=s.slots[s.slot].command; item.serial=s.bufferOwner->submittedSerial+1;
+    } else {
+        VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}; pool.queueFamilyIndex=s.family; pool.flags=VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        if(vkCreateCommandPool(s.device,&pool,nullptr,&item.pool)!=VK_SUCCESS) return fail("Vulkan readback command pool failed");
+        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO}; alloc.commandPool=item.pool; alloc.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; alloc.commandBufferCount=1;
+        VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if(vkAllocateCommandBuffers(s.device,&alloc,&command)!=VK_SUCCESS || vkCreateFence(s.device,&fence,nullptr,&item.fence)!=VK_SUCCESS)
+            return fail("Vulkan readback submission setup failed");
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if(vkBeginCommandBuffer(command,&begin)!=VK_SUCCESS) return fail("Vulkan readback command begin failed");
+    }
+    const VkImageAspectFlags aspect=desc.format==ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    const auto previous=image->layout;
+    TransitionImage(command,image->handles_.image,aspect,0,image->mipLevels,previous,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.result.layers);
+    VkBufferImageCopy copy{}; copy.imageSubresource={aspect,0,0,item.result.layers};
+    copy.imageExtent={static_cast<uint32_t>(desc.width),static_cast<uint32_t>(desc.height),1};
+    vkCmdCopyImageToBuffer(command,image->handles_.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.staging.buffer,1,&copy);
+    TransitionImage(command,image->handles_.image,aspect,0,image->mipLevels,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,previous,item.result.layers);
+    if(s.begun) {
+        if(active && !active->ResumeAfterTransfer()) {
+            item.result.error="cannot resume active pass after readback";
+            ++s.readbackStats.copies; s.readbacks.push_back(std::move(item));
+            s.readbackStats.pending=s.readbacks.size(); return false;
+        }
+    } else {
+        if(vkEndCommandBuffer(command)!=VK_SUCCESS) return fail("Vulkan readback command end failed");
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.commandBufferCount=1; submit.pCommandBuffers=&command;
+        if(vkQueueSubmit(s.queue,1,&submit,item.fence)!=VK_SUCCESS) return fail("Vulkan readback queue submission failed");
+        item.serial=++s.bufferOwner->submittedSerial; ++s.readbackStats.immediateSubmissions;
+    }
+    ++s.readbackStats.copies; s.readbacks.push_back(std::move(item)); s.readbackStats.pending=s.readbacks.size(); return true;
+}
+void FVulkanDevice::PumpReadbacks() {
+    auto& s=*state_;
+    if(s.device) for(auto& slot:s.slots) if(slot.serial && vkGetFenceStatus(s.device,slot.fence)==VK_SUCCESS)
+        s.completedSerial=(std::max)(s.completedSerial,slot.serial);
+    while(!s.readbacks.empty()) {
+        auto& first=s.readbacks.front();
+        if(first.staging.buffer) {
+            if(first.fence) { if(vkGetFenceStatus(s.device,first.fence)!=VK_SUCCESS) break; s.completedSerial=(std::max)(s.completedSerial,first.serial); }
+            else if(first.serial>s.completedSerial) break;
+        }
+        auto item=std::move(first); s.readbacks.erase(s.readbacks.begin()); s.readbackStats.pending=s.readbacks.size();
+        if(item.staging.buffer && item.result.error.empty()) {
+            void* mapped=nullptr;
+            if(vkMapMemory(s.device,item.staging.memory,0,item.size,0,&mapped)==VK_SUCCESS) {
+                const auto* data=static_cast<const uint8_t*>(mapped); item.result.bytes.assign(data,data+item.size);
+                vkUnmapMemory(s.device,item.staging.memory);
+                if(item.result.format==ERHIPixelFormat::RGB8 || item.result.format==ERHIPixelFormat::RGB16F) {
+                    const size_t component=item.result.format==ERHIPixelFormat::RGB8 ? 1 : 2;
+                    const size_t pixels=static_cast<size_t>(item.result.width)*item.result.height*item.result.layers;
+                    std::vector<uint8_t> packed(pixels*3*component);
+                    for(size_t i=0;i<pixels;++i) std::memcpy(packed.data()+i*3*component,item.result.bytes.data()+i*4*component,3*component);
+                    item.result.bytes=std::move(packed);
+                }
+                item.result.ok=true;
+            } else item.result.error="Vulkan readback map failed";
+        }
+        if(item.staging.buffer) DestroyBuffer(s.device,item.staging);
+        if(item.fence) vkDestroyFence(s.device,item.fence,nullptr);
+        if(item.pool) vkDestroyCommandPool(s.device,item.pool,nullptr);
+        if(item.result.ok) ++s.readbackStats.completed; else ++s.readbackStats.failed;
+        if(item.callback) item.callback(std::move(item.result));
+    }
+}
+void FVulkanDevice::FlushReadbacks() {
+    auto& s=*state_; if(s.device && !s.begun) { vkQueueWaitIdle(s.queue); s.completedSerial=s.bufferOwner->submittedSerial; } PumpReadbacks();
+}
 bool FVulkanDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::uint8_t>& out, std::string& error) {
     auto& s = *state_; out.clear();
     auto* native = dynamic_cast<FVulkanTexture*>(&texture);
@@ -293,7 +406,7 @@ bool FVulkanDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::
         copy.imageExtent = {static_cast<uint32_t>(desc.width), static_cast<uint32_t>(desc.height), 1};
         vkCmdCopyImageToBuffer(command, native->handles_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.buffer, 1, &copy);
         TransitionImage(command, native->handles_.image, aspect, 0, native->mipLevels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, previous,layers);
-    });
+    },s.readbackStats.immediateSubmissions);
     void* mapped = nullptr;
     if (!ok || vkMapMemory(s.device, buffer.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) {
         DestroyBuffer(s.device, buffer); error = "Vulkan texture readback failed"; return false;
@@ -378,7 +491,7 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
         if (active && !active->SuspendForTransfer()) { DestroyBuffer(s.device,staging); return nullptr; }
         record(s.slots[s.slot].command); s.slots[s.slot].staged.push_back(staging);
         ok=!active || active->ResumeAfterTransfer();
-    } else { ok=SubmitImmediate(s.device,s.queue,s.family,record); DestroyBuffer(s.device,staging); }
+    } else { ok=SubmitImmediate(s.device,s.queue,s.family,record,s.readbackStats.immediateSubmissions); DestroyBuffer(s.device,staging); }
     if (!ok) return nullptr;
     texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     return texture;
@@ -837,6 +950,16 @@ void FVulkanDevice::Shutdown() {
     auto& s = *state_;
     if (s.device) {
         vkDeviceWaitIdle(s.device);
+        s.completedSerial=s.bufferOwner->submittedSerial;
+        PumpReadbacks();
+        for(auto& item:s.readbacks) {
+            if(item.staging.buffer) DestroyBuffer(s.device,item.staging);
+            if(item.fence) vkDestroyFence(s.device,item.fence,nullptr);
+            if(item.pool) vkDestroyCommandPool(s.device,item.pool,nullptr);
+            item.result.error="Vulkan readback frame was not submitted"; ++s.readbackStats.failed;
+            if(item.callback) item.callback(std::move(item.result));
+        }
+        s.readbacks.clear(); s.readbackStats.pending=0;
         s.whiteTexture.reset(); s.whiteCube.reset(); s.whiteArray.reset(); s.dummyStorage.reset();
         for (const auto& sampler : s.samplers) vkDestroySampler(s.device, sampler.second, nullptr);
         s.samplers.clear();
@@ -891,6 +1014,7 @@ void FVulkanDevice::Shutdown() {
         s.bufferOwner->device = VK_NULL_HANDLE;
         vkDestroyDevice(s.device, nullptr); s.device = VK_NULL_HANDLE;
     }
+    if (!s.device && !s.readbacks.empty()) PumpReadbacks();
     if (s.surface) vkDestroySurfaceKHR(s.instance, s.surface, nullptr);
     if (s.messenger) vkDestroyDebugUtilsMessengerEXT(s.instance, s.messenger, nullptr);
     if (s.instance) vkDestroyInstance(s.instance, nullptr);
@@ -944,9 +1068,11 @@ bool FVulkanDevice::BeginFrame() {
     ++s.frameAttempts;
 #endif
     if (!s.device) return false;
+    PumpReadbacks();
     if (s.requestedWidth <= 0 || s.requestedHeight <= 0) { ++s.minimizedFrames; return false; }
     if (s.resize) {
         vkDeviceWaitIdle(s.device);
+        s.completedSerial=s.bufferOwner->submittedSerial; PumpReadbacks();
         VkSurfaceCapabilitiesKHR caps{}; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(s.physical, s.surface, &caps);
         uint32_t count = 0;
         VkSurfaceFormatKHR chosen{};
@@ -1038,6 +1164,7 @@ bool FVulkanDevice::BeginFrame() {
     for (auto pool : slot.descriptorPools) vkResetDescriptorPool(s.device, pool, 0);
     for (auto& block : slot.uniformBlocks) block.used = 0;
     s.completedSerial = (std::max)(s.completedSerial, slot.serial);
+    PumpReadbacks();
     for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
     slot.staged.clear();
     auto& retired = s.bufferOwner->retired;
@@ -1162,6 +1289,10 @@ void FVulkanDevice::PresentRendered() {
         VkResult result = vkQueuePresentKHR(s.queue, &present);
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) { s.lastSlot = s.slot; s.hasPresented = true; }
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) s.resize = true;
+    } else {
+        for(auto& item:s.readbacks) if(!item.fence && item.serial==s.bufferOwner->submittedSerial+1) {
+            item.serial=0; item.result.error="Vulkan readback frame submission failed";
+        }
     }
     s.bufferOwner->frameActive = false;
     s.begun = false; s.slot = (s.slot + 1) % 2;

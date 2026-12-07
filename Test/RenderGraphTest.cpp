@@ -26,6 +26,10 @@ struct FTexture final : FRHITexture {
 struct FDevice final : FRHIDevice {
     glm::mat4 ClipSpaceCorrection() const override { return glm::mat4(1.0f); }
     std::unique_ptr<FRHICommandList> CreateCommandList() override { return {}; }
+    bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback callback) override { FRHIReadbackResult r; r.error="unsupported"; callback(std::move(r)); return false; }
+    bool RequestBackbufferReadback(FRHIReadbackCallback callback) override { FRHIReadbackResult r; r.error="unsupported"; callback(std::move(r)); return false; }
+    void PumpReadbacks() override {}
+    void FlushReadbacks() override {}
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override { return false; }
     unsigned creates=0, releases=0, abandons=0; std::uint64_t generation=1;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc& d) override {

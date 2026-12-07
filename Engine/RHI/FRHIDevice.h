@@ -19,6 +19,11 @@ public:
     virtual FRHIUIUV UITextureUV() const { return {0,1,1,0}; }
     virtual glm::mat4 ClipSpaceCorrection() const = 0;
     virtual std::unique_ptr<FRHICommandList> CreateCommandList() = 0;
+    virtual bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) = 0;
+    virtual bool RequestBackbufferReadback(FRHIReadbackCallback) = 0;
+    virtual void PumpReadbacks() = 0;
+    virtual void FlushReadbacks() = 0;
+    virtual FRHIReadbackStats ReadbackStats() const { return {}; }
     // Depth24 readback uses float32 values in [0,1], matching Vulkan D32_SFLOAT. Rows are top-first.
     virtual bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>& out, std::string& error) = 0;
     virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;

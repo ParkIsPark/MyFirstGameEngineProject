@@ -109,6 +109,7 @@ public:
 
     bool Execute(const FWorldRenderRequest& request) override
     {
+        if (CurrentDevice()) CurrentDevice()->PumpReadbacks();
         const auto generation=request.target.ContextGeneration();
         if (externalDevice_) {
             if (!externalDevice_->IsContextActive() || externalDevice_->ContextGeneration()!=generation) return false;

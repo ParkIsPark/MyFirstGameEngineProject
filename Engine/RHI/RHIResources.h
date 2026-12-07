@@ -13,6 +13,18 @@ struct FShaderParameterField { const char* name; std::size_t offset; EShaderPara
 struct FShaderParameterBinding { std::size_t offset; EShaderParameterType type; int location; unsigned textureUnit; std::uint32_t count; };
 struct FShaderParameterLayout { std::vector<FShaderParameterBinding> bindings; };
 
+struct FRHIReadbackResult {
+    bool ok = false; std::string error;
+    std::uint32_t width = 0, height = 0, layers = 1;
+    ERHIPixelFormat format{};
+    std::vector<std::uint8_t> bytes;
+};
+using FRHIReadbackCallback = std::function<void(FRHIReadbackResult&&)>;
+struct FRHIReadbackStats {
+    std::uint64_t requests=0, stagingAllocations=0, copies=0, completed=0, failed=0, pending=0;
+    std::uint64_t immediateSubmissions=0;
+};
+
 struct FRHITextureDesc
 {
     int width = 0, height = 0;

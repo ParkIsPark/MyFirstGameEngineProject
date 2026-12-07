@@ -34,6 +34,11 @@ public:
     std::uint64_t CurrentFrameRetireSerial() const;
     std::uint64_t CompletedFrameSerial() const;
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
+    bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
+    bool RequestBackbufferReadback(FRHIReadbackCallback) override;
+    void PumpReadbacks() override;
+    void FlushReadbacks() override;
+    FRHIReadbackStats ReadbackStats() const override;
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;

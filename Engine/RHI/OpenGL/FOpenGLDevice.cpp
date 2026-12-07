@@ -128,7 +128,7 @@ FOpenGLPipeline::~FOpenGLPipeline() = default;
 int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUniformLocation(program, name); }
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : framebufferCache_(std::make_shared<FOpenGLFramebufferCache>(generation)), generation_(generation) {}
-FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); }
+FOpenGLDevice::~FOpenGLDevice() { assert(IsInRenderingThread()); PumpReadbacks(); }
 glm::mat4 FOpenGLDevice::ClipSpaceCorrectionMatrix()
 {
     glm::mat4 correction(1.0f);
@@ -150,11 +150,12 @@ std::unique_ptr<FRHICommandList> FOpenGLDevice::CreateCommandList() {
 bool FOpenGLDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::uint8_t>& out, std::string& error) {
     assert(IsInRenderingThread());
     auto* t = dynamic_cast<FTexture*>(&texture);
-    if (!t || !Current(generation_) || t->generation != generation_ || t->Desc().cube) {
-        out.clear(); error = "invalid GL 2D texture or context"; return false;
+    auto* external = dynamic_cast<FOpenGLExternalTexture*>(&texture);
+    if ((!t && !external) || !Current(generation_) || (t && t->generation != generation_) || !texture.NativeHandle()) {
+        out.clear(); error = "invalid GL texture or context"; return false;
     }
     if (!DrainGLErrors()) { out.clear(); error="could not drain GL errors"; return false; }
-    const auto& desc = t->Desc();
+    const auto& desc = texture.Desc();
     const auto fmt = Format(desc.format);
     GLenum type = fmt.type;
     std::size_t channels = 4, componentBytes = 1;
@@ -168,24 +169,47 @@ bool FOpenGLDevice::DebugReadbackTexture(FRHITexture& texture, std::vector<std::
     default: break;
     }
     const std::size_t stride=static_cast<std::size_t>(desc.width)*channels*componentBytes;
-    out.resize(stride*static_cast<std::size_t>(desc.height));
+    const unsigned layers=desc.cube ? 6u : 1u;
+    out.resize(stride*static_cast<std::size_t>(desc.height)*layers);
     GLint prior=0, pixelBuffer=0;
     const GLenum names[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_IMAGE_HEIGHT,GL_PACK_SKIP_PIXELS,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_IMAGES,GL_PACK_SWAP_BYTES,GL_PACK_LSB_FIRST};
     GLint values[8]{};
-    glGetIntegerv(GL_TEXTURE_BINDING_2D,&prior); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pixelBuffer);
+    const GLenum target=desc.cube ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+    glGetIntegerv(desc.cube ? GL_TEXTURE_BINDING_CUBE_MAP : GL_TEXTURE_BINDING_2D,&prior); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pixelBuffer);
     for (unsigned i=0;i<8;++i) glGetIntegerv(names[i],&values[i]);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,0); glPixelStorei(GL_PACK_ALIGNMENT,1);
     for (unsigned i=1;i<8;++i) glPixelStorei(names[i],0);
-    glBindTexture(GL_TEXTURE_2D,t->name);
-    glGetTexImage(GL_TEXTURE_2D,0,fmt.external,type,out.data()); const GLenum glError=glGetError();
-    glBindTexture(GL_TEXTURE_2D,prior);
+    glBindTexture(target,texture.NativeHandle());
+    for (unsigned layer=0;layer<layers;++layer)
+        glGetTexImage(desc.cube ? GL_TEXTURE_CUBE_MAP_POSITIVE_X+layer : target,0,fmt.external,type,out.data()+stride*desc.height*layer);
+    const GLenum glError=glGetError();
+    glBindTexture(target,prior);
     for (unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);
     glBindBuffer(GL_PIXEL_PACK_BUFFER,pixelBuffer);
     if (glError!=GL_NO_ERROR) { out.clear(); error="glGetTexImage failed"; return false; }
-    for (int y=0;y<desc.height/2;++y) for (std::size_t x=0;x<stride;++x)
-        std::swap(out[static_cast<std::size_t>(y)*stride+x],out[static_cast<std::size_t>(desc.height-1-y)*stride+x]);
+    for (unsigned layer=0;layer<layers;++layer) for (int y=0;y<desc.height/2;++y) for (std::size_t x=0;x<stride;++x)
+        std::swap(out[(static_cast<std::size_t>(layer)*desc.height+y)*stride+x],out[(static_cast<std::size_t>(layer)*desc.height+desc.height-1-y)*stride+x]);
     error.clear(); return true;
 }
+bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
+    assert(IsInRenderingThread()); ++readbackStats_.requests;
+    FRHIReadbackResult result; const auto& d=texture.Desc();
+    result.width=d.width; result.height=d.height; result.layers=d.cube ? 6u : 1u; result.format=d.format;
+    result.ok=DebugReadbackTexture(texture,result.bytes,result.error);
+    if (result.ok) ++readbackStats_.copies;
+    readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size();
+    return readbacks_.back().second.ok;
+}
+bool FOpenGLDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
+    ++readbackStats_.requests;
+    FRHIReadbackResult result; result.error="not implemented until Task 3";
+    readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size(); return false;
+}
+void FOpenGLDevice::PumpReadbacks() {
+    assert(IsInRenderingThread()); auto ready=std::move(readbacks_); readbacks_.clear(); readbackStats_.pending=0;
+    for (auto& item:ready) { if(item.second.ok) ++readbackStats_.completed; else ++readbackStats_.failed; if(item.first) item.first(std::move(item.second)); }
+}
+void FOpenGLDevice::FlushReadbacks() { PumpReadbacks(); }
 FGlobalShaderMap* FOpenGLDevice::GlobalShaderMap() { assert(IsInRenderingThread());
     if (!shaderMap_) shaderMap_=std::make_unique<FGlobalShaderMap>();
     return shaderMap_.get();
