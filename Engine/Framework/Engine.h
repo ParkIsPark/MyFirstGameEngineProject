@@ -70,6 +70,7 @@ protected:
     virtual IUIFrame* UIFrame() { return nullptr; }
     virtual void FilterWorldInput(FInputState&) {}
     virtual void    Render() {}                 // draw the frame (every frame)
+    virtual bool    DrawsVulkanScene() const { return false; }
     virtual void    OnResize(int /*w*/, int /*h*/) {}
 
     int  Width()  const { return width_; }

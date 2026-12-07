@@ -133,6 +133,13 @@ FRenderTarget FRenderTarget::DefaultFramebuffer(int width,
                          width, height, contextGeneration, DefaultAdapter());
 }
 
+FRenderTarget FRenderTarget::ExternalTexture(FRHITexture& texture, std::uint64_t contextGeneration)
+{
+    FRenderTarget result(ERenderTargetKind::RHITexture, texture.Desc().width, texture.Desc().height, contextGeneration, DefaultAdapter());
+    result.attachments_.colorResource=std::shared_ptr<FRHITexture>(&texture, [](FRHITexture*) {});
+    return result;
+}
+
 FRenderTarget FRenderTarget::TextureViewport(int width,
                                              int height,
                                              std::uint64_t contextGeneration)
@@ -170,6 +177,7 @@ bool FRenderTarget::Resize(int width, int height, std::uint64_t contextGeneratio
     if (width == width_ && height == height_ && contextGeneration == contextGeneration_)
         return IsValid();
 
+    if (kind_ == ERenderTargetKind::RHITexture) return false;
     if (kind_ == ERenderTargetKind::DefaultFramebuffer)
     {
         width_ = width;
@@ -195,6 +203,7 @@ bool FRenderTarget::IsValid() const
 {
     if (width_ <= 0 || height_ <= 0 || contextGeneration_ == 0) return false;
     if (kind_ == ERenderTargetKind::DefaultFramebuffer) return true;
+    if (kind_ == ERenderTargetKind::RHITexture) return attachments_.colorResource != nullptr;
     return attachments_.framebuffer != 0 && attachments_.colorTexture != 0
         && attachments_.depthAttachment != 0;
 }

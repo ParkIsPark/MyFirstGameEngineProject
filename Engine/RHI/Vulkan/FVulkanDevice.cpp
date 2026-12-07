@@ -113,6 +113,7 @@ struct FVulkanDevice::FState {
     VkExtent2D extent{};
     std::vector<VkImage> images;
     std::vector<VkImageView> views;
+    std::vector<std::unique_ptr<FVulkanTexture>> backbuffers;
     std::vector<VkSemaphore> renderDone;
     std::vector<FImageHandles> offscreenColors, offscreenDepths;
     bool offscreenRendered = false, swapchainRendered = false;
@@ -181,10 +182,13 @@ bool ChooseSurfaceFormat(VkPhysicalDevice physical, VkSurfaceKHR surface, VkSurf
     if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, nullptr) != VK_SUCCESS || !count) return false;
     std::vector<VkSurfaceFormatKHR> formats(count);
     if (vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &count, formats.data()) != VK_SUCCESS || !count) return false;
-    chosen = formats.front();
-    for (const auto& format : formats)
-        if (format.format == VK_FORMAT_B8G8R8A8_SRGB && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { chosen = format; break; }
-    return true;
+    for (const auto preferred : {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM})
+        for (const auto& format : formats)
+            if (format.format == preferred && format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { chosen = format; return true; }
+    return false;
+}
+VkFormat LegacyCubeColorFormat(VkFormat swapchainFormat) {
+    return swapchainFormat == VK_FORMAT_B8G8R8A8_UNORM ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_R8G8B8A8_SRGB;
 }
 void DestroyBuffer(VkDevice device, FBufferHandles handles) {
     if (handles.buffer) vkDestroyBuffer(device, handles.buffer, nullptr);
@@ -390,7 +394,16 @@ bool FVulkanDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& pipeline, c
         }
         for (const auto& binding : native->reflection.bindings) if (binding.name == field.name && binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             matches.push_back({binding.set, binding.binding, 0, 0, 0, true});
-        if (matches.empty()) { error = std::string("SPIR-V parameter missing: ") + field.name; return false; }
+        if (matches.empty()) {
+            // The lighting identity sampler is declared for the shared G-buffer
+            // interface but never read, so shader optimization can remove it.
+            if (std::strcmp(field.name, "uIdentity") == 0 && field.type == EShaderParameterType::Texture) {
+                static std::atomic<bool> warned{false};
+                if (!warned.exchange(true)) std::cerr << "[Vulkan] inactive shader parameter uIdentity ignored\n";
+                continue;
+            }
+            error = std::string("SPIR-V parameter missing: ") + field.name; return false;
+        }
         for (const auto& match : matches) if (match.sampler != (field.type == EShaderParameterType::Texture)) {
             error = std::string("SPIR-V parameter type mismatch: ") + field.name; return false;
         }
@@ -580,9 +593,8 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
         blend[i].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; blend[i].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].colorBlendOp = VK_BLEND_OP_ADD;
         blend[i].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; blend[i].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].alphaBlendOp = VK_BLEND_OP_ADD;
         blend[i].colorWriteMask = desc.colorWriteMask[i];
-        // The V2 test renders to the swapchain-format offscreen target; V3 uses
-        // explicit RHI textures and their corresponding native formats.
-        colorFormats.push_back(std::strcmp(desc.shaderName, "TestCube") == 0 ? s.format : VulkanTextureFormat(desc.colorFormats[i]));
+        // The V2 cube writes linear color into its sRGB offscreen target.
+        colorFormats.push_back(std::strcmp(desc.shaderName, "TestCube") == 0 ? LegacyCubeColorFormat(s.format) : VulkanTextureFormat(desc.colorFormats[i]));
     }
     VkPipelineColorBlendStateCreateInfo color{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO}; color.attachmentCount = static_cast<uint32_t>(blend.size()); color.pAttachments = blend.data();
     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};
@@ -620,7 +632,13 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
     VkInstanceCreateInfo create{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; create.pApplicationInfo = &app;
     create.enabledExtensionCount = static_cast<uint32_t>(extensions.size()); create.ppEnabledExtensionNames = extensions.data();
     create.enabledLayerCount = validation ? 1u : 0u; create.ppEnabledLayerNames = validation ? &layer : nullptr;
-    if (vkCreateInstance(&create, nullptr, &s.instance) != VK_SUCCESS) { error = "vkCreateInstance failed"; return false; }
+    const VkResult instanceResult = vkCreateInstance(&create, nullptr, &s.instance);
+    if (instanceResult != VK_SUCCESS) {
+        if (instanceResult == VK_ERROR_INCOMPATIBLE_DRIVER) error = "Vulkan driver unavailable";
+        else if (instanceResult == VK_ERROR_EXTENSION_NOT_PRESENT) error = "required Vulkan instance extension unavailable";
+        else error = "vkCreateInstance failed";
+        return false;
+    }
     volkLoadInstance(s.instance);
     if (validation) {
         VkDebugUtilsMessengerCreateInfoEXT debug{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
@@ -630,13 +648,17 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
         if (vkCreateDebugUtilsMessengerEXT(s.instance, &debug, nullptr, &s.messenger) != VK_SUCCESS) { error = "debug messenger creation failed"; return false; }
     }
     if (glfwCreateWindowSurface(s.instance, window, nullptr, &s.surface) != VK_SUCCESS) { error = "window surface creation failed"; return false; }
-    uint32_t physicalCount = 0; vkEnumeratePhysicalDevices(s.instance, &physicalCount, nullptr);
-    std::vector<VkPhysicalDevice> physicals(physicalCount); vkEnumeratePhysicalDevices(s.instance, &physicalCount, physicals.data());
+    uint32_t physicalCount = 0;
+    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, nullptr) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return false; }
+    if (!physicalCount) { error = "no Vulkan physical devices"; return false; }
+    std::vector<VkPhysicalDevice> physicals(physicalCount);
+    if (vkEnumeratePhysicalDevices(s.instance, &physicalCount, physicals.data()) != VK_SUCCESS) { error = "Vulkan physical device enumeration failed"; return false; }
     auto* overrideVar = FConsoleManager::Get().FindConsoleVariable("r.Vulkan.Device");
     const std::string overrideName = overrideVar ? overrideVar->GetString() : "";
-    int bestScore = -1;
+    int bestScore = -1; bool requestedDeviceFound = false;
     for (VkPhysicalDevice physical : physicals) {
         VkPhysicalDeviceProperties props{}; vkGetPhysicalDeviceProperties(physical, &props);
+        if (!overrideName.empty() && std::string(props.deviceName).find(overrideName) != std::string::npos) requestedDeviceFound = true;
         if (overrideName.empty() && props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
             props.deviceType != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) continue;
         if (props.apiVersion < VK_API_VERSION_1_3 || (!overrideName.empty() && std::string(props.deviceName).find(overrideName) == std::string::npos) ||
@@ -655,7 +677,10 @@ bool FVulkanDevice::Initialize(GLFWwindow* window, bool enableValidation, std::s
             break;
         }
     }
-    if (!s.physical) { error = "no Vulkan 1.3 graphics/present device matching requirements"; return false; }
+    if (!s.physical) {
+        error = !overrideName.empty() && !requestedDeviceFound ? "requested Vulkan device not found" : "no Vulkan 1.3 graphics/present device matching requirements";
+        return false;
+    }
     VkSurfaceFormatKHR initialFormat{};
     if (!ChooseSurfaceFormat(s.physical, s.surface, initialFormat)) { error = "Vulkan surface format unavailable"; return false; }
     s.format = initialFormat.format;
@@ -766,6 +791,7 @@ void FVulkanDevice::Shutdown() {
         for (auto image : s.offscreenColors) DestroyImage(s.device, image);
         for (auto image : s.offscreenDepths) DestroyImage(s.device, image);
         s.offscreenColors.clear(); s.offscreenDepths.clear();
+        s.backbuffers.clear();
         for (auto sem : s.renderDone) vkDestroySemaphore(s.device, sem, nullptr);
         for (auto view : s.views) vkDestroyImageView(s.device, view, nullptr);
         if (s.swapchain) vkDestroySwapchainKHR(s.device, s.swapchain, nullptr);
@@ -803,6 +829,10 @@ uint32_t FVulkanDevice::ValidationMessageCount() const { return state_->validati
 uint32_t FVulkanDevice::MinimizedFrameCount() const { return state_->minimizedFrames.load(); }
 uint64_t FVulkanDevice::RetiredBufferReleaseCount() const { return state_->bufferOwner->releaseCount; }
 uint64_t FVulkanDevice::RetiredTextureReleaseCount() const { return state_->bufferOwner->imageReleaseCount; }
+FRHITexture* FVulkanDevice::BackbufferTexture() {
+    auto& s=*state_;
+    return s.begun && s.image < s.backbuffers.size() ? s.backbuffers[s.image].get() : nullptr;
+}
 bool FVulkanDevice::BeginFrame() {
     auto& s = *state_;
 #ifdef _DEBUG
@@ -836,6 +866,7 @@ bool FVulkanDevice::BeginFrame() {
         ci.oldSwapchain = oldSwapchain;
         VkSwapchainKHR newSwapchain = VK_NULL_HANDLE;
         const VkResult created = vkCreateSwapchainKHR(s.device, &ci, nullptr, &newSwapchain);
+        s.backbuffers.clear();
         for (auto sem : s.renderDone) vkDestroySemaphore(s.device, sem, nullptr);
         for (auto view : s.views) vkDestroyImageView(s.device, view, nullptr);
         for (auto image : s.offscreenColors) DestroyImage(s.device, image);
@@ -888,6 +919,11 @@ bool FVulkanDevice::BeginFrame() {
             VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
             if (vkCreateImageView(s.device, &vi, nullptr, &s.views[i]) != VK_SUCCESS ||
                 vkCreateSemaphore(s.device, &sem, nullptr, &s.renderDone[i]) != VK_SUCCESS) return false;
+            FRHITextureDesc desc; desc.width=static_cast<int>(extent.width); desc.height=static_cast<int>(extent.height);
+            desc.format=s.format == VK_FORMAT_B8G8R8A8_UNORM ? ERHIPixelFormat::BGRA8 : ERHIPixelFormat::RGBA8;
+            desc.renderTarget=true; desc.shaderResource=false;
+            FImageHandles handles{}; handles.image=s.images[i]; handles.view=s.views[i];
+            s.backbuffers.push_back(std::make_unique<FVulkanTexture>(desc,s.bufferOwner,handles,1,false));
         }
         std::cout << "[Vulkan] swapchain " << extent.width << 'x' << extent.height << " format=" << s.format << " present=FIFO\n";
         s.resize = false;
@@ -958,11 +994,14 @@ void FVulkanDevice::ClearAndPresent(const float rgba[4]) {
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO}; rendering.renderArea.extent = s.extent;
     rendering.layerCount = 1; rendering.colorAttachmentCount = 1; rendering.pColorAttachments = &attachment;
     vkCmdBeginRendering(slot.command, &rendering); vkCmdEndRendering(slot.command);
+    s.backbuffers[s.image]->layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     s.swapchainRendered = true;
     PresentRendered();
 }
 void FVulkanDevice::PresentRendered() {
     auto& s = *state_; if (!s.begun) return;
+    if (s.image < s.backbuffers.size() && s.backbuffers[s.image]->layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+        s.swapchainRendered = true;
     auto& slot = s.slots[s.slot];
     VkImageMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -1006,6 +1045,7 @@ void FVulkanDevice::PresentRendered() {
     barrier.dstStageMask = VK_PIPELINE_STAGE_2_NONE; barrier.dstAccessMask = 0;
     barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     vkCmdPipelineBarrier2(slot.command, &dep); vkEndCommandBuffer(slot.command);
+    if (s.image < s.backbuffers.size()) s.backbuffers[s.image]->layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO}; submit.waitSemaphoreCount = 1; submit.pWaitSemaphores = &slot.acquired;
     submit.pWaitDstStageMask = &waitStage; submit.commandBufferCount = 1; submit.pCommandBuffers = &slot.command;
@@ -1123,7 +1163,7 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
     if (!s.canCopyToSwapchain) { error_ = "Vulkan swapchain copy unavailable"; return; }
     if (s.offscreenColors.empty()) { s.offscreenColors.resize(s.images.size()); s.offscreenDepths.resize(s.images.size()); }
     auto& colorTarget = s.offscreenColors[s.image]; auto& depthTarget = s.offscreenDepths[s.image];
-    if (!colorTarget.image && !CreateNativeImage(*s.bufferOwner, s.extent, s.format,
+    if (!colorTarget.image && !CreateNativeImage(*s.bufferOwner, s.extent, LegacyCubeColorFormat(s.format),
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_IMAGE_ASPECT_COLOR_BIT, colorTarget)) {
         error_ = "Vulkan offscreen color allocation failed"; return;
     }

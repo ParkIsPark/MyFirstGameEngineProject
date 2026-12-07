@@ -9,6 +9,7 @@ enum class ERenderTargetKind
 {
     DefaultFramebuffer,
     TextureViewport,
+    RHITexture,
 };
 
 struct FRenderTargetAttachments
@@ -65,6 +66,7 @@ public:
     static FRenderTarget TextureViewport(int width,
                                          int height,
                                          std::uint64_t contextGeneration);
+    static FRenderTarget ExternalTexture(FRHITexture& texture, std::uint64_t contextGeneration);
     static FRenderTarget TextureViewport(int width,
                                          int height,
                                          std::uint64_t contextGeneration,

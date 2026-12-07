@@ -63,6 +63,67 @@
           "defines": []
         }
       ]
+    },
+    {
+      "name": "RasterLighting",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "Composite",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": [
+            "GI_ON=0"
+          ]
+        },
+        {
+          "id": 1,
+          "defines": [
+            "GI_ON=1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Present",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
+    },
+    {
+      "name": "HardwareForward",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ],
+      "stages": [
+        "vert",
+        "geom",
+        "frag"
+      ],
+      "stageSources": {
+        "vert": "HardwareRaster"
+      }
+    },
+    {
+      "name": "ForwardBackground",
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     }
   ]
 }

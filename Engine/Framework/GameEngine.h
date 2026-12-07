@@ -25,6 +25,7 @@ protected:
     void    OnShutdown() override;
     UWorld* WorldSetting() override;  // load worldPath_ (.world) -> UWorld
     void    Render() override;        // render per the world's render mode
+    bool    DrawsVulkanScene() const override { return true; }
 
 private:
     friend class FGameViewportClient;

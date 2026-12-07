@@ -34,7 +34,10 @@ if ($rebuildTool) {
 foreach ($shader in $manifest.shaders) {
     foreach ($permutation in $shader.permutations) {
         $stages = @(if ($shader.stages) { $shader.stages } else { 'vert'; 'frag' })
-        $sources = @($stages | ForEach-Object { "$root/Shaders/Vulkan/$($shader.name).$_.glsl" })
+        $sources = @($stages | ForEach-Object {
+            $sourceName = if ($shader.stageSources -and $shader.stageSources.$_) { $shader.stageSources.$_ } else { $shader.name }
+            "$root/Shaders/Vulkan/$sourceName.$_.glsl"
+        })
         $outputs = @($stages | ForEach-Object { "$OutputDirectory/$($shader.name).p$($permutation.id).$_.spv" })
         $rebuild = $rebuildTool
         foreach ($output in $outputs) {

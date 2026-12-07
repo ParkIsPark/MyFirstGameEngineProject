@@ -45,6 +45,7 @@
 #include "Engine.h"
 #include "FEngineLoop.h"
 #include "../Engine/RHI/Vulkan/FVulkanDevice.h"
+#include "../Engine/RHI/Vulkan/VulkanInclude.h"
 #include "FOpenGLCommandList.h"
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -7211,6 +7212,21 @@ static bool WriteGBufferFiles(const std::string& directory, const std::vector<st
     return true;
 }
 
+static bool VulkanDeviceUnavailable(const char* error = nullptr) {
+    if (!error) {
+        if (!glfwVulkanSupported()) return true;
+        if (volkInitialize() != VK_SUCCESS) return true;
+        volkFinalize();
+        return false;
+    }
+    const std::string message=error;
+    return message=="Vulkan initialization failed: requested Vulkan device not found" ||
+           message=="Vulkan initialization failed: no Vulkan physical devices" ||
+           message=="Vulkan initialization failed: GLFW supplied no Vulkan extensions" ||
+           message=="Vulkan initialization failed: Vulkan driver unavailable" ||
+           message=="Vulkan initialization failed: required Vulkan instance extension unavailable";
+}
+
 static int RunRHIGBufferCompare(int argc, char** argv) {
     int sceneNumber = 0; bool threaded = true; std::string output, deviceName;
     for (int i = 2; i < argc; ++i) {
@@ -7228,7 +7244,10 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
     const bool requestedVulkan = std::any_of(__argv + 1, __argv + __argc, [](const char* arg) { return std::string(arg) == "--rhi=vulkan"; });
     FVulkanSmokeApp app;
     if (!app.Init(320, 240, "RHI G-buffer comparison")) { std::fprintf(stderr, "window initialization failed\n"); return 1; }
-    if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+    if (requestedVulkan && app.RHIBackend() != ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr, "G-buffer comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
     FEngineLoop loop; bool started = false;
     try {
         if (loop.Init(app) != 0) throw std::runtime_error("engine initialization failed");
@@ -7286,7 +7305,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         std::printf("[RHI G-buffer comparison] %s validation=%u %s\n", success ? "PASS" : "FAIL", validation, error.c_str());
         return success ? 0 : 1;
     } catch (const std::exception& e) {
-        if (!started && requestedVulkan && (!app.VulkanDevice() || !app.VulkanDevice()->IsContextActive())) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
+        if (!started && requestedVulkan && VulkanDeviceUnavailable(e.what())) { std::printf("SKIP: %s\n", e.what()); try { loop.Exit(); } catch (...) {} return 0; }
         std::fprintf(stderr, "G-buffer comparison failed: %s\n", e.what());
         if (started) try { loop.Exit(); } catch (...) {} return 1;
     }
@@ -7333,6 +7352,176 @@ static int RunVulkanSmoke(int argc, char** argv) {
     }
 }
 
+
+class FVulkanGameSmokeApp final : public GameEngine {
+public:
+    explicit FVulkanGameSmokeApp(std::string world) : GameEngine(std::move(world)) {}
+    GLFWwindow* Window() const { return window_; }
+};
+static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
+    std::string capture,deviceName; bool threaded=true;
+    for(int i=3;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if(arg.rfind("--vk-capture=",0)==0) capture=arg.substr(13);
+        else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if(arg=="--thread=0") threaded=false;
+        else if(arg=="--thread=1" || arg=="--vk-game-smoke") {}
+        else { std::fprintf(stderr,"unknown game smoke argument: %s\n",arg.c_str()); return 2; }
+    }
+    if(capture.empty()) { std::fprintf(stderr,"game smoke requires --vk-capture\n"); return 2; }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    FVulkanGameSmokeApp app(world);
+    if(!app.Init(640,480,"Vulkan game smoke")) return 1;
+    if(app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr,"[Vulkan game smoke] Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if(loop.Init(app)!=0) return 1;
+        started=true;
+        for(int frame=0;frame<120;++frame) {
+            if(frame==20) glfwSetWindowSize(app.Window(),800,600);
+            if(frame==60) glfwIconifyWindow(app.Window());
+            if(frame==65) glfwRestoreWindow(app.Window());
+            loop.Tick();
+            if(frame==61) std::printf("[Vulkan game smoke] iconified=%d\n",glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
+            if(frame==66) std::printf("[Vulkan game smoke] restored=%d\n",!glfwGetWindowAttrib(app.Window(),GLFW_ICONIFIED));
+        }
+        std::string error; const bool captured=app.CaptureVulkan(capture,error);
+        const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
+        loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
+        const bool ok=captured && skipped>0 && !validation && stats.rasterLightingPasses>0 && stats.rayFactoryCalls==0;
+        std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
+        return ok ? 0 : 1;
+    } catch(const std::exception& e) {
+        if (!started && VulkanDeviceUnavailable(e.what())) {
+            std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0;
+        }
+        std::fprintf(stderr,"[Vulkan game smoke] %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 1;
+    }
+}
+
+static int RunRHIFinalCompare(int argc, char** argv) {
+    std::string sceneName, output, deviceName; bool threaded=true;
+    for (int i=2;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if (arg.rfind("--scene=",0)==0) sceneName=arg.substr(8);
+        else if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
+        else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
+        else if (arg=="--thread=0") threaded=false;
+        else if (arg=="--thread=1") threaded=true;
+        else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
+    }
+    const std::vector<std::string> scenes={"1","2","3","4a","4b","4c","5","6","6b","7","7b","8"};
+    if (output.empty() || std::find(scenes.begin(),scenes.end(),sceneName)==scenes.end()) {
+        std::fprintf(stderr,"final comparison requires scene 1..8 (4a/4b/4c, 6b, 7b) and output-dir\n"); return 2;
+    }
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
+    FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
+    const bool requestedVulkan=std::any_of(__argv+1,__argv+__argc,[](const char* arg) { return std::string(arg)=="--rhi=vulkan"; });
+    FVulkanSmokeApp app;
+    if (!app.Init(320,240,"RHI final comparison")) return 1;
+    if (requestedVulkan && app.RHIBackend()!=ERHIBackend::Vulkan) {
+        if (VulkanDeviceUnavailable()) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
+        std::fprintf(stderr,"final comparison failed: Vulkan initialization fell back to OpenGL\n"); return 1;
+    }
+    FEngineLoop loop; bool started=false;
+    try {
+        if (loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
+        std::filesystem::create_directories(std::filesystem::u8path(output));
+        auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+        Material material=cube->material;
+        if (sceneName=="5") {
+            material.texWidth=material.texHeight=8; material.texChannels=3; material.texData.resize(8*8*3);
+            for(int y=0;y<8;++y) for(int x=0;x<8;++x) for(int c=0;c<3;++c)
+                material.texData[(y*8+x)*3+c]=((x+y)&1) ? 230 : 25;
+        }
+        FResolvedRenderMaterial resolved; resolved.source=&material; resolved.albedo=glm::vec3(.6f,.3f,.15f);
+        if (sceneName!="1" && sceneName!="2" && sceneName!="3") {
+            resolved.ambient=glm::vec3(.25f); resolved.specularColor=glm::vec3(.2f); resolved.shininess=24;
+        }
+        FRenderScene scene; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
+        if (sceneName=="4a") scene.shadingModel=ERenderShadingModel::Flat;
+        else if (sceneName=="4b") scene.shadingModel=ERenderShadingModel::Gouraud;
+        const int count=sceneName=="2" ? 100 : sceneName=="3" ? 2 : sceneName=="8" ? 1000 : 1;
+        for (int i=0;i<count;++i) {
+            FRenderMeshInstance instance; instance.mesh=cube.get(); instance.hasBounds=true;
+            instance.boundsMin=glm::vec3(-.5f); instance.boundsMax=glm::vec3(.5f);
+            const float x=sceneName=="2" ? (i%10-5)*.07f : sceneName=="3" ? (i ? .55f : -.55f) : sceneName=="8" ? (i%25-12)*.09f : 0.f;
+            const float y=sceneName=="2" ? (i/10-5)*.07f : sceneName=="8" ? ((i/25)%20-10)*.09f : 0.f;
+            const float z=sceneName=="8" ? -5.f-(i/500)*1.0f : -5.f-i*.015f;
+            instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3(x,y,z));
+            if(sceneName=="3" && i==0) instance.modelTransform=glm::scale(instance.modelTransform,glm::vec3(-.7f,.7f,.7f));
+            if(sceneName=="8") instance.modelTransform=glm::scale(instance.modelTransform,glm::vec3(.08f));
+            instance.normalTransform=glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
+            instance.materialOverride=resolved; if(sceneName=="3" && i==1) instance.materialOverride->twoSided=true;
+            instance.materialOverrideIdentity=sceneName=="1" || sceneName=="2" || sceneName=="3" ? static_cast<std::uint32_t>(i+1) : 1;
+            instance.objectIdentity=static_cast<std::uint32_t>(i+1);
+            instance.shadingModel=scene.shadingModel; if(sceneName=="5") instance.uvTiling=glm::vec2(4.f);
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
+        }
+        if (sceneName == "6") {
+            FRenderMeshInstance receiver; receiver.mesh = cube.get(); receiver.hasBounds = true;
+            receiver.boundsMin = glm::vec3(-.5f); receiver.boundsMax = glm::vec3(.5f);
+            receiver.modelTransform = glm::translate(glm::mat4(1), glm::vec3(0.f, 0.f, -6.2f));
+            receiver.modelTransform = glm::scale(receiver.modelTransform, glm::vec3(4.f, 4.f, .2f));
+            receiver.normalTransform = glm::transpose(glm::inverse(glm::mat3(receiver.modelTransform)));
+            receiver.materialOverride = resolved; receiver.materialOverrideIdentity = 1;
+            receiver.objectIdentity = 2; receiver.shadingModel = scene.shadingModel;
+            scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(receiver));
+        }
+        if(sceneName!="6b") {
+            scene.pointLights.push_back({glm::vec3(-2,3,-3),glm::vec3(30)});
+            if(sceneName=="6") scene.pointLights.push_back({glm::vec3(2,1,-4),glm::vec3(15,8,5)});
+        }
+        if(sceneName=="7") {
+            const auto hdr=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(hdr,std::ios::binary);
+            file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
+            const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
+            file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=hdr.string();
+        } else if(sceneName=="7b") scene.environment.skyPath=(std::filesystem::u8path(output)/"missing.hdr").string();
+        FRenderQuality quality; quality.shadingModel=static_cast<int>(scene.shadingModel); quality.features.rayTracing=false;
+        quality.shadowMapResolution=256;
+        bool success=false; std::string error; std::vector<std::uint8_t> pixels;
+        SubmitRenderingCommand("RHIFinalCompare",[&] {
+          try {
+            std::unique_ptr<FRHIDevice> gl; FRHIDevice* device=app.VulkanDevice();
+            if (!device) { gl=CreateRHIDevice(ERHIBackend::OpenGL,app.ContextGeneration(),error); device=gl.get(); }
+            if (!device) return;
+            FSceneRenderer renderer(*device); renderer.Init();
+            FRHITextureDesc desc; desc.width=320; desc.height=240; desc.format=ERHIPixelFormat::RGBA8; desc.renderTarget=true;
+            auto target=device->CreateTexture(desc);
+            if (!target) { error="final target allocation failed"; renderer.Shutdown(); return; }
+            if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error="Vulkan frame unavailable"; renderer.Shutdown(); return; }
+            success=renderer.RenderFinalForComparison(scene,*target,quality,error);
+            if (app.VulkanDevice()) { app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle(); }
+            if(success) success=device->DebugReadbackTexture(*target,pixels,error);
+            const auto stats=renderer.Stats();
+            if(success && sceneName=="8" && (stats.geometryUploads!=1 || stats.hardwareDrawCalls!=1 || stats.instancesDrawn!=1000)) {
+                success=false; error="shared mesh did not produce one upload and one 1000-instance draw";
+            }
+            std::printf("[RHI final scene] uploads=%llu base-draws=%llu instances=%llu\n",(unsigned long long)stats.geometryUploads,(unsigned long long)stats.hardwareDrawCalls,(unsigned long long)stats.instancesDrawn);
+            renderer.Shutdown();
+          } catch (const std::exception& e) { error=e.what(); success=false; }
+        });
+        FlushRenderingCommands();
+        if(success && pixels.size()==320u*240u*4u) {
+            const auto root=std::filesystem::u8path(output); std::ofstream file(root/"final.bin",std::ios::binary);
+            file.write(reinterpret_cast<const char*>(pixels.data()),static_cast<std::streamsize>(pixels.size()));
+            success=bool(file) && stbi_write_png((root/"final.png").string().c_str(),320,240,4,pixels.data(),320*4)!=0;
+        } else if(success) { success=false; error="final readback size mismatch"; }
+        loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
+        if(validation) { success=false; error="Vulkan validation messages"; }
+        std::printf("[RHI final comparison] %s validation=%u %s\n",success ? "PASS":"FAIL",validation,error.c_str());
+        return success ? 0 : 1;
+    } catch(const std::exception& e) {
+        if(!started && requestedVulkan && VulkanDeviceUnavailable(e.what())) { std::printf("SKIP: %s\n",e.what()); try { loop.Exit(); } catch(...) {} return 0; }
+        std::fprintf(stderr,"final comparison failed: %s\n",e.what()); if(started) try { loop.Exit(); } catch(...) {} return 1;
+    }
+}
+
 int main(int argc, char** argv)
 {
     std::vector<char*> filtered;
@@ -7347,6 +7536,7 @@ int main(int argc, char** argv)
     if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
     if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
     if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);
+    if (arg == "--rhi-final-compare") return RunRHIFinalCompare(argc, argv);
     if (arg == "--vulkan-smoke") return RunVulkanSmoke(argc, argv);
     if (arg == "--rhi-selection-selftest") return RunRHISelectionGates();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
@@ -7426,6 +7616,8 @@ int main(int argc, char** argv)
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
     {
         const std::string worldPath = (argc > 2) ? argv[2] : "Content/EditorWorld.world";
+        if (argc > 3 && std::any_of(argv+3,argv+argc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
+            return RunVulkanGameSmoke(worldPath,argc,argv);
         GameEngine game(worldPath);
         if (!game.Init(1280, 800, "Game")) return -1;
         return GuardedMain(game, argc, argv);

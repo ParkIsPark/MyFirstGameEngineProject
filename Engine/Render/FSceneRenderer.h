@@ -190,8 +190,10 @@ public:
     FSceneRenderer(const FSceneRenderer&) = delete;
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
+    void SetDevice(FRHIDevice& device);
     void Init();
     void Shutdown() noexcept;
+    bool RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error);
     bool RenderGBufferForComparison(const FRenderScene& scene, int width, int height, std::string& error);
     bool ReadGBufferForComparison(std::vector<std::vector<std::uint8_t>>& attachments, std::string& error);
     std::uint64_t ComparisonGeometryUploads() const;

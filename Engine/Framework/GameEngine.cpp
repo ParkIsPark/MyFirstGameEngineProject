@@ -12,6 +12,7 @@
 #include "FRenderQualitySettings.h"
 #include "FRenderQualityCVars.h"
 #include "FConsoleManager.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 
 namespace { FRenderQuality* gGameQuality = nullptr; }
 
@@ -22,7 +23,8 @@ GameEngine::~GameEngine()
 
 void GameEngine::OnStartup()
 {
-    worldRenderer_.Init();   // compile GPU passes now that GL is ready
+    if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
+    worldRenderer_.Init();
     backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration());
     FRenderQualityCVars::Register("Game");
     gGameQuality = &renderQuality_;
@@ -95,7 +97,9 @@ void GameEngine::RenderViewport(FSceneRenderer& renderer)
     if (!backbufferTarget_.Resize(Width(), Height(), ContextGeneration())) return;
     const auto resolved = ResolveRenderFeatures(renderQuality_.features, renderQuality_.shadingModel,
                                                 std::nullopt, scene.renderOverrides);
-    const FBackendSelection& backend = ResolveRayTracingBackend(resolved.features.rayTracingBackend);
-    renderer.Render(*w, cam, backbufferTarget_, resolved.features,
+    auto features=resolved.features;
+    if (RHIBackend() == ERHIBackend::Vulkan) features.rayTracing=false;
+    const FBackendSelection& backend = ResolveRayTracingBackend(features.rayTracingBackend);
+    renderer.Render(*w, cam, backbufferTarget_, features,
                     renderQuality_, backend, ContextGeneration(), nullptr, resolved.shadingModel);
 }

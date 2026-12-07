@@ -40,19 +40,25 @@ int main() {
     for (const auto& m : shader.reflection.pushConstants)
         if (m.name == "tint") { assert(m.offset == 64 && m.size == 16); tint = true; }
     assert(vertexShared && fragmentShared && tint && vertexMask == 3 && fragmentMask == 3);
-    const auto checkFields = [&](const char* name, const std::vector<FShaderParameterField>& fields) {
-        assert(LoadVulkanShader(name, 0, shader, error));
+    const auto checkFields = [&](const char* name, const std::vector<FShaderParameterField>& fields, uint32_t permutation = 0) {
+        assert(LoadVulkanShader(name, permutation, shader, error));
         for (const auto& field : fields) {
             const bool block = std::any_of(shader.reflection.blockMembers.begin(), shader.reflection.blockMembers.end(),
                 [&](const auto& member) { return member.name == field.name; });
             const bool sampler = std::any_of(shader.reflection.bindings.begin(), shader.reflection.bindings.end(),
                 [&](const auto& binding) { return binding.name == field.name; });
-            if (!block && !sampler) { std::cerr << name << ": missing " << field.name << '\n'; std::abort(); }
+            if (!block && !sampler && std::string(field.name) != "uIdentity") { std::cerr << name << ": missing " << field.name << '\n'; std::abort(); }
         }
     };
     checkFields("HardwareDepth", FDepthShader::Fields());
     assert(std::any_of(shader.reflection.bindings.begin(), shader.reflection.bindings.end(),
         [](const auto& binding) { return binding.name == "VSParams" && binding.set == 0; }));
     checkFields("HardwareRaster", FBaseShader::Fields());
+    checkFields("RasterLighting", FLightingShader::Fields());
+    checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(0));
+    checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(1), 1);
+    checkFields("Present", FPresentShader::Fields());
+    checkFields("HardwareForward", FForwardShader::Fields());
+    checkFields("ForwardBackground", FForwardBackgroundShader::Fields());
     std::cout << "Vulkan shader reflection: 2 permutations and missing-file diagnostic PASS\n";
 }

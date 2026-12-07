@@ -6,7 +6,7 @@
 enum class ERHIBackend { OpenGL, Vulkan };
 ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& outReason);
 
-enum class ERHIPixelFormat { RGB8, RGBA8, SRGBA8, RGB16F, RGBA16F, RGBA32F, RG32UI, Depth24 };
+enum class ERHIPixelFormat { RGB8, RGBA8, BGRA8, SRGBA8, RGB16F, RGBA16F, RGBA32F, RG32UI, Depth24 };
 enum class ERHITextureFilter { Nearest, Linear, LinearMipmapLinear };
 enum class ERHITextureAddress { ClampToEdge, Repeat };
 enum class ERHIBufferUsage { Vertex, Index, Instance };

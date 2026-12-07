@@ -24,8 +24,8 @@ struct FBufferOwner {
 };
 class FVulkanTexture final : public FRHITexture {
 public:
-    FVulkanTexture(const FRHITextureDesc& desc, std::shared_ptr<FBufferOwner> owner, FImageHandles handles, uint32_t levels)
-        : FRHITexture(desc), owner_(std::move(owner)), handles_(handles), generation_(owner_->generation), mipLevels(levels) {}
+    FVulkanTexture(const FRHITextureDesc& desc, std::shared_ptr<FBufferOwner> owner, FImageHandles handles, uint32_t levels, bool ownsImage = true)
+        : FRHITexture(desc), owner_(std::move(owner)), handles_(handles), generation_(owner_->generation), mipLevels(levels), ownsImage_(ownsImage) {}
     ~FVulkanTexture() override;
     unsigned NativeHandle() const override { return 0; }
     bool IsValidFor(const std::shared_ptr<FBufferOwner>& owner) const { return owner_ == owner && owner_->device && owner_->generation == generation_; }
@@ -36,6 +36,7 @@ public:
 private:
     std::shared_ptr<FBufferOwner> owner_;
     uint64_t generation_;
+    bool ownsImage_ = true;
 };
 
 void DestroyImage(VkDevice device, FImageHandles image);

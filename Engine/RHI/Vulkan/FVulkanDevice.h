@@ -11,6 +11,7 @@ public:
     FVulkanDevice();
     ~FVulkanDevice() override;
     glm::mat4 ClipSpaceCorrection() const override;
+    FRHITexture* BackbufferTexture() override;
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool DebugReadbackTexture(FRHITexture&, std::vector<std::uint8_t>&, std::string&) override;
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;

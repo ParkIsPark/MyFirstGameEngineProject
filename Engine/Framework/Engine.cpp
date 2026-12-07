@@ -335,6 +335,7 @@ void Engine::Tick(float dt)
         subsystems_.TickAll(dt);
         if (UWorld* world = TickWorld()) world->Tick(dt);
         if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
+        if (role_ == Role::Game && DrawsVulkanScene()) Render();
         return;
     }
     TickEditorObjects(dt);
@@ -352,36 +353,6 @@ int Engine::Run(const char* projPath)
 
 void Engine::Start(const char* projPath)
 {
-    if (rhiBackend_ == ERHIBackend::Vulkan) {
-        if (projPath) {
-            FIniFile renderIni;
-            const auto renderPath = std::filesystem::path(projPath).parent_path() / "Setting/DefaultEngine.ini";
-            if (renderIni.LoadFromFile(renderPath.string().c_str())) {
-                auto* setting = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
-                if (setting) setting->Set(renderIni.GetInt("Render", "RenderThread", 1) ? "1" : "0");
-            }
-        }
-        int framebufferWidth = 0, framebufferHeight = 0;
-        glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
-        const auto* thread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
-        StartRenderingThread(thread && thread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off, {});
-        vulkanDevice_ = std::make_unique<FVulkanDevice>();
-        bool initialized = false; std::string error;
-        SubmitRenderingCommand("VulkanInit", [this, &initialized, &error, framebufferWidth, framebufferHeight] {
-#ifdef _DEBUG
-            constexpr bool validation = true;
-#else
-            constexpr bool validation = false;
-#endif
-            initialized = vulkanDevice_->Initialize(window_, validation, error);
-            if (initialized) vulkanDevice_->RequestResize(framebufferWidth, framebufferHeight);
-        });
-        FlushRenderingCommands();
-        if (!initialized) throw std::runtime_error("Vulkan initialization failed: " + error);
-        if (role_ == Role::Editor) std::cerr << "[Vulkan] Editor UI unavailable on Vulkan until V5.\n";
-        BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
-        return;
-    }
     // Two-stage data-driven boot (P7): the .proj manifest (ProjectName/Engine
     // Version) + the project's Setting/DefaultEngine.ini ([Display]/[Render]/
     // [Startup]); fall back to a legacy flat .proj. Missing/garbage -> defaults
@@ -424,6 +395,32 @@ void Engine::Start(const char* projPath)
         else std::cout << "[Engine] project load failed -> defaults\n";
     }
 
+
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        int framebufferWidth = 0, framebufferHeight = 0;
+        glfwGetFramebufferSize(window_, &framebufferWidth, &framebufferHeight);
+        if (framebufferWidth > 0 && framebufferHeight > 0) { width_ = framebufferWidth; height_ = framebufferHeight; }
+        const auto* thread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+        StartRenderingThread(thread && thread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off, {});
+        vulkanDevice_ = std::make_unique<FVulkanDevice>();
+        bool initialized = false; std::string error;
+        SubmitRenderingCommand("VulkanInit", [this, &initialized, &error, framebufferWidth, framebufferHeight] {
+#ifdef _DEBUG
+            constexpr bool validation = true;
+#else
+            constexpr bool validation = false;
+#endif
+            initialized = vulkanDevice_->Initialize(window_, validation, error);
+            if (initialized) vulkanDevice_->RequestResize(framebufferWidth, framebufferHeight);
+        });
+        FlushRenderingCommands();
+        if (!initialized) throw std::runtime_error("Vulkan initialization failed: " + error);
+        contextGeneration_=vulkanDevice_->ContextGeneration();
+        if (role_ == Role::Game) { startupBegun_=true; OnStartup(); }
+        if (role_ == Role::Editor) std::cerr << "[Vulkan] Editor UI unavailable on Vulkan until V5.\n";
+        BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
+        return;
+    }
     const auto* renderThread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
     const auto mode = renderThread && renderThread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off;
     GLFWwindow* const renderWindow = window_;
@@ -441,14 +438,20 @@ void Engine::Start(const char* projPath)
 void Engine::Stop()
 {
     FlushRenderingCommands();
+    std::exception_ptr firstError;
+    bool worldEnded=false;
+    if (vulkanDevice_ && world_) { world_->EndPlay(); worldEnded=true; }
+    if (vulkanDevice_ && startupBegun_) {
+        startupBegun_=false;
+        try { OnShutdown(); } catch (...) { firstError=std::current_exception(); }
+    }
     StopRenderingThread();
     if (vulkanDevice_) {
         vulkanDevice_->Shutdown();
         vulkanValidationMessages_ = vulkanDevice_->ValidationMessageCount();
         vulkanDevice_.reset();
     }
-    if (world_) world_->EndPlay();
-    std::exception_ptr firstError;
+    if (world_ && !worldEnded) world_->EndPlay();
     if (startupBegun_)
     {
         startupBegun_ = false;

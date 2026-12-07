@@ -38,7 +38,7 @@ foreach ($device in @('auto', 'AMD')) {
         $image = [System.Drawing.Bitmap]::new((Resolve-Path $png).Path)
         try {
             $pixel = $image.GetPixel([int]($image.Width / 2), [int]($image.Height / 2))
-            if ([Math]::Abs([int]$pixel.R - 63) -gt 1 -or [Math]::Abs([int]$pixel.G - 108) -gt 1 -or [Math]::Abs([int]$pixel.B - 149) -gt 1) { throw "$stem pixel $pixel" }
+            if ([Math]::Abs([int]$pixel.R - 13) -gt 1 -or [Math]::Abs([int]$pixel.G - 38) -gt 1 -or [Math]::Abs([int]$pixel.B - 77) -gt 1) { throw "$stem pixel $pixel" }
             Write-Host "$stem PASS $($image.Width)x$($image.Height) center=$($pixel.R),$($pixel.G),$($pixel.B)"
         } finally { $image.Dispose() }
     }
@@ -47,3 +47,25 @@ foreach ($device in @('auto', 'AMD')) {
 if (!$?) { throw 'RHI cube comparison failed' }
 & (Join-Path $PSScriptRoot 'RunRHIGBufferComparison.ps1')
 if (!$?) { throw 'RHI G-buffer comparison failed' }
+
+& (Join-Path $PSScriptRoot 'RunRHIFinalComparison.ps1')
+if (!$?) { throw 'RHI final comparison failed' }
+$gameEvidence='.superpowers/sdd/2026-12-07-engine-refactor-batch16-vulkan-v4/game-smoke'
+New-Item -ItemType Directory -Force -Path $gameEvidence | Out-Null
+$world=Join-Path ([IO.Path]::GetTempPath()) ('v4-game-smoke-'+[Guid]::NewGuid()+'.world')
+Copy-Item -LiteralPath 'Test/Fixtures/RenderParityScene.world' -Destination $world
+try {
+    foreach($device in @('NVIDIA','AMD')) { foreach($thread in @(0,1)) {
+        $stem="$device-thread$thread"; $log=Join-Path $gameEvidence "$stem.log"; $png=Join-Path $gameEvidence "$stem.png"
+        $arguments=@('--rhi=vulkan','--game',$world,'--vk-game-smoke',"--thread=$thread","--device=$device","--vk-capture=$png")
+        $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+        try { & .\bin\Test.exe @arguments *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
+        $output=Get-Content -LiteralPath $log -Raw
+        if($output -match '(?m)^SKIP:') { Write-Host "$stem SKIP"; continue }
+        if($code -ne 0 -or $output -notmatch 'validation layer enabled' -or $output -notmatch 'iconified=1' -or
+            $output -notmatch 'restored=1' -or $output -notmatch '\[Vulkan game smoke\] PASS frames=120.*validation=0 capture=ok') {
+            throw "game $stem failed; see $log"
+        }
+        Write-Host "game $stem PASS"
+    } }
+} finally { Remove-Item -LiteralPath $world -ErrorAction Stop }

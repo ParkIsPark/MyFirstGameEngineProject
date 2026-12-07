@@ -37,9 +37,9 @@ std::vector<FShaderParameterField> FPointShadowShader::Fields() { using P=FParam
 IMPLEMENT_GLOBAL_SHADER(FPointShadowShader, PointShadow, Vertex)
 FRHIGraphicsPipelineDesc FDepthShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="HardwareDepth"; d.vertexSource=HardwareRasterShaders::Vertex; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthWrite=true; d.depthCompare=ERHIDepthCompare::Less; d.cullMode=ERHICullMode::Back; d.colorWriteMask.fill(0); return d; }
 FRHIGraphicsPipelineDesc FBaseShader::Description() { static const std::string g=SharedLightingShaderSource::BuildHardwareGeometryShader(); FRHIGraphicsPipelineDesc d; d.shaderName="HardwareRaster"; d.vertexSource=HardwareRasterShaders::Vertex; d.geometrySource=g.c_str(); d.fragmentSource=HardwareRasterShaders::Fragment; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthCompare=ERHIDepthCompare::Equal; d.cullMode=ERHICullMode::Back; return d; }
-FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
-FRHIGraphicsPipelineDesc FCompositeShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::CompositeFragment; d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
-FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment; return d; }
+FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.shaderName="RasterLighting"; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FCompositeShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Composite"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::CompositeFragment; d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment; d.colorFormats={ERHIPixelFormat::RGBA8}; return d; }
 std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameters; return {
     {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
     {"uExposureEV",offsetof(P,uExposureEV),EShaderParameterType::Float},
@@ -188,7 +188,7 @@ FRHIGraphicsPipelineDesc FForwardShader::Description() {
   replaceRequired(specular,"        specularRadiance += specular * visibility;");
   return source;
  }();
- auto d=FBaseShader::Description(); d.shaderName=nullptr; d.geometrySource=geometry.c_str(); d.fragmentSource=ForwardFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d;
+ auto d=FBaseShader::Description(); d.shaderName="HardwareForward"; d.geometrySource=geometry.c_str(); d.fragmentSource=ForwardFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d;
 }
 std::vector<FShaderParameterField> FForwardShader::Fields() {
  auto f=FBaseShader::Fields();
@@ -203,7 +203,7 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  AppendShadowFields(f,offsetof(FParameters,shadow)); return f;
 }
 IMPLEMENT_GLOBAL_SHADER(FForwardShader, ForwardFragment, Graphics)
-FRHIGraphicsPipelineDesc FForwardBackgroundShader::Description() { FRHIGraphicsPipelineDesc d; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=ForwardBackgroundFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FForwardBackgroundShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="ForwardBackground"; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=ForwardBackgroundFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
 std::vector<FShaderParameterField> FForwardBackgroundShader::Fields() { using P=FParameters; return {
  {"uSky",offsetof(P,uSky),EShaderParameterType::Texture}, {"uDepth",offsetof(P,uDepth),EShaderParameterType::Texture},
  {"uHasSky",offsetof(P,uHasSky),EShaderParameterType::Int}, {"uDepthView",offsetof(P,uDepthView),EShaderParameterType::Int},

@@ -3,6 +3,7 @@
 VkFormat VulkanTextureFormat(ERHIPixelFormat format) {
     switch (format) {
     case ERHIPixelFormat::SRGBA8: return VK_FORMAT_R8G8B8A8_SRGB;
+    case ERHIPixelFormat::BGRA8: return VK_FORMAT_B8G8R8A8_UNORM;
     case ERHIPixelFormat::RGB8:
     case ERHIPixelFormat::RGBA8: return VK_FORMAT_R8G8B8A8_UNORM;
     case ERHIPixelFormat::RGB16F:
@@ -15,7 +16,7 @@ VkFormat VulkanTextureFormat(ERHIPixelFormat format) {
 }
 
 FVulkanTexture::~FVulkanTexture() {
-    if (owner_ && owner_->device && owner_->generation == generation_ && handles_.image) {
+    if (ownsImage_ && owner_ && owner_->device && owner_->generation == generation_ && handles_.image) {
         owner_->retiredImages.push_back({handles_, owner_->submittedSerial + (owner_->frameActive ? 1u : 0u)});
         auto& live = owner_->liveImages;
         live.erase(std::remove_if(live.begin(), live.end(), [&](const auto& item) { return item.image == handles_.image; }), live.end());

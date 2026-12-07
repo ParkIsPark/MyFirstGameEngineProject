@@ -70,5 +70,29 @@ errors after device creation fail the run. Binary attachments and PNGs are
 written under `task3-evidence` in the batch 15 SDD directory. The same gate is
 included in `Test/RunVulkanSmoke.ps1`.
 
-V3 covers only deferred DepthPrePass and BasePass. Forward rendering and
-shadows remain in V4.
+V4 game windows render the scene using the Engine-owned Vulkan device, including
+forward, shadow, lighting, composite and Present passes. Vulkan editor windows
+remain clear-only and Vulkan ray effects are disabled. Swapchain formats use
+UNORM because Present performs sRGB encoding itself; comparison targets are
+RGBA8 UNORM.
+
+# Final image and game-window checks (V4)
+
+Run `Test/RunRHIFinalComparison.ps1` to capture the final LDR image for each
+scene and render-thread mode on GL, NVIDIA and AMD. Each output directory under
+`.superpowers/sdd/2026-12-07-engine-refactor-batch16-vulkan-v4/final-comparison`
+contains `final.bin`, `final.png` and a capture log. Missing requested GPUs are
+reported as SKIP. The validation layer is required; the script tests layer and
+interior-pixel negative controls. The mean error limit is 0.05/255 per RGB channel, or 0.25/255 for scene 7,
+which samples a filtered floating-point environment map. The observed difference
+is at most 1/255 per channel and comes from rounding in hardware linear-filter
+implementations; both GPUs report `subTexelPrecisionBits=8`. Scene 7b has no HDR
+map and uses the procedural sky, so its limit is 0.05/255. At most 0.1% of
+pixels may exceed 8/255 in every scene; the pixel negative control also uses
+the 0.25/255 limit.
+
+`Test/RunVulkanSmoke.ps1` also runs the final comparison and game smoke for
+both devices and render-thread modes. The game smoke renders 120 frames, resizes,
+minimizes and restores its window, checks zero validation messages and saves a
+`--vk-capture` PNG. Run it from the repository root with the 32-bit validation
+layer installed as described above.

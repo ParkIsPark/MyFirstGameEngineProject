@@ -35,14 +35,6 @@
 
 namespace
 {
-bool SkipVulkanUnsupported(FRHIDevice& device, const char* pass, std::string* diagnostic) {
-    if (!dynamic_cast<FVulkanDevice*>(&device)) return false;
-    static bool reportedForward = false, reportedShadow = false;
-    bool& reported = std::string(pass) == "point shadow" ? reportedShadow : reportedForward;
-    if (!reported) { std::cerr << "[Vulkan] " << pass << " unavailable until V4; skipping\n"; reported = true; }
-    if (diagnostic) diagnostic->clear();
-    return true;
-}
 FTextureSamplingPolicy SamplingPolicy(FRHIDevice& device, float requested) {
     FTextureSamplingPolicy policy; policy.requestedAnisotropy=requested;
     device.TextureAnisotropyLimit(policy.anisotropySupported,policy.maximumAnisotropy); return policy;
@@ -286,8 +278,7 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     TShaderRef<FDepthShader> depth(*map); TShaderRef<FBaseShader> base(*map);
     if (!depth || !base) { if (diagnostic) *diagnostic="Raster shaders unavailable"; contextGeneration_=0; device_=nullptr; return false; }
     TShaderRef<FForwardShader> forward(*map);
-    const bool vulkan=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
-    if (!forward && !vulkan) { if (diagnostic) *diagnostic="Forward shader unavailable"; contextGeneration_=0; device_=nullptr; return false; }
+    if (!forward) { if (diagnostic) *diagnostic="Forward shader unavailable"; contextGeneration_=0; device_=nullptr; return false; }
     const auto variants=[&](FRHIGraphicsPipelineDesc desc, std::array<FRHIGraphicsPipeline*,3>& result) {
         desc.cullMode=ERHICullMode::Back; desc.frontFace=ERHIFrontFace::CCW;
         result[0]=device.GetOrCreatePipeline(desc,error);
@@ -299,10 +290,10 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     auto depthDesc=FDepthShader::Description(); auto forwardDepth=depthDesc; forwardDepth.colorFormats.clear();
     auto baseDesc=FBaseShader::Description(); auto translucent=baseDesc; translucent.depthWrite=true; translucent.depthCompare=ERHIDepthCompare::Less;
     auto forwardDesc=FForwardShader::Description(); auto forwardTranslucent=forwardDesc; forwardTranslucent.depthWrite=true; forwardTranslucent.depthCompare=ERHIDepthCompare::Less;
-    if (!variants(depthDesc,depthVariants_) || (!vulkan && !variants(forwardDepth,forwardDepthVariants_)) ||
+    if (!variants(depthDesc,depthVariants_) || !variants(forwardDepth,forwardDepthVariants_) ||
         !variants(FPointShadowShader::Description(),shadowVariants_) ||
         !variants(baseDesc,opaqueVariants_) || !variants(translucent,translucentVariants_) ||
-        (!vulkan && (!variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)))) {
+        !variants(forwardDesc,forwardOpaqueVariants_) || !variants(forwardTranslucent,forwardTranslucentVariants_)) {
         if (diagnostic) *diagnostic=error; contextGeneration_=0; device_=nullptr; return false;
     }
     depthPipeline_=depthVariants_[0]; forwardDepthPipeline_=forwardDepthVariants_[0];
@@ -479,7 +470,6 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
 bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshCache& cache, const FRHIRenderPassDesc& pass,
                                             std::uint64_t generation, FRHIDevice& device, FRHICommandList& commands, bool includeTranslucent, std::string* diagnostic)
 {
-    if (pass.colors.empty() && SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
     if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
     if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware depth context is invalid"; return false; }
     cache.SetDevice(&device);
@@ -526,7 +516,6 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
                                            const FRHIRenderPassDesc& pass, FRHITexture* sky, bool forward, std::uint64_t generation,
                                            FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
 {
-    if (forward && SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
     if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
     if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
     cache.SetDevice(&device);
@@ -637,7 +626,6 @@ bool UHardwareRasterizer::RenderForwardBackground(const FRenderScene& scene, con
                                                    FRHITexture& depth, FRHITexture* sky, bool depthView,
                                                    FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
 {
-    if (SkipVulkanUnsupported(device,"forward",diagnostic)) return true;
     auto* map=device.GlobalShaderMap(); if (!map) { if(diagnostic) *diagnostic="Forward shader map unavailable"; return false; }
     TShaderRef<FForwardBackgroundShader> shader(*map); if(!shader) { if(diagnostic) *diagnostic="Forward background shader unavailable"; return false; }
     FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;

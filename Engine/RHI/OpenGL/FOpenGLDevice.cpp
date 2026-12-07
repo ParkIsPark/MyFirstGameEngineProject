@@ -33,6 +33,7 @@ FFormat Format(ERHIPixelFormat f)
     switch (f) {
     case ERHIPixelFormat::RGB8: return {GL_RGB8, GL_RGB, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::RGBA8: return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
+    case ERHIPixelFormat::BGRA8: return {GL_RGBA8, GL_BGRA, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::SRGBA8: return {GL_SRGB8_ALPHA8, GL_RGBA, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::RGB16F: return {GL_RGB16F, GL_RGB, GL_FLOAT};
     case ERHIPixelFormat::RGBA16F: return {GL_RGBA16F, GL_RGBA, GL_FLOAT};

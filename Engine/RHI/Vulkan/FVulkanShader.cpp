@@ -18,6 +18,7 @@ FShaderStages ShaderStages(const std::string& name) {
         {"ReflectionProbe", {false, true}},
         {"HardwareDepth", {false, false}},
         {"HardwareRaster", {true, true}},
+        {"HardwareForward", {true, true}},
         {"PointShadow", {false, false}},
     };
     for (const auto& description : descriptions)

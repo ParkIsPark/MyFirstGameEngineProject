@@ -201,11 +201,24 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
     TShaderRef<FPresentShader> shader(*map);
     if (!shader) { if (diagnostic) *diagnostic="Presentation shader unavailable"; return false; }
     FRHIRenderPassDesc pass; pass.width=outputTarget.Width(); pass.height=outputTarget.Height();
-    if (auto* target=outputTarget.ColorResource()) pass.colors={{target,ERHILoadOp::Load}};
-    commands->BeginRenderPass(pass); commands->SetPipeline(shader.Pipeline());
-    FPresentShader::FParameters params; params.uHDRInput=input; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
-    commands->SetParameters(shader.Pipeline(),&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
+    auto* target=outputTarget.ColorResource();
+    if (!target) target=device_->BackbufferTexture();
+    if (target) {
+        pass.width=target->Desc().width; pass.height=target->Desc().height;
+        pass.colors={{target,ERHILoadOp::DontCare}};
+    }
     std::string error;
+    FRHIGraphicsPipeline* pipeline=&shader.Pipeline();
+    if (target && target->Desc().format == ERHIPixelFormat::BGRA8) {
+        auto desc=FPresentShader::Description(); desc.colorFormats={ERHIPixelFormat::BGRA8};
+        pipeline=device_->GetOrCreatePipeline(desc,error);
+        if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
+    }
+    commands->BeginRenderPass(pass);
+    if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
+    else commands->SetPipeline(*pipeline);
+    FPresentShader::FParameters params; params.uHDRInput=input; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
+    commands->SetParameters(*pipeline,&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
     if (!commands->CheckError("Hybrid presentation",error)) { if (diagnostic) *diagnostic=error; return false; }
     if (diagnostic) diagnostic->clear(); return true;
 }

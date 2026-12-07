@@ -56,11 +56,14 @@ void FEngineLoop::Tick()
             glfwGetFramebufferSize(engine_->window_, &width, &height);
             if (width > 0 && height > 0) engine_->handleResize(width, height);
         }
-        engine_->Tick(dt);
         auto* device = engine_->vulkanDevice_.get();
-        SubmitRenderingCommand("VulkanClearPresent", [device] {
-            static constexpr float color[4] = {0.05f, 0.15f, 0.30f, 1.0f};
-            if (device->BeginFrame()) device->ClearAndPresent(color);
+        const bool game=engine_->role_ == Engine::Role::Game && engine_->DrawsVulkanScene();
+        SubmitRenderingCommand("VulkanBeginFrame", [device] { device->BeginFrame(); });
+        if (UWorld* world=engine_->TickWorld()) { FInputState worldInput=input_; engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
+        engine_->Tick(dt);
+        SubmitRenderingCommand("VulkanPresent", [device,game] {
+            if (game) device->PresentRendered();
+            else { static constexpr float color[4]={0.05f,0.15f,0.30f,1.0f}; device->ClearAndPresent(color); }
         });
         frameSync_.Sync();
         return;
