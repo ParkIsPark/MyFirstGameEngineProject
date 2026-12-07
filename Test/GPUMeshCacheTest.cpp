@@ -8,6 +8,7 @@
 #include "UFbxImporter.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
@@ -298,25 +299,29 @@ void CheckFrameReleasePolicy()
     {
         UGPUMeshCache cache(adapter);
         UMesh kept;
-        UMesh unused;
+        auto unused = std::make_unique<UMesh>();
         PopulateTriangle(kept);
-        PopulateTriangle(unused);
-
+        PopulateTriangle(*unused);
         cache.BeginFrame();
         cache.Acquire(kept, 1);
-        cache.Acquire(unused, 1);
+        cache.Acquire(*unused, 1);
         cache.ReleaseUnused();
         assert(cache.Stats().residentResources == 2);
         assert(cache.Stats().releases == 0);
-
         cache.BeginFrame();
         cache.Acquire(kept, 1);
-        cache.Acquire(kept, 1);
         cache.ReleaseUnused();
+        assert(cache.Stats().residentResources == 2);
+        assert(cache.Stats().releases == 0);
+        cache.Acquire(*unused, 1);
+        assert(cache.Stats().uploads == 2);
+        unused.reset();
+        assert(cache.Stats().releases == 0);
+        cache.BeginFrame();
         assert(cache.Stats().residentResources == 1);
         assert(cache.Stats().releases == 1);
+        assert(adapter.destroyCalls == 1);
         cache.ReleaseUnused();
-        assert(cache.Stats().residentResources == 1);
         assert(cache.Stats().releases == 1);
     }
     assert(adapter.destroyCalls == 2);
@@ -426,6 +431,57 @@ void CheckGenerationAuthorityRejectsBeforeMutation()
     assert(cache.Stats().abandons == 1);
 }
 
+void CheckMeshDestructionWithoutContext()
+{
+    FFakeMeshUploadAdapter adapter(21);
+    UGPUMeshCache cache(adapter);
+    auto mesh = std::make_unique<UMesh>();
+    PopulateTriangle(*mesh);
+    cache.Acquire(*mesh, 21);
+    adapter.activeGeneration = 0;
+    mesh.reset();
+    cache.BeginFrame();
+    if (cache.Stats().abandons != 1 || cache.Stats().releases != 0 ||
+        adapter.abandonCalls != 1 || adapter.destroyCalls != 0) {
+        std::cerr << "mesh destruction without context did not abandon exactly once\n";
+        std::exit(1);
+    }
+    assert(cache.Stats().residentResources == 0);
+    assert(adapter.liveHandles.empty());
+}
+
+void CheckMeshOutlivesCache()
+{
+    FFakeMeshUploadAdapter adapter(25);
+    auto mesh = std::make_unique<UMesh>();
+    PopulateTriangle(*mesh);
+    {
+        UGPUMeshCache cache(adapter);
+        cache.Acquire(*mesh, 25);
+        assert(cache.Stats().uploads == 1);
+    }
+    assert(adapter.destroyCalls == 1 && adapter.liveHandles.empty());
+    adapter.activeGeneration = 0;
+    mesh.reset();
+    assert(adapter.destroyCalls == 1 && adapter.abandonCalls == 0);
+    assert(adapter.liveHandles.empty());
+}
+
+void CheckSingleMeshGenerationReplacement()
+{
+    FFakeMeshUploadAdapter adapter(31);
+    UGPUMeshCache cache(adapter);
+    UMesh mesh;
+    PopulateTriangle(mesh);
+    cache.Acquire(mesh, 31);
+    adapter.activeGeneration = 32;
+    cache.Acquire(mesh, 32);
+    assert(adapter.events == "CAC");
+    assert(cache.Stats().abandons == 1);
+    assert(cache.Stats().uploads == 2);
+    assert(cache.Stats().releases == 0);
+}
+
 void CheckCreatedGenerationLabelIsValidated()
 {
     FFakeMeshUploadAdapter adapter(3);
@@ -454,6 +510,9 @@ int main()
     CheckContextInvalidationAndClearStats();
     CheckGenerationAuthorityRejectsBeforeMutation();
     CheckCreatedGenerationLabelIsValidated();
+    CheckMeshDestructionWithoutContext();
+    CheckMeshOutlivesCache();
+    CheckSingleMeshGenerationReplacement();
     std::cout << "GPUMeshCacheTest passed\n";
     return 0;
 }

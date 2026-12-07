@@ -22,6 +22,11 @@ class FOpenGLMeshUploadAdapter final : public IMeshGPUUploadAdapter
 {
 public:
     std::uint64_t ActiveContextGeneration() const noexcept override;
+    void SetDevice(FRHIDevice* device) noexcept override { device_ = device; }
+    FRHIDevice* GetDevice() const noexcept override { return device_; }
+    void TransferBuffers(FMeshRenderData& data) override;
+    bool ReuploadRenderData(FGPUMeshResource&, const FMeshGPUUploadView&,
+                            FMeshRenderData&, std::string&) noexcept override;
     FGPUMeshResource CreateAndUpload(const FMeshGPUUploadView& upload,
                                      std::uint64_t contextGeneration) override;
     bool Reupload(FGPUMeshResource& resource,
@@ -29,6 +34,9 @@ public:
                   std::string& diagnostic) noexcept override;
     void Destroy(FGPUMeshResource& resource) noexcept override;
     void Abandon(FGPUMeshResource& resource) noexcept override;
+private:
+    FRHIDevice* device_ = nullptr;
+    std::unique_ptr<FRHIBuffer> pendingVertices_, pendingIndices_;
 };
 class UHardwareRasterizer
 {

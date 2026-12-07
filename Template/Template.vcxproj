@@ -92,6 +92,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp" />
     <!-- Engine: Mesh + Rasterizer + Render -->
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp" />
@@ -235,6 +236,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\Vertex.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\Material.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\UMesh.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.h"></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\UMaterial.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.h" />
     <!-- Engine: Rasterizer headers -->

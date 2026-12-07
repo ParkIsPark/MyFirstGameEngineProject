@@ -106,6 +106,7 @@
     <ClCompile Include="Engine\World\FTickTaskManager.cpp"><Filter>Engine\World</Filter></ClCompile>
     <!-- Mesh -->
     <ClCompile Include="Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
+    <ClCompile Include="Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMeshComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <!-- Rasterizer -->
@@ -248,6 +249,7 @@
     <ClInclude Include="Engine\Mesh\Vertex.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\Material.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMesh.h"><Filter>Engine\Mesh</Filter></ClInclude>
+    <ClInclude Include="Engine\Mesh\FMeshRenderData.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMaterial.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMeshComponent.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <!-- Rasterizer -->

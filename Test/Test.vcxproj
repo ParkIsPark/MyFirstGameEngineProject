@@ -87,6 +87,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp" />
     <!-- Engine: Mesh + Rasterizer -->
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp" />
@@ -253,6 +254,8 @@
     <!-- Engine: Player headers -->
     <ClInclude Include="$(EngineRootDir)Engine\Player\UPlayerCharacter.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Player\UPlayerController.h" />
+    <!-- Engine: Mesh headers -->
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.h"></ClInclude>
     <!-- Engine: Render headers -->
     <ClInclude Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderMath.h" />

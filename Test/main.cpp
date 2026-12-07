@@ -54,6 +54,7 @@
 #include "FRenderScene.h"
 #include "UHardwareGBuffer.h"
 #include "UHardwareRasterizer.h"
+#include "FOpenGLDevice.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
 #include "URenderer.h"
@@ -763,6 +764,43 @@ public:
               !glIsVertexArray(currentMeshResource.vao) &&
               !glIsBuffer(currentMeshResource.vertexBuffer) &&
               !glIsBuffer(currentMeshResource.indexBuffer));
+        std::unique_ptr<UMesh> retryMesh(UMesh::GenerateCube(glm::vec3(0.5f)));
+        bool rejectedWithoutDevice = false;
+        try { meshCache.Acquire(*retryMesh, recreatedGeneration); }
+        catch (const std::runtime_error& error) {
+            rejectedWithoutDevice = std::string(error.what()).find("no active RHI device") != std::string::npos;
+        }
+        FRenderScene retryScene = scene;
+        for (auto& item : retryScene.meshes) item.mesh = retryMesh.get();
+        const bool retryOK = gbuffer.Resize(64, 64, recreatedGeneration) &&
+            rasterizer.RenderGeometry(retryScene, meshCache, gbuffer, recreatedGeneration, &diagnostic);
+        check("shutdown detaches mesh device and subsequent render retries safely",
+              rejectedWithoutDevice && retryOK && retryMesh->RenderData());
+        meshCache.Clear();
+        gbuffer.Release();
+        rasterizer.Shutdown();
+        {
+            FOpenGLDevice externalDevice(recreatedGeneration);
+            meshCache.SetDevice(&externalDevice);
+            const bool rejectedStale = !rasterizer.RenderDepthPrePass(
+                scene, meshCache, gbuffer, recreatedGeneration + 1, &diagnostic);
+            std::unique_ptr<UMesh> afterRejection(UMesh::GenerateCube(glm::vec3(0.4f)));
+            bool uploadAfterRejection = false;
+            try { uploadAfterRejection = meshCache.Acquire(*afterRejection, recreatedGeneration).indexCount != 0; }
+            catch (const std::exception&) {}
+            const bool rendered = gbuffer.Resize(64, 64, recreatedGeneration) &&
+                rasterizer.RenderGeometry(scene, meshCache, gbuffer, recreatedGeneration, &diagnostic);
+            std::unique_ptr<UMesh> afterRender(UMesh::GenerateCube(glm::vec3(0.3f)));
+            bool uploadAfterRender = false;
+            try { uploadAfterRender = meshCache.Acquire(*afterRender, recreatedGeneration).indexCount != 0; }
+            catch (const std::exception&) {}
+            check("caller mesh device survives rejected and successful owned-device calls",
+                  rejectedStale && uploadAfterRejection && rendered && uploadAfterRender);
+            meshCache.Clear();
+            meshCache.SetDevice(nullptr);
+            gbuffer.Release();
+            rasterizer.Shutdown();
+        }
         SetActiveRenderTargetContextGeneration(originalGeneration);
         std::printf("=== hardware raster gates: %d passed, %d failed ===\n", passed, failed);
         return failed == 0 ? 0 : 1;
@@ -1980,6 +2018,7 @@ public:
             return shared;
         };
         const std::uint64_t uploadsBeforeShared = cache.Stats().uploads;
+        const std::size_t residentsBeforeShared = cache.Stats().residentResources;
         const std::uint64_t hashesBeforeShared =
             rasterizer.MaterialTextureHashComputations();
         for (int count : {1, 100, 1000})
@@ -1994,7 +2033,7 @@ public:
         }
         check("1/100/1000 instances add one unique geometry upload",
               cache.Stats().uploads == uploadsBeforeShared + 1u &&
-              cache.Stats().residentResources == 1u);
+              cache.Stats().residentResources == residentsBeforeShared + 1u);
         check("1/100/1000 shared textured actors hash once per source per frame",
               rasterizer.MaterialTextureHashComputations() == hashesBeforeShared + 3u);
         const std::uint64_t uploadsBeforeUnchanged = cache.Stats().uploads;

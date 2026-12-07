@@ -78,6 +78,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Core\UScene.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
@@ -203,6 +204,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="$(EngineRootDir)Engine\World\TickFunction.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\World\FTickTaskManager.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\EngineVersion.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.h"><Filter>Engine\Core</Filter></ClInclude>

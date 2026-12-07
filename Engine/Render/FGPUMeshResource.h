@@ -6,6 +6,9 @@
 
 #include "Vertex.h"
 
+struct FMeshRenderData;
+class FRHIDevice;
+
 struct FGPUMeshResource
 {
     unsigned vao = 0;
@@ -30,6 +33,13 @@ public:
     virtual ~IMeshGPUUploadAdapter() = default;
 
     virtual std::uint64_t ActiveContextGeneration() const noexcept = 0;
+    virtual void SetDevice(FRHIDevice*) noexcept {}
+    virtual FRHIDevice* GetDevice() const noexcept { return nullptr; }
+    virtual void TransferBuffers(FMeshRenderData&) {}
+    virtual bool ReuploadRenderData(FGPUMeshResource& resource,
+                                    const FMeshGPUUploadView& upload,
+                                    FMeshRenderData&, std::string& diagnostic) noexcept
+    { return Reupload(resource, upload, diagnostic); }
     virtual FGPUMeshResource CreateAndUpload(const FMeshGPUUploadView& upload,
                                              std::uint64_t contextGeneration) = 0;
     virtual bool Reupload(FGPUMeshResource& resource,

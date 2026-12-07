@@ -74,6 +74,7 @@
     <ClCompile Include="Engine\Core\UPostProcessFilter.cpp" />
     <!-- Engine: Mesh -->
     <ClCompile Include="Engine\Mesh\UMesh.cpp" />
+    <ClCompile Include="Engine\Mesh\FMeshRenderData.cpp" />
     <ClCompile Include="Engine\Mesh\UMaterial.cpp" />
     <ClCompile Include="Engine\Mesh\UMeshComponent.cpp" />
     <!-- Engine: Rasterizer -->
@@ -221,6 +222,7 @@
     <ClInclude Include="Engine\Mesh\Vertex.h" />
     <ClInclude Include="Engine\Mesh\Material.h" />
     <ClInclude Include="Engine\Mesh\UMesh.h" />
+    <ClInclude Include="Engine\Mesh\FMeshRenderData.h" />
     <ClInclude Include="Engine\Mesh\UMaterial.h" />
     <ClInclude Include="Engine\Mesh\UMeshComponent.h" />
     <!-- Engine: Rasterizer headers -->

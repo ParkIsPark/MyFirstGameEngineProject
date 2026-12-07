@@ -48,12 +48,25 @@ public:
     {
         std::string diagnostic;
         const std::uint64_t generation = ActiveRenderTargetContextGeneration();
-        if (!device_ || device_->ContextGeneration() != generation) device_ = std::make_unique<FOpenGLDevice>(generation);
+        if (!device_ || device_->ContextGeneration() != generation) {
+            meshCache_.SetDevice(nullptr);
+            presentation_.Shutdown();
+            lighting_.Shutdown();
+            rasterizer_.Shutdown();
+            device_ = std::make_unique<FOpenGLDevice>(generation);
+        }
+        meshCache_.SetDevice(device_.get());
         if (!rasterizer_.Init(*device_, generation, &diagnostic) ||
             !lighting_.Init(generation, *device_, &diagnostic) ||
-            !presentation_.Init(generation, *device_, &diagnostic))
+            !presentation_.Init(generation, *device_, &diagnostic)) {
+            presentation_.Shutdown();
+            lighting_.Shutdown();
+            rasterizer_.Shutdown();
+            meshCache_.SetDevice(nullptr);
+            device_.reset();
             throw std::runtime_error(diagnostic.empty()
                 ? "Hardware renderer initialization failed" : diagnostic);
+        }
     }
 
     bool RequiresOpenGLTargetBinding() const override { return true; }
@@ -62,7 +75,9 @@ public:
     {
         const auto generation=request.target.ContextGeneration();
         if (!device_ || device_->ContextGeneration()!=generation) {
+            meshCache_.SetDevice(nullptr);
             rasterizer_.Shutdown(); device_=std::make_unique<FOpenGLDevice>(generation);
+            meshCache_.SetDevice(device_.get());
             std::string diagnostic;
             if (!rasterizer_.Init(*device_, generation, &diagnostic) ||
                 !lighting_.Init(generation, *device_, &diagnostic) ||
@@ -71,6 +86,7 @@ public:
                 presentation_.Shutdown();
                 lighting_.Shutdown();
                 rasterizer_.Shutdown();
+                meshCache_.SetDevice(nullptr);
                 device_.reset();
                 return false;
             }
@@ -256,6 +272,7 @@ void FSceneRenderer::Shutdown() noexcept
     if (rasterLightingPass_) rasterLightingPass_->Shutdown();
     if (hybridPresentationPass_) hybridPresentationPass_->Shutdown();
     if (hardwareRasterizer_) hardwareRasterizer_->Shutdown();
+    if (hardwareMeshCache_) hardwareMeshCache_->SetDevice(nullptr);
     renderDevice_.reset();
     executor_->Shutdown();
     initialized_ = false;

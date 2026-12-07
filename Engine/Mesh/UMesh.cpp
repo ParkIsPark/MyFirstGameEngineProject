@@ -1,3 +1,4 @@
+#include "FMeshRenderData.h"
 #include "UMesh.h"
 #include "URay.h"
 #include "BVH.h"

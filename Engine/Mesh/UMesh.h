@@ -9,6 +9,8 @@
 
 struct URay;
 class  BVH;
+struct FMeshRenderData;
+class UGPUMeshCache;
 
 using FMeshAssetId = std::uint64_t;
 
@@ -37,6 +39,7 @@ public:
 
     FMeshAssetId AssetId() const { return assetId_; }
     std::uint64_t GeometryRevision() const { return geometryRevision_; }
+    FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
 
@@ -98,6 +101,8 @@ public:
     static void InvalidateResolved(const std::string& ref);
 
 private:
+    friend class UGPUMeshCache;
+    mutable std::unique_ptr<FMeshRenderData> renderData_;
     const FMeshAssetId assetId_;
     std::uint64_t geometryRevision_ = 1;
 };

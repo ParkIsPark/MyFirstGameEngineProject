@@ -1,147 +1,100 @@
 #include "UGPUMeshCache.h"
-
 #include <limits>
 #include <stdexcept>
 #include <string>
 
-namespace
-{
+namespace {
 FMeshGPUUploadView UploadView(const UMesh& mesh)
 {
-    FMeshGPUUploadView upload;
-    upload.vertices = mesh.vertices.empty() ? nullptr : mesh.vertices.data();
-    upload.vertexCount = mesh.vertices.size();
-    upload.indices = mesh.indices.empty() ? nullptr : mesh.indices.data();
-    upload.indexCount = mesh.indices.size();
-    return upload;
+    return {mesh.vertices.empty() ? nullptr : mesh.vertices.data(), mesh.vertices.size(),
+            mesh.indices.empty() ? nullptr : mesh.indices.data(), mesh.indices.size()};
 }
-} // namespace
-
-UGPUMeshCache::UGPUMeshCache(IMeshGPUUploadAdapter& uploadAdapter)
-    : uploadAdapter_(uploadAdapter)
-{
 }
+UGPUMeshCache::UGPUMeshCache(IMeshGPUUploadAdapter& adapter)
+    : uploadAdapter_(adapter), releaseQueue_(std::make_shared<FMeshReleaseQueue>(adapter,stats_)) {}
+UGPUMeshCache::~UGPUMeshCache() noexcept { Clear(); }
 
-UGPUMeshCache::~UGPUMeshCache() noexcept
+const FGPUMeshResource& UGPUMeshCache::Acquire(const UMesh& mesh, std::uint64_t generation)
 {
-    Clear();
-}
-
-const FGPUMeshResource& UGPUMeshCache::Acquire(
-    const UMesh& mesh,
-    std::uint64_t contextGeneration)
-{
-    if (contextGeneration == 0 ||
-        uploadAdapter_.ActiveContextGeneration() != contextGeneration)
-        throw std::invalid_argument(
-            "GPU mesh cache context generation does not match the active context");
-
-    if (hasContextGeneration_ && contextGeneration_ != contextGeneration)
-        AbandonAll();
-
-    contextGeneration_ = contextGeneration;
-    hasContextGeneration_ = true;
-
-    const FMeshAssetId assetId = mesh.AssetId();
-    auto found = entries_.find(assetId);
-    if (found == entries_.end())
-    {
-        FEntry entry;
-        entry.resource = uploadAdapter_.CreateAndUpload(
-            UploadView(mesh), contextGeneration);
-        if (entry.resource.contextGeneration == 0 ||
-            entry.resource.contextGeneration != contextGeneration)
-        {
-            uploadAdapter_.Abandon(entry.resource);
-            throw std::runtime_error(
-                "GPU mesh upload returned an invalid context generation label");
+    if (!generation || uploadAdapter_.ActiveContextGeneration()!=generation)
+        throw std::invalid_argument("GPU mesh cache context generation does not match the active context");
+    PruneExpired();
+    if (hasContextGeneration_ && contextGeneration_!=generation) AbandonAll();
+    contextGeneration_=generation; hasContextGeneration_=true;
+    if (!mesh.renderData_) mesh.renderData_=std::make_unique<FMeshRenderData>();
+    auto& data=*mesh.renderData_;
+    auto found=entries_.find(mesh.AssetId());
+    if (found==entries_.end() && data.resource.contextGeneration==generation) {
+        found=entries_.emplace(mesh.AssetId(),FEntry{&data,data.Lifetime()}).first;
+        stats_.residentResources=entries_.size();
+    }
+    if (data.resource.contextGeneration && data.resource.contextGeneration!=generation)
+        data.QueueRelease();
+    if (found==entries_.end() || !data.resource.contextGeneration) {
+        FGPUMeshResource created;
+        releaseQueue_->Submit([&] { created=uploadAdapter_.CreateAndUpload(UploadView(mesh),generation); });
+        if (!created.contextGeneration || created.contextGeneration!=generation) {
+            uploadAdapter_.Abandon(created);
+            throw std::runtime_error("GPU mesh upload returned an invalid context generation label");
         }
-        entry.resource.uploadedRevision = mesh.GeometryRevision();
-        entry.resource.indexCount = mesh.indices.size();
-        entry.lastUsedFrame = frame_;
-
-        try
-        {
-            found = entries_.emplace(assetId, entry).first;
-        }
-        catch (...)
-        {
-            uploadAdapter_.Destroy(entry.resource);
+        data.resource=created; data.releaseQueue=releaseQueue_;
+        try {
+            uploadAdapter_.TransferBuffers(data);
+            data.resource.uploadedRevision=mesh.GeometryRevision();
+            data.resource.indexCount=mesh.indices.size();
+            data.contextGeneration=generation; data.uploadedRevision=mesh.GeometryRevision(); data.indexCount=mesh.indices.size();
+            found=entries_.emplace(mesh.AssetId(),FEntry{&data,data.Lifetime()}).first;
+        } catch (...) {
+            if (data.resource.contextGeneration == uploadAdapter_.ActiveContextGeneration())
+                uploadAdapter_.Destroy(data.resource);
+            else
+                uploadAdapter_.Abandon(data.resource);
+            data.vertexBuffer.reset(); data.indexBuffer.reset();
+            data.resource={}; data.contextGeneration=0; data.uploadedRevision=0; data.indexCount=0;
+            data.releaseQueue.reset();
             throw;
         }
-        ++stats_.uploads;
-        stats_.residentResources = entries_.size();
+        ++stats_.uploads; stats_.residentResources=entries_.size();
+    } else if (data.resource.uploadedRevision!=mesh.GeometryRevision()) {
+        std::string diagnostic; bool success=false;
+        releaseQueue_->Submit([&] { success=uploadAdapter_.ReuploadRenderData(data.resource,UploadView(mesh),data,diagnostic); });
+        if (!success) { ++stats_.failedReuploads; throw std::runtime_error(diagnostic.empty() ? "GPU mesh reupload failed" : diagnostic); }
+        data.resource.uploadedRevision=mesh.GeometryRevision(); data.resource.indexCount=mesh.indices.size();
+        data.uploadedRevision=mesh.GeometryRevision(); data.indexCount=mesh.indices.size(); ++stats_.reuploads;
     }
-    else
-    {
-        FEntry& entry = found->second;
-        if (entry.resource.uploadedRevision != mesh.GeometryRevision())
-        {
-            std::string diagnostic;
-            if (!uploadAdapter_.Reupload(entry.resource, UploadView(mesh), diagnostic))
-            {
-                ++stats_.failedReuploads;
-                throw std::runtime_error(diagnostic.empty()
-                    ? "GPU mesh reupload failed" : diagnostic);
-            }
-            entry.resource.uploadedRevision = mesh.GeometryRevision();
-            entry.resource.indexCount = mesh.indices.size();
-            ++stats_.reuploads;
-        }
-        entry.lastUsedFrame = frame_;
-    }
-
-    return found->second.resource;
+    return data.resource;
 }
-
+void UGPUMeshCache::PruneExpired() noexcept
+{
+    for (auto it=entries_.begin();it!=entries_.end();) {
+        if (it->second.lifetime.expired() || !it->second.data->resource.contextGeneration)
+            it=entries_.erase(it);
+        else ++it;
+    }
+    stats_.residentResources=entries_.size();
+}
 void UGPUMeshCache::BeginFrame()
 {
-    if (frame_ == std::numeric_limits<std::uint64_t>::max())
-    {
-        Clear();
-        frame_ = 1;
-        return;
-    }
-    ++frame_;
+    releaseQueue_->Drain(); PruneExpired();
+    if (frame_==std::numeric_limits<std::uint64_t>::max()) frame_=1; else ++frame_;
 }
-
 void UGPUMeshCache::ReleaseUnused() noexcept
 {
-    for (auto it = entries_.begin(); it != entries_.end();)
-    {
-        if (it->second.lastUsedFrame == frame_)
-        {
-            ++it;
-            continue;
-        }
-
-        Release(it->second);
-        it = entries_.erase(it);
-    }
-    stats_.residentResources = entries_.size();
+    PruneExpired();
 }
-
 void UGPUMeshCache::Clear() noexcept
 {
-    for (auto& pair : entries_)
-        Release(pair.second);
-    entries_.clear();
-    stats_.residentResources = 0;
+    for (auto& pair:entries_) if (!pair.second.lifetime.expired()) {
+        auto owner=pair.second.data->releaseQueue.lock();
+        if (owner.get()==releaseQueue_.get()) pair.second.data->QueueRelease();
+    }
+    releaseQueue_->Drain(); entries_.clear(); stats_.residentResources=0;
 }
-
 void UGPUMeshCache::AbandonAll() noexcept
 {
-    for (auto& pair : entries_)
-    {
-        uploadAdapter_.Abandon(pair.second.resource);
-        ++stats_.abandons;
+    for (auto& pair:entries_) if (!pair.second.lifetime.expired()) {
+        auto owner=pair.second.data->releaseQueue.lock();
+        if (owner.get()==releaseQueue_.get()) pair.second.data->QueueRelease();
     }
-    entries_.clear();
-    stats_.residentResources = 0;
-}
-
-void UGPUMeshCache::Release(FEntry& entry) noexcept
-{
-    uploadAdapter_.Destroy(entry.resource);
-    ++stats_.releases;
+    releaseQueue_->Drain(); entries_.clear(); stats_.residentResources=0;
 }

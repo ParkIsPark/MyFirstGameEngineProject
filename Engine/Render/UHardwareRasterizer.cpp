@@ -5,6 +5,7 @@
 #include "FRenderTarget.h"
 #include "FOpenGLDevice.h"
 #include "FOpenGLCommandList.h"
+#include "FMeshRenderData.h"
 #include "FTransform.h"
 #include "FTextureSamplingPolicy.h"
 #include "Material.h"
@@ -25,46 +26,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <limits>
-#include <sstream>
 #include <stdexcept>
 #include <type_traits>
 
 namespace
 {
-constexpr int OpenGLErrorDrainLimit = 16;
-
-bool DrainOpenGLErrors(std::string& diagnostic)
-{
-    for (int attempt = 0; attempt < OpenGLErrorDrainLimit; ++attempt)
-        if (glGetError() == GL_NO_ERROR)
-            return true;
-    diagnostic = "OpenGL mesh upload could not drain the pre-existing error queue";
-    return false;
-}
-
-bool CollectOpenGLErrors(const char* operation, std::string& diagnostic)
-{
-    GLenum first = GL_NO_ERROR;
-    bool drained = false;
-    for (int attempt = 0; attempt < OpenGLErrorDrainLimit; ++attempt)
-    {
-        const GLenum error = glGetError();
-        if (error == GL_NO_ERROR)
-        {
-            drained = true;
-            break;
-        }
-        if (first == GL_NO_ERROR) first = error;
-    }
-    if (first == GL_NO_ERROR) return true;
-    std::ostringstream stream;
-    stream << operation << " produced OpenGL error 0x" << std::hex << first;
-    if (!drained) stream << " (error queue did not drain within "
-                         << std::dec << OpenGLErrorDrainLimit << " reads)";
-    diagnostic = stream.str();
-    return false;
-}
-
 bool ValidMesh(const UMesh& mesh)
 {
     if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0)
@@ -155,126 +121,64 @@ std::uint64_t FOpenGLMeshUploadAdapter::ActiveContextGeneration() const noexcept
 }
 
 FGPUMeshResource FOpenGLMeshUploadAdapter::CreateAndUpload(
-    const FMeshGPUUploadView& upload,
-    std::uint64_t contextGeneration)
+    const FMeshGPUUploadView& upload, std::uint64_t generation)
 {
-    if (contextGeneration == 0 ||
-        contextGeneration != ActiveRenderTargetContextGeneration())
-        throw std::invalid_argument(
-            "GPU mesh upload context generation does not match the active context");
-    if (!upload.vertices || !upload.indices || upload.vertexCount == 0 || upload.indexCount == 0)
+    if (!device_)
+        throw std::runtime_error("GPU mesh upload has no active RHI device");
+    if (!generation || generation != ActiveRenderTargetContextGeneration() || device_->ContextGeneration()!=generation)
+        throw std::invalid_argument("GPU mesh upload context generation does not match the active context");
+    if (!upload.vertices || !upload.indices || !upload.vertexCount || !upload.indexCount)
         throw std::runtime_error("GPU mesh upload rejected empty geometry");
-
-    std::string diagnostic;
-    if (!DrainOpenGLErrors(diagnostic)) throw std::runtime_error(diagnostic);
-
-    GLint previousVAO = 0;
-    GLint previousArrayBuffer = 0;
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVAO);
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousArrayBuffer);
-
-    FGPUMeshResource resource;
-    resource.contextGeneration = contextGeneration;
-    glGenVertexArrays(1, &resource.vao);
-    glGenBuffers(1, &resource.vertexBuffer);
-    glGenBuffers(1, &resource.indexBuffer);
-    if (!resource.vao || !resource.vertexBuffer || !resource.indexBuffer)
-    {
-        if (resource.indexBuffer) glDeleteBuffers(1, &resource.indexBuffer);
-        if (resource.vertexBuffer) glDeleteBuffers(1, &resource.vertexBuffer);
-        if (resource.vao) glDeleteVertexArrays(1, &resource.vao);
-        throw std::runtime_error("OpenGL failed to allocate VAO/VBO/EBO for a mesh");
-    }
-
-    static_assert(std::is_standard_layout<Vertex>::value, "Vertex must support offsetof");
-    glBindVertexArray(resource.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, resource.vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(upload.vertexCount * sizeof(Vertex)),
-                 upload.vertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resource.indexBuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(upload.indexCount * sizeof(std::uint32_t)),
-                 upload.indices, GL_STATIC_DRAW);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                          reinterpret_cast<const void*>(offsetof(Vertex, position)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                          reinterpret_cast<const void*>(offsetof(Vertex, normal)));
-    glEnableVertexAttribArray(2);
-    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                          reinterpret_cast<const void*>(offsetof(Vertex, uv)));
-    resource.indexCount = upload.indexCount;
-
+    pendingVertices_=device_->CreateBuffer(ERHIBufferUsage::Vertex,upload.vertices,upload.vertexCount*sizeof(Vertex));
+    if (!pendingVertices_) throw std::runtime_error("GPU vertex buffer upload failed");
+    pendingIndices_=device_->CreateBuffer(ERHIBufferUsage::Index,upload.indices,upload.indexCount*sizeof(std::uint32_t));
+    if (!pendingIndices_) { pendingVertices_.reset(); throw std::runtime_error("GPU index buffer upload failed"); }
+    FGPUMeshResource resource; resource.contextGeneration=generation;
+    resource.vertexBuffer=pendingVertices_->NativeHandle(); resource.indexBuffer=pendingIndices_->NativeHandle();
+    resource.indexCount=upload.indexCount;
+    // Preserve the existing native VAO lifecycle contract until Task 4's callers
+    // no longer require it; vertex/index data are allocated solely through RHI.
+    GLint previousVAO=0; glGetIntegerv(GL_VERTEX_ARRAY_BINDING,&previousVAO);
+    glGenVertexArrays(1,&resource.vao); glBindVertexArray(resource.vao);
     glBindVertexArray(static_cast<unsigned>(previousVAO));
-    glBindBuffer(GL_ARRAY_BUFFER, static_cast<unsigned>(previousArrayBuffer));
-    if (!CollectOpenGLErrors("OpenGL mesh upload", diagnostic))
-    {
-        if (resource.indexBuffer) glDeleteBuffers(1, &resource.indexBuffer);
-        if (resource.vertexBuffer) glDeleteBuffers(1, &resource.vertexBuffer);
-        if (resource.vao) glDeleteVertexArrays(1, &resource.vao);
-        resource = {};
-        throw std::runtime_error(diagnostic);
-    }
+    if (!resource.vao) { pendingVertices_.reset(); pendingIndices_.reset(); throw std::runtime_error("GPU mesh VAO allocation failed"); }
     return resource;
 }
-
-bool FOpenGLMeshUploadAdapter::Reupload(FGPUMeshResource& resource,
-                                        const FMeshGPUUploadView& upload,
-                                        std::string& diagnostic) noexcept
+void FOpenGLMeshUploadAdapter::TransferBuffers(FMeshRenderData& data)
 {
-    if (!resource.vao || !resource.vertexBuffer || !resource.indexBuffer ||
-        !upload.vertices || !upload.indices || upload.vertexCount == 0 || upload.indexCount == 0)
-    {
-        diagnostic = "GPU mesh reupload rejected invalid resource or empty geometry";
-        return false;
-    }
-    if (resource.contextGeneration == 0 ||
-        resource.contextGeneration != ActiveRenderTargetContextGeneration())
-    {
-        diagnostic = "GPU mesh reupload rejected a resource from another context generation";
-        return false;
-    }
-    if (!DrainOpenGLErrors(diagnostic)) return false;
-    GLint previousVAO = 0;
-    GLint previousArrayBuffer = 0;
-    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &previousVAO);
-    glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &previousArrayBuffer);
-    glBindVertexArray(resource.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, resource.vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(upload.vertexCount * sizeof(Vertex)),
-                 upload.vertices, GL_STATIC_DRAW);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, resource.indexBuffer);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                 static_cast<GLsizeiptr>(upload.indexCount * sizeof(std::uint32_t)),
-                 upload.indices, GL_STATIC_DRAW);
-    glBindVertexArray(static_cast<unsigned>(previousVAO));
-    glBindBuffer(GL_ARRAY_BUFFER, static_cast<unsigned>(previousArrayBuffer));
-    if (!CollectOpenGLErrors("OpenGL mesh reupload", diagnostic)) return false;
-    diagnostic.clear();
-    return true;
+    data.vertexBuffer=std::move(pendingVertices_); data.indexBuffer=std::move(pendingIndices_);
+    static_assert(std::is_standard_layout<Vertex>::value, "Vertex must support offsetof");
+    data.layout.stride=sizeof(Vertex);
+    data.layout.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
+                            {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
+                            {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}};
 }
-
+bool FOpenGLMeshUploadAdapter::Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string& diagnostic) noexcept
+{
+    diagnostic="GPU mesh RHI buffers are required for reupload"; return false;
+}
+bool FOpenGLMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, const FMeshGPUUploadView& upload,
+                                                  FMeshRenderData& data, std::string& diagnostic) noexcept
+{
+    if (!device_) { diagnostic="GPU mesh reupload has no active RHI device"; return false; }
+    if (!resource.vao || !data.vertexBuffer || !data.indexBuffer || !upload.vertices || !upload.indices ||
+        !upload.vertexCount || !upload.indexCount || resource.contextGeneration!=ActiveRenderTargetContextGeneration() ||
+        device_->ContextGeneration()!=resource.contextGeneration) {
+        diagnostic="GPU mesh reupload rejected invalid resource or context"; return false;
+    }
+    if (!device_->UpdateBuffer(*data.vertexBuffer,upload.vertices,upload.vertexCount*sizeof(Vertex)) ||
+        !device_->UpdateBuffer(*data.indexBuffer,upload.indices,upload.indexCount*sizeof(std::uint32_t))) {
+        diagnostic="GPU mesh buffer reupload failed"; return false;
+    }
+    diagnostic.clear(); return true;
+}
 void FOpenGLMeshUploadAdapter::Destroy(FGPUMeshResource& resource) noexcept
 {
-    if (resource.contextGeneration == 0 ||
-        resource.contextGeneration != ActiveRenderTargetContextGeneration())
-    {
-        Abandon(resource);
-        return;
-    }
-    if (resource.indexBuffer) glDeleteBuffers(1, &resource.indexBuffer);
-    if (resource.vertexBuffer) glDeleteBuffers(1, &resource.vertexBuffer);
-    if (resource.vao) glDeleteVertexArrays(1, &resource.vao);
-    resource = FGPUMeshResource{};
+    if (resource.contextGeneration && resource.contextGeneration==ActiveRenderTargetContextGeneration() && resource.vao)
+        glDeleteVertexArrays(1,&resource.vao);
+    resource={};
 }
-
-void FOpenGLMeshUploadAdapter::Abandon(FGPUMeshResource& resource) noexcept
-{
-    resource = FGPUMeshResource{};
-}
+void FOpenGLMeshUploadAdapter::Abandon(FGPUMeshResource& resource) noexcept { resource={}; }
 
 UHardwareRasterizer::~UHardwareRasterizer() noexcept
 {
@@ -442,18 +346,9 @@ std::uint64_t UHardwareRasterizer::ResourceIdentity() const
 
 namespace
 {
-FRHIVertexLayout GeometryLayout()
+void BindMesh(FRHICommandList& commands, const FMeshRenderData& data)
 {
-    FRHIVertexLayout layout; layout.stride=sizeof(Vertex);
-    layout.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
-                       {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
-                       {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}};
-    return layout;
-}
-void BindMesh(FRHICommandList& commands, const FGPUMeshResource& resource)
-{
-    FOpenGLExternalBuffer vertices(resource.vertexBuffer,0), indices(resource.indexBuffer,0);
-    commands.SetVertexInput(vertices,GeometryLayout(),&indices);
+    commands.SetVertexInput(*data.vertexBuffer, data.layout, data.indexBuffer.get());
 }
 FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
 {
@@ -468,6 +363,14 @@ FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
     return pass;
 }
 struct FEndPass { FRHICommandList& commands; ~FEndPass() { commands.EndRenderPass(); } };
+struct FScopedOwnedDevice
+{
+    UGPUMeshCache& cache;
+    FRHIDevice* previous;
+    FScopedOwnedDevice(UGPUMeshCache& target, FRHIDevice& device)
+        : cache(target), previous(target.GetDevice()) { cache.SetDevice(&device); }
+    ~FScopedOwnedDevice() { cache.SetDevice(previous); }
+};
 }
 
 bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene, UGPUMeshCache& meshCache,
@@ -480,6 +383,7 @@ bool UHardwareRasterizer::RenderGeometry(const FRenderScene& scene, const FRende
                                          std::uint64_t generation, std::string* diagnostic)
 {
     if (!Init(generation,diagnostic)) return false;
+    FScopedOwnedDevice scopedDevice(meshCache, *device_);
     FOpenGLCommandList commands(generation);
     return RenderDepthPrePass(scene,meshCache,gbuffer,generation,*device_,commands,diagnostic)
         && RenderBasePass(scene,quality,meshCache,gbuffer,generation,*device_,commands,diagnostic);
@@ -488,6 +392,7 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
                                               UHardwareGBuffer& gbuffer, std::uint64_t generation, std::string* diagnostic)
 {
     if (!Init(generation,diagnostic)) return false;
+    FScopedOwnedDevice scopedDevice(cache, *device_);
     FOpenGLCommandList commands(generation);
     return RenderDepthPrePass(scene,cache,gbuffer,generation,*device_,commands,diagnostic);
 }
@@ -496,6 +401,7 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
                                          std::uint64_t generation, std::string* diagnostic)
 {
     if (!Init(generation,diagnostic)) return false;
+    FScopedOwnedDevice scopedDevice(cache, *device_);
     FOpenGLCommandList commands(generation);
     return RenderBasePass(scene,quality,cache,gbuffer,generation,*device_,commands,diagnostic);
 }
@@ -507,6 +413,7 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
     if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
         if(diagnostic) *diagnostic="Hardware depth G-buffer or context is invalid"; return false;
     }
+    cache.SetDevice(&device);
     commands.BeginRenderPass(GeometryPass(gbuffer,true)); FEndPass end{commands}; commands.SetPipeline(*depthPipeline_);
     glm::mat4 view,projection; SceneMatrices(scene,view,projection);
     commands.SetUniform(depthView_,view); commands.SetUniform(depthProjection_,projection);
@@ -515,7 +422,7 @@ bool UHardwareRasterizer::RenderDepthPrePass(const FRenderScene& scene, UGPUMesh
             if(!instance->mesh || !ValidMesh(*instance->mesh)) continue;
             const auto& resource=cache.Acquire(*instance->mesh,generation);
             if(!resource.vao || !resource.indexCount) continue;
-            BindMesh(commands,resource); commands.SetUniform(depthModel_,instance->modelTransform);
+            BindMesh(commands,*instance->mesh->RenderData()); commands.SetUniform(depthModel_,instance->modelTransform);
             const std::size_t count=resource.indexCount/3;
             const bool mapped=instance->triangleMaterialSlots && instance->triangleMaterialSlotCount>=count;
             for(std::size_t first=0;first<count;) {
@@ -540,6 +447,7 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
     if (!generation || generation!=ActiveRenderTargetContextGeneration() || !gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation) {
         if(diagnostic) *diagnostic="Hardware raster G-buffer or context is invalid"; return false;
     }
+    cache.SetDevice(&device);
     commands.BeginRenderPass(GeometryPass(gbuffer,false)); FEndPass end{commands}; commands.SetPipeline(*opaquePipeline_);
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
@@ -560,7 +468,7 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
             const auto& instance=phase==0 ? *sorted[index] : scene.meshes[index];
             if(!instance.mesh || !ValidMesh(*instance.mesh)) continue;
             const auto& resource=cache.Acquire(*instance.mesh,generation); if(!resource.vao || !resource.indexCount) continue;
-            BindMesh(commands,resource);
+            BindMesh(commands,*instance.mesh->RenderData());
             commands.SetUniform(uniforms_.model,instance.modelTransform); commands.SetUniform(uniforms_.normalTransform,instance.normalTransform);
             commands.SetUniform(uniforms_.shadingModel,static_cast<int>(instance.shadingModel)); commands.SetUniform(uniforms_.objectIdentity,instance.objectIdentity);
             const std::size_t count=resource.indexCount/3;
