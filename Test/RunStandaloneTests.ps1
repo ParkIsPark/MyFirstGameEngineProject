@@ -39,6 +39,23 @@ New-Item -ItemType Directory -Force -Path $logRoot | Out-Null
 $temporaryRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $artifactRoot = Join-Path $temporaryRoot ('rt-tests-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $artifactRoot | Out-Null
+$forcedOffHeader = Join-Path $artifactRoot 'StandaloneRenderThreadOff.h'
+$forcedOffSource = @'
+#include "FConsoleManager.h"
+#include "RenderingThread.h"
+#include <cstdlib>
+namespace {
+struct FStandaloneRenderThreadOff {
+    FStandaloneRenderThreadOff() {
+        FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+        if (IsRenderingThreadRunning()) std::abort();
+    }
+};
+FStandaloneRenderThreadOff standaloneRenderThreadOff;
+}
+'@
+[IO.File]::WriteAllText($forcedOffHeader, $forcedOffSource, [Text.UTF8Encoding]::new($false))
+Write-Host 'Standalone engine-linked tests explicitly select render thread Off; the isolated Lua test has no render engine.'
 $failures = 0
 $oldPath = $env:Path
 try {
@@ -84,7 +101,7 @@ foreach ($test in $tests) {
             $luaObjects + @('-Wl,--wrap=__imp_GetFinalPathNameByHandleW','-o',$exe)
         $compileExit = Invoke-NativeCompiler -Executable 'C:/msys64/ucrt64/bin/g++.exe' -Arguments $cppArguments -LogPath $buildLog -Append
     } else {
-        $command = 'call "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" -arch=x86 >nul && cl /nologo /utf-8 /FS /std:c++17 /EHsc /MDd /DWIN32 /D_DEBUG ' + $includeFlags + ' "' + $test.FullName + '" /Fo:"' + $obj + '" /Fe:"' + $exe + '" bin\Engine.lib /link /OPT:NOREF,NOICF /LIBPATH:lib glew32.lib freeglut.lib glfw3dll.lib opengl32.lib glu32.lib assimp-vc143-mt.lib'
+        $command = 'call "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" -arch=x86 >nul && cl /nologo /utf-8 /FS /std:c++17 /EHsc /MDd /DWIN32 /D_DEBUG ' + $includeFlags + ' /FI"' + $forcedOffHeader + '" "' + $test.FullName + '" /Fo:"' + $obj + '" /Fe:"' + $exe + '" bin\Engine.lib /link /OPT:NOREF,NOICF /LIBPATH:lib glew32.lib freeglut.lib glfw3dll.lib opengl32.lib glu32.lib assimp-vc143-mt.lib'
         $compileExit = Invoke-NativeCompiler -Executable 'cmd.exe' -Arguments @('/d','/c',$command) -LogPath $buildLog
     }
     [IO.File]::WriteAllText((Join-Path $logRoot ($stem + '.build.status.json')), (@{ ExitCode=$compileExit } | ConvertTo-Json))

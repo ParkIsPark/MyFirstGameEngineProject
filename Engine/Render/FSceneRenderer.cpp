@@ -540,6 +540,11 @@ void FSceneRenderer::PublishStats()
         stats_.liveReconstructionTextures = reconstruction.ownedTextures;
         stats_.liveReconstructionFramebuffers = reconstruction.ownedFramebuffers;
     }
+    const auto timing = GetRenderThreadTiming();
+    stats_.gameThreadMs = timing.gameThreadMs;
+    stats_.renderThreadMs = timing.renderThreadMs;
+    stats_.overlapMs = timing.overlapMs;
+    stats_.renderThreadFrames = timing.renderThreadFrames;
     std::lock_guard<std::mutex> lock(publishedStatsMutex_);
     publishedStats_ = stats_;
 }

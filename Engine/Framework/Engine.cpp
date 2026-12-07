@@ -172,7 +172,7 @@ bool Engine::Init(int width, int height, const char* title)
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 0, "Render thread mode");
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
 
     // member resize callback via user-pointer trampoline (no global state)
     glfwSetWindowUserPointer(window_, this);
@@ -246,7 +246,7 @@ void Engine::handleResize(int w, int h)
     FlushRenderingCommands();
     width_  = w;
     height_ = h;
-    glViewport(0, 0, w, h);
+    SubmitRenderingCommand("ResizeViewport", [w, h] { glViewport(0, 0, w, h); });
     OnResize(w, h);
 }
 
@@ -283,7 +283,7 @@ void Engine::Start(const char* projPath)
         const auto renderPath = fs::path(projDir) / "Setting/DefaultEngine.ini";
         if (renderIni.LoadFromFile(renderPath.string().c_str())) {
             auto* cvar=FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
-            if(cvar) cvar->Set(renderIni.GetInt("Render","RenderThread",0) ? "1" : "0");
+            if(cvar) cvar->Set(renderIni.GetInt("Render","RenderThread",1) ? "1" : "0");
         }
 
         const std::string settingIni =
@@ -310,8 +310,10 @@ void Engine::Start(const char* projPath)
         else std::cout << "[Engine] project load failed -> defaults\n";
     }
 
-    // TODO: Bundle N enables On after thread-on verification.
-    StartRenderingThread(ERenderThreadMode::Off, [] {});
+    const auto* renderThread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+    const auto mode = renderThread && renderThread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off;
+    GLFWwindow* const renderWindow = window_;
+    StartRenderingThread(mode, [renderWindow] { glfwMakeContextCurrent(renderWindow); });
     resolveRayTracingBackend();
 
     startupBegun_ = true;

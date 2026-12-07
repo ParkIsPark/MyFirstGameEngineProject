@@ -40,7 +40,8 @@ public:
             renderer_.RenderFrame_RenderThread(scene,packet);
             PublishLifecycleStats();
         });
-        return IsRenderingThreadRunning() ? true : *result;
+        FlushRenderingCommands();
+        return *result;
     }
 private:
     void PublishLifecycleStats() noexcept {

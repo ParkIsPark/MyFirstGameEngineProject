@@ -6,9 +6,23 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <algorithm>
+#include <chrono>
+#include <atomic>
+#include <vector>
 #define GLFW_INCLUDE_NONE
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
+
+using FTimingClock = std::chrono::steady_clock;
+struct FRenderFrameTiming {
+    std::mutex mutex;
+    FTimingClock::time_point gameStart = FTimingClock::now(), gameEnd;
+    bool gameFinished = false, renderFinished = false;
+    std::shared_ptr<FRenderFrameTiming> previous;
+    std::shared_ptr<FRenderFrameTiming> previousPrevious;
+    std::vector<std::pair<FTimingClock::time_point, FTimingClock::time_point>> renderIntervals;
+};
 
 namespace {
 struct FCommand { std::string name; std::function<void()> execute; };
@@ -22,10 +36,82 @@ struct FQueue {
     GLFWwindow* context = nullptr;
 };
 FQueue& Queue() { static FQueue queue; return queue; }
+std::mutex timingMutex;
+FRenderThreadTiming timingSnapshot;
+std::atomic<bool> checkPresentErrors{false};
+std::atomic<std::uint64_t> presentErrors{0};
+std::weak_ptr<FRenderFrameTiming> lastFrame;
+thread_local std::shared_ptr<FRenderFrameTiming> activeRenderFrame;
+void PublishTiming(FRenderFrameTiming& frame) {
+    if (!frame.gameFinished || !frame.renderFinished) return;
+    const auto ms = [](auto duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
+    const auto intersection = [&](const FRenderFrameTiming& renderFrame) {
+        double total = 0;
+        for (const auto& interval : renderFrame.renderIntervals) {
+            const auto start = (std::max)(frame.gameStart, interval.first);
+            const auto end = (std::min)(frame.gameEnd, interval.second);
+            if (end > start) total += ms(end - start);
+        }
+        return total;
+    };
+    double overlap = intersection(frame);
+    if (frame.previous) {
+        std::lock_guard<std::mutex> previousLock(frame.previous->mutex);
+        if (frame.previous->renderFinished) overlap += intersection(*frame.previous);
+    }
+    if (frame.previousPrevious) {
+        std::lock_guard<std::mutex> previousLock(frame.previousPrevious->mutex);
+        if (frame.previousPrevious->renderFinished) overlap += intersection(*frame.previousPrevious);
+    }
+    std::lock_guard<std::mutex> lock(timingMutex);
+    timingSnapshot.gameThreadMs = ms(frame.gameEnd - frame.gameStart);
+    timingSnapshot.renderThreadMs = 0;
+    for (const auto& interval : frame.renderIntervals)
+        timingSnapshot.renderThreadMs += ms(interval.second - interval.first);
+    timingSnapshot.overlapMs = overlap;
+    ++timingSnapshot.renderThreadFrames;
+    if (overlap > 0) ++timingSnapshot.overlappingFrames;
+    frame.previous.reset();
+    frame.previousPrevious.reset();
 }
+}
+std::shared_ptr<FRenderFrameTiming> BeginRenderFrameTiming() {
+    if (!IsRenderingThreadRunning()) return nullptr;
+    auto frame = std::make_shared<FRenderFrameTiming>();
+    frame->previous = lastFrame.lock();
+    if (frame->previous) {
+        std::lock_guard<std::mutex> lock(frame->previous->mutex);
+        frame->previousPrevious = frame->previous->previous;
+    }
+    lastFrame = frame;
+    return frame;
+}
+void BeginRenderWork(const std::shared_ptr<FRenderFrameTiming>& frame) {
+    if (frame) activeRenderFrame = frame;
+}
+void EndGameWork(const std::shared_ptr<FRenderFrameTiming>& frame) {
+    if (!frame) return;
+    std::lock_guard<std::mutex> lock(frame->mutex);
+    frame->gameEnd = FTimingClock::now(); frame->gameFinished = true; PublishTiming(*frame);
+}
+void EndRenderWork(const std::shared_ptr<FRenderFrameTiming>& frame) {
+    if (!frame) return;
+    std::lock_guard<std::mutex> lock(frame->mutex);
+    frame->renderFinished = true; PublishTiming(*frame);
+    activeRenderFrame.reset();
+}
+FRenderThreadTiming GetRenderThreadTiming() {
+    std::lock_guard<std::mutex> lock(timingMutex); return timingSnapshot;
+}
+void SetRenderPresentErrorChecking(bool enabled) { checkPresentErrors = enabled; }
+bool RenderPresentErrorChecking() { return checkPresentErrors.load(); }
+void RecordRenderPresentError() { ++presentErrors; }
+std::uint64_t RenderPresentErrorCount() { return presentErrors.load(); }
 void StartRenderingThread(ERenderThreadMode mode, std::function<void()> makeCurrent) {
     auto& q = Queue();
     assert(!q.running);
+    { std::lock_guard<std::mutex> lock(timingMutex); timingSnapshot = {}; }
+    lastFrame.reset();
     q.game = std::this_thread::get_id();
     if (mode == ERenderThreadMode::Off) return;
     q.context = makeCurrent ? glfwGetCurrentContext() : nullptr;
@@ -44,7 +130,13 @@ void StartRenderingThread(ERenderThreadMode mode, std::function<void()> makeCurr
               q.wake.wait(lock, [&] { return q.stopping || !q.commands.empty(); });
               if (q.commands.empty() && q.stopping) break;
               command = std::move(q.commands.front()); q.commands.pop_front(); }
+            const auto workStart = FTimingClock::now();
             command.execute();
+            const auto workEnd = FTimingClock::now();
+            if (activeRenderFrame) {
+                std::lock_guard<std::mutex> lock(activeRenderFrame->mutex);
+                activeRenderFrame->renderIntervals.emplace_back(workStart, workEnd);
+            }
         }
         if (makeCurrent && glfwGetCurrentContext()) glfwMakeContextCurrent(nullptr);
     });

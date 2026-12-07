@@ -374,7 +374,8 @@ void EditorEngine::DrawOutliner()
     std::function<bool(AActor*)> visible = [&](AActor* actor) {
         const int idx=indexOf(actor); if(idx<0) return false;
         const bool kind=dynamic_cast<ALight*>(actor) ? showLight : actor->mesh ? showMesh : showActor;
-        if(kind && (filter.PassFilter(actorNames_[idx].c_str()) || filter.PassFilter(ActorKind(actor)))) return true;
+        const std::string& name = playing_ ? actor->name : actorNames_[idx];
+        if(kind && (filter.PassFilter(name.c_str()) || filter.PassFilter(ActorKind(actor)))) return true;
         for(AActor* child:children(actor)) if(visible(child)) return true;
         return false;
     };
@@ -394,7 +395,7 @@ void EditorEngine::DrawOutliner()
             ImGuiTreeNodeFlags flags=ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_DefaultOpen;
             if(selected_==idx) flags |= ImGuiTreeNodeFlags_Selected;
             if(!hasVisible) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-            const std::string label="        "+actorNames_[idx]+"###actor";
+            const std::string label="        "+(playing_ ? actor->name : actorNames_[idx])+"###actor";
             const float labelRight=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
             ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(.173f,.353f,.620f,1));
             ImGui::PushStyleColor(ImGuiCol_HeaderHovered,ImVec4(.165f,.165f,.165f,1));

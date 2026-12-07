@@ -27,6 +27,11 @@
 #include <filesystem>
 #include <chrono>
 #include <array>
+#include <thread>
+#include "imgui.h"
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 
 #if defined(_MSC_VER)
 #pragma warning(disable : 4996) // Regression gates intentionally exercise deprecated renderers.
@@ -72,6 +77,8 @@
 #include "UGL33RayTracingBackend.h"
 #include "UGL43RayTracingBackend.h"
 #include "FRaySceneCache.h"
+#include "FConsoleManager.h"
+#include "FPrimitiveSceneProxy.h"
 
 // Load a model trying a few candidate directories (working dir varies between
 // running from bin\ and VS's project dir).
@@ -6403,9 +6410,426 @@ static int RunRenderPerformanceGates()
     return failed ? 1 : 0;
 }
 
+struct FEditorDeletionTestAccess {
+    static void Prepare(EditorEngine& editor) {
+        AActor* cube = editor.AddActor("Cube", "RenderThreadCube");
+        cube->SetActorLocation({0, 0, -5});
+        cube->mesh->meshRef = "Cube 0.5 0.5 0.5";
+        cube->mesh->mesh = UMesh::Resolve(cube->mesh->meshRef);
+        FlushRenderingCommands();
+        cube->mesh->mesh->material.kd = {0.7f, 0.7f, 0.7f};
+        cube->mesh->mesh->material.MarkRuntimeDirty();
+        cube->mesh->hasMaterialOverride = false;
+        cube->mesh->MarkRenderStateDirty();
+        AActor* light = editor.AddActor("Light", "RenderThreadLight");
+        light->SetActorLocation({-2, 3, -3});
+        editor.camEye_ = {0, 0, 0}; editor.camYaw_ = 0; editor.camPitch_ = 0;
+    }
+    static void Play(EditorEngine& editor) { editor.OnPlay(); }
+    static void Stop(EditorEngine& editor) { editor.OnStop(); }
+    static UWorld* PIE(EditorEngine& editor) { return editor.pieWorld_; }
+    static UMeshComponent* Cube(EditorEngine& editor) { return editor.ActiveWorld().GetScene().Actors[0]->mesh; }
+    static const FRenderTarget& Target(const EditorEngine& editor) { return editor.viewportTarget_; }
+    static unsigned CloseUI(EditorEngine& editor) {
+        const auto texture = static_cast<unsigned>(ImGui::GetIO().Fonts->TexID);
+        editor.uiFrame_.Shutdown();
+        editor.imguiReady_ = false;
+        return texture;
+    }
+    static void SetRayTracing(EditorEngine& editor, bool enabled) {
+        auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
+        overrides.rayTracing = enabled;
+        overrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+    }
+};
+
+class FRenderThreadTestEditor final : public EditorEngine {
+public:
+    GLFWwindow* Window() const { return window_; }
+};
+
+static bool CheckThreadedDeveloperFailure(FRenderThreadTestEditor& editor)
+{
+    if (!IsRenderingThreadRunning()) return false;
+    UWorld world;
+    FRenderTarget invalidTarget;
+    FRenderFeatures features;
+    FRenderQuality quality;
+    FBackendSelection backend = editor.RayTracingBackendSelection();
+    FDeveloperRenderFrame frame{&world, &world.GetCamera(), &invalidTarget,
+        &features, &quality, &backend, editor.ContextGeneration(), 2};
+    std::vector<std::string> warnings;
+    FDeveloperOverrideController controller(CreateDeveloperWorldRenderRoute,
+        [&](const std::string& warning) { warnings.push_back(warning); });
+    if (!controller.Apply(ELegacyRendererOverride::SoftwareRasterizer)) return false;
+    int normalCalls = 0;
+    const bool failedFrame = controller.Render(frame, [&] { ++normalCalls; return true; });
+    const bool disabled = controller.ActiveOverride() == ELegacyRendererOverride::None;
+    const bool warned = !warnings.empty() && warnings.back().find("legacy render failed") != std::string::npos;
+    const bool noDoubleDraw = normalCalls == 0;
+    const bool nextFrame = controller.Render(frame, [&] { ++normalCalls; return true; });
+    return !failedFrame && disabled && warned && noDoubleDraw && nextFrame && normalCalls == 1;
+}
+
+struct FRenderThreadTestRun {
+    std::array<std::uint64_t, 300> frameHashes{};
+    int glErrors = 0;
+    int removedProxies = 0;
+    bool materialApplied = false;
+    bool geometryApplied = false;
+    bool targetNamesReleased = false;
+    bool fontNameReleased = false;
+    bool developerFailureRecovered = false;
+    FRenderThreadTiming timing;
+    FWorldRendererStats shutdownStats;
+};
+
+static FRenderThreadTestRun RunRenderThreadTest(bool threaded, const std::filesystem::path& work)
+{
+    std::filesystem::create_directories(work / "Content");
+    std::filesystem::create_directories(work / "Config");
+    std::filesystem::current_path(work);
+    auto results = std::make_shared<FRenderThreadTestRun>();
+    FRenderThreadTestEditor editor;
+    if (!editor.Init(640, 480, "Render Thread Self-Test")) { results->glErrors = -1; return *results; }
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+    FEngineLoop loop;
+    loop.Init(editor);
+    if (IsRenderingThreadRunning() != threaded) ++results->glErrors;
+    FEditorDeletionTestAccess::Prepare(editor);
+    FEditorDeletionTestAccess::SetRayTracing(editor, true);
+    if (threaded) results->developerFailureRecovered = CheckThreadedDeveloperFailure(editor);
+    const auto before = GetRenderThreadTiming();
+    const auto presentErrorsBefore = RenderPresentErrorCount();
+    SetRenderPresentErrorChecking(true);
+    AActor* spawned = nullptr;
+    for (int frame = 0; frame < 300; ++frame) {
+        const int step = frame % 30;
+        if (step == 0) {
+            glfwSetWindowSize(editor.Window(), 640 + (frame / 30 % 2) * 32, 480);
+            FEditorDeletionTestAccess::Play(editor);
+            UWorld* world = FEditorDeletionTestAccess::PIE(editor);
+            spawned = new AActor();
+            auto* mesh = new UMeshComponent();
+            mesh->mesh = UMesh::Resolve("Cube 0.5 0.5 0.5");
+            mesh->meshRef = "Cube 0.5 0.5 0.5";
+            spawned->SetMesh(mesh); spawned->SetActorLocation({1, 0, -5}); world->Spawn(spawned);
+        }
+        if (step == 15) {
+            UWorld* world = FEditorDeletionTestAccess::PIE(editor);
+            FScene* scene = world->GetRenderScene();
+            auto removed = std::make_shared<std::uint64_t>();
+            SubmitRenderingCommand("SelfTestBeforeRemove", [scene, removed] { *removed = scene->Stats().removes; });
+            world->Destroy(spawned); spawned = nullptr;
+            SubmitRenderingCommand("SelfTestAfterRemove", [scene, removed, results] {
+                if (scene->Stats().removes == *removed + 1) ++results->removedProxies;
+            });
+        }
+        if (frame == 126) {
+            FlushRenderingCommands();
+            UMeshComponent* cube = FEditorDeletionTestAccess::Cube(editor);
+            cube->mesh->material.kd = {0.3f, 0.7f, 0.4f};
+            cube->mesh->material.MarkRuntimeDirty();
+        }
+        if (frame == 216) {
+            UMeshComponent* cube = FEditorDeletionTestAccess::Cube(editor);
+            cube->meshRef = "Cube 0.75 0.5 0.5";
+            cube->mesh = UMesh::Resolve(cube->meshRef);
+            cube->MarkRenderStateDirty();
+        }
+        loop.Tick();
+        const auto& target = FEditorDeletionTestAccess::Target(editor);
+        const auto texture = target.ColorTexture();
+        const int width = target.Width(), height = target.Height();
+        if (frame == 126 || frame == 216) {
+            auto* cube = FEditorDeletionTestAccess::Cube(editor);
+            auto* scene = FEditorDeletionTestAccess::PIE(editor)->GetRenderScene();
+            const auto owner = reinterpret_cast<std::uintptr_t>(cube->GetOwner());
+            const auto* mesh = cube->mesh;
+            const auto revision = mesh->material.RuntimeRevision();
+            SubmitRenderingCommand("SelfTestEditedProxy", [results, scene, owner, mesh, revision, frame] {
+                for (auto* primitive : scene->Proxies) {
+                    auto* proxy = dynamic_cast<FMeshSceneProxy*>(primitive);
+                    if (!proxy || proxy->Owner != owner) continue;
+                    if (frame == 126) {
+                        for (const auto& material : proxy->Snapshot.materialSlots)
+                            if (material.source == &mesh->material && material.runtimeRevision == revision &&
+                                material.albedo == glm::vec3(0.3f, 0.7f, 0.4f))
+                                results->materialApplied = true;
+                    } else if (proxy->Snapshot.mesh == mesh && proxy->Snapshot.hasBounds &&
+                               proxy->Snapshot.boundsMin.x == -0.75f && proxy->Snapshot.boundsMax.x == 0.75f)
+                        results->geometryApplied = true;
+                }
+            });
+        }
+        if (frame % 30 == 10 || frame % 30 == 20 || frame == 125 || frame == 126 || frame == 215 || frame == 216) SubmitRenderingCommand("SelfTestReadback", [results, frame, texture, width, height] {
+            if (!texture || width <= 0 || height <= 0) return;
+            GLint previous = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 4);
+            glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(previous));
+            std::uint64_t hash = 1469598103934665603ull;
+            for (auto byte : pixels) { hash ^= byte; hash *= 1099511628211ull; }
+            results->frameHashes[frame] = hash;
+            if (glGetError() != GL_NO_ERROR) ++results->glErrors;
+        });
+        if (step == 29) FEditorDeletionTestAccess::Stop(editor);
+    }
+    const unsigned targetTexture = FEditorDeletionTestAccess::Target(editor).ColorTexture();
+    const unsigned targetFramebuffer = FEditorDeletionTestAccess::Target(editor).Identity();
+    std::thread releasePending;
+    if (threaded) {
+        auto started = std::make_shared<std::promise<void>>();
+        auto release = std::make_shared<std::promise<void>>();
+        auto startedFuture = started->get_future();
+        auto releaseFuture = release->get_future().share();
+        SubmitRenderingCommand("SelfTestShutdownPending", [started, releaseFuture] {
+            started->set_value(); releaseFuture.wait();
+        });
+        startedFuture.wait();
+        releasePending = std::thread([release] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20)); release->set_value();
+        });
+    }
+    loop.Exit();
+    if (releasePending.joinable()) releasePending.join();
+    SetRenderPresentErrorChecking(false);
+    results->glErrors += static_cast<int>(RenderPresentErrorCount() - presentErrorsBefore);
+    results->shutdownStats = editor.RendererStats();
+    const unsigned fontTexture = FEditorDeletionTestAccess::CloseUI(editor);
+    results->targetNamesReleased = targetTexture && targetFramebuffer &&
+        !glIsTexture(targetTexture) && !glIsFramebuffer(targetFramebuffer);
+    results->fontNameReleased = fontTexture && !glIsTexture(fontTexture);
+    if (glGetError() != GL_NO_ERROR) ++results->glErrors;
+    results->timing = GetRenderThreadTiming();
+    results->timing.renderThreadFrames -= before.renderThreadFrames;
+    results->timing.overlappingFrames -= before.overlappingFrames;
+    return *results;
+}
+
+class FRenderThreadIniTestApp final : public Engine {
+public:
+    bool SawRenderThread() const { return sawRenderThread_; }
+protected:
+    void Render() override {
+        sawRenderThread_ = sawRenderThread_ || (IsRenderingThreadRunning() && glfwGetCurrentContext() == nullptr);
+        if (++frames_ == 3) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    }
+private:
+    int frames_ = 0;
+    bool sawRenderThread_ = false;
+};
+
+static bool RunRenderThreadIniTest(const std::filesystem::path& work, bool explicitSetting)
+{
+    std::filesystem::create_directories(work / "Setting");
+    std::filesystem::current_path(work);
+    { std::ofstream ini("Setting/DefaultEngine.ini"); ini << (explicitSetting ? "[Render]\nRenderThread=1\n" : "[Render]\nShadows=1\n"); }
+    { std::ofstream project("ThreadTest.proj"); project << "[Project]\nProjectName=ThreadTest\n"; }
+    FRenderThreadIniTestApp app;
+    if (!app.Init(64, 64, "Render Thread INI Self-Test")) return false;
+    FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set("0");
+    const std::string project = (work / "ThreadTest.proj").string();
+    const int result = app.Run(project.c_str());
+    return result == 0 && app.SawRenderThread();
+}
+
+static int RunRenderThreadSelfTest()
+{
+#if defined(_MSC_VER) && defined(_DEBUG)
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::temp_directory_path() /
+        ("render-thread-selftest-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    struct FCleanup {
+        std::filesystem::path original, root;
+        ~FCleanup() { std::error_code ec; std::filesystem::current_path(original, ec); std::filesystem::remove_all(root, ec); }
+    } cleanup{original, root};
+    auto off = RunRenderThreadTest(false, root / "off");
+    auto on = RunRenderThreadTest(true, root / "on");
+    StartRenderingThread(ERenderThreadMode::Off, {});
+    const auto reset = GetRenderThreadTiming();
+    const bool resetOK = reset.renderThreadFrames == 0 && reset.overlappingFrames == 0 &&
+        reset.gameThreadMs == 0 && reset.renderThreadMs == 0 && reset.overlapMs == 0;
+    const bool iniExplicitOK = RunRenderThreadIniTest(root / "ini", true);
+    const bool iniDefaultOK = RunRenderThreadIniTest(root / "ini-default", false);
+    const bool iniOK = iniExplicitOK && iniDefaultOK;
+    std::filesystem::current_path(original);
+    std::error_code cleanupError;
+    std::filesystem::remove_all(root, cleanupError);
+    const bool cleanupOK = !cleanupError && !std::filesystem::exists(root);
+    int mismatch = 0, checked = 0;
+    for (int i = 0; i < 300; ++i) {
+        if (off.frameHashes[i] || on.frameHashes[i]) ++checked;
+        if (off.frameHashes[i] != on.frameHashes[i]) ++mismatch;
+    }
+    const bool released = off.targetNamesReleased && on.targetNamesReleased &&
+        off.fontNameReleased && on.fontNameReleased && on.shutdownStats.rayResourceAllocations > 0 &&
+        off.shutdownStats.rayResourceAllocations > 0 &&
+        off.shutdownStats.rayResourceAllocations == off.shutdownStats.rayReleasedResources &&
+        on.shutdownStats.rayResourceAllocations == on.shutdownStats.rayReleasedResources &&
+        on.shutdownStats.liveRayOutputTextures == 0 && on.shutdownStats.liveRayBLAS == 0 &&
+        on.shutdownStats.liveGBufferTextures == 0 && on.shutdownStats.liveGBufferFramebuffers == 0 &&
+        on.shutdownStats.liveMaterialTextures == 0 && on.shutdownStats.liveEnvironmentTextures == 0 &&
+        on.shutdownStats.liveRasterOutputTextures == 0 && on.shutdownStats.liveRasterFramebuffers == 0 &&
+        on.shutdownStats.liveHybridHDRTextures == 0 && on.shutdownStats.liveHybridFramebuffers == 0 &&
+        on.shutdownStats.liveReconstructionTextures == 0 && on.shutdownStats.liveReconstructionFramebuffers == 0;
+    const bool edits = off.materialApplied && on.materialApplied && off.geometryApplied && on.geometryApplied &&
+        off.frameHashes[125] && off.frameHashes[126] && off.frameHashes[125] != off.frameHashes[126] &&
+        off.frameHashes[215] && off.frameHashes[216] && off.frameHashes[215] != off.frameHashes[216] &&
+        on.frameHashes[125] && on.frameHashes[126] && on.frameHashes[125] != on.frameHashes[126] &&
+        on.frameHashes[215] && on.frameHashes[216] && on.frameHashes[215] != on.frameHashes[216];
+    const bool ok = !off.glErrors && !on.glErrors && off.removedProxies == 10 && on.removedProxies == 10 &&
+        on.timing.renderThreadFrames >= 300 && on.shutdownStats.renderThreadFrames >= 300 &&
+        on.timing.overlappingFrames >= 150 && checked == 24 && !mismatch && released && iniOK && edits && cleanupOK && resetOK &&
+        on.developerFailureRecovered;
+    std::printf("[%s] render-thread: frames=%llu overlap=%llu errors=%d/%d removed=%d/%d checked=%d mismatches=%d released=%d\n",
+        ok ? "PASS" : "FAIL", on.timing.renderThreadFrames, on.timing.overlappingFrames,
+        off.glErrors, on.glErrors, off.removedProxies, on.removedProxies, checked, mismatch, int(released));
+    std::printf("ray allocations/releases: off=%llu/%llu on=%llu/%llu; target names off/on=%d/%d, font names off/on=%d/%d\n",
+        off.shutdownStats.rayResourceAllocations, off.shutdownStats.rayReleasedResources,
+        on.shutdownStats.rayResourceAllocations, on.shutdownStats.rayReleasedResources,
+        int(off.targetNamesReleased), int(on.targetNamesReleased), int(off.fontNameReleased), int(on.fontNameReleased));
+    std::printf("INI explicit On and missing-key default start worker with game context detached: %s\n", iniOK ? "PASS" : "FAIL");
+    std::printf("material/geometry active proxy and next-frame hash: %s\n", edits ? "PASS" : "FAIL");
+    std::printf("temporary selftest directory removed: %s\n", cleanupOK ? "PASS" : "FAIL");
+    std::printf("On-to-Off timing snapshot reset: %s\n", resetOK ? "PASS" : "FAIL");
+    std::printf("threaded developer failure disables override and recovers next frame: %s\n", on.developerFailureRecovered ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
+class FRenderThreadEvidenceGame final : public GameEngine {
+public:
+    FRenderThreadEvidenceGame(bool rt) : GameEngine(""), rt_(rt) {}
+    GLFWwindow* Window() const { return window_; }
+protected:
+    UWorld* WorldSetting() override {
+        auto* world = new UWorld();
+        auto* actor = new AActor();
+        auto* mesh = new UMeshComponent();
+        mesh->meshRef = "Cube 0.5 0.5 0.5"; mesh->mesh = UMesh::Resolve(mesh->meshRef);
+        actor->SetMesh(mesh); actor->SetActorLocation({0, 0, -5}); world->Spawn(actor);
+        auto* light = new ALight(new PointLightComponent({1, 1, 1}, {20, 20, 20}));
+        light->SetActorLocation({-2, 3, -3}); world->Spawn(light);
+        world->GetScene().renderOverrides.rayTracing = rt_;
+        world->GetScene().renderOverrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
+        return world;
+    }
+private:
+    bool rt_;
+};
+
+static bool CaptureRenderThreadEvidence(GLFWwindow* window, const std::filesystem::path& output)
+{
+    int width = 0, height = 0;
+    glfwGetFramebufferSize(window, &width, &height);
+    auto success = std::make_shared<bool>(false);
+    const std::string filename = output.string();
+    SubmitRenderingCommand("EvidenceReadback", [width, height, filename, success] {
+        std::vector<unsigned char> pixels(static_cast<std::size_t>(width) * height * 3);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadBuffer(GL_FRONT);
+        glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+        glReadBuffer(GL_BACK);
+        std::ofstream out(filename, std::ios::binary);
+        out << "P6\n" << width << ' ' << height << "\n255\n";
+        for (int y = height - 1; y >= 0; --y)
+            out.write(reinterpret_cast<const char*>(pixels.data() + static_cast<std::size_t>(y) * width * 3), width * 3);
+        *success = bool(out) && glGetError() == GL_NO_ERROR;
+    });
+    FlushRenderingCommands();
+    return *success;
+}
+
+static int RunRenderThreadEvidence()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::absolute(".superpowers/sdd/2026-12-07-engine-refactor-batch11-render-thread/task3-evidence");
+    std::filesystem::create_directories(root);
+    int failures = 0;
+    for (bool threaded : {false, true}) for (bool rt : {false, true}) for (bool editorMode : {true, false}) {
+        const std::string name = std::string(editorMode ? "editor" : "game") + (threaded ? "-thread-on" : "-thread-off") + (rt ? "-rt-on" : "-rt-off");
+        const auto work = root / (name + "-work");
+        std::filesystem::create_directories(work / "Content");
+        std::filesystem::create_directories(work / "Config");
+        std::filesystem::current_path(work);
+        if (editorMode) {
+            FRenderThreadTestEditor app;
+            if (!app.Init(800, 600, name.c_str())) { ++failures; continue; }
+            FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+            FEngineLoop loop; loop.Init(app);
+            FEditorDeletionTestAccess::Prepare(app);
+            FEditorDeletionTestAccess::SetRayTracing(app, rt);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            if (!CaptureRenderThreadEvidence(app.Window(), root / (name + ".ppm"))) ++failures;
+            const auto stats = app.RendererStats();
+            const bool routeOK = IsRenderingThreadRunning() == threaded &&
+                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+            std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
+            if (!routeOK) ++failures;
+            loop.Exit();
+        } else {
+            FRenderThreadEvidenceGame app(rt);
+            if (!app.Init(800, 600, name.c_str())) { ++failures; continue; }
+            FConsoleManager::Get().FindConsoleVariable("r.RenderThread")->Set(threaded ? "1" : "0");
+            FEngineLoop loop; loop.Init(app);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            if (!CaptureRenderThreadEvidence(app.Window(), root / (name + ".ppm"))) ++failures;
+            const auto stats = app.RendererStats();
+            const bool routeOK = IsRenderingThreadRunning() == threaded &&
+                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+            std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
+            if (!routeOK) ++failures;
+            loop.Exit();
+        }
+    }
+    std::filesystem::current_path(original);
+    return failures ? 1 : 0;
+}
+
+static int RunRenderThreadDefaultEvidence()
+{
+    const auto original = std::filesystem::current_path();
+    const auto root = std::filesystem::absolute(".superpowers/sdd/2026-12-07-engine-refactor-batch11-render-thread/task3-evidence");
+    const auto work = root / "default-on-editor-work";
+    std::filesystem::create_directories(work / "Content");
+    std::filesystem::create_directories(work / "Config");
+    std::filesystem::current_path(work);
+    bool ok = false;
+    {
+        FRenderThreadTestEditor app;
+        if (app.Init(800, 600, "Default Render Thread Editor")) {
+            auto* cvar = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
+            const bool defaultOn = cvar && cvar->GetInt() == 1;
+            FEngineLoop loop; loop.Init(app);
+            const bool running = IsRenderingThreadRunning();
+            FEditorDeletionTestAccess::Prepare(app);
+            for (int i = 0; i < 8; ++i) loop.Tick();
+            ok = defaultOn && running && CaptureRenderThreadEvidence(app.Window(), root / "default-on-editor.ppm");
+            loop.Exit();
+        }
+    }
+    std::filesystem::current_path(original);
+    std::printf("[%s] default editor render thread On\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv)
 {
     const std::string arg = (argc > 1) ? argv[1] : "";
+    if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
+    if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
+    if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();
+    if (arg == "--hw6" || arg == "--demo" || arg == "--render-performance-selftest" || arg == "--ray-compute-init-selftest" ||
+        arg == "--deprecated-raytracer-lifecycle-selftest" || arg == "--raster-lighting-baseline" ||
+        arg.rfind("--hw-raster-selftest=", 0) == 0 || arg.rfind("--raster-lighting-selftest=", 0) == 0 ||
+        arg.rfind("--ray-effects-selftest=", 0) == 0) {
+        FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
+        std::printf("[Test] legacy GL gate render thread Off\n");
+    }
     if (arg == "--render-performance-selftest") return RunRenderPerformanceGates();
     if (arg == "--ray-compute-init-selftest") return RunComputeInitGate();
     if (arg == "--deprecated-raytracer-lifecycle-selftest")

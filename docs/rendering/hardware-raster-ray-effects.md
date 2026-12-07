@@ -190,6 +190,8 @@ Defaults and accepted ranges are:
 
 Read `FSceneRenderer::Stats()` (or Editor/Game `RendererStats()`) in a debugger. These getters expose read-only snapshots; they do not change render decisions or perform GL reads. Keep a value copy before the next frame to compare deltas.
 
+With `r.RenderThread=1`, `gameThreadMs`, `renderThreadMs`, and `overlapMs` describe the latest completed frame and `renderThreadFrames` counts completed render-thread frames. The game thread constructs the world snapshot and ImGui frame; the render thread owns the context and executes the copied draw data and swap. The default is On; `[Render] RenderThread=0` selects Off.
+
 | Counter group | Meaning |
 |---|---|
 | `hardwareDrawCalls`, `geometryUploads`, `geometryReuploads` | Lifetime indexed geometry submissions, initial vertex/index uploads and revision reuploads. One upload represents the vertex/index pair. |
@@ -243,6 +245,8 @@ Paths are relative to the repository root; paired headers define the contracts i
 | `Engine/Editor/EditorEngine.cpp/.h` | AddActor, camera, clone/Play/Stop, viewport and shared renderer call. |
 | `Engine/Framework/GameEngine.cpp/.h` | Saved-world runtime, quality, shared renderer/backbuffer call. |
 | `Engine/Render/FSceneRenderer.cpp/.h` | One scene extraction, normal hardware executor, optional scheduler, aggregate telemetry. |
+| `Engine/Render/RenderingThread.cpp/.h`, `Engine/Framework/FEngineLoop.cpp` | Render command queue, context handoff, per-frame timing, and ordered present. |
+| `Engine/Editor/FUIApplication.cpp` | Game-thread ImGui construction and copied draw data for render-thread execution. |
 | `Engine/Render/FRenderFeatures.h`, `FRenderQuality.h`, `FRenderPipelinePlan.cpp/.h` | Named feature/quality contract and ordered pass plan. |
 | `Engine/Render/FRenderScene.cpp/.h`, `FRenderOutputs.h` | Immutable per-call scene and backend-neutral output semantics. |
 | `Engine/Render/UGPUMeshCache.cpp/.h`, `FGPUMeshResource.h` | Identity/revision cache, upload adapter, ownership counters. |

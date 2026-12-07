@@ -42,6 +42,8 @@ struct FWorldRenderRequest
 
 struct FWorldRendererStats
 {
+    double gameThreadMs = 0, renderThreadMs = 0, overlapMs = 0;
+    std::uint64_t renderThreadFrames = 0;
     // Cumulative for this renderer's lifetime, including Shutdown/Init cycles.
     // Indexed BasePass draws only; depth PrePass draws are excluded.
     std::uint64_t hardwareDrawCalls = 0;

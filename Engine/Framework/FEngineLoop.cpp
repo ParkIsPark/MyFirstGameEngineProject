@@ -29,6 +29,7 @@ int FEngineLoop::Init(Engine& engine)
 
 void FEngineLoop::Tick()
 {
+    const auto frameTiming = BeginRenderFrameTiming();
     const double now = glfwGetTime();
     const float dt = (std::min)(static_cast<float>(now - lastTime_), kMaxDeltaSeconds);
     lastTime_ = now;
@@ -44,7 +45,7 @@ void FEngineLoop::Tick()
         return;
     }
 
-    glClear(GL_COLOR_BUFFER_BIT);
+    SubmitRenderingCommand("ClearBackbuffer", [frameTiming] { BeginRenderWork(frameTiming); glClear(GL_COLOR_BUFFER_BIT); });
     IUIFrame* ui = engine_->UIFrame();
     FNullUIFrame noUI;
     if (!ui) ui = &noUI;
@@ -57,8 +58,14 @@ void FEngineLoop::Tick()
     }
     engine_->Tick(dt);
     ui->EndFrame();
+    GLFWwindow* const window = engine_->window_;
+    EndGameWork(frameTiming);
+    SubmitRenderingCommand("Present", [window] {
+        glfwSwapBuffers(window);
+        if (RenderPresentErrorChecking() && glGetError() != GL_NO_ERROR) RecordRenderPresentError();
+    });
+    SubmitRenderingCommand("EndRenderWork", [frameTiming] { EndRenderWork(frameTiming); });
     frameSync_.Sync();
-    glfwSwapBuffers(engine_->window_);
 }
 
 bool FEngineLoop::ShouldExit() const

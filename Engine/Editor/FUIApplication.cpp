@@ -10,6 +10,36 @@
 #include <windows.h>
 #include <system_error>
 #include "UI/FEditorTheme.h"
+#include "../Render/RenderingThread.h"
+#include <memory>
+
+namespace {
+struct FOwnedDrawData {
+    ImDrawData data;
+    FOwnedDrawData(const FOwnedDrawData&) = delete;
+    FOwnedDrawData& operator=(const FOwnedDrawData&) = delete;
+    FOwnedDrawData(FOwnedDrawData&&) = delete;
+    FOwnedDrawData& operator=(FOwnedDrawData&&) = delete;
+    explicit FOwnedDrawData(const ImDrawData& source) {
+        data.Valid = source.Valid;
+        data.DisplayPos = source.DisplayPos;
+        data.DisplaySize = source.DisplaySize;
+        data.FramebufferScale = source.FramebufferScale;
+        data.CmdListsCount = source.CmdListsCount;
+        data.TotalIdxCount = source.TotalIdxCount;
+        data.TotalVtxCount = source.TotalVtxCount;
+        for (const ImDrawList* list : source.CmdLists) {
+            ImDrawList* copy = list->CloneOutput();
+            copy->_CallbacksDataBuf = list->_CallbacksDataBuf;
+            for (ImDrawCmd& command : copy->CmdBuffer)
+                if (command.UserCallback && command.UserCallbackDataOffset >= 0 && command.UserCallbackDataSize > 0)
+                    command.UserCallbackData = copy->_CallbacksDataBuf.Data + command.UserCallbackDataOffset;
+            data.CmdLists.push_back(copy);
+        }
+    }
+    ~FOwnedDrawData() { for (ImDrawList* list : data.CmdLists) IM_DELETE(list); }
+};
+}
 
 void FUIApplication::Init(GLFWwindow* window)
 {
@@ -22,20 +52,26 @@ void FUIApplication::Init(GLFWwindow* window)
     EditorTheme::Apply();
     EditorTheme::LoadFonts();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
-    ImGui_ImplOpenGL3_Init("#version 330");
+    const bool threaded = IsRenderingThreadRunning();
+    SubmitRenderingCommand("InitImGuiRenderer", [threaded] {
+        ImGui_ImplOpenGL3_Init("#version 330");
+        if (threaded) ImGui_ImplOpenGL3_NewFrame();
+    });
+    FlushRenderingCommands();
 }
 
 void FUIApplication::Shutdown()
 {
     EditorTheme::ResetFonts();
-    ImGui_ImplOpenGL3_Shutdown();
+    SubmitRenderingCommand("ShutdownImGuiRenderer", [] { ImGui_ImplOpenGL3_Shutdown(); });
+    FlushRenderingCommands();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
 }
 
 void FUIApplication::BeginFrame()
 {
-    ImGui_ImplOpenGL3_NewFrame();
+    if (!IsRenderingThreadRunning()) ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
@@ -44,7 +80,14 @@ void FUIApplication::BeginFrame()
 void FUIApplication::EndFrame()
 {
     ImGui::Render();
-    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    ImDrawData* source = ImGui::GetDrawData();
+    if (!source) return;
+    if (!IsRenderingThreadRunning()) {
+        ImGui_ImplOpenGL3_RenderDrawData(source);
+        return;
+    }
+    auto drawData = std::make_shared<FOwnedDrawData>(*source);
+    SubmitRenderingCommand("DrawUI", [drawData] { ImGui_ImplOpenGL3_RenderDrawData(&drawData->data); });
 }
 
 namespace EditorTheme {
