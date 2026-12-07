@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 
 #include <GL/glew.h>
@@ -35,3 +36,5 @@ struct FGL43ComputeApi
 
     FDispatchCompute DispatchCompute = nullptr;
 };
+
+#endif // ENGINE_WITH_GL

@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLDevice.h"
 #include "FOpenGLCommandList.h"
 #include "FOpenGLStateScope.h"
@@ -416,3 +417,5 @@ void FOpenGLDevice::TextureAnisotropyLimit(bool& supported, float& maximum) cons
     const auto policy=TextureSamplingPolicyForContext(generation_,1.0f);
     supported=policy.anisotropySupported; maximum=policy.maximumAnisotropy;
 }
+
+#endif // ENGINE_WITH_GL

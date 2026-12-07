@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "URenderer.h"
 #include "FTransform.h"
 #include "FRenderScene.h"
@@ -326,3 +327,5 @@ const std::vector<float>& URenderer::RasterShadedLegacyOutput(
     fb_.ToOutputImage(legacyOutputImage_);
     return legacyOutputImage_;
 }
+
+#endif // ENGINE_WITH_GL

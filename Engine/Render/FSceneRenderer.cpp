@@ -11,7 +11,7 @@
 #include "UHybridPresentationPass.h"
 #include "URasterLightingPass.h"
 #include "URayEffectsReconstruction.h"
-#include "UGL33RayTracingBackend.h"
+#include "IRayTracingBackend.h"
 #include "UVulkanRayTracingBackend.h"
 #include "UGPUMeshCache.h"
 #include "UWorld.h"

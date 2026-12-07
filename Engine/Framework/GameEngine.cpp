@@ -1,6 +1,10 @@
 #include "GameEngine.h"
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #include <cstdio>
 
 #include "UWorld.h"

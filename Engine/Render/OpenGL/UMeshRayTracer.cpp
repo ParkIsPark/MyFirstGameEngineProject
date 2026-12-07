@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -750,3 +751,5 @@ FMeshRayTracerResourceState UMeshRayTracer::ResourceState() const noexcept
     state.blasUploaded = blasUploaded_;
     return state;
 }
+
+#endif // ENGINE_WITH_GL

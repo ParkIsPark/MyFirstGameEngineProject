@@ -124,9 +124,9 @@ static void CheckFinalRendererSourceInvariants()
     const std::string rasterizerCpp = ReadSource("Engine/Render/UHardwareRasterizer.cpp");
     const std::string lightingCpp = ReadSource("Engine/Render/URasterLightingPass.cpp");
     const std::string presentationCpp = ReadSource("Engine/Render/UHybridPresentationPass.cpp");
-    const std::string gl33Cpp = ReadSource("Engine/Render/UGL33RayTracingBackend.cpp");
-    const std::string gl43Cpp = ReadSource("Engine/Render/UGL43RayTracingBackend.cpp");
-    const std::string rayCommon = ReadSource("Engine/Render/FRayEffectsBackendCommon.h");
+    const std::string gl33Cpp = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.cpp");
+    const std::string gl43Cpp = ReadSource("Engine/Render/OpenGL/UGL43RayTracingBackend.cpp");
+    const std::string rayCommon = ReadSource("Engine/Render/OpenGL/FRayEffectsBackendCommon.h");
     const std::string reconstructionCpp = ReadSource("Engine/Render/URayEffectsReconstruction.cpp");
     const std::string renderSources = rasterizerCpp + lightingCpp + presentationCpp +
         gl33Cpp + gl43Cpp + rayCommon + reconstructionCpp;
@@ -141,7 +141,7 @@ static void CheckFinalRendererSourceInvariants()
     const std::string reconstructionDraw = FunctionBody(reconstructionCpp,
         "bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,const FRayEffectOutputs& raw,const FTemporalFrame& frame,const FRenderQuality& quality,std::uint64_t generation,FRayEffectOutputs& out,FRHIDevice& device");
     const std::string gl33Restore = FunctionBody(gl33Cpp, "void RestoreState(");
-    const std::string reconstructionRestore = FunctionBody(reconstructionCpp, "~FState()");
+    const std::string reconstructionRestore = FunctionBody(ReadSource("Engine/Render/OpenGL/FOpenGLReconstructionState.h"), "~FState()");
     const auto operationalDisablesSRGB = [](const std::string& function) {
         return CountText(function, "glDisable(GL_FRAMEBUFFER_SRGB)") == 1 &&
             function.find("glEnable(GL_FRAMEBUFFER_SRGB)") == std::string::npos;
@@ -249,8 +249,8 @@ static void CheckFinalRendererSourceInvariants()
         CountText(compute, "reflect(insideDirection,exitNormal)") == 1,
         "exit-boundary TIR continues inside the closed material with a finite budget");
 
-    const std::string gl33 = ReadSource("Engine/Render/UGL33RayTracingBackend.cpp");
-    const std::string gl33Header = ReadSource("Engine/Render/UGL33RayTracingBackend.h");
+    const std::string gl33 = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.cpp");
+    const std::string gl33Header = ReadSource("Engine/Render/OpenGL/UGL33RayTracingBackend.h");
     Require(gl33.find("instanceIdentityTexels") == std::string::npos &&
         gl33.find("instanceIdentityBuffer_") == std::string::npos &&
         gl33.find("instanceIdentityTexture_") == std::string::npos &&

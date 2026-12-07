@@ -1,6 +1,7 @@
 #include "IRayTracingBackend.h"
 
 #include <utility>
+#include <cstdio>
 
 namespace
 {
@@ -239,4 +240,12 @@ void FRayEffectsScheduler::Shutdown() noexcept
     backendReason_.clear();
     failureReason_.clear();
     automaticFallbackReason_.clear();
+}
+
+#if defined(ENGINE_WITH_GL) && !ENGINE_WITH_GL
+FOpenGLRayTracingBackendFactory::FOpenGLRayTracingBackendFactory() = default;
+#endif
+void FStderrRayEffectsWarningSink::Warn(const std::string& warning)
+{
+    std::fprintf(stderr, "[Renderer] warning: %s\n", warning.c_str());
 }

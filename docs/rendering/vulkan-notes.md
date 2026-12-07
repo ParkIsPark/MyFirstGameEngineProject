@@ -165,3 +165,8 @@ under `.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/`.
 # Vulkan default and diagnostic OpenGL (V8)
 
 Vulkan is the default for editor and game. `--rhi=gl|vulkan` takes precedence over the editor's `[Rendering] RHI=` setting. OpenGL remains available for diagnostics and emits a deprecation warning when selected or used as the fallback for an unavailable Vulkan implementation. `--vulkan-force-unavailable` is a diagnostic option to exercise that fallback. Settings omit `RHI=` for the Vulkan default and continue to read existing `RHI=Vulkan` entries.
+
+
+## Vulkan-only build (V8)
+
+`/p:EngineWithGL=false` removes the diagnostic OpenGL backend and its libraries from Engine and Template Editor/Game. Test retains GL for comparison. Explicit OpenGL requests log that the backend is not built and continue with Vulkan; if Vulkan is unavailable, startup logs the cause and fails. GL ray and educational renderer sources are under `Engine/Render/OpenGL/`.

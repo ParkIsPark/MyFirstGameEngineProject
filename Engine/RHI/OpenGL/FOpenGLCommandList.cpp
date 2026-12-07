@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLCommandList.h"
 #include "FOpenGLDevice.h"
 #include "FOpenGLPipeline.h"
@@ -124,3 +125,5 @@ bool FOpenGLCommandList::CheckError(const char* scope,std::string& diagnostic)
     std::ostringstream out; out << (scope?scope:"RHI") << ": " << error_; if(e!=GL_NO_ERROR) out << " GL error 0x" << std::hex << e; diagnostic=out.str(); error_.clear();
     for(int i=0;i<15 && glGetError()!=GL_NO_ERROR;++i) {} return false;
 }
+
+#endif // ENGINE_WITH_GL

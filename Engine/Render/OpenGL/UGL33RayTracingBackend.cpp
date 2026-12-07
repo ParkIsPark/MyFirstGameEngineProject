@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "UGL33RayTracingBackend.h"
 
 #include "FRenderScene.h"
@@ -726,7 +727,5 @@ FOpenGLRayTracingBackendFactory::FOpenGLRayTracingBackendFactory()
 {
 }
 
-void FStderrRayEffectsWarningSink::Warn(const std::string& warning)
-{
-    std::fprintf(stderr, "[Renderer] warning: %s\n", warning.c_str());
-}
+
+#endif // ENGINE_WITH_GL

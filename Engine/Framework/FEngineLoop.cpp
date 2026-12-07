@@ -2,12 +2,18 @@
 #include "Engine.h"
 #include "UWorld.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "../RHI/OpenGL/FOpenGLDevice.h"
+#endif
 
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 
@@ -43,7 +49,7 @@ void FEngineLoop::Tick()
         (glfwGetKey(engine_->window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
          glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
     {
-        glfwSetWindowShouldClose(engine_->window_, GL_TRUE);
+        glfwSetWindowShouldClose(engine_->window_, GLFW_TRUE);
         return;
     }
 
@@ -80,6 +86,7 @@ void FEngineLoop::Tick()
         return;
     }
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     SubmitRenderingCommand("ClearBackbuffer", [frameTiming] { BeginRenderWork(frameTiming); glClear(GL_COLOR_BUFFER_BIT); });
     IUIFrame* ui = engine_->UIFrame();
     FNullUIFrame noUI;
@@ -103,12 +110,13 @@ void FEngineLoop::Tick()
     });
     SubmitRenderingCommand("EndRenderWork", [frameTiming] { EndRenderWork(frameTiming); });
     frameSync_.Sync();
+#endif
 }
 
 bool FEngineLoop::CaptureFinalFrame(const std::string& path)
 {
     if(!engine_ || !engine_->window_) return false;
-    glfwSetWindowShouldClose(engine_->window_,GL_FALSE);
+    glfwSetWindowShouldClose(engine_->window_,GLFW_FALSE);
     auto result=engine_->RequestScreenshot(path);
     finalCapture_=true;
     Tick();
@@ -116,7 +124,7 @@ bool FEngineLoop::CaptureFinalFrame(const std::string& path)
     std::string error;
     const bool ok=engine_->FlushScreenshots(result,error);
     if(!ok) std::cerr << "[Screenshot] failed: " << path << " " << error << '\n';
-    glfwSetWindowShouldClose(engine_->window_,GL_TRUE);
+    glfwSetWindowShouldClose(engine_->window_,GLFW_TRUE);
     return ok;
 }
 

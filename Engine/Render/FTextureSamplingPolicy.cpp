@@ -2,7 +2,9 @@
 
 #include "Material.h"
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -80,6 +82,7 @@ FTextureSamplingPolicy TextureSamplingPolicyForContext(
         GCachedContextGeneration = contextGeneration;
         GCachedAnisotropySupported = false;
         GCachedMaximumAnisotropy = 1.0f;
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         if (contextGeneration != 0 && GLEW_EXT_texture_filter_anisotropic)
         {
             GLfloat maximum = 1.0f;
@@ -91,6 +94,7 @@ FTextureSamplingPolicy TextureSamplingPolicyForContext(
                 GCachedMaximumAnisotropy = maximum;
             }
         }
+#endif
     }
     FTextureSamplingPolicy result;
     result.anisotropySupported = GCachedAnisotropySupported;

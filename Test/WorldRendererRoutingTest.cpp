@@ -132,12 +132,12 @@ void CheckNormalRouteSourceIsolation()
     const std::string renderer = ReadSource("Engine/Render/FSceneRenderer.cpp");
     const std::string engine = ReadSource("Engine/Framework/Engine.cpp");
     const std::string deprecatedHeader =
-        ReadSource("Engine/Render/FDeprecatedWorldRenderExecutor.h");
+        ReadSource("Engine/Render/OpenGL/FDeprecatedWorldRenderExecutor.h");
     const std::string deprecatedSource =
-        ReadSource("Engine/Render/FDeprecatedWorldRenderExecutor.cpp");
-    const std::string softwareHeader = ReadSource("Engine/Render/URenderer.h");
+        ReadSource("Engine/Render/OpenGL/FDeprecatedWorldRenderExecutor.cpp");
+    const std::string softwareHeader = ReadSource("Engine/Render/OpenGL/URenderer.h");
     const std::string pureGPUHeader =
-        ReadSource("Engine/RayTracing/UMeshRayTracer.h");
+        ReadSource("Engine/Render/OpenGL/UMeshRayTracer.h");
 
     Require(HasValidRenderRouting(editor, game), "normal renderer routing and frame order");
 

@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 #include <vector>
 #include <glm/glm.hpp>
@@ -68,3 +69,5 @@ private:
     int numNodes_ = 0;
     int gw_ = 0, gh_ = 0;
 };
+
+#endif // ENGINE_WITH_GL

@@ -5,6 +5,9 @@
   <PropertyGroup>
     <!-- Output to the consuming solution's bin\ (project-local), not the engine's. -->
     <OutDir>$(SolutionDir)bin\</OutDir>
+    <EngineWithGL Condition="'$(EngineWithGL)' == ''">true</EngineWithGL>
+    <EngineGLEnabled Condition="'$(EngineWithGL)' == 'true' Or '$(MSBuildProjectName)' == 'Test'">1</EngineGLEnabled>
+    <EngineGLEnabled Condition="'$(EngineGLEnabled)' == ''">0</EngineGLEnabled>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -13,7 +16,7 @@
       <!-- ImGui's GLFW backend includes <GLFW/glfw3native.h>; the bundled GLFW
            header requires a context-API macro alongside the window-API one,
            so expose WGL globally (only the imgui_impl_glfw TU includes it). -->
-      <PreprocessorDefinitions>GLFW_EXPOSE_NATIVE_WGL;ENGINE_ROOT_DIR=&quot;$(EngineRootDir.TrimEnd('\').Replace('\','/'))&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>ENGINE_WITH_GL=$(EngineGLEnabled);GLFW_EXPOSE_NATIVE_WGL;ENGINE_ROOT_DIR=&quot;$(EngineRootDir.TrimEnd('\').Replace('\','/'))&quot;;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>
         $(EngineRootDir)include;
         $(EngineRootDir)Engine\Core;
@@ -28,6 +31,7 @@
         $(EngineRootDir)Engine\Math;
         $(EngineRootDir)Engine\RayTracing;
         $(EngineRootDir)Engine\Render;
+        $(EngineRootDir)Engine\Render\OpenGL;
         $(EngineRootDir)Engine\Render\RDG;
         $(EngineRootDir)Engine\Render\Shaders;
         $(EngineRootDir)Engine\RHI;
@@ -45,7 +49,8 @@
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(EngineRootDir)lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>glew32.lib;freeglut.lib;glfw3dll.lib;opengl32.lib;glu32.lib;assimp-vc143-mt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies Condition="'$(EngineGLEnabled)' == '1'">glew32.lib;freeglut.lib;glfw3dll.lib;opengl32.lib;glu32.lib;assimp-vc143-mt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies Condition="'$(EngineGLEnabled)' == '0'">glfw3dll.lib;assimp-vc143-mt.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup />

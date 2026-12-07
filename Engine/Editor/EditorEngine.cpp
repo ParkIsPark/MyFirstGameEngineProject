@@ -9,14 +9,20 @@
 #include "DeveloperSettingsPanel.h"
 #include "TickableEditorObject.h"
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "imgui_impl_opengl3.h"
+#endif
 #include "ImGuizmo.h"
 
 #include <glm/glm.hpp>

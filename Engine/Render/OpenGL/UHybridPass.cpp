@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
 #include <iostream>
@@ -329,3 +330,5 @@ void UHybridPass::Cleanup()
     texWP_ = texN_ = texAlb_ = texDepth_ = triTex_ = tbo_ = vbo_ = vao_ = prog_ = 0;
     nodeTex_ = nodeTbo_ = idxTex_ = idxTbo_ = 0;
 }
+
+#endif // ENGINE_WITH_GL

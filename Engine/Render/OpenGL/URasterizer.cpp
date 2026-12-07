@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "URasterizer.h"
 #include "FTransform.h"
 #include "UFrameBuffer.h"
@@ -415,3 +416,5 @@ void URasterizer::DrawMeshShaded(const UMesh& mesh, const FTransform& xf, const 
         }
     }
 }
+
+#endif // ENGINE_WITH_GL

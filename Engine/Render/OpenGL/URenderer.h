@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 #include <vector>
 
@@ -72,3 +73,5 @@ private:
 public:
     bool multithread = true;                  // toggle for the single-vs-MT test
 };
+
+#endif // ENGINE_WITH_GL

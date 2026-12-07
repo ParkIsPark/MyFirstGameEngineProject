@@ -1,5 +1,6 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FDeveloperWorldRenderRoute.h"
-#include "../Render/FDeprecatedWorldRenderExecutor.h"
+#include "../Render/OpenGL/FDeprecatedWorldRenderExecutor.h"
 #include "../Render/RenderCommand.h"
 #include "../World/UWorld.h"
 
@@ -64,3 +65,13 @@ std::unique_ptr<IDeveloperRenderRoute> CreateDeveloperWorldRenderRoute(ELegacyRe
     if (!executor) return nullptr;
     return std::make_unique<FDeveloperWorldRenderRoute>(std::move(executor));
 }
+
+#else
+#include "FDeveloperWorldRenderRoute.h"
+#include <cstdio>
+std::unique_ptr<IDeveloperRenderRoute> CreateDeveloperWorldRenderRoute(ELegacyRendererOverride kind)
+{
+    if (kind != ELegacyRendererOverride::None) std::fprintf(stderr, "[Developer Settings] OpenGL RHI not built (EngineWithGL=false); only None is available.\n");
+    return {};
+}
+#endif

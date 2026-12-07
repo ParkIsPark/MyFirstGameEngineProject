@@ -6,7 +6,9 @@
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "imgui_impl_opengl3.h"
+#endif
 #include "ImGuizmo.h"
 #include <filesystem>
 #include <windows.h>
@@ -67,17 +69,21 @@ void FUIApplication::Init(GLFWwindow* window, FVulkanDevice* device)
     EditorTheme::LoadFonts();
     vulkanDevice_=device;
     if (device) ImGui_ImplGlfw_InitForVulkan(window, true);
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     else ImGui_ImplGlfw_InitForOpenGL(window, true);
+#endif
     const bool threaded = IsRenderingThreadRunning();
     if (device) vulkanRenderer_=std::make_shared<FImGuiVulkanRenderer>();
     std::string diagnostic;
     bool initialized=true;
     SubmitRenderingCommand("InitImGuiRenderer", [this,device,threaded,&diagnostic,&initialized] {
         if (device) initialized=vulkanRenderer_->Init(*device,diagnostic);
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         else {
             ImGui_ImplOpenGL3_Init("#version 330");
             if (threaded) ImGui_ImplOpenGL3_NewFrame();
         }
+#endif
     });
     FlushRenderingCommands();
     if (!initialized) {
@@ -91,7 +97,9 @@ void FUIApplication::Shutdown()
     EditorTheme::ResetFonts();
     SubmitRenderingCommand("ShutdownImGuiRenderer", [this] {
         if (vulkanRenderer_) vulkanRenderer_->Shutdown();
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         else ImGui_ImplOpenGL3_Shutdown();
+#endif
     });
     FlushRenderingCommands();
     vulkanRenderer_.reset(); vulkanDevice_=nullptr;
@@ -101,7 +109,9 @@ void FUIApplication::Shutdown()
 
 void FUIApplication::BeginFrame()
 {
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (!vulkanDevice_ && !IsRenderingThreadRunning()) ImGui_ImplOpenGL3_NewFrame();
+#endif
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
     ImGuizmo::BeginFrame();
@@ -123,12 +133,14 @@ void FUIApplication::EndFrame()
         });
         return;
     }
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (!IsRenderingThreadRunning()) {
         ImGui_ImplOpenGL3_RenderDrawData(source);
         return;
     }
     auto drawData = std::make_shared<FOwnedDrawData>(*source);
     SubmitRenderingCommand("DrawUI", [drawData] { ImGui_ImplOpenGL3_RenderDrawData(&drawData->data); });
+#endif
 }
 
 namespace EditorTheme {

@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "UGL43RayTracingBackend.h"
 
 #include "FRenderScene.h"
@@ -797,3 +798,5 @@ void UGL43RayTracingBackend::ForgetCurrentResources() noexcept
     api_.Reset();
     sceneCache_.Clear();
 }
+
+#endif // ENGINE_WITH_GL

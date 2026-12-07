@@ -6,6 +6,8 @@ The supported build is Windows, Visual Studio 2022, C++17, **Win32 (32-bit)**. I
 
 Select the backend with `--rhi=vulkan` or `--rhi=gl`. The editor also supports `[Rendering] RHI=OpenGL` in Developer Settings; command-line selection takes precedence. An unavailable Vulkan implementation falls back to OpenGL with a deprecation warning.
 
+The default build includes the diagnostic OpenGL backend. Build Engine or Template with `/p:EngineWithGL=false` for Vulkan-only binaries; the Test project always keeps OpenGL for reference gates. In a Vulkan-only build, an OpenGL request warns and uses Vulkan, and an unavailable Vulkan implementation exits with its reason.
+
 ## Build and run
 
 Open `Engine.sln`, select **Test**, **Debug | Win32**, and press F5. From a VS developer PowerShell:

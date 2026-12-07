@@ -13,6 +13,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File Test/ScriptPackagingTest.ps1
 ```
 
+`EngineWithGL` defaults to `true`. Pass `/p:EngineWithGL=false` to build the Engine library or Template Editor/Game without the deprecated GL backend; Test always builds with GL enabled for comparison. An unavailable Vulkan backend is fatal in a Vulkan-only build. OpenGL ray and educational renderers live in `Engine/Render/OpenGL/`.
+
 Use serial MSBuild and `/FS` for reproducible verification. Existing C4819 code-page warnings occur in older comments; standalone recipes use `/utf-8`. Shaders compile at runtime, so a successful C++ build is insufficient: run the bounded real-GL gates listed in README.
 
 `Scripts/GenerateProject.ps1` creates linked projects with Editor/Game Win32 configurations. `Template/Template.vcxproj` sets `TargetName=$(ProjectName)-$(Configuration)`, producing independent `bin/<Project>-Editor.exe` and `bin/<Project>-Game.exe`. Never restore their shared output name: Editor -> Game -> Editor -> Game incremental Build must preserve both roles. DLLs remain colocated in bin. `Play (Window)` launches the current Editor exe with `--game <world>`; no Game build is needed to use that runtime route.

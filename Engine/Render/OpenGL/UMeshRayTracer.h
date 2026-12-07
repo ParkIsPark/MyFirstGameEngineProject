@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 #include <array>
 #include <cstddef>
@@ -135,3 +136,5 @@ private:
     int                    shadowSamples_  = 1;
     float                  shadowSoftness_ = 0.0f;
 };
+
+#endif // ENGINE_WITH_GL

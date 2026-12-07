@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 
 #include "IRayTracingBackend.h"
@@ -122,3 +123,5 @@ inline bool CreateMaterialAtlas(const FPackedRayScene& packed,
     return atlas != 0;
 }
 } // namespace RayEffectsBackendCommon
+
+#endif // ENGINE_WITH_GL

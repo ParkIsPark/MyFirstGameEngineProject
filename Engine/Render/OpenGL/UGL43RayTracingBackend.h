@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 
 #include "FGL43ComputeApi.h"
@@ -78,3 +79,5 @@ private:
     bool failNextUploadForTesting_ = false;
     bool failNextInitializationForTesting_ = false;
 };
+
+#endif // ENGINE_WITH_GL

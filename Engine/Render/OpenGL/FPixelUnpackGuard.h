@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 #include <GL/glew.h>
 
@@ -26,3 +27,5 @@ private:
         GL_UNPACK_SKIP_IMAGES};
     GLint buffer_ = 0, values_[6] = {};
 };
+
+#endif // ENGINE_WITH_GL

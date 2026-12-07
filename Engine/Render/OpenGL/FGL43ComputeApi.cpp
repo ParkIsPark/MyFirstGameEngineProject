@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FGL43ComputeApi.h"
 
 const std::array<const char*, 33>& FGL43ComputeApi::RequiredEntryPointNames()
@@ -72,3 +73,5 @@ void FGL43ComputeApi::Reset()
 {
     DispatchCompute = nullptr;
 }
+
+#endif // ENGINE_WITH_GL

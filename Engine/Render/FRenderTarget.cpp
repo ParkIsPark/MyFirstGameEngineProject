@@ -1,71 +1,14 @@
 #include "FRenderTarget.h"
+#include "FRHIDevice.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLDevice.h"
+#endif
+#include "OpenGL/FOpenGLRenderTargetAdapter.h"
 #include "RenderCommand.h"
 
-#include <GL/glew.h>
+
 
 #include <utility>
-
-namespace
-{
-class FOpenGLRenderTargetAdapter final : public IRenderTargetGLAdapter
-{
-public:
-    std::uint64_t ActiveContextGeneration() const noexcept override
-    {
-        return activeGeneration_;
-    }
-
-    void SetActiveContextGeneration(std::uint64_t generation) noexcept
-    {
-        activeGeneration_ = generation;
-    }
-
-    bool AllocateTextureViewport(int width, int height,
-                                 FRenderTargetAttachments& out) override
-    {
-        (void)width; (void)height; (void)out;
-        return false;
-    }
-
-    void DeleteTextureViewport(const FRenderTargetAttachments& attachments) noexcept override
-    {
-        (void)attachments; // RHI texture destruction invalidates the cached framebuffer.
-    }
-
-    FRenderTargetBindingState CaptureBindingState() override
-    {
-        FRenderTargetBindingState state;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &state.framebuffer);
-        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &state.readFramebuffer);
-        glGetIntegerv(GL_VIEWPORT, state.viewport);
-        return state;
-    }
-
-    void BindTarget(unsigned framebuffer, int width, int height) override
-    {
-        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-        glViewport(0, 0, width, height);
-    }
-
-    void RestoreBindingState(const FRenderTargetBindingState& state) noexcept override
-    {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<unsigned>(state.framebuffer));
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<unsigned>(state.readFramebuffer));
-        glViewport(state.viewport[0], state.viewport[1],
-                   state.viewport[2], state.viewport[3]);
-    }
-
-private:
-    std::uint64_t activeGeneration_ = 0;
-};
-
-FOpenGLRenderTargetAdapter& DefaultAdapter()
-{
-    static FOpenGLRenderTargetAdapter adapter;
-    return adapter;
-}
-} // namespace
 
 void SetActiveRenderTargetContextGeneration(std::uint64_t generation) noexcept
 {
@@ -128,7 +71,9 @@ FRenderTarget FRenderTarget::TextureViewport(FRHIDevice& device, int width,
 {
     FRenderTarget result(ERenderTargetKind::TextureViewport, width, height, contextGeneration, DefaultAdapter());
     result.device_ = &device;
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     result.deviceUsesGL_ = dynamic_cast<FOpenGLDevice*>(&device) != nullptr;
+#endif
     if (!result.AllocateTextureAttachments()) { result.width_ = 0; result.height_ = 0; }
     return result;
 }
@@ -266,12 +211,14 @@ bool FRenderTarget::AllocateTextureAttachments()
         created.colorResource=device_->CreateTexture(color); created.depthResource=device_->CreateTexture(depth);
         if (!created.colorResource || !created.depthResource) return false;
         created.colorTexture=created.colorResource->NativeHandle(); created.depthAttachment=created.depthResource->NativeHandle();
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         if (auto* gl=dynamic_cast<FOpenGLDevice*>(device_)) {
             FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
             pass.colors={{created.colorResource.get(),ERHILoadOp::Load}}; pass.depth.texture=created.depthResource.get();
             created.framebuffer=gl->AcquireFramebuffer(pass); if (!created.framebuffer) return false;
             created.framebufferOwner=gl->FramebufferCache();
         }
+#endif
         uiTextureHandle_=device_->GetUITextureHandle(*created.colorResource);
         attachments_=std::move(created); allocated=true;
     } else allocated = adapter_->AllocateTextureViewport(width_, height_, attachments_);

@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FDeprecatedWorldRenderExecutor.h"
 
 #include <GL/glew.h>
@@ -266,3 +267,5 @@ std::unique_ptr<IDeprecatedWorldRenderExecutor> CreateDeprecatedWorldRenderExecu
     }
     return nullptr;
 }
+
+#endif // ENGINE_WITH_GL

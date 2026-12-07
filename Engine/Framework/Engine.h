@@ -110,7 +110,9 @@ private:
     EVulkanInitResult vulkanInitResult_;
     std::string initialWindowTitle_;
     std::unique_ptr<FVulkanDevice> vulkanDevice_;
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     std::unique_ptr<FOpenGLDevice> screenshotDevice_;
+#endif
     std::uint32_t vulkanValidationMessages_ = 0;
     FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;

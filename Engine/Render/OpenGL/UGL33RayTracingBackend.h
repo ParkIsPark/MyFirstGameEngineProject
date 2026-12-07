@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 
 #include "IRayTracingBackend.h"
@@ -74,43 +75,5 @@ private:
     bool failNextUploadForTesting_ = false;
 };
 
-class FOpenGLRayTracingBackendFactory final : public IRayTracingBackendFactory
-{
-public:
-    using FBackendCreator = std::function<std::unique_ptr<IRayTracingBackend>()>;
 
-    FOpenGLRayTracingBackendFactory();
-    FOpenGLRayTracingBackendFactory(FBackendCreator compatibleCreator,
-                                    FBackendCreator computeCreator)
-        : compatibleCreator_(std::move(compatibleCreator)),
-          computeCreator_(std::move(computeCreator)) {}
-    std::unique_ptr<IRayTracingBackend> Create(
-        ERayTracingBackend backend, std::string* diagnostic = nullptr) override
-    {
-        FBackendCreator* creator = nullptr;
-        if (backend == ERayTracingBackend::CompatibleGL33)
-            creator = &compatibleCreator_;
-        else if (backend == ERayTracingBackend::ComputeGL43)
-            creator = &computeCreator_;
-        if (!creator || !*creator)
-        {
-            if (diagnostic)
-                *diagnostic = backend == ERayTracingBackend::Auto
-                    ? "Auto must be resolved before creating an OpenGL ray-effects backend"
-                    : "Requested OpenGL ray-effects backend has no registered creator";
-            return {};
-        }
-        if (diagnostic) diagnostic->clear();
-        return (*creator)();
-    }
-
-private:
-    FBackendCreator compatibleCreator_;
-    FBackendCreator computeCreator_;
-};
-
-class FStderrRayEffectsWarningSink final : public IRayEffectsWarningSink
-{
-public:
-    void Warn(const std::string& warning) override;
-};
+#endif // ENGINE_WITH_GL

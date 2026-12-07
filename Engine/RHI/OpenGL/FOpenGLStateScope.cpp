@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLStateScope.h"
 #include <GL/glew.h>
 #include <vector>
@@ -177,3 +178,5 @@ struct FOpenGLStateScope::FImpl
 
 FOpenGLStateScope::FOpenGLStateScope() : impl_(new FImpl) {}
 FOpenGLStateScope::~FOpenGLStateScope() { RestoreState(impl_->state); }
+
+#endif // ENGINE_WITH_GL

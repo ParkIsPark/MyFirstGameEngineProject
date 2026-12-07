@@ -1,3 +1,4 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
 
 #include "FRenderFeatures.h"
@@ -30,3 +31,5 @@ protected:
 // Normal Editor/Game rendering never includes or calls this factory.
 std::unique_ptr<IDeprecatedWorldRenderExecutor> CreateDeprecatedWorldRenderExecutor(
     ELegacyRendererOverride overrideKind);
+
+#endif // ENGINE_WITH_GL

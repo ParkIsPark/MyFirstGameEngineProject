@@ -197,10 +197,12 @@ FDeveloperSettingsDescription DescribeDeveloperSettings(
     }
     if (settings.showDeprecatedFeatures) {
         result.legacyChoices.push_back({ELegacyRendererOverride::None,"None",nullptr,"",""});
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         for (auto kind : {ELegacyRendererOverride::SoftwareRasterizer,ELegacyRendererOverride::PureGPURayTracer}) {
             const auto* feature=LegacyFeature(kind);
             result.legacyChoices.push_back({kind,feature->displayName,feature,LifecycleLabel(feature->lifecycle),Details(*feature)});
         }
+#endif
     }
     if (const auto* feature=LegacyFeature(settings.legacyOverride))
         result.activeWarning=DeveloperLifecycleWarning(*feature);

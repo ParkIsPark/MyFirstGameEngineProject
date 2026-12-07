@@ -1,4 +1,6 @@
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #pragma once
+#include "EShadingModel.h"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -11,7 +13,7 @@ struct Material;
 // CPU shading model (HW6 Q1-Q3). Flat = per-triangle normal shaded at the
 // centroid; Gouraud = per-vertex shade, color interpolated; Phong = per-pixel
 // interpolated normal shaded per fragment.
-enum class EShadingModel { Flat, Gouraud, Phong };
+
 
 // Lighting inputs for the CPU shaded raster (single point light + ambient,
 // Blinn-Phong). Matches the HW6 formula L = ka*Ia + kd*I*max(0,n.l) + ks*I*max(0,n.h)^p.
@@ -105,3 +107,5 @@ public:
                         int triBegin = 0, int triEnd = 0x7fffffff,
                         glm::vec2 uvScale = glm::vec2(1.0f)) const;
 };
+
+#endif // ENGINE_WITH_GL

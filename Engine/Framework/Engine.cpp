@@ -19,11 +19,16 @@
 #include <atomic>
 #include <algorithm>
 #include <cctype>
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+#include "../Render/OpenGL/FOpenGLContext.h"
 #include <GL/glew.h>
+#endif
 #include "../RHI/Vulkan/VulkanInclude.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../RHI/Vulkan/FVulkanShader.h"
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "../RHI/OpenGL/FOpenGLDevice.h"
+#endif
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
@@ -32,7 +37,11 @@
 #include "../Developer/FDeveloperSettings.h"
 #endif
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #define GLFW_INCLUDE_GLU
+#else
+#define GLFW_INCLUDE_NONE
+#endif
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 
@@ -46,55 +55,6 @@ std::uint64_t NextContextGeneration()
     return generation;
 }
 
-GLFWwindow* CreateCompatibilityWindow(int major,
-                                      int minor,
-                                      int width,
-                                      int height,
-                                      const char* title)
-{
-    glfwDefaultWindowHints();
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, minor);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_COMPAT_PROFILE);
-    return glfwCreateWindow(width, height, title, nullptr, nullptr);
-}
-
-class FCurrentOpenGLCapabilitySource final : public IGraphicsCapabilitySource
-{
-public:
-    bool QueryIntegerVersion(int& major, int& minor) const override
-    {
-        glGetIntegerv(GL_MAJOR_VERSION, &major);
-        glGetIntegerv(GL_MINOR_VERSION, &minor);
-        return glGetError() == GL_NO_ERROR && major > 0;
-    }
-
-    const char* QueryVersionString() const override
-    {
-        return reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    }
-
-    bool HasExtension(const char* extensionName) const override
-    {
-        return glewIsSupported(extensionName) == GL_TRUE;
-    }
-
-    bool HasRequiredComputeEntryPoints() const override
-    {
-        static const char* requiredEntryPoints[] = {
-            "glDispatchCompute",
-            "glMemoryBarrier",
-            "glBindBufferBase",
-            "glShaderStorageBlockBinding",
-            "glBindImageTexture",
-        };
-        for (const char* entryPoint : requiredEntryPoints)
-        {
-            if (!glfwGetProcAddress(entryPoint)) return false;
-        }
-        return true;
-    }
-};
 } // namespace
 
 ERHIBackend ResolveRHIBackend(int argc, char** argv, bool bEditor, std::string& outReason)
@@ -180,6 +140,12 @@ bool Engine::Init(int width, int height, const char* title)
         rhiReason = vulkanInitResult_ == EVulkanInitResult::RequestedDeviceNotFound
             ? "Vulkan fallback: requested device not found" : "Vulkan fallback: unavailable";
     rhiBackend_ = forceOpenGL_ ? ERHIBackend::OpenGL : ResolveRHIBackend(__argc, __argv, role_ == Role::Editor, rhiReason);
+#if defined(ENGINE_WITH_GL) && !ENGINE_WITH_GL
+    if (rhiBackend_ == ERHIBackend::OpenGL) {
+        std::cerr << "[RHI] OpenGL RHI not built (EngineWithGL=false) (" << rhiReason << ")\n";
+        rhiBackend_ = ERHIBackend::Vulkan;
+    }
+#endif
     std::cout << "[RHI] requested " << (rhiBackend_ == ERHIBackend::Vulkan ? "Vulkan" : "OpenGL")
               << " (" << rhiReason << ")\n";
     if (rhiBackend_ == ERHIBackend::Vulkan) {
@@ -218,45 +184,18 @@ bool Engine::Init(int width, int height, const char* title)
             std::cerr << "[RHI] Vulkan window creation failed.\n";
             cleanupGraphics(); return false;
         }
+#if defined(ENGINE_WITH_GL) && !ENGINE_WITH_GL
+        std::cerr << "[RHI] " << rhiReason << " (OpenGL RHI not built)\n";
+        cleanupGraphics(); return false;
+#else
         rhiBackend_ = ERHIBackend::OpenGL;
+#endif
     }
 
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     std::cerr << "[RHI] " << FFeatureLifecycleRegistry::Require("rhi.opengl").warning << " (" << rhiReason << ")\n";
-    // Prefer a 4.3 compatibility context for the optional Compute backend,
-    // then recreate at the supported 3.3 minimum. Compatibility is temporary
-    // while the deprecated fixed-function renderers remain available.
-    window_ = CreateCompatibilityWindow(4, 3, width_, height_, title);
-    if (!window_)
-        window_ = CreateCompatibilityWindow(3, 3, width_, height_, title);
-    if (!window_)
-    {
-        std::cerr << "[Engine] Unable to create an OpenGL 4.3 or 3.3 compatibility context; "
-                     "this engine requires OpenGL 3.3 or newer.\n";
-        cleanupGraphics();
-        return false;
-    }
-    glfwMakeContextCurrent(window_);
-
-    glewExperimental = GL_TRUE;
-    const GLenum glewStatus = glewInit();
-    glGetError(); // GLEW may leave one benign GL_INVALID_ENUM on core-capable drivers.
-    if (glewStatus != GLEW_OK)
-    {
-        std::cerr << "[Engine] GLEW initialization failed: "
-                  << reinterpret_cast<const char*>(glewGetErrorString(glewStatus)) << "\n";
-        cleanupGraphics();
-        return false;
-    }
-
-    const FCurrentOpenGLCapabilitySource capabilitySource;
-    graphicsCapabilities_ = ProbeGraphicsCapabilities(capabilitySource);
-    if (!graphicsCapabilities_.MeetsOpenGL33())
-    {
-        std::cerr << "[Engine] Detected OpenGL " << graphicsCapabilities_.major << "."
-                  << graphicsCapabilities_.minor
-                  << "; this engine requires OpenGL 3.3 or newer.\n";
-        cleanupGraphics();
-        return false;
+    if (!InitializeOpenGLContext(width_, height_, title, window_, graphicsCapabilities_)) {
+        cleanupGraphics(); return false;
     }
     contextGeneration_ = NextContextGeneration();
     SetActiveRenderTargetContextGeneration(contextGeneration_);
@@ -266,8 +205,6 @@ bool Engine::Init(int width, int height, const char* title)
               << graphicsCapabilities_.minor << " initialized\n";
     std::cout << "[RHI] effective OpenGL\n";
 
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
     FTaskGraph::Get().Startup(0);
 
@@ -275,14 +212,19 @@ bool Engine::Init(int width, int height, const char* title)
     glfwSetWindowUserPointer(window_, this);
     glfwSetFramebufferSizeCallback(window_, &Engine::resizeTrampoline);
     return true;
+#else
+    cleanupGraphics(); return false;
+#endif
 }
 
 void Engine::cleanupGraphics()
 {
     FlushRenderingCommands();
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (screenshotDevice_) {
         SubmitRenderingCommand("CleanupScreenshots", [this] { screenshotDevice_.reset(); });
     }
+#endif
     FlushRenderingCommands();
     StopRenderingThread();
     if (vulkanDevice_) { vulkanDevice_->Shutdown(); vulkanDevice_.reset(); }
@@ -365,7 +307,9 @@ void Engine::handleResize(int w, int h)
         if (vulkanDevice_) SubmitRenderingCommand("VulkanResize", [this, w, h] { vulkanDevice_->RequestResize(w, h); });
         return;
     }
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     SubmitRenderingCommand("ResizeViewport", [w, h] { glViewport(0, 0, w, h); });
+#endif
     OnResize(w, h);
 }
 
@@ -458,6 +402,7 @@ void Engine::Start(const char* projPath)
         FlushRenderingCommands();
         vulkanInitResult_ = initialized;
         if (initialized != EVulkanInitResult::Ok) {
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
             if (initialized == EVulkanInitResult::Unavailable || initialized == EVulkanInitResult::RequestedDeviceNotFound) {
                 std::cerr << "[Vulkan] " << error << "; falling back to OpenGL.\n";
                 SubmitRenderingCommand("VulkanFallbackShutdown", [this] { vulkanDevice_->Shutdown(); });
@@ -470,6 +415,7 @@ void Engine::Start(const char* projPath)
                 if (!ok) throw std::runtime_error("OpenGL fallback initialization failed");
                 vulkanInitResult_=initialized; Start(projPath); return;
             }
+#endif
             throw std::runtime_error("Vulkan initialization failed: " + error);
         }
         contextGeneration_=vulkanDevice_->ContextGeneration();
@@ -477,6 +423,7 @@ void Engine::Start(const char* projPath)
         BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
         return;
     }
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     const auto* renderThread = FConsoleManager::Get().FindConsoleVariable("r.RenderThread");
     const auto mode = renderThread && renderThread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off;
     GLFWwindow* const renderWindow = window_;
@@ -489,6 +436,9 @@ void Engine::Start(const char* projPath)
 
     BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string()
                       : std::filesystem::current_path().string());
+#else
+    throw std::runtime_error("OpenGL RHI not built (EngineWithGL=false)");
+#endif
 }
 
 void Engine::Stop()
@@ -503,7 +453,9 @@ void Engine::Stop()
     }
     SubmitRenderingCommand("FinishScreenshots", [this] {
         if(vulkanDevice_) vulkanDevice_->FlushReadbacks();
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         if(screenshotDevice_) { screenshotDevice_->FlushReadbacks(); screenshotDevice_.reset(); }
+#endif
         if(vulkanDevice_) { vulkanDevice_->Shutdown(); vulkanValidationMessages_=vulkanDevice_->ValidationMessageCount(); }
     });
     FlushRenderingCommands();
@@ -546,8 +498,12 @@ std::shared_ptr<Engine::FScreenshotResult> Engine::RequestScreenshot(const std::
         return status;
     }
     SubmitRenderingCommand("RequestScreenshot",[this,path,status] {
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         if(!vulkanDevice_ && !screenshotDevice_) screenshotDevice_=std::make_unique<FOpenGLDevice>(contextGeneration_);
         FRHIDevice* device=vulkanDevice_ ? static_cast<FRHIDevice*>(vulkanDevice_.get()) : screenshotDevice_.get();
+#else
+        FRHIDevice* device=vulkanDevice_.get();
+#endif
         device->RequestBackbufferReadback([path,status](FRHIReadbackResult&& result) {
             status->ok=result.ok && stbi_write_png(path.c_str(),static_cast<int>(result.width),static_cast<int>(result.height),4,result.bytes.data(),static_cast<int>(result.width*4));
             status->error=status->ok ? "" : (result.ok ? "PNG encoding failed" : result.error);
@@ -559,7 +515,11 @@ std::shared_ptr<Engine::FScreenshotResult> Engine::RequestScreenshot(const std::
     return status;
 }
 bool Engine::FlushScreenshots(const std::shared_ptr<FScreenshotResult>& result, std::string& error) {
-    SubmitRenderingCommand("FlushScreenshots",[this] { if(vulkanDevice_) vulkanDevice_->FlushReadbacks(); if(screenshotDevice_) screenshotDevice_->FlushReadbacks(); });
+    SubmitRenderingCommand("FlushScreenshots",[this] { if(vulkanDevice_) vulkanDevice_->FlushReadbacks();
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+        if(screenshotDevice_) screenshotDevice_->FlushReadbacks();
+#endif
+    });
     FlushRenderingCommands();
     if(!result || !result->complete) { error="backbuffer was not presented"; return false; }
     error=result->error; return result->ok;
