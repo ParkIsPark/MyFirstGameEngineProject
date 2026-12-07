@@ -388,6 +388,7 @@ private:
         glRayRaster.unshadowedDirectTarget.identity=lighting_.UnshadowedDirectTexture();
         rayInputs.rasterLighting = &glRayRaster; rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
+        rayInputs.allowCompatibleFallback = dynamic_cast<FVulkanDevice*>(CurrentDevice()) == nullptr;
         rayInputs.unshadowedDirectResource = lighting_.UnshadowedDirectResource();
         rayInputs.environmentResource = lighting_.EnvironmentResource();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
@@ -461,7 +462,7 @@ void FSceneRenderer::SetDevice(FRHIDevice& device)
     if (dynamic_cast<FVulkanDevice*>(&device)) {
         *rayBackendFactory_ = FOpenGLRayTracingBackendFactory({},
             [&device] { return std::make_unique<UVulkanRayTracingBackend>(device); });
-    }
+    } else if (rayBackendFactory_) *rayBackendFactory_ = FOpenGLRayTracingBackendFactory();
 }
 
 FSceneRenderer::FSceneRenderer(FRHIDevice& device) : FSceneRenderer()
@@ -550,6 +551,7 @@ void FSceneRenderer::Shutdown() noexcept
     }
     if (!executor_) return;
     if (rayEffectsScheduler_) rayEffectsScheduler_->Shutdown();
+    if (rayBackendFactory_) *rayBackendFactory_ = FOpenGLRayTracingBackendFactory();
     if (rayEffectsReconstruction_) rayEffectsReconstruction_->Shutdown();
     if (temporalSequence_) temporalSequence_->Reset();
     if (hardwareMeshCache_) hardwareMeshCache_->Clear();
@@ -687,19 +689,7 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     const auto finish = [&](bool result) { if (frame.result) *frame.result = result; PublishStats(); };
     if (!frame.target) { finish(false); return; }
     FRenderTarget& target = *frame.target;
-    const auto& quality = frame.quality; auto backendSelection = frame.backendSelection;
-    if (dynamic_cast<FVulkanDevice*>(comparisonDevice_)) {
-        if (backendSelection.requested == ERayTracingBackend::CompatibleGL33) {
-            backendSelection.available = false;
-            backendSelection.rayTracingEnabled = false;
-            backendSelection.fallbackReason = "Compatible ray effects are unavailable on Vulkan";
-        } else {
-            backendSelection.selected = ERayTracingBackend::ComputeGL43;
-            backendSelection.available = true;
-            backendSelection.rayTracingEnabled = true;
-            backendSelection.fallbackReason.clear();
-        }
-    }
+    const auto& quality = frame.quality; const auto& backendSelection = frame.backendSelection;
     const std::uint64_t generation = frame.expectedContextGeneration == 0
         ? target.ContextGeneration() : frame.expectedContextGeneration;
     if (!executor_ || !target.IsValidForContext(generation)) { finish(false); return; }

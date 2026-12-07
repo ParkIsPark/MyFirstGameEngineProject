@@ -23,6 +23,8 @@ struct FRayEffectInputs
     FRenderFeatures features;
     FRenderQuality quality;
     unsigned environmentTexture = 0;
+    // Only GL Auto may fall back from compute to the compatible backend.
+    bool allowCompatibleFallback = true;
     FRHITexture* unshadowedDirectResource = nullptr;
     FRHITexture* environmentResource = nullptr;
     int width = 0;

@@ -4903,6 +4903,24 @@ public:
                       autoFallbackScheduler.ActiveBackend()));
             autoFallbackScheduler.Shutdown();
 
+            int disabledCompatibleCreates=0, disabledComputeCreates=0;
+            FOpenGLRayTracingBackendFactory noFallbackFactory(
+                [&]() {++disabledCompatibleCreates; return std::make_unique<UGL33RayTracingBackend>();},
+                [&]() {++disabledComputeCreates; auto backend=std::make_unique<UGL43RayTracingBackend>();
+                    backend->InjectNextInitializationFailureForTesting(); return backend;});
+            FCountingWarnings noFallbackWarnings;
+            FRayEffectsScheduler noFallbackScheduler(noFallbackFactory,noFallbackWarnings);
+            auto noFallbackInputs=retryInputs; noFallbackInputs.allowCompatibleFallback=false;
+            FRayEffectOutputs noFallbackFirst,noFallbackSecond;
+            const bool noFallbackFirstOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackFirst);
+            const bool noFallbackSecondOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackSecond);
+            check("Vulkan Auto compute init failure disables effects without GL fallback",
+                noFallbackFirstOK && noFallbackSecondOK && disabledComputeCreates==1 && disabledCompatibleCreates==0 &&
+                !noFallbackFirst.shadowedDirectTarget && !noFallbackSecond.shadowedDirectTarget &&
+                noFallbackScheduler.BackendReason().find("Vulkan Compute")!=std::string::npos &&
+                noFallbackScheduler.BackendReason().find("fallback")==std::string::npos);
+            noFallbackScheduler.Shutdown();
+
             int forcedCompatibleCreates = 0;
             int forcedComputeCreates = 0;
             FOpenGLRayTracingBackendFactory forcedInitFailureFactory(
@@ -7046,6 +7064,42 @@ static int RunVulkanValidationSelfTest() {
     }
 }
 
+// Negative control: deliberately issue overlapping transfer writes without a
+// dependency; synchronization validation must report the WAW hazard.
+static int RunVulkanSyncValidationProbe() {
+    FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set("0");
+    FVulkanSmokeApp app;
+    if(!app.Init(64,64,"Synchronization validation probe") || app.RHIBackend()!=ERHIBackend::Vulkan) return 1;
+    FEngineLoop loop;
+    try {
+        if(loop.Init(app)!=0) return 1;
+        auto* device=app.VulkanDevice(); const auto info=device->NativeInfo();
+        VkBuffer buffer=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE;
+        VkBufferCreateInfo desc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        desc.size=256; desc.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT; desc.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+        if(vkCreateBuffer(info.device,&desc,nullptr,&buffer)!=VK_SUCCESS) throw std::runtime_error("probe buffer creation failed");
+        VkMemoryRequirements requirements{}; vkGetBufferMemoryRequirements(info.device,buffer,&requirements);
+        VkPhysicalDeviceMemoryProperties properties{}; vkGetPhysicalDeviceMemoryProperties(info.physicalDevice,&properties);
+        uint32_t type=0; while(type<properties.memoryTypeCount && !(requirements.memoryTypeBits & (1u<<type))) ++type;
+        VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        allocation.allocationSize=requirements.size; allocation.memoryTypeIndex=type;
+        if(type==properties.memoryTypeCount || vkAllocateMemory(info.device,&allocation,nullptr,&memory)!=VK_SUCCESS ||
+           vkBindBufferMemory(info.device,buffer,memory,0)!=VK_SUCCESS) throw std::runtime_error("probe buffer memory failed");
+        if(!device->BeginFrame()) throw std::runtime_error("probe frame unavailable");
+        const auto command=device->CurrentFrameCommandBuffer();
+        vkCmdFillBuffer(command,buffer,0,256,0);
+        vkCmdFillBuffer(command,buffer,0,256,1);
+        const auto count=device->ValidationMessageCount();
+        device->PresentRendered(); device->WaitIdle();
+        vkDestroyBuffer(info.device,buffer,nullptr); vkFreeMemory(info.device,memory,nullptr);
+        loop.Exit();
+        std::printf("[Vulkan sync probe] validation=%u\n",count);
+        return 0;
+    } catch(const std::exception& e) {
+        std::fprintf(stderr,"[Vulkan sync probe] %s\n",e.what()); try{loop.Exit();}catch(...){} return 1;
+    }
+}
+
 static int RunVulkanRHISelfTest() {
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode")->Set("0");
     FVulkanSmokeApp app;
@@ -7527,6 +7581,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             if(effect=="gi") quality.giSamples=4;
         }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
+        const auto selection=app.ResolveRayTracingBackend(ERayTracingBackend::ComputeGL43);
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
         SubmitRenderingCommand("RaySceneCapture",[&] {
             try {
@@ -7539,11 +7594,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 auto target=FRenderTarget::ExternalTexture(*image,device->ContextGeneration());
                 FSceneRenderFrame frame; frame.scene=scene; frame.target=&target; frame.targetWidth=320; frame.targetHeight=240;
                 frame.features=quality.features; frame.quality=quality;
-                frame.backendSelection=SelectRayTracingBackend(ERayTracingBackend::ComputeGL43,app.GraphicsCapabilities());
-                if(app.VulkanDevice()) {
-                    frame.backendSelection.requested=frame.backendSelection.selected=ERayTracingBackend::ComputeGL43;
-                    frame.backendSelection.available=frame.backendSelection.rayTracingEnabled=true;
-                }
+                frame.backendSelection=selection;
                 if(!frame.backendSelection.available || !frame.backendSelection.rayTracingEnabled) {error="GL compute ray backend unavailable"; return;}
                 frame.result=std::make_shared<bool>(false);
                 for(int i=0;i<frames;++i) {
@@ -7616,8 +7667,9 @@ static int RunVulkanRayCounters(int argc, char** argv) {
     frame.features.rayTracing=false; frame.features.rayTracedGI=false;
     frame.features.rayTracedReflections=false; frame.features.rayTracedTranslucency=false;
     frame.quality.features=frame.features; frame.quality.shadowSamples=1; frame.quality.shadowSoftness=0.f;
-    frame.backendSelection.requested=frame.backendSelection.selected=ERayTracingBackend::ComputeGL43;
-    frame.backendSelection.available=frame.backendSelection.rayTracingEnabled=true;
+    const auto compatibleSelection=app.ResolveRayTracingBackend(ERayTracingBackend::CompatibleGL33);
+    const auto autoSelection=app.ResolveRayTracingBackend(ERayTracingBackend::Auto);
+    frame.backendSelection=autoSelection;
     frame.result=std::make_shared<bool>(false);
     std::string error; bool okay=true;
     try {
@@ -7646,6 +7698,23 @@ static int RunVulkanRayCounters(int argc, char** argv) {
             });
             FlushRenderingCommands();
         };
+        if(okay && (compatibleSelection.available || compatibleSelection.rayTracingEnabled ||
+            compatibleSelection.fallbackReason!="Compatible ray effects are unavailable on Vulkan" ||
+            !autoSelection.available || !autoSelection.rayTracingEnabled ||
+            autoSelection.selected!=ERayTracingBackend::ComputeGL43)) {
+            okay=false; error="Vulkan backend selection mismatch";
+        }
+        if(okay) {
+            frame.features.rayTracing=true; frame.quality.features=frame.features;
+            frame.backendSelection=compatibleSelection; run(1);
+            const auto compatible=renderer->Stats();
+            if(compatible.rayDispatches || compatible.rayFactoryCalls ||
+               compatible.backendReason!="Compatible ray effects are unavailable on Vulkan") {
+                okay=false; error="Vulkan Compatible request did not remain disabled";
+            } else std::printf("[Vulkan ray counters] Compatible disabled dispatch=0 reason=%s\n",compatible.backendReason.c_str());
+            frame.features.rayTracing=false; frame.quality.features=frame.features;
+            frame.backendSelection=autoSelection;
+        }
         if(okay) run(120);
         FWorldRendererStats off;
         if(okay) off=renderer->Stats();
@@ -7974,6 +8043,7 @@ int main(int argc, char** argv)
     argv = filtered.data();
     const std::string arg = (argc > 1) ? argv[1] : "";
     if (arg == "--vulkan-validation-selftest") return RunVulkanValidationSelfTest();
+    if (arg == "--vulkan-sync-validation-probe") return RunVulkanSyncValidationProbe();
     if (arg == "--vulkan-rhi-selftest") return RunVulkanRHISelfTest();
     if (arg == "--rhi-cube-compare") return RunRHICubeCompare(argc, argv);
     if (arg == "--rhi-gbuffer-compare") return RunRHIGBufferCompare(argc, argv);

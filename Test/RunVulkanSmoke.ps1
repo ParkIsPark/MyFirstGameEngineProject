@@ -55,8 +55,12 @@ if (!$?) { throw 'RHI ray comparison failed' }
 $rayEvidence='.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/ray-counters'
 New-Item -ItemType Directory -Force -Path $rayEvidence | Out-Null
 $oldEnables=$env:VK_LAYER_ENABLES
+$oldDisables=$env:VK_LAYER_DISABLES
+$oldSync=$env:VK_LAYER_VALIDATE_SYNC
 try {
-    $env:VK_LAYER_ENABLES='VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT'
+    $env:VK_LAYER_ENABLES=$null
+    $env:VK_LAYER_DISABLES=$null
+    $env:VK_LAYER_VALIDATE_SYNC='1'
     foreach($device in @('NVIDIA','AMD')) {
         $log=Join-Path $rayEvidence "$device.log"
         $saved=$ErrorActionPreference; $ErrorActionPreference='Continue'
@@ -65,11 +69,12 @@ try {
         $output=Get-Content -LiteralPath $log -Raw
         if($code -eq 0 -and $output -match '(?m)^SKIP:') {Write-Host "ray counters $device SKIP"; continue}
         if($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
+           $output -notmatch '\[Vulkan ray counters\] Compatible disabled dispatch=0 reason=Compatible ray effects are unavailable on Vulkan' -or
            $output -notmatch '\[Vulkan ray counters\] PASS off-frames=120 instances=100 blas=1 after-edit=2 dispatches=8 validation=0')
             {throw "ray counters $device failed; see $log"}
         Write-Host "ray counters $device PASS"
     }
-} finally {$env:VK_LAYER_ENABLES=$oldEnables}
+} finally {$env:VK_LAYER_ENABLES=$oldEnables; $env:VK_LAYER_DISABLES=$oldDisables; $env:VK_LAYER_VALIDATE_SYNC=$oldSync}
 $gameEvidence='.superpowers/sdd/2026-12-07-engine-refactor-batch16-vulkan-v4/game-smoke'
 New-Item -ItemType Directory -Force -Path $gameEvidence | Out-Null
 $world=Join-Path ([IO.Path]::GetTempPath()) ('v4-game-smoke-'+[Guid]::NewGuid()+'.world')

@@ -292,7 +292,19 @@ void Engine::resolveRayTracingBackend()
 
 const FBackendSelection& Engine::ResolveRayTracingBackend(ERayTracingBackend requested)
 {
-    const FBackendSelection next = SelectRayTracingBackend(requested, graphicsCapabilities_);
+    FBackendSelection next;
+    if (rhiBackend_ == ERHIBackend::Vulkan) {
+        next.requested=requested;
+        if (requested == ERayTracingBackend::CompatibleGL33) {
+            next.selected=ERayTracingBackend::CompatibleGL33;
+            next.fallbackReason="Compatible ray effects are unavailable on Vulkan";
+        } else {
+            next.selected=ERayTracingBackend::ComputeGL43;
+            next.available=next.rayTracingEnabled=true;
+        }
+    } else {
+        next=SelectRayTracingBackend(requested, graphicsCapabilities_);
+    }
     const bool changed = next.requested != backendSelection_.requested ||
         next.selected != backendSelection_.selected ||
         next.available != backendSelection_.available ||

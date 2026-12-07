@@ -159,6 +159,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     }
 
     const bool automaticComputeRequest =
+        inputs.allowCompatibleFallback &&
         selection.requested == ERayTracingBackend::Auto &&
         selection.selected == ERayTracingBackend::ComputeGL43;
     if (!automaticComputeRequest) automaticComputeFallback_ = false;
@@ -169,7 +170,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
     std::string diagnostic;
     if (!EnsureBackend(selected, inputs.contextGeneration, diagnostic))
     {
-        const bool automaticCompute = selection.requested == ERayTracingBackend::Auto &&
+        const bool automaticCompute = inputs.allowCompatibleFallback && selection.requested == ERayTracingBackend::Auto &&
             selected == ERayTracingBackend::ComputeGL43;
         if (automaticCompute)
         {
@@ -193,7 +194,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         {
             failureKey_ = requestKey;
             WarnOnce(requestKey + ":init-failed",
-                std::string("Ray-effects backend ") + BackendName(selected) +
+                std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
                 " failed to initialize: " + diagnostic);
             failureReason_ = backendReason_;
             return true;
@@ -209,7 +210,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         // Per-frame uploads and draws are transactional. Their failures are
         // recoverable, so keep the initialized backend and retry next frame.
         WarnOnce(requestKey + ":render-failed:" + diagnostic,
-            std::string("Ray-effects backend ") + BackendName(selected) +
+            std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
             " failed; retaining raster output: " + diagnostic);
         return true;
     }
@@ -220,7 +221,7 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         backendReason_ = automaticFallbackReason_;
     else
         backendReason_ = selection.fallbackReason.empty()
-            ? std::string("Selected ") + BackendName(selected) : selection.fallbackReason;
+            ? std::string("Selected ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") : selection.fallbackReason;
     return true;
 }
 

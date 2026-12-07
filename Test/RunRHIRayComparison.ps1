@@ -4,7 +4,8 @@ param(
     [string[]]$Device = @(),
     [ValidateSet('deterministic','stochastic')][string[]]$Config = @('deterministic','stochastic'),
     [ValidateSet(-1,0,1)][int]$HDR = -1,
-    [string]$ValidationProbeDevice = ''
+    [string]$ValidationProbeDevice = '',
+    [switch]$SyncValidationProbe
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -14,6 +15,8 @@ New-Item -ItemType Directory -Force -Path $evidence | Out-Null
 $oldLayer=$env:VK_LAYER_PATH
 $oldAdd=$env:VK_ADD_LAYER_PATH
 $oldEnables=$env:VK_LAYER_ENABLES
+$oldDisables=$env:VK_LAYER_DISABLES
+$oldSync=$env:VK_LAYER_VALIDATE_SYNC
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -84,7 +87,23 @@ function Test-ValidationNegative([string]$device) {
 try {
     $env:VK_ADD_LAYER_PATH=(Resolve-Path -LiteralPath 'Tools/VulkanLayers32/bin').Path
     $env:VK_LAYER_PATH=$env:VK_ADD_LAYER_PATH
-    $env:VK_LAYER_ENABLES='VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT'
+    $env:VK_LAYER_ENABLES=$null
+    $env:VK_LAYER_DISABLES=$null
+    $env:VK_LAYER_VALIDATE_SYNC='1'
+    if($SyncValidationProbe) {
+        $log=Join-Path $evidence 'sync-validation-probe.log'
+        $saved=$ErrorActionPreference; $ErrorActionPreference='Continue'
+        try { & .\bin\Test.exe --rhi=vulkan --vulkan-sync-validation-probe *> $log; $code=$LASTEXITCODE }
+        finally { $ErrorActionPreference=$saved }
+        $output=Get-Content -LiteralPath $log -Raw
+        if($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
+           $output -notmatch 'WRITE_AFTER_WRITE hazard detected' -or
+           $output -notmatch '\[Vulkan sync probe\] validation=[1-9]') {
+            throw "synchronization validation probe failed: $log"
+        }
+        Write-Host "synchronization validation WAW probe PASS: $log"
+        return
+    }
     if($ValidationProbeDevice){Test-ValidationNegative $ValidationProbeDevice}
     $threads=if($Thread -eq -1){@(0,1)}else{@($Thread)}
     $hdrs=if($HDR -eq -1){@(0,1)}else{@($HDR)}
@@ -118,5 +137,5 @@ try {
     if(!$validationDone){Write-Host 'SKIP: all requested Vulkan devices unavailable'}
     if($failures.Count){throw "ray comparison failed: $($failures -join ', ')"}
 } finally {
-    $env:VK_LAYER_PATH=$oldLayer; $env:VK_ADD_LAYER_PATH=$oldAdd; $env:VK_LAYER_ENABLES=$oldEnables
+    $env:VK_LAYER_PATH=$oldLayer; $env:VK_ADD_LAYER_PATH=$oldAdd; $env:VK_LAYER_ENABLES=$oldEnables; $env:VK_LAYER_DISABLES=$oldDisables; $env:VK_LAYER_VALIDATE_SYNC=$oldSync
 }

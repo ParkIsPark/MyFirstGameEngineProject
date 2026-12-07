@@ -148,5 +148,6 @@ each RGB mean is at most 0.25/255 and at most 0.25% of pixels exceed 8/255.
 `Test/RunVulkanSmoke.ps1` runs this comparison and the GPU-specific
 `--vulkan-ray-counters` gate. The latter checks 120 RT-off frames, 100 shared
 cubes with one BLAS upload and one dispatch per frame, and BLAS reupload after
-a mesh revision, with synchronization validation enabled. Captures and logs are
+a mesh revision, plus Vulkan Compatible selection with no dispatch. Both gates
+enable synchronization validation via `VK_LAYER_VALIDATE_SYNC=1`. Captures and logs are
 under `.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/`.
