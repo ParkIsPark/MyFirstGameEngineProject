@@ -134,6 +134,27 @@ namespace
         return candidate;
     }
 
+    bool MoveContentWithoutOverwrite(const fs::path& source, const fs::path& destination,
+                                     const char* action, std::string& error)
+    {
+#ifdef _WIN32
+        if (MoveFileExW(source.c_str(), destination.c_str(), 0)) return true;
+        const DWORD code = GetLastError();
+        if (code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS)
+            error = "An entry with that name already exists.";
+        else
+            error = std::string("Could not ") + action + " entry: " +
+                std::error_code(static_cast<int>(code), std::system_category()).message();
+        return false;
+#else
+        std::error_code ec;
+        fs::rename(source, destination, ec);
+        if (!ec) return true;
+        error = std::string("Could not ") + action + " entry: " + ec.message();
+        return false;
+#endif
+    }
+
     void Classify(const fs::path& path, std::string& category, std::string& icon)
     {
         const std::string ext = Lower(path.extension().generic_u8string());
@@ -402,9 +423,7 @@ bool RenameEditorContentEntry(const fs::path& root, const fs::path& entry, const
     const fs::path destination = parent / leaf;
     std::error_code ec;
     if (fs::exists(destination, ec) || ec) { error = "An entry with that name already exists."; return false; }
-    fs::rename(source, destination, ec);
-    if (ec) { error = "Could not rename entry: " + ec.message(); return false; }
-    return true;
+    return MoveContentWithoutOverwrite(source, destination, "rename", error);
 }
 
 bool MoveEditorContentEntry(const fs::path& root, const fs::path& entry, const fs::path& destination,
@@ -420,8 +439,7 @@ bool MoveEditorContentEntry(const fs::path& root, const fs::path& entry, const f
     const fs::path target = folder / source.filename();
     std::error_code ec;
     if (fs::exists(target, ec) || ec) { error = "An entry with that name already exists."; return false; }
-    fs::rename(source, target, ec);
-    if (ec) { error = "Could not move entry: " + ec.message(); return false; }
+    if (!MoveContentWithoutOverwrite(source, target, "move", error)) return false;
     out = destination / source.filename();
     return true;
 }

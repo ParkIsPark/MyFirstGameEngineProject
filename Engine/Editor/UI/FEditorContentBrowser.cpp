@@ -46,14 +46,35 @@ void EditorEngine::DrawContentBrowser()
         HANDLE h = FindFirstChangeNotificationW(root.c_str(), TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
         cbWatch_ = h == INVALID_HANDLE_VALUE ? nullptr : h; cbWatchDir_ = contentDir_;
     }
-    if (cbWatch_ && WaitForSingleObject(static_cast<HANDLE>(cbWatch_), 0) == WAIT_OBJECT_0) {
-        FindNextChangeNotification(static_cast<HANDLE>(cbWatch_)); cbDirtyAt_ = ImGui::GetTime();
+    if (cbWatch_) {
+        const DWORD state = WaitForSingleObject(static_cast<HANDLE>(cbWatch_), 0);
+        if (state == WAIT_FAILED || (state == WAIT_OBJECT_0 && !FindNextChangeNotification(static_cast<HANDLE>(cbWatch_)))) {
+            FindCloseChangeNotification(static_cast<HANDLE>(cbWatch_)); cbWatch_ = nullptr;
+        } else if (state == WAIT_OBJECT_0) cbDirtyAt_ = ImGui::GetTime();
     }
-    if (cbRescan_ || (cbRenamePath_.empty() && cbDirtyAt_ >= 0 && ImGui::GetTime() - cbDirtyAt_ > .3)) {
-        ScanContent(); cbRescan_ = false; cbDirtyAt_ = -1;
+    if (!cbRenamePath_.empty() && ResolveEditorContentEntryForShell(contentDir_, fs::u8path(cbRenamePath_)).empty()) {
+        cbRenamePath_.clear(); cbRenameFocus_ = false;
     }
+    const bool rescan = cbRescan_ || (cbRenamePath_.empty() && cbDirtyAt_ >= 0 && ImGui::GetTime() - cbDirtyAt_ > .3);
+    if (rescan) { ScanContent(); cbRescan_ = false; cbDirtyAt_ = -1; }
+    const std::string previousFolder = cbFolder_;
     while (!cbFolder_.empty() && ResolveEditorContentFolder(contentDir_, fs::u8path(cbFolder_)).empty())
         cbFolder_ = fs::u8path(cbFolder_).parent_path().generic_u8string();
+    if (cbFolder_ != previousFolder) { cbRenamePath_.clear(); cbRenameFocus_ = false; }
+    if (!cbFolder_.empty()) {
+        const fs::path requested = fs::u8path(cbFolder_);
+        for (const auto& folder : contentFolders_) {
+            if (CompareStringOrdinal(folder.c_str(), -1, requested.c_str(), -1, TRUE) == CSTR_EQUAL) {
+                cbFolder_ = folder.generic_u8string(); break;
+            }
+        }
+    }
+    if (rescan && !cbRenamePath_.empty()) {
+        const fs::path target = fs::u8path(cbRenamePath_);
+        const bool foundFolder = std::find(contentFolders_.begin(), contentFolders_.end(), target) != contentFolders_.end();
+        const bool foundFile = std::any_of(content_.begin(), content_.end(), [&](const FEditorContentAsset& entry) { return entry.relativePath == target; });
+        if (!foundFolder && !foundFile) { cbRenamePath_.clear(); cbRenameFocus_ = false; }
+    }
     static ImGuiTextFilter search;
     auto rename = [&](const std::string& path) {
         NavigateContentFolder(fs::u8path(path).parent_path().generic_u8string());
@@ -99,7 +120,8 @@ void EditorEngine::DrawContentBrowser()
             ImGui::EndPopup();
         }
     };
-    bool importClicked=false;
+    bool importClicked=false, newWorldClicked=false, newMaterialClicked=false;
+    std::string deferredWorld, deferredImport;
     const float treeWidth=std::min(180.0f,std::max(105.0f,ImGui::GetContentRegionAvail().x*.26f));
     ImGui::BeginChild("##folders",ImVec2(treeWidth,0),true);
     std::set<fs::path> dirs(contentFolders_.begin(),contentFolders_.end());
@@ -126,8 +148,8 @@ void EditorEngine::DrawContentBrowser()
     if (ImGui::Button(u8"\ue13d New")) ImGui::OpenPopup("NewContent");
     if (ImGui::BeginPopup("NewContent")) {
         if (ImGui::MenuItem("New Folder")) createFolder();
-        if (ImGui::MenuItem("New World")) NewWorld();
-        if (ImGui::MenuItem("New Material")) NewMaterial();
+        if (ImGui::MenuItem("New World")) newWorldClicked = true;
+        if (ImGui::MenuItem("New Material")) newMaterialClicked = true;
         ImGui::EndPopup();
     }
     ImGui::SameLine(); importClicked=ImGui::Button(u8"\ue0b2 Import");
@@ -167,7 +189,10 @@ void EditorEngine::DrawContentBrowser()
             ImGui::SetDragDropPayload("CONTENT_FOLDER", full.c_str(), full.size()+1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
         dropTarget(name); context(name);
         if (cbRenamePath_ == name) { ImGui::SetNextItemWidth(80); if (cbRenameFocus_) { ImGui::SetKeyboardFocusHere(); cbRenameFocus_ = false; }
-            if (ImGui::InputText("##ren", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue)) { renFrom=dir; renTo=fs::u8path(cbBuf_); cbRenamePath_.clear(); }
+            if (ImGui::InputText("##ren", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                try { renTo=fs::u8path(cbBuf_); renFrom=dir; } catch (const std::exception&) { cbStatus_ = "Invalid name."; }
+                cbRenamePath_.clear(); cbRenameFocus_ = false;
+            }
             else if (ImGui::IsItemDeactivated()) cbRenamePath_.clear(); }
         ImGui::EndGroup(); ImGui::PopID(); ++shown;
     }
@@ -188,7 +213,7 @@ void EditorEngine::DrawContentBrowser()
         if(cbFilter_!=0 && cat!=tabs[cbFilter_]) continue;
         if(!search.PassFilter(name.c_str())) continue;
         if(shown % cols) ImGui::SameLine(0,8);
-        ImGui::PushID(i);
+        ImGui::PushID(name.c_str());
         ImGui::BeginGroup();
         if(EditorWidgets::AssetTile("asset",leaf.c_str(),cat.c_str(),AssetGlyph(cat),AssetColor(cat),cbSelected_==name) && e.codePageSupported) cbSelected_=name;
         if (!e.codePageSupported) ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0,0,0,145), 4.f);
@@ -197,10 +222,10 @@ void EditorEngine::DrawContentBrowser()
         // Mesh / Material / Texture / HDRI assets are drag sources -> drop onto a
         // slot. HDRI (.hdr) and Texture both drag as ASSET_TEX so an .hdr can be
         // dropped onto an Environment Light's Sky Image slot.
-        if (e.codePageSupported && ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
             std::string full = ResolveEditorContentPath(contentDir_, e).generic_u8string();
-            const char* pl = cat == "Mesh" ? "ASSET_MESH" : cat == "Material" ? "ASSET_MAT" :
+            const char* pl = !e.codePageSupported ? "CONTENT_FILE" : cat == "Mesh" ? "ASSET_MESH" : cat == "Material" ? "ASSET_MAT" :
                 cat == "Script" ? "ASSET_LUA" : (cat == "Texture" || cat == "HDRI") ? "ASSET_TEX" : "CONTENT_FILE";
             ImGui::SetDragDropPayload(pl, full.c_str(), full.size() + 1);
             ImGui::Text("%s %s", e.icon.c_str(), name.c_str());
@@ -211,8 +236,8 @@ void EditorEngine::DrawContentBrowser()
         {
             std::string full;
             if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), full)) {
-                if      (cat == "World")    LoadWorld(full);
-                else if (cat == "Mesh")     ImportAsset(full);
+                if      (cat == "World")    deferredWorld = full;
+                else if (cat == "Mesh")     deferredImport = full;
                 else if (cat == "Material") { matEditPath_ = full; showMatEditor_ = true; }
             }
             // HDRI: assign via an Environment Light's Sky Image slot (drag the .hdr there).
@@ -221,8 +246,8 @@ void EditorEngine::DrawContentBrowser()
         {
             const std::string utf8 = ResolveEditorContentPath(contentDir_, e).generic_u8string();
             std::string full;
-            if (cat == "World"    && ImGui::MenuItem("Open", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) LoadWorld(full);
-            if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ImportAsset(full);
+            if (cat == "World"    && ImGui::MenuItem("Open", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredWorld = full;
+            if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredImport = full;
             if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) { matEditPath_ = full; showMatEditor_ = true; }
             if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_ && e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ApplyMaterialToSelected(full);
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
@@ -238,9 +263,9 @@ void EditorEngine::DrawContentBrowser()
             ImGui::SetNextItemWidth(80); if (cbRenameFocus_) { ImGui::SetKeyboardFocusHere(); cbRenameFocus_ = false; }
             if (ImGui::InputText("##ren", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue))
             {
-                const fs::path leaf=fs::u8path(cbBuf_);
-                renFrom = e.relativePath; renTo = leaf;
-                cbRenamePath_.clear();
+                try { renTo = fs::u8path(cbBuf_); renFrom = e.relativePath; }
+                catch (const std::exception&) { cbStatus_ = "Invalid name."; }
+                cbRenamePath_.clear(); cbRenameFocus_ = false;
             }
             if (ImGui::IsItemDeactivated()) cbRenamePath_.clear();
         }
@@ -254,8 +279,8 @@ void EditorEngine::DrawContentBrowser()
             ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
     {
         if (ImGui::MenuItem("New Folder"))        createFolder();
-        if (ImGui::MenuItem("New World"))         NewWorld();
-        if (ImGui::MenuItem("New Material"))      NewMaterial();
+        if (ImGui::MenuItem("New World"))         newWorldClicked = true;
+        if (ImGui::MenuItem("New Material"))      newMaterialClicked = true;
         if (ImGui::MenuItem("Import OBJ/FBX...")) importClicked = true;
         if (ImGui::MenuItem("Refresh"))           { cbRescan_ = true; }
         ImGui::EndPopup();
@@ -263,6 +288,11 @@ void EditorEngine::DrawContentBrowser()
 
     if (!cbStatus_.empty()) { ImGui::TextColored(ImVec4(.75f,.35f,.35f,1), "%s", cbStatus_.c_str()); ImGui::SameLine(); if (ImGui::SmallButton("x")) cbStatus_.clear(); }
     ImGui::EndChild();
+
+    if (newWorldClicked) NewWorld();
+    if (newMaterialClicked) NewMaterial();
+    if (!deferredWorld.empty()) LoadWorld(deferredWorld);
+    if (!deferredImport.empty()) ImportAsset(deferredImport);
 
     // Native OS file picker (blocks until the user picks/cancels). Deferred to
     // here so it is never invoked while an ImGui popup is mid-frame.
@@ -292,7 +322,7 @@ void EditorEngine::DrawContentBrowser()
         if (ImGui::Button("Delete")) {
             if (full.empty()) cbStatus_ = "Invalid Content entry.";
             else { std::wstring from = full.wstring(); from.push_back(L'\0'); from.push_back(L'\0'); SHFILEOPSTRUCTW op{};
-                op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+                op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
                 if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) cbStatus_ = "Could not move entry to the Recycle Bin.";
                 else cbRescan_ = true; }
             cbPendingDelete_.clear(); ImGui::CloseCurrentPopup();

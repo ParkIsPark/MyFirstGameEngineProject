@@ -205,7 +205,7 @@ private:
     void* cbWatch_ = nullptr;
     double cbDirtyAt_ = -1;
     bool cbRescan_ = false, cbRenameFocus_ = false;
-    char cbBuf_[128] = {};                   // rename / import-path text buffer
+    char cbBuf_[512] = {};                   // rename / import-path text buffer
     std::string scriptValidation_;           // most recent Script Details validation
     UMeshComponent* activeMaterialUndoTarget_ = nullptr; // stable key during one ImGui drag
     bool materialUndoCaptured_ = false;
