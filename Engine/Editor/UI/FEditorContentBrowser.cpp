@@ -48,9 +48,10 @@ void EditorEngine::DrawContentBrowser()
     }
     if (cbWatch_) {
         const DWORD state = WaitForSingleObject(static_cast<HANDLE>(cbWatch_), 0);
+        if (state == WAIT_OBJECT_0) cbDirtyAt_ = ImGui::GetTime();
         if (state == WAIT_FAILED || (state == WAIT_OBJECT_0 && !FindNextChangeNotification(static_cast<HANDLE>(cbWatch_)))) {
             FindCloseChangeNotification(static_cast<HANDLE>(cbWatch_)); cbWatch_ = nullptr;
-        } else if (state == WAIT_OBJECT_0) cbDirtyAt_ = ImGui::GetTime();
+        }
     }
     if (!cbRenamePath_.empty() && ResolveEditorContentEntryForShell(contentDir_, fs::u8path(cbRenamePath_)).empty()) {
         cbRenamePath_.clear(); cbRenameFocus_ = false;
@@ -62,9 +63,10 @@ void EditorEngine::DrawContentBrowser()
         cbFolder_ = fs::u8path(cbFolder_).parent_path().generic_u8string();
     if (cbFolder_ != previousFolder) { cbRenamePath_.clear(); cbRenameFocus_ = false; }
     if (!cbFolder_.empty()) {
-        const fs::path requested = fs::u8path(cbFolder_);
+        const std::wstring requested = fs::u8path(cbFolder_).generic_wstring();
         for (const auto& folder : contentFolders_) {
-            if (CompareStringOrdinal(folder.c_str(), -1, requested.c_str(), -1, TRUE) == CSTR_EQUAL) {
+            const std::wstring scanned = folder.generic_wstring();
+            if (CompareStringOrdinal(scanned.c_str(), -1, requested.c_str(), -1, TRUE) == CSTR_EQUAL) {
                 cbFolder_ = folder.generic_u8string(); break;
             }
         }
