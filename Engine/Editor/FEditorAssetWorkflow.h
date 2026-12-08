@@ -39,6 +39,11 @@ std::filesystem::path CopyEditorAssetToContent(
     const std::filesystem::path& contentRoot,
     bool& copied,
     std::string& error);
+std::filesystem::path ResolveEditorContentFolder(const std::filesystem::path& root, const std::filesystem::path& relative);
+bool CreateEditorContentFolder(const std::filesystem::path& root, const std::filesystem::path& parent, const std::filesystem::path& leaf, std::filesystem::path& out, std::string& error);
+bool RenameEditorContentEntry(const std::filesystem::path& root, const std::filesystem::path& entry, const std::filesystem::path& leaf, std::string& error);
+bool MoveEditorContentEntry(const std::filesystem::path& root, const std::filesystem::path& entry, const std::filesystem::path& destination, std::filesystem::path& out, std::string& error);
+std::filesystem::path ResolveEditorContentEntryForShell(const std::filesystem::path& root, const std::filesystem::path& entry);
 bool RenameEditorContentAsset(
     const std::filesystem::path& contentRoot,
     const FEditorContentAsset& asset,

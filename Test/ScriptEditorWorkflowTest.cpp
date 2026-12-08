@@ -211,6 +211,26 @@ int main()
           fs::exists(content / "RootRenamed.lua"),
         "rename preserves existing root-level content behavior");
 
+    fs::path created;
+    Check(CreateEditorContentFolder(content, "", "", created, mutationError) && created == "NewFolder" &&
+          CreateEditorContentFolder(content, "", "", created, mutationError) && created == "NewFolder1",
+        "new folders receive unique default names");
+    Check(CreateEditorContentFolder(content, "", "A", created, mutationError) &&
+          CreateEditorContentFolder(content, "A", "B", created, mutationError) &&
+          !MoveEditorContentEntry(content, "A", "A/B", created, mutationError) && fs::is_directory(content / "A/B"),
+        "moving a folder into its descendant is rejected");
+    Write(content / "A/x.lua", "x"); Write(content / "y.lua", "y");
+    Check(MoveEditorContentEntry(content, "y.lua", "A", created, mutationError) && created == fs::path("A/y.lua") &&
+          fs::exists(content / "A/y.lua"), "move relocates a file into a folder");
+    Write(content / "x.lua", "collision");
+    Check(!MoveEditorContentEntry(content, "x.lua", "A", created, mutationError) && fs::exists(content / "x.lua"),
+        "move rejects existing names without overwriting");
+    Check(RenameEditorContentEntry(content, "A/B", "C", mutationError) && fs::is_directory(content / "A/C") &&
+          !RenameEditorContentEntry(content, "A", "..", mutationError) &&
+          ResolveEditorContentEntryForShell(content, "").empty() &&
+          ResolveEditorContentEntryForShell(content, "../outside").empty(),
+        "folder rename and shell resolution enforce Content boundaries");
+
     Write(content / "RootCollision.png", "root body");
     Write(content / "Textures" / "RootCollision.png", "nested body");
     bool copiedAsset = true;

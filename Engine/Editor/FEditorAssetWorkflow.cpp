@@ -354,58 +354,82 @@ fs::path CopyEditorAssetToContent(
     return meshRef;
 }
 
-bool RenameEditorContentAsset(
-    const fs::path& contentRoot,
-    const FEditorContentAsset& asset,
-    const fs::path& newLeaf,
-    std::string& error)
+fs::path ResolveEditorContentFolder(const fs::path& contentRoot, const fs::path& relative)
 {
-    error.clear();
-    if (newLeaf.empty() || newLeaf != newLeaf.filename() || newLeaf == "." || newLeaf == "..")
-    {
-        error = "The new asset name must be one filename.";
-        return false;
-    }
-    const fs::path source = ResolveSafeContentEntry(contentRoot, asset.relativePath);
-    if (source.empty())
-    {
-        error = "The selected asset has an unsafe Content identity.";
-        return false;
-    }
     std::error_code ec;
     const fs::path root = fs::absolute(contentRoot, ec).lexically_normal();
-    const fs::path relativeDestination = (asset.relativePath.parent_path() / newLeaf).lexically_normal();
-    if (ec || !IsSafeRelative(relativeDestination))
-    {
-        error = "The renamed asset would leave Content.";
-        return false;
+    if (ec || IsReparsePoint(root)) return {};
+    const fs::path path = relative.empty() ? root : ResolveSafeContentEntry(root, relative);
+    return !path.empty() && fs::is_directory(path, ec) && !ec ? path : fs::path{};
+}
+
+fs::path ResolveEditorContentEntryForShell(const fs::path& root, const fs::path& entry)
+{
+    const fs::path path = ResolveSafeContentEntry(root, entry);
+    std::error_code ec;
+    return !path.empty() && fs::exists(path, ec) && !ec ? path : fs::path{};
+}
+
+bool CreateEditorContentFolder(const fs::path& root, const fs::path& parent, const fs::path& leaf,
+                               fs::path& out, std::string& error)
+{
+    out.clear(); error.clear();
+    const fs::path folder = ResolveEditorContentFolder(root, parent);
+    if (folder.empty()) { error = "Invalid Content folder."; return false; }
+    if (!leaf.empty() && (leaf != leaf.filename() || leaf == "." || leaf == ".."))
+    { error = "The name must be one folder name."; return false; }
+    std::error_code ec;
+    fs::path name = leaf;
+    if (name.empty()) {
+        name = "NewFolder";
+        for (unsigned i = 1; fs::exists(folder / name, ec) && !ec; ++i)
+            name = "NewFolder" + std::to_string(i);
     }
-    const fs::path destination = (root / relativeDestination).lexically_normal();
-    const fs::path parent = destination.parent_path();
-    if (!IsWithin(destination, root) || HasReparsePoint(root, parent))
-    {
-        error = "The renamed asset would cross a reparse point.";
-        return false;
-    }
-    const fs::path physicalRoot = fs::weakly_canonical(root, ec);
-    const fs::path physicalParent = fs::weakly_canonical(parent, ec);
-    if (ec || !IsWithinPhysicalRoot(physicalParent, physicalRoot))
-    {
-        error = "The renamed asset would leave Content.";
-        return false;
-    }
-    if (fs::exists(destination, ec) || ec)
-    {
-        error = "An asset with that name already exists.";
-        return false;
-    }
-    fs::rename(source, destination, ec);
-    if (ec)
-    {
-        error = "Could not rename the asset: " + ec.message();
-        return false;
-    }
+    if (ec || !fs::create_directory(folder / name, ec) || ec)
+    { error = "Could not create folder: " + (ec ? ec.message() : std::string("name already exists")); return false; }
+    out = parent / name;
     return true;
+}
+
+bool RenameEditorContentEntry(const fs::path& root, const fs::path& entry, const fs::path& leaf, std::string& error)
+{
+    error.clear();
+    if (leaf.empty() || leaf != leaf.filename() || leaf == "." || leaf == "..")
+    { error = "The new name must be one filename."; return false; }
+    const fs::path source = ResolveEditorContentEntryForShell(root, entry);
+    const fs::path parent = ResolveEditorContentFolder(root, entry.parent_path());
+    if (source.empty() || parent.empty()) { error = "Invalid Content entry."; return false; }
+    const fs::path destination = parent / leaf;
+    std::error_code ec;
+    if (fs::exists(destination, ec) || ec) { error = "An entry with that name already exists."; return false; }
+    fs::rename(source, destination, ec);
+    if (ec) { error = "Could not rename entry: " + ec.message(); return false; }
+    return true;
+}
+
+bool MoveEditorContentEntry(const fs::path& root, const fs::path& entry, const fs::path& destination,
+                            fs::path& out, std::string& error)
+{
+    out.clear(); error.clear();
+    const fs::path source = ResolveEditorContentEntryForShell(root, entry);
+    const fs::path folder = ResolveEditorContentFolder(root, destination);
+    if (source.empty() || folder.empty()) { error = "Invalid Content entry or destination."; return false; }
+    const fs::path src = entry.lexically_normal(), dst = destination.lexically_normal();
+    if (src.parent_path() == dst || (fs::is_directory(source) && IsWithin(dst, src)))
+    { error = "Cannot move an entry into itself or its current folder."; return false; }
+    const fs::path target = folder / source.filename();
+    std::error_code ec;
+    if (fs::exists(target, ec) || ec) { error = "An entry with that name already exists."; return false; }
+    fs::rename(source, target, ec);
+    if (ec) { error = "Could not move entry: " + ec.message(); return false; }
+    out = destination / source.filename();
+    return true;
+}
+
+bool RenameEditorContentAsset(const fs::path& root, const FEditorContentAsset& asset,
+                              const fs::path& leaf, std::string& error)
+{
+    return RenameEditorContentEntry(root, asset.relativePath, leaf, error);
 }
 
 bool DeleteEditorContentAsset(
