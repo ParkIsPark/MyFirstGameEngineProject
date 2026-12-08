@@ -102,6 +102,7 @@ private:
     void DrawViewport();
     void RenderViewport(FSceneRenderer& renderer);
     void DrawContentBrowser();
+    void NavigateContentFolder(const std::string& folder);
     void DrawBuildLog();                  // background-build output panel
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
     void DrawMaterialEditor();            // double-click a .material -> edit the shared asset
@@ -199,7 +200,11 @@ private:
     std::vector<FEditorContentAsset> content_; // recursive scan, paths relative to Content/
     std::string contentDir_ = "Content";    // dir ScanContent actually read from
     int  cbFilter_ = 0;                     // 0=All, then category tabs in DrawContentBrowser
-    int  cbRename_ = -1;                     // content entry index being renamed (-1 none)
+    std::string cbFolder_, cbSelected_, cbRenamePath_, cbStatus_, cbPendingDelete_, cbWatchDir_;
+    std::vector<std::string> cbBack_, cbForward_;
+    void* cbWatch_ = nullptr;
+    double cbDirtyAt_ = -1;
+    bool cbRescan_ = false, cbRenameFocus_ = false;
     char cbBuf_[128] = {};                   // rename / import-path text buffer
     std::string scriptValidation_;           // most recent Script Details validation
     UMeshComponent* activeMaterialUndoTarget_ = nullptr; // stable key during one ImGui drag

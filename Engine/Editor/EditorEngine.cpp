@@ -120,6 +120,7 @@ namespace {
 
 EditorEngine::~EditorEngine()
 {
+    if (cbWatch_) FindCloseChangeNotification(static_cast<HANDLE>(cbWatch_));
     StopRenderingThread();
     FinalizeShapePreview();
     OnStop();
