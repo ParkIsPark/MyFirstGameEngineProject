@@ -126,6 +126,7 @@
     <!-- Engine: Editor + ImGui -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp" />
     <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp" />
+    <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp" />
     <ClCompile Include="Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp" />
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp" />

@@ -167,6 +167,7 @@
     <!-- Editor -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp"><Filter>Engine\Editor</Filter></ClCompile>
