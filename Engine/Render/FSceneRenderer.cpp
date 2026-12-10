@@ -19,6 +19,7 @@
 #include "UWorld.h"
 #include "FScene.h"
 #include "FSceneView.h"
+#include "FGlobalShaderMap.h"
 #include "Material.h"
 #include "RenderCommand.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
@@ -258,7 +259,7 @@ private:
         auto* f=&frame;
         graph.AddPass("RayEffects",&ray,ERDGPassFlags::NoCommandList|ERDGPassFlags::NeverCull,[this,f]() { f->commands=nullptr; if(!RunRayEffects(*f)) throw std::runtime_error("RayEffects failed"); });
     }
-    void AddCompositePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle output) {
+    void AddCompositePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
         FRDGPassParameters composite;
         composite.accesses.push_back({scene.GBuffer[0],ERDGAccess::Read});
         composite.accesses.push_back({scene.LightingAmbient,ERDGAccess::Read});
@@ -270,7 +271,30 @@ private:
         graph.AddPass("Composite",&composite,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
             if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*CurrentDevice(),commands,&f->diagnostic,lighting_.EnvironmentAmbientResource(),lighting_.UnshadowedDirectResource())) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
         });
-        AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
+    }
+    void AddEditorGridPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr, FRDGTextureHandle depth) {
+        if (!frame.request.scene.showGrid || frame.request.quality.depthView ||
+            editorGridFailureGeneration_ == frame.generation) return;
+
+        auto& device = *CurrentDevice();
+        auto* map = device.GlobalShaderMap();
+        std::string diagnostic = "shader map unavailable";
+        const auto* shader = map ? map->Find(FEditorGridShader::StaticType(), 0, &diagnostic) : nullptr;
+        if (!shader || !shader->pipeline) {
+            editorGridFailureGeneration_ = frame.generation;
+            LogFailure("Editor grid disabled: " + diagnostic);
+            return;
+        }
+
+        FRDGPassParameters grid;
+        grid.accesses.push_back({hdr, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
+        grid.accesses.push_back({depth, ERDGAccess::DepthRead, ERHILoadOp::Load, ERHIStoreOp::Store});
+        graph.AddPass("EditorGrid", &grid, ERDGPassFlags::Raster, [this, &frame, &device, shader](FRHICommandList& commands) {
+            if (!rasterizer_.RenderEditorGrid(frame.request.scene, device, *shader, commands, &frame.diagnostic)) {
+                LogFailure(frame.diagnostic);
+                throw std::runtime_error("EditorGrid failed");
+            }
+        });
     }
     void AddPresentPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr, FRDGTextureHandle output, bool forward) {
         FRDGPassParameters present;
@@ -310,7 +334,9 @@ private:
             AddBasePass(graph,frame,scene);
             AddRasterLightingPass(graph,frame,scene,shadow);
             if (hasRayEffects) AddRayEffectsPass(graph,frame,scene);
-            AddCompositePass(graph,frame,scene,output);
+            AddCompositePass(graph,frame,scene);
+            AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
+            AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
             const std::string dump=graph.Dump();
             if (dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
@@ -370,6 +396,7 @@ private:
             if(request.quality.depthView) graph.AddPass("DepthView",&debug,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
                 if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),true,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }
             });
+            AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPresentPass(graph,frame,scene.SceneColorHDR,output,true);
             const auto dump=graph.Dump(); if(dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
@@ -455,6 +482,7 @@ private:
     std::uint64_t& framebufferReleases_;
     FRDGResourcePool& pool_;
     std::string lastGraphDump_;
+    std::uint64_t editorGridFailureGeneration_ = 0;
     UGPUMeshCache& meshCache_;
     UHardwareGBuffer& gbuffer_;
     UHardwareRasterizer& rasterizer_;

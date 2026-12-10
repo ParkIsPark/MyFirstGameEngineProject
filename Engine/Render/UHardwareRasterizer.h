@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 struct FRenderScene;
+struct FCompiledGlobalShader;
 struct FRenderQuality;
 struct FRenderMeshInstance;
 struct FResolvedRenderMaterial;
@@ -93,6 +94,8 @@ public:
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
                                  FRHITexture& depth, FRHITexture* sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
+    bool RenderEditorGrid(const FRenderScene&, FRHIDevice&, const FCompiledGlobalShader&,
+                          FRHICommandList&, std::string* diagnostic = nullptr);
 
     bool IsReady() const { return opaquePipeline_ != nullptr; }
     FRHIGraphicsPipeline* PipelineForTesting() const { return opaquePipeline_; }

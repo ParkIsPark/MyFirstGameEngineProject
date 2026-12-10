@@ -6606,6 +6606,26 @@ struct FEditorDeletionTestAccess {
         x=static_cast<int>(editor.viewportImageX_); y=static_cast<int>(editor.viewportImageY_);
         w=editor.viewportWidth_; h=editor.viewportHeight_;
     }
+    static void PrepareGridComparison(EditorEngine& editor) {
+        editor.SetEditorWorld(new UWorld(), "GridOcclusion");
+        AActor* cube = editor.AddActor("Cube", "Grid occluder");
+        cube->SetActorLocation({0.7f, 1.2f, -3.0f});
+        cube->SetActorRotation({0.0f, 12.0f, 0.0f});
+        cube->SetActorScale({1.3f, 1.2f, 1.3f});
+        cube->mesh->hasMaterialOverride = true;
+        cube->mesh->materialOverride.kd = {0.34f, 0.13f, 0.05f};
+        cube->mesh->materialOverride.emissive = {0.08f, 0.035f, 0.018f};
+        cube->mesh->MarkRenderStateDirty();
+        editor.selected_ = -1;
+        editor.camEye_ = {-3.0f, 4.0f, 6.0f};
+        editor.camYaw_ = 22.0f;
+        editor.camPitch_ = -24.0f;
+        editor.editorWorld_->GetScene().renderOverrides.rayTracing = false;
+    }
+    static void ConfigureGridComparison(EditorEngine& editor, ERenderShadingModel model, bool showGrid) {
+        editor.editorWorld_->GetScene().renderOverrides.shadingModel = static_cast<int>(model);
+        editor.showViewportGrid_ = showGrid;
+    }
     static void ResizeComparisonPanel(EditorEngine& editor, float width) {
         editor.comparisonDockLeftWidth_=width; editor.resetLayout_=true;
     }
@@ -7978,9 +7998,80 @@ static int RunRHIFinalCompare(int argc, char** argv) {
 }
 
 
+static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, const std::filesystem::path& root)
+{
+    FEditorDeletionTestAccess::PrepareGridComparison(editor);
+    const auto capture = [&](const std::string& name, int& width, int& height) {
+        const std::string path = (root / (name + ".png")).string();
+        const auto screenshot = editor.RequestScreenshot(path);
+        loop.Tick();
+        std::string error;
+        if (!editor.FlushScreenshots(screenshot, error))
+            throw std::runtime_error("grid screenshot failed: " + error);
+        FlushRenderingCommands();
+        int channels = 0;
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> image(
+            stbi_load(path.c_str(), &width, &height, &channels, 4), stbi_image_free);
+        if (!image) throw std::runtime_error("invalid grid screenshot: " + path);
+        return image;
+    };
+    for (const auto model : {ERenderShadingModel::Phong, ERenderShadingModel::Flat}) {
+        const bool deferred = model == ERenderShadingModel::Phong;
+        const std::string name = deferred ? "grid-phong" : "grid-flat";
+        const auto rasterPasses = editor.RendererStats().rasterLightingPasses;
+        const auto presentations = editor.RendererStats().compositePasses;
+
+        FEditorDeletionTestAccess::ConfigureGridComparison(editor, model, false);
+        loop.Tick();
+        int width = 0, height = 0;
+        const auto off = capture(name + "-off", width, height);
+        FEditorDeletionTestAccess::ConfigureGridComparison(editor, model, true);
+        int onWidth = 0, onHeight = 0;
+        const auto on = capture(name + "-on", onWidth, onHeight);
+        if ((editor.RendererStats().rasterLightingPasses > rasterPasses) != deferred ||
+            editor.RendererStats().compositePasses < presentations + 2)
+            throw std::runtime_error(name + " did not present via the expected renderer");
+
+        int x = 0, y = 0, w = 0, h = 0;
+        FEditorDeletionTestAccess::ComparisonRect(editor, x, y, w, h);
+        if (width != onWidth || height != onHeight || x < 0 || y < 0 || w < 100 || h < 100 ||
+            x + w > width || y + h > height)
+            throw std::runtime_error("invalid viewport for " + name);
+        // Interior rectangles lie on the orange cube face and in open grid space.
+        const int cubeTop = h * 35 / 100, cubeBottom = h * 47 / 100;
+        const int cubeLeft = w * 42 / 100, cubeRight = w * 52 / 100;
+        int covered = 0, coveredChanges = 0, open = 0, openChanges = 0;
+        for (int row = cubeTop; row < cubeBottom; ++row) {
+            for (int col = cubeLeft; col < cubeRight; ++col) {
+                const auto i = (static_cast<std::size_t>(y + row) * width + x + col) * 4;
+                if (off.get()[i] > off.get()[i + 2] + 20) ++covered;
+                if (std::memcmp(off.get() + i, on.get() + i, 3) != 0) ++coveredChanges;
+            }
+        }
+        for (int row = h * 52 / 100; row < h * 86 / 100; ++row) {
+            for (int col = w * 15 / 100; col < w * 37 / 100; ++col) {
+                const auto i = (static_cast<std::size_t>(y + row) * width + x + col) * 4;
+                ++open;
+                const auto maxDelta = (std::max)({
+                    std::abs(off.get()[i] - on.get()[i]),
+                    std::abs(off.get()[i + 1] - on.get()[i + 1]),
+                    std::abs(off.get()[i + 2] - on.get()[i + 2])});
+                if (maxDelta > 4) ++openChanges;
+            }
+        }
+        const int expectedCovered = (cubeBottom - cubeTop) * (cubeRight - cubeLeft);
+        if (covered != expectedCovered || coveredChanges != 0 || openChanges < open / 100)
+            throw std::runtime_error(name + " grid pixels failed: cube=" + std::to_string(covered) + "/" +
+                std::to_string(expectedCovered) + ", covered changes=" + std::to_string(coveredChanges) +
+                ", open changes=" + std::to_string(openChanges));
+        std::printf("[Editor grid] %s PASS open changes=%d/%d covered changes=0/%d\n",
+            name.c_str(), openChanges, open, covered);
+    }
+}
+
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
-    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false;
+    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
@@ -7990,6 +8081,7 @@ static int RunEditorCompare(int argc, char** argv) {
         else if (arg=="--thread=0") threaded=false;
         else if (arg=="--thread=1") threaded=true;
         else if (arg=="--rt-toggle") rtToggle=true;
+        else if (arg=="--grid-occlusion") gridOcclusion=true;
         else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
     }
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
@@ -8082,6 +8174,7 @@ static int RunEditorCompare(int argc, char** argv) {
         std::ofstream bin(root/"editor.bin",std::ios::binary); bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size());
         std::ofstream meta(root/"viewport.txt"); meta<<width<<' '<<height<<' '<<x<<' '<<y<<' '<<w<<' '<<h<<'\n';
         if(!bin || !meta) throw std::runtime_error("editor comparison output failed");
+        if (gridOcclusion) CheckEditorGrid(app, loop, root);
         if(resizeSmoke) {
             FEditorDeletionTestAccess::ReleaseComparisonTarget(app);
             FImGuiTextureStats textureStats;

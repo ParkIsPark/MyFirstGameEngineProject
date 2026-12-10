@@ -126,6 +126,11 @@
       ]
     },
     {
+      "name": "EditorGrid",
+      "stageSources": { "vert": "ForwardBackground" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "RayEffects",
       "stages": ["comp"],
       "permutations": [{ "id": 0, "defines": [] }]

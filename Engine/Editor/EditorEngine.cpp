@@ -1274,6 +1274,7 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
         &requestFeatures, &frameQuality, &backend, ContextGeneration(), resolved.shadingModel};
     FSceneViewOptions viewOptions;
+    viewOptions.showGrid = showViewportGrid_;
     if (!playing_) for (AActor* actor : world.GetScene().Actors)
         if (FEditorOutliner::IsActorHidden(actor)) viewOptions.hiddenActors.insert(actor);
     if (ImGui::GetCurrentContext() && ImGui::GetCurrentContext()->WithinFrameScope) ++viewportCallsInsideUI_;
@@ -1376,7 +1377,11 @@ void EditorEngine::DrawViewport()
     if (ImGui::BeginPopup("ViewportShow")) {
         ImGui::MenuItem("Colliders", nullptr, &showViewportColliders_);
         ImGui::MenuItem("Light icons", nullptr, &showViewportLights_);
-        ImGui::MenuItem("Grid", nullptr, &showViewportGrid_); ImGui::EndPopup();
+        const bool gridAvailable = developerOverride_.ActiveOverride() == ELegacyRendererOverride::None;
+        if (ImGui::MenuItem("Grid", nullptr, gridAvailable && showViewportGrid_, gridAvailable))
+            showViewportGrid_ = !showViewportGrid_;
+        if (!gridAvailable) ImGui::SetItemTooltip("The viewport grid requires the hardware renderer.");
+        ImGui::EndPopup();
     }
     ImGui::SameLine(std::max(ImGui::GetCursorPosX(), barW-170.f));
     if (ImGui::Selectable(u8"\ue0e9 0.5", translationSnap_, 0, ImVec2(57,22))) translationSnap_ = !translationSnap_;
@@ -1541,23 +1546,6 @@ void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float im
     };
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->PushClipRect(ImVec2(imgX, imgY), ImVec2(imgX+w, imgY+h), true);
-    if (showViewportGrid_) {
-        auto gridLine = [&](const glm::vec3& p, const glm::vec3& q, ImU32 color) {
-            glm::vec4 a=vp*glm::vec4(p,1.f), b=vp*glm::vec4(q,1.f);
-            const float nearW=.01f;
-            if (a.w<=nearW && b.w<=nearW) return;
-            if (a.w<=nearW) a += (b-a)*((nearW-a.w)/(b.w-a.w));
-            if (b.w<=nearW) b += (a-b)*((nearW-b.w)/(a.w-b.w));
-            const ImVec2 x(imgX+(a.x/a.w*.5f+.5f)*w,imgY+(1.f-(a.y/a.w*.5f+.5f))*h);
-            const ImVec2 y(imgX+(b.x/b.w*.5f+.5f)*w,imgY+(1.f-(b.y/b.w*.5f+.5f))*h);
-            draw->AddLine(x,y,color);
-        };
-        for (int i=-50; i<=50; ++i) {
-            const ImU32 color = i == 0 ? IM_COL32(110,135,110,125) : IM_COL32(120,130,145,60);
-            gridLine(glm::vec3((float)i,0,-50),glm::vec3((float)i,0,50),color);
-            gridLine(glm::vec3(-50,0,(float)i),glm::vec3(50,0,(float)i),color);
-        }
-    }
     if (showViewportLights_) {
         for (AActor* actor : ActiveWorld().GetScene().Actors) {
             const auto* light = dynamic_cast<const ALight*>(actor);

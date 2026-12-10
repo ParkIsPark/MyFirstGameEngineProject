@@ -641,3 +641,26 @@ bool UHardwareRasterizer::RenderForwardBackground(const FRenderScene& scene, con
     std::string error; if(!commands.CheckError("Forward background",error)) { if(diagnostic) *diagnostic=error; return false; }
     return true;
 }
+
+bool UHardwareRasterizer::RenderEditorGrid(const FRenderScene& scene, FRHIDevice& device,
+                                           const FCompiledGlobalShader& shader, FRHICommandList& commands,
+                                           std::string* diagnostic)
+{
+    const auto& camera = scene.camera;
+    FEditorGridShader::FParameters params;
+    params.uViewProjection = BuildViewProjection(camera, device.ClipSpaceCorrection());
+    params.uEye = camera.eye;
+    params.uCameraRight = camera.right;
+    params.uCameraUp = camera.up;
+    params.uCameraBackward = camera.backward;
+    params.uFrustum = {camera.left, camera.rightPlane, camera.bottom, camera.top};
+    params.uNearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
+    commands.SetPipeline(*shader.pipeline);
+    commands.SetParameters(*shader.pipeline, &params, shader.layout);
+    commands.Draw(3);
+
+    std::string error;
+    if (commands.CheckError("Editor grid", error)) return true;
+    if (diagnostic) *diagnostic = error;
+    return false;
+}

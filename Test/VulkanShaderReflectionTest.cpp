@@ -60,5 +60,6 @@ int main() {
     checkFields("Present", FPresentShader::Fields());
     checkFields("HardwareForward", FForwardShader::Fields());
     checkFields("ForwardBackground", FForwardBackgroundShader::Fields());
+    checkFields("EditorGrid", FEditorGridShader::Fields());
     std::cout << "Vulkan shader reflection: 2 permutations and missing-file diagnostic PASS\n";
 }

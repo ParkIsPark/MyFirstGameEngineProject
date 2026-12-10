@@ -10,6 +10,7 @@ public:
     ~FOpenGLStateScope();
     FOpenGLStateScope(const FOpenGLStateScope&) = delete;
     FOpenGLStateScope& operator=(const FOpenGLStateScope&) = delete;
+    void SetSourceAlphaBlend(unsigned drawBufferCount);
 private:
     struct FImpl;
     std::unique_ptr<FImpl> impl_;

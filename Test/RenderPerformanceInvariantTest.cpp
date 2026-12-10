@@ -193,8 +193,7 @@ static void CheckFinalRendererSourceInvariants()
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
-    // FPresentShader adds presentation to the registered global shaders.
-    Require(registered.size() == 8 &&
+    Require(registered.size() == 9 &&
         std::find(registered.begin(),registered.end(),&FPresentShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FPointShadowShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
@@ -202,7 +201,8 @@ static void CheckFinalRendererSourceInvariants()
         std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FForwardShader::StaticType()) != registered.end() &&
-        std::find(registered.begin(),registered.end(),&FForwardBackgroundShader::StaticType()) != registered.end(),
+        std::find(registered.begin(),registered.end(),&FForwardBackgroundShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FEditorGridShader::StaticType()) != registered.end(),
         "all global shaders register when linked through Engine.lib");
 
     const std::string outputs = ReadSource("Engine/Render/FRenderOutputs.h");

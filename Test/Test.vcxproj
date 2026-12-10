@@ -390,6 +390,7 @@
     <None Include="$(EngineRootDir)Scripts\CompileVulkanShaders.ps1" />
     <None Include="$(EngineRootDir)Scripts\RemapVulkanBindings.cpp" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

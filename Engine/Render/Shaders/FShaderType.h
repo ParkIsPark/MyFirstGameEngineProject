@@ -135,3 +135,13 @@ struct FForwardBackgroundShader {
     };
     DECLARE_GLOBAL_SHADER(FForwardBackgroundShader)
 };
+
+struct FEditorGridShader {
+    struct FParameters {
+        glm::mat4 uViewProjection{};
+        glm::vec3 uEye{}, uCameraRight{}, uCameraUp{}, uCameraBackward{};
+        glm::vec4 uFrustum{};
+        float uNearDistance{};
+    };
+    DECLARE_GLOBAL_SHADER(FEditorGridShader)
+};

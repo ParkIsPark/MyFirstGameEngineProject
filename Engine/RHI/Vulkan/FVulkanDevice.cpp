@@ -1257,8 +1257,8 @@ void FVulkanCommandList::Transition(FRHITexture& texture, ERHIAccess before, ERH
     const auto mapping=[](ERHIAccess access) -> FAccess {
         switch(access) {
         case ERHIAccess::RenderTarget:return {VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT|VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-        case ERHIAccess::DepthWrite:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL};
-        case ERHIAccess::DepthRead:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL};
+        case ERHIAccess::DepthWrite:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+        case ERHIAccess::DepthRead:return {VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT|VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT|VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         case ERHIAccess::ShaderRead:return {VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         case ERHIAccess::ShaderWrite:return {VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,VK_ACCESS_2_SHADER_STORAGE_READ_BIT|VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,VK_IMAGE_LAYOUT_GENERAL};
         case ERHIAccess::TransferSrc:return {VK_PIPELINE_STAGE_2_TRANSFER_BIT,VK_ACCESS_2_TRANSFER_READ_BIT,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL};
@@ -1309,11 +1309,14 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
         if (desc.depth.texture) {
             auto* target = dynamic_cast<FVulkanTexture*>(desc.depth.texture);
             if (!target || !target->IsValidFor(s.bufferOwner)) { error_ = "invalid Vulkan depth attachment"; return; }
-            const auto depthLayout=target->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL ? target->layout : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+            const auto depthLayout=target->layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ? target->layout : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
             if (target->Desc().cube && desc.depth.cubeFace >= 6) { error_="invalid Vulkan cube face"; return; }
             TransitionImage(command, target->handles_.image, VK_IMAGE_ASPECT_DEPTH_BIT, 0, target->mipLevels, target->layout, depthLayout,target->Desc().cube ? 6u : 1u);
             target->layout = depthLayout; depth.imageView = target->Desc().cube ? target->handles_.faces[desc.depth.cubeFace] : target->handles_.view; depth.imageLayout = target->layout;
-            depth.loadOp = load(desc.depth.load); depth.storeOp = desc.depth.store == ERHIStoreOp::Store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            depth.loadOp = load(desc.depth.load);
+            // A read-only attachment must preserve depth without a store access.
+            depth.storeOp = depthLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ? VK_ATTACHMENT_STORE_OP_NONE
+                : desc.depth.store == ERHIStoreOp::Store ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
             depth.clearValue.depthStencil = {desc.depth.clearDepth, 0};
         }
         VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
@@ -1345,7 +1348,7 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
     barriers[0].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     barriers[1] = barriers[0]; barriers[1].dstStageMask = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
     barriers[1].dstAccessMask = VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-    barriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL; barriers[1].image = depthTarget.image;
+    barriers[1].newLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; barriers[1].image = depthTarget.image;
     barriers[1].subresourceRange.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
     VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.imageMemoryBarrierCount = 2; dependency.pImageMemoryBarriers = barriers;
     vkCmdPipelineBarrier2(command, &dependency);
@@ -1356,7 +1359,7 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
     VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO}; info.renderArea.extent = s.extent;
     info.layerCount = 1; info.colorAttachmentCount = 1; info.pColorAttachments = &color;
     VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}; depth.imageView = depthTarget.view;
-    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL; depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL; depth.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE; depth.clearValue.depthStencil = {desc.depth.clearDepth, 0};
     info.pDepthAttachment = &depth;
     vkCmdBeginRendering(command, &info);
@@ -1559,7 +1562,7 @@ void FVulkanCommandList::Push() {
         auto* texture = const_cast<FVulkanTexture*>(binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>((binding.cube ? s.whiteCube : s.whiteTexture).get()));
         if (!texture || !texture->IsValidFor(s.bufferOwner)) { error_ = "invalid Vulkan sampled texture"; return; }
         const bool readable=texture->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
-            (texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL);
+            (texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
         if (!readable &&
             std::find(transitions.begin(), transitions.end(), texture) == transitions.end()) transitions.push_back(texture);
     }
@@ -1633,7 +1636,7 @@ void FVulkanCommandList::Push() {
             const auto* texture = binding.texture ? binding.texture : dynamic_cast<FVulkanTexture*>((binding.cube ? s.whiteCube : s.whiteTexture).get());
             if (!texture || !texture->IsValidFor(s.bufferOwner) ||
                 (texture->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
-                 !(texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL))) { error_ = "Vulkan sampled texture is not shader-readable"; return; }
+                 !(texture->Desc().format==ERHIPixelFormat::Depth24 && texture->layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))) { error_ = "Vulkan sampled texture is not shader-readable"; return; }
             const auto sampler = samplerFor(*texture); if (!sampler) { error_ = "Vulkan sampler creation failed"; return; }
             images.push_back({sampler, texture->handles_.view, texture->layout});
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet = descriptor; write.dstBinding = binding.binding;
@@ -1674,7 +1677,7 @@ bool FVulkanCommandList::PushCompute() {
         auto* texture=const_cast<FVulkanTexture*>(item.texture ? item.texture : dynamic_cast<FVulkanTexture*>((item.cube ? s.whiteCube : item.array ? s.whiteArray : s.whiteTexture).get()));
         if (!texture || !texture->IsValidFor(s.bufferOwner) || texture->Desc().cube!=item.cube || (texture->Desc().arrayLayers!=0)!=item.array) { error_="invalid Vulkan compute sampled texture"; return false; }
         const bool depth=texture->Desc().format==ERHIPixelFormat::Depth24;
-        if (texture->layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !(depth && texture->layout==VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_OPTIMAL))
+        if (texture->layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !(depth && texture->layout==VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL))
             Transition(*texture,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
         if (!error_.empty()) return false;
     }

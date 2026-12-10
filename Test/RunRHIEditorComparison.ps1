@@ -45,11 +45,12 @@ public static class EditorImageComparison {
     }
 }
 '@
-function Capture([string]$backend,[int]$thread,[string]$device,[string]$destination) {
+function Capture([string]$backend,[int]$thread,[string]$device,[string]$destination,[bool]$checkGrid=$false) {
     New-Item -ItemType Directory -Force -Path $destination | Out-Null
     Remove-Item -LiteralPath (Join-Path $destination 'editor.png') -ErrorAction SilentlyContinue
     $args=@("--rhi=$backend",'--editor-compare',"--thread=$thread","--output-dir=$destination","--capture=$destination/editor.png")
     if($device) { $args += "--device=$device" }
+    if($checkGrid) { $args += '--grid-occlusion' }
     $log=Join-Path $destination 'capture.log'; $old=$ErrorActionPreference; $ErrorActionPreference='Continue'
     try { & .\bin\Test.exe @args *> $log; $code=$LASTEXITCODE } finally { $ErrorActionPreference=$old }
     $text=Get-Content -LiteralPath $log -Raw
@@ -57,6 +58,13 @@ function Capture([string]$backend,[int]$thread,[string]$device,[string]$destinat
     if($text -match '(?m)^SKIP:') { Write-Host ($text | Select-String 'SKIP:').Line; return $false }
     if($text -notmatch '\[Editor comparison\] PASS validation=0') { throw "editor capture did not pass: $log" }
     if($backend -eq 'vulkan' -and $text -notmatch 'validation layer enabled') { throw "Vulkan validation unavailable: $log" }
+    if($checkGrid) {
+        foreach($shading in @('phong','flat')) {
+            $check = $text | Select-String "(?m)^\[Editor grid\] grid-$shading PASS [^\r\n]*"
+            if(!$check) { throw "editor grid occlusion check missing: $log" }
+            Write-Host "$backend $device t$thread $($check.Matches.Value)"
+        }
+    }
     return $true
 }
 try {
@@ -64,9 +72,10 @@ try {
     $threads=if($Thread -eq -1){@(0,1)}else{@($Thread)}; $devices=if($Device.Count){$Device}else{@('NVIDIA','AMD')}
     $layerChecked=$false; $negativeChecked=$false; $failures=@()
     foreach($thread in $threads) {
-        $reference=Join-Path $evidence "gl-t$thread"; if(!(Capture 'gl' $thread '' $reference)){throw 'GL editor capture skipped'}
+        $checkGrid=$thread -eq $threads[0]
+        $reference=Join-Path $evidence "gl-t$thread"; if(!(Capture 'gl' $thread '' $reference $checkGrid)){throw 'GL editor capture skipped'}
         foreach($device in $devices) {
-            $candidate=Join-Path $evidence "vk-$device-t$thread"; if(!(Capture 'vulkan' $thread $device $candidate)){continue}
+            $candidate=Join-Path $evidence "vk-$device-t$thread"; if(!(Capture 'vulkan' $thread $device $candidate $checkGrid)){continue}
             if(!$layerChecked) {
                 $empty=Join-Path $evidence 'empty-layer'; New-Item -ItemType Directory -Force $empty | Out-Null
                 $saved=$env:VK_LAYER_PATH; $savedAdd=$env:VK_ADD_LAYER_PATH; $rejected=$false

@@ -418,6 +418,7 @@
     <None Include="Scripts\CompileVulkanShaders.ps1" />
     <None Include="Scripts\RemapVulkanBindings.cpp" />
     <None Include="Shaders\Vulkan\manifest.json" />
+    <None Include="Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />

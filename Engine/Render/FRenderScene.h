@@ -127,6 +127,7 @@ struct FRenderScene
     std::vector<FRenderPointLight> pointLights;
     bool usesDefaultPointLight = false;
     FRenderEnvironment environment;
+    bool showGrid = false;
 };
 
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr, int shadingModel = 2);

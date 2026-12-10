@@ -7,6 +7,40 @@ namespace
 {
 constexpr int TextureUnitCount = 16;
 constexpr int DrawBufferCount = 8;
+struct FOpenGLBlendState
+{
+    GLint srcRGB, dstRGB, srcAlpha, dstAlpha, equationRGB, equationAlpha;
+};
+
+FOpenGLBlendState CaptureBlendState(bool indexed, unsigned buffer)
+{
+    const auto get = [indexed, buffer](GLenum name, GLint* value) {
+        if (indexed) glGetIntegeri_v(name, buffer, value);
+        else glGetIntegerv(name, value);
+    };
+    FOpenGLBlendState state{};
+    get(GL_BLEND_SRC_RGB, &state.srcRGB);
+    get(GL_BLEND_DST_RGB, &state.dstRGB);
+    get(GL_BLEND_SRC_ALPHA, &state.srcAlpha);
+    get(GL_BLEND_DST_ALPHA, &state.dstAlpha);
+    get(GL_BLEND_EQUATION_RGB, &state.equationRGB);
+    get(GL_BLEND_EQUATION_ALPHA, &state.equationAlpha);
+    return state;
+}
+
+void ApplyBlendState(bool indexed, unsigned buffer, const FOpenGLBlendState& state)
+{
+    if (!indexed) {
+        glBlendFuncSeparate(state.srcRGB, state.dstRGB, state.srcAlpha, state.dstAlpha);
+        glBlendEquationSeparate(state.equationRGB, state.equationAlpha);
+        return;
+    }
+    const auto blendFunc = GLEW_VERSION_4_0 ? glBlendFuncSeparatei : glBlendFuncSeparateiARB;
+    const auto blendEquation = GLEW_VERSION_4_0 ? glBlendEquationSeparatei : glBlendEquationSeparateiARB;
+    blendFunc(buffer, state.srcRGB, state.dstRGB, state.srcAlpha, state.dstAlpha);
+    blendEquation(buffer, state.equationRGB, state.equationAlpha);
+}
+
 struct FOpenGLSavedState
 {
     GLint drawFramebuffer = 0;
@@ -174,9 +208,33 @@ void RestoreState(const FOpenGLSavedState& state)
 struct FOpenGLStateScope::FImpl
 {
     FOpenGLSavedState state = CaptureState();
+    FOpenGLBlendState blendStates[DrawBufferCount] = {};
+    unsigned savedBlendCount = 0;
+    bool indexedBlend = false;
 };
 
 FOpenGLStateScope::FOpenGLStateScope() : impl_(new FImpl) {}
-FOpenGLStateScope::~FOpenGLStateScope() { RestoreState(impl_->state); }
+FOpenGLStateScope::~FOpenGLStateScope()
+{
+    for (unsigned i = 0; i < impl_->savedBlendCount; ++i)
+        ApplyBlendState(impl_->indexedBlend, i, impl_->blendStates[i]);
+    RestoreState(impl_->state);
+}
+
+void FOpenGLStateScope::SetSourceAlphaBlend(unsigned drawBufferCount)
+{
+    if (!drawBufferCount) return;
+    auto& state = *impl_;
+    state.indexedBlend = GLEW_VERSION_4_0 || GLEW_ARB_draw_buffers_blend;
+    const unsigned count = state.indexedBlend ? drawBufferCount : 1;
+    for (unsigned i = state.savedBlendCount; i < count; ++i)
+        state.blendStates[i] = CaptureBlendState(state.indexedBlend, i);
+    if (count > state.savedBlendCount) state.savedBlendCount = count;
+
+    const FOpenGLBlendState sourceAlpha{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
+        GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
+    for (unsigned i = 0; i < count; ++i)
+        ApplyBlendState(state.indexedBlend, i, sourceAlpha);
+}
 
 #endif // ENGINE_WITH_GL

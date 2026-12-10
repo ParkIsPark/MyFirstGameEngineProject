@@ -1,4 +1,5 @@
 #include "FShaderType.h"
+#include "FGlobalShaderMap.h"
 #include "HardwareRasterShaders.h"
 #include "HybridPresentationShaders.h"
 #include "RasterLightingShaders.h"
@@ -13,7 +14,18 @@
 std::vector<const FShaderType*>& MutableShaderTypes() { static std::vector<const FShaderType*> types; return types; }
 void RegisterGlobalShader(const FShaderType* type) { MutableShaderTypes().push_back(type); }
 const std::vector<const FShaderType*>& RegisteredGlobalShaders() { return MutableShaderTypes(); }
-void EnsureBuiltinShaderTypes() { (void)FDepthShader::StaticType(); (void)FPointShadowShader::StaticType(); (void)FBaseShader::StaticType(); (void)FLightingShader::StaticType(); (void)FCompositeShader::StaticType(); (void)FPresentShader::StaticType(); (void)FForwardShader::StaticType(); (void)FForwardBackgroundShader::StaticType(); }
+void EnsureBuiltinShaderTypes() {
+    (void)FDepthShader::StaticType();
+    (void)FPointShadowShader::StaticType();
+    (void)FBaseShader::StaticType();
+    (void)FLightingShader::StaticType();
+    (void)FCompositeShader::StaticType();
+    (void)FPresentShader::StaticType();
+    (void)FForwardShader::StaticType();
+    (void)FForwardBackgroundShader::StaticType();
+    static const bool editorGridRegistered = (RegisterLazyGlobalShader(&FEditorGridShader::StaticType()), true);
+    (void)editorGridRegistered;
+}
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}}; return v; }
 static void AppendShadowFields(std::vector<FShaderParameterField>& f, std::size_t base) {
  using P=FPointShadowParameters;
@@ -213,3 +225,96 @@ std::vector<FShaderParameterField> FForwardBackgroundShader::Fields() { using P=
  {"uSkyZenith",offsetof(P,uSkyZenith),EShaderParameterType::Vec3}, {"uSkyExponent",offsetof(P,uSkyExponent),EShaderParameterType::Float},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FForwardBackgroundShader, ForwardBackgroundFragment, Fragment)
+
+FRHIGraphicsPipelineDesc FEditorGridShader::Description() {
+    static const char* fragment = R"GLSL(#version 330 core
+in vec2 vUV;
+layout(location=0) out vec4 oHDR;
+uniform mat4 uViewProjection;
+uniform vec3 uEye;
+uniform vec3 uCameraRight;
+uniform vec3 uCameraUp;
+uniform vec3 uCameraBackward;
+uniform vec4 uFrustum;
+uniform float uNearDistance;
+
+vec2 lineDistance(vec2 worldXZ, float spacing)
+{
+    return abs(fract(worldXZ / spacing + 0.5) - 0.5) * spacing;
+}
+
+float lineCoverage(float pixelDistance)
+{
+    return 1.0 - smoothstep(0.35, 1.15, pixelDistance);
+}
+
+void main()
+{
+    // Depth 1 fails the Less test even where SceneDepth is clear.
+    gl_FragDepth = 1.0;
+    oHDR = vec4(0.0);
+    float x = mix(uFrustum.x, uFrustum.y, vUV.x);
+    float y = mix(uFrustum.z, uFrustum.w, vUV.y);
+    vec3 ray = normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
+
+    const float maxDistance = 90.0;
+    float rayY = (ray.y < 0.0 ? -1.0 : 1.0) * max(abs(ray.y), 0.0001);
+    float distanceToGrid = -uEye.y / rayY;
+    vec3 hit = uEye + clamp(distanceToGrid, 0.0, maxDistance) * ray;
+    hit.y = 0.0;
+    vec2 footprint = max(fwidth(hit.xz), vec2(0.0001));
+    if (abs(ray.y) < 0.0001 || distanceToGrid <= 0.0 || distanceToGrid >= maxDistance)
+        return;
+
+    vec4 clip = uViewProjection * vec4(hit, 1.0);
+    if (clip.w <= 0.0)
+        return;
+    float depth = clip.z / clip.w * 0.5 + 0.5;
+    if (depth < 0.0 || depth > 1.0)
+        return;
+
+    vec2 minor = lineDistance(hit.xz, 1.0) / footprint;
+    vec2 major = lineDistance(hit.xz, 10.0) / footprint;
+    vec2 axes = abs(hit.xz) / footprint;
+    float minorAlpha = 0.26 * lineCoverage(min(minor.x, minor.y));
+    float majorAlpha = 0.44 * lineCoverage(min(major.x, major.y) / 1.35);
+    float xAlpha = 0.68 * lineCoverage(axes.y / 1.5);
+    float zAlpha = 0.68 * lineCoverage(axes.x / 1.5);
+    float fade = (1.0 - smoothstep(20.0, maxDistance, distanceToGrid))
+        * smoothstep(0.015, 0.14, abs(ray.y));
+    float alpha = max(max(minorAlpha, majorAlpha), max(xAlpha, zAlpha)) * fade;
+    if (alpha <= 0.0)
+        return;
+
+    vec3 color = mix(vec3(0.045, 0.052, 0.065), vec3(0.095, 0.11, 0.135), majorAlpha / 0.44);
+    color = mix(color, vec3(0.43, 0.065, 0.052), xAlpha / 0.68);
+    color = mix(color, vec3(0.039, 0.12, 0.53), zAlpha / 0.68);
+    gl_FragDepth = depth;
+    oHDR = vec4(color, alpha);
+}
+)GLSL";
+    FRHIGraphicsPipelineDesc desc;
+    desc.shaderName = "EditorGrid";
+    desc.vertexSource = RasterLightingShaders::FullscreenVertex;
+    desc.fragmentSource = fragment;
+    desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    desc.depthTest = true;
+    desc.depthWrite = false;
+    desc.depthCompare = ERHIDepthCompare::Less;
+    desc.blend = true;
+    return desc;
+}
+
+std::vector<FShaderParameterField> FEditorGridShader::Fields() {
+    using P = FParameters;
+    return {
+        {"uViewProjection", offsetof(P, uViewProjection), EShaderParameterType::Mat4},
+        {"uEye", offsetof(P, uEye), EShaderParameterType::Vec3},
+        {"uCameraRight", offsetof(P, uCameraRight), EShaderParameterType::Vec3},
+        {"uCameraUp", offsetof(P, uCameraUp), EShaderParameterType::Vec3},
+        {"uCameraBackward", offsetof(P, uCameraBackward), EShaderParameterType::Vec3},
+        {"uFrustum", offsetof(P, uFrustum), EShaderParameterType::Vec4},
+        {"uNearDistance", offsetof(P, uNearDistance), EShaderParameterType::Float},
+    };
+}
+IMPLEMENT_GLOBAL_SHADER(FEditorGridShader, EditorGrid, Fragment)
