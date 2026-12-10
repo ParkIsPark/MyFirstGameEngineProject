@@ -59,26 +59,6 @@ namespace
         return false;
     }
 
-    const char* BackendName(ERayTracingBackend backend)
-    {
-        switch (backend)
-        {
-            case ERayTracingBackend::Auto:           return "Auto";
-            case ERayTracingBackend::CompatibleGL33: return "Compatible";
-            case ERayTracingBackend::ComputeGL43:    return "Compute";
-        }
-        return "Auto";
-    }
-
-    bool ParseBackend(const std::string& text, ERayTracingBackend& backend)
-    {
-        const std::string v = lower(trim(text));
-        if (v == "auto")       { backend = ERayTracingBackend::Auto; return true; }
-        if (v == "compatible") { backend = ERayTracingBackend::CompatibleGL33; return true; }
-        if (v == "compute")    { backend = ERayTracingBackend::ComputeGL43; return true; }
-        return false;
-    }
-
     bool ApplyLegacyMode(int mode, FRenderFeatures& features)
     {
         if (mode < 0 || mode > 2) return false;
@@ -88,7 +68,6 @@ namespace
         features.rayTracedGI = true;
         features.rayTracedReflections = true;
         features.rayTracedTranslucency = true;
-        features.rayTracingBackend = ERayTracingBackend::Auto;
         return true;
     }
 
@@ -140,7 +119,6 @@ std::string FWorldSerializer::Save(UWorld& world)
         writeBool("Shadows",o.shadows); writeBool("RayTracing",o.rayTracing);
         writeBool("RayTracedShadows",o.rayTracedShadows); writeBool("RayTracedGI",o.rayTracedGI);
         writeBool("RayTracedReflections",o.rayTracedReflections); writeBool("RayTracedTranslucency",o.rayTracedTranslucency);
-        if(o.rayTracingBackend) { std::string backend=BackendName(*o.rayTracingBackend); a.Field("RayTracingBackend",backend); }
         out += a.str();
     }
     out += "\n";
@@ -247,7 +225,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                     FRenderFeatures f; migratedLegacy = ApplyLegacyMode(mode, f) || migratedLegacy;
                     auto& o=sc.renderOverrides; o.rayTracing=f.rayTracing; o.rayTracedShadows=f.rayTracedShadows;
                     o.rayTracedGI=f.rayTracedGI; o.rayTracedReflections=f.rayTracedReflections;
-                    o.rayTracedTranslucency=f.rayTracedTranslucency; o.rayTracingBackend=f.rayTracingBackend;
+                    o.rayTracedTranslucency=f.rayTracedTranslucency;
                 }
             }
             std::string sky = sc.skyHDRI; a.Field("SkyHDRI", sky); sc.skyHDRI = sky;
@@ -269,17 +247,6 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             readBool("Shadows", o.shadows); readBool("RayTracing", o.rayTracing);
             readBool("RayTracedShadows", o.rayTracedShadows); readBool("RayTracedGI", o.rayTracedGI);
             readBool("RayTracedReflections", o.rayTracedReflections); readBool("RayTracedTranslucency", o.rayTracedTranslucency);
-            if (a.HasField("RayTracingBackend"))
-            {
-                std::string value; a.Field("RayTracingBackend", value);
-                ERayTracingBackend backend;
-                if (ParseBackend(value, backend)) o.rayTracingBackend = backend;
-                else
-                {
-                    o.rayTracingBackend = ERayTracingBackend::Auto;
-                    Warn("unknown RayTracingBackend '" + value + "'; using Auto");
-                }
-            }
             if (a.HasField("HardwareRaster")) { std::string value; a.Field("HardwareRaster",value); bool hardware=true;
                 if (ParseBool(value,hardware) && !hardware) Warn("HardwareRaster=0 is unsupported; normalized to 1"); }
         }

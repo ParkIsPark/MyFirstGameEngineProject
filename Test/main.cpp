@@ -2354,10 +2354,10 @@ public:
             FRenderTarget viewport = FRenderTarget::TextureViewport(
                 *worldRenderer.Device(), 64, 64, ContextGeneration());
             FBackendSelection backend;
-            backend.requested = ERayTracingBackend::CompatibleGL33;
-            backend.selected = ERayTracingBackend::CompatibleGL33;
-            backend.available = true;
-            backend.rayTracingEnabled = true;
+
+            backend.selected = ERayBackendKind::OpenGLCompatible;
+
+
             const bool routed = worldRenderer.Render(
                 *fixtureWorld, fixtureCamera, viewport,
                 ResolveRenderFeatures(FRenderFeatures{}, 2, std::nullopt, fixtureWorld->GetScene().renderOverrides).features, quality, backend,
@@ -2599,6 +2599,15 @@ static void __stdcall ObserveAtlasUpload(GLenum target, GLint level, GLint inter
         if (value != (i == 1 ? 1 : 0)) ++invalidAtlasUnpack;
     }
     originalAtlasUpload(target, level, internal, width, height, depth, border, format, type, pixels);
+}
+
+static bool MatchesRayEvidence(ERayBackendKind selected, ERayBackendKind active,
+                               std::uint64_t rayDraws, const std::string& reason)
+{
+    return active != ERayBackendKind::None &&
+        (active == selected ||
+         (selected == ERayBackendKind::OpenGLCompute && active == ERayBackendKind::OpenGLCompatible &&
+          rayDraws > 0 && reason.find("OpenGL 4.3 initialization failed") != std::string::npos));
 }
 
 class FRayEffectsSelfTestApp final : public Engine
@@ -3214,10 +3223,10 @@ public:
         {
             FOpenGLRayTracingBackendFactory productionFactory;
             std::unique_ptr<IRayTracingBackend> factoryGL33 =
-                productionFactory.Create(ERayTracingBackend::CompatibleGL33,
+                productionFactory.Create(ERayBackendKind::OpenGLCompatible,
                                          &diagnostic);
             std::unique_ptr<IRayTracingBackend> factoryGL43 =
-                productionFactory.Create(ERayTracingBackend::ComputeGL43,
+                productionFactory.Create(ERayBackendKind::OpenGLCompute,
                                          &diagnostic);
             check("production factory returns distinct GL33 and GL43 implementations",
                   dynamic_cast<UGL33RayTracingBackend*>(factoryGL33.get()) &&
@@ -4800,9 +4809,9 @@ public:
         {
         public:
             std::unique_ptr<IRayTracingBackend> Create(
-                ERayTracingBackend backend, std::string* error) override
+                ERayBackendKind backend, std::string* error) override
             {
-                if (backend != ERayTracingBackend::CompatibleGL33)
+                if (backend != ERayBackendKind::OpenGLCompatible)
                 {
                     if (error) *error = "only GL33 is expected by this probe";
                     return {};
@@ -4820,10 +4829,10 @@ public:
         } schedulerWarnings;
         FRayEffectsScheduler retryScheduler(failOnceFactory, schedulerWarnings);
         FBackendSelection retrySelection;
-        retrySelection.requested = ERayTracingBackend::CompatibleGL33;
-        retrySelection.selected = ERayTracingBackend::CompatibleGL33;
-        retrySelection.available = true;
-        retrySelection.rayTracingEnabled = true;
+
+        retrySelection.selected = ERayBackendKind::OpenGLCompatible;
+
+
         FRayEffectInputs retryInputs;
         retryInputs.gbuffer = &gbuffer;
         retryInputs.scene = &scene;
@@ -4838,7 +4847,7 @@ public:
         const bool schedulerNeutral = retryScheduler.Execute(
             retryInputs, retrySelection, schedulerFailure);
         check("failed real effect pass exposes disabled effective backend with persistent reason",
-              retryScheduler.ActiveKind() == ERayTracingBackend::Auto &&
+              retryScheduler.ActiveKind() == ERayBackendKind::None &&
               retryScheduler.BackendReason().find("retaining raster") != std::string::npos);
         check("GL33 failed upload counts allocated rollback objects",
               retryScheduler.Stats().resourceAllocations == 23u &&
@@ -4885,17 +4894,13 @@ public:
             FCountingWarnings autoWarnings;
             FRayEffectsScheduler autoFallbackScheduler(
                 autoInitFailureFactory, autoWarnings);
-            FBackendSelection autoComputeSelection;
-            autoComputeSelection.requested = ERayTracingBackend::Auto;
-            autoComputeSelection.selected = ERayTracingBackend::ComputeGL43;
-            autoComputeSelection.available = true;
-            autoComputeSelection.rayTracingEnabled = true;
+            const FBackendSelection autoComputeSelection{ERayBackendKind::OpenGLCompute, {}};
             FRayEffectOutputs autoFallbackFirst, autoFallbackSecond;
             const bool autoFallbackFirstOK = autoFallbackScheduler.Execute(
                 retryInputs, autoComputeSelection, autoFallbackFirst);
             const bool autoFallbackSecondOK = autoFallbackScheduler.Execute(
                 retryInputs, autoComputeSelection, autoFallbackSecond);
-            check("Auto GL43 init failure falls back to GL33 exactly once",
+            check("OpenGL 4.3 initialization failure falls back to OpenGL 3.3 once",
                   autoFallbackFirstOK && autoFallbackSecondOK &&
                   autoFallbackFirst.shadowedDirectTarget &&
                   autoFallbackSecond.shadowedDirectTarget &&
@@ -4903,65 +4908,21 @@ public:
                   autoWarnings.count == 1 &&
                   dynamic_cast<UGL33RayTracingBackend*>(
                       autoFallbackScheduler.ActiveBackend()));
+            const auto& fallbackStats = autoFallbackScheduler.Stats();
+            const auto* fragmentBackend = autoFallbackScheduler.ActiveBackend();
+            check("failed OpenGL 4.3 shader and program are allocated and released before fallback",
+                  fragmentBackend &&
+                  fallbackStats.resourceAllocations == fragmentBackend->Stats().resourceAllocations + 2 &&
+                  fallbackStats.releasedResources == fragmentBackend->Stats().releasedResources + 2);
+            const auto activeKind = autoFallbackScheduler.ActiveKind();
+            const auto& fallbackReason = autoFallbackScheduler.BackendReason();
+            check("render-thread evidence accepts the observed initialization fallback and its ray draws",
+                  MatchesRayEvidence(autoComputeSelection.selected, activeKind, fallbackStats.rayDraws, fallbackReason) &&
+                  !MatchesRayEvidence(autoComputeSelection.selected, activeKind, 0, fallbackReason) &&
+                  !MatchesRayEvidence(autoComputeSelection.selected, activeKind, fallbackStats.rayDraws, ""));
             autoFallbackScheduler.Shutdown();
-
-            int disabledCompatibleCreates=0, disabledComputeCreates=0;
-            FOpenGLRayTracingBackendFactory noFallbackFactory(
-                [&]() {++disabledCompatibleCreates; return std::make_unique<UGL33RayTracingBackend>();},
-                [&]() {++disabledComputeCreates; auto backend=std::make_unique<UGL43RayTracingBackend>();
-                    backend->InjectNextInitializationFailureForTesting(); return backend;});
-            FCountingWarnings noFallbackWarnings;
-            FRayEffectsScheduler noFallbackScheduler(noFallbackFactory,noFallbackWarnings);
-            auto noFallbackInputs=retryInputs; noFallbackInputs.allowCompatibleFallback=false;
-            FRayEffectOutputs noFallbackFirst,noFallbackSecond;
-            const bool noFallbackFirstOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackFirst);
-            const bool noFallbackSecondOK=noFallbackScheduler.Execute(noFallbackInputs,autoComputeSelection,noFallbackSecond);
-            check("Vulkan Auto compute init failure disables effects without GL fallback",
-                noFallbackFirstOK && noFallbackSecondOK && disabledComputeCreates==1 && disabledCompatibleCreates==0 &&
-                !noFallbackFirst.shadowedDirectTarget && !noFallbackSecond.shadowedDirectTarget &&
-                noFallbackScheduler.BackendReason().find("Vulkan Compute")!=std::string::npos &&
-                noFallbackScheduler.BackendReason().find("fallback")==std::string::npos);
-            noFallbackScheduler.Shutdown();
-
-            int forcedCompatibleCreates = 0;
-            int forcedComputeCreates = 0;
-            FOpenGLRayTracingBackendFactory forcedInitFailureFactory(
-                [&]()
-                {
-                    ++forcedCompatibleCreates;
-                    return std::make_unique<UGL33RayTracingBackend>();
-                },
-                [&]()
-                {
-                    ++forcedComputeCreates;
-                    auto backend = std::make_unique<UGL43RayTracingBackend>();
-                    backend->InjectNextInitializationFailureForTesting();
-                    return backend;
-                });
-            FCountingWarnings forcedWarnings;
-            FRayEffectsScheduler forcedFailureScheduler(
-                forcedInitFailureFactory, forcedWarnings);
-            FBackendSelection forcedComputeSelection = autoComputeSelection;
-            forcedComputeSelection.requested =
-                ERayTracingBackend::ComputeGL43;
-            FRayEffectOutputs forcedFailureFirst, forcedFailureSecond;
-            const bool forcedFirstOK = forcedFailureScheduler.Execute(
-                retryInputs, forcedComputeSelection, forcedFailureFirst);
-            check("failed GL43 initialization counts real program allocation",
-                  forcedFailureScheduler.Stats().resourceAllocations > 0u);
-            const bool forcedSecondOK = forcedFailureScheduler.Execute(
-                retryInputs, forcedComputeSelection, forcedFailureSecond);
-            check("forced GL43 init failure remains neutral and never calls GL33",
-                  forcedFirstOK && forcedSecondOK &&
-                  !forcedFailureFirst.shadowedDirectTarget &&
-                  !forcedFailureSecond.shadowedDirectTarget &&
-                  forcedComputeCreates == 1 && forcedCompatibleCreates == 0 &&
-                  forcedWarnings.count == 1 &&
-                  forcedFailureScheduler.ActiveBackend() == nullptr);
-            check("failed GL43 initialization releases shader/program without live ownership",
-                  forcedFailureScheduler.Stats().resourceAllocations == 2 &&
-                  forcedFailureScheduler.Stats().releasedResources == 2);
-            forcedFailureScheduler.Shutdown();
+            check("fallback shutdown releases all GL ray resources",
+                  fallbackStats.resourceAllocations == fallbackStats.releasedResources);
 
             int retryComputeCreates = 0;
             FOpenGLRayTracingBackendFactory computeRetryFactory(
@@ -4978,7 +4939,7 @@ public:
                 computeRetryFactory, computeRetryWarnings);
             FRayEffectOutputs computeRetryFirst, computeRetrySecond;
             const bool computeRetryFirstOK = computeRetryScheduler.Execute(
-                retryInputs, forcedComputeSelection, computeRetryFirst);
+                retryInputs, autoComputeSelection, computeRetryFirst);
             check("GL43 failed upload counts allocated rollback objects",
                   computeRetryScheduler.Stats().resourceAllocations == 14u &&
                   computeRetryScheduler.Stats().sceneUploads == 0u);
@@ -4989,7 +4950,7 @@ public:
                   gl43FailedWork.bufferUploadCalls == 8 && gl43FailedWork.textureUploadCalls == 4 &&
                   gl43FailedWork.releasedResources == 10 && computeRetryScheduler.ActiveBackend()->Stats().residentBLAS == 0);
             const bool computeRetrySecondOK = computeRetryScheduler.Execute(
-                retryInputs, forcedComputeSelection, computeRetrySecond);
+                retryInputs, autoComputeSelection, computeRetrySecond);
             check("scheduler retries transactional GL43 upload failure next frame",
                   computeRetryFirstOK && computeRetrySecondOK &&
                   !computeRetryFirst.shadowedDirectTarget &&
@@ -5538,10 +5499,10 @@ public:
             routedFeatures.rayTracedGI = true;
             routedFeatures.rayTracedReflections = true;
             FBackendSelection routedSelection;
-            routedSelection.requested = ERayTracingBackend::CompatibleGL33;
-            routedSelection.selected = ERayTracingBackend::CompatibleGL33;
-            routedSelection.available = true;
-            routedSelection.rayTracingEnabled = true;
+
+            routedSelection.selected = ERayBackendKind::OpenGLCompatible;
+
+
             FRenderQuality routedQuality = quality;
             routedQuality.giSamples = 2;
             routedQuality.giBounces = 2;
@@ -5551,7 +5512,7 @@ public:
                 worldRenderer.Stats().rayBackendCalls == 1u &&
                 worldRenderer.Stats().rayDispatches == 0u &&
                 worldRenderer.Stats().activeRayBackend ==
-                    ERayTracingBackend::CompatibleGL33 &&
+                    ERayBackendKind::OpenGLCompatible &&
                 worldRenderer.Stats().rayResourceAllocations > 0u &&
                 worldRenderer.Stats().cpuReadbacks == 0u;
             auto readTarget = [](const FRenderTarget& target) {
@@ -5660,19 +5621,17 @@ public:
                 computeRoutedFeatures.rayTracedGI = true;
                 computeRoutedFeatures.rayTracedReflections = true;
                 FBackendSelection computeRoutedSelection;
-                computeRoutedSelection.requested = ERayTracingBackend::Auto;
+
                 computeRoutedSelection.selected =
-                    ERayTracingBackend::ComputeGL43;
-                computeRoutedSelection.available = true;
-                computeRoutedSelection.rayTracingEnabled = true;
+                    ERayBackendKind::OpenGLCompute;
+
+
                 FRenderQuality computeRoutedQuality = quality;
                 computeRoutedQuality.giSamples = 2;
                 computeRoutedQuality.giBounces = 2;
                 FBackendSelection explicitCompatible = computeRoutedSelection;
-                explicitCompatible.requested =
-                    ERayTracingBackend::CompatibleGL33;
                 explicitCompatible.selected =
-                    ERayTracingBackend::CompatibleGL33;
+                    ERayBackendKind::OpenGLCompatible;
                 const bool compatibleOK = computeWorldRenderer.Render(
                     *computeRoutedWorld, computeRoutedCamera,
                     computeRoutedTarget, computeRoutedFeatures,
@@ -5690,14 +5649,14 @@ public:
                     routedStats.rayDispatches == 1u &&
                     routedStats.rayMemoryBarriers == 1u &&
                     routedStats.activeRayBackend ==
-                        ERayTracingBackend::ComputeGL43 &&
+                        ERayBackendKind::OpenGLCompute &&
                     routedStats.rayResourceAllocations > 0u &&
                     routedStats.cpuFramebufferGenerations == 0u &&
                     routedStats.cpuReadbacks == 0u &&
                     routedStats.cpuFramebufferUploads == 0u;
                 computeWorldRenderer.Shutdown();
             }
-            check("FSceneRenderer explicit Compatible then Auto promotes to Compute with zero CPU bridges",
+            check("FSceneRenderer switches OpenGL test routes with zero CPU bridges",
                   computeRoutedWorld != nullptr && computeRoutedRayEffects);
         }
 
@@ -6076,7 +6035,7 @@ public:
         auto target = FRenderTarget::DefaultFramebuffer(8, 8, ContextGeneration());
         FRenderFeatures features; features.rayTracing = true;
         FRenderQuality quality;
-        const auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
+        const auto selection = SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
         const bool rendered = renderer.Render(world, world.GetCamera(), target, features, quality, selection, ContextGeneration());
         const auto stats = renderer.Stats();
         const bool implicitRay = rendered && stats.rayBackendInitializations > 0 && stats.rayBackendCalls > 0;
@@ -6142,7 +6101,7 @@ public:
             auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=mesh.get(); actor->SetMesh(component);
             actor->SetActorLocation(glm::vec3(0,0,-5)); world.Spawn(actor);
             FSceneRenderer renderer; renderer.Init(); FRenderFeatures features; FRenderQuality quality;
-            const auto selection=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            const auto selection=SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             FRenderTarget first=FRenderTarget::TextureViewport(*renderer.Device(),32,32,generation);
             const bool deferred=renderer.Render(world,world.GetCamera(),first,features,quality,selection,generation,nullptr,2);
             const auto deferredStats=renderer.Stats();
@@ -6201,7 +6160,7 @@ public:
             FRenderTarget target = FRenderTarget::TextureViewport(*renderer.Device(), 64, 64, ContextGeneration());
             FRenderFeatures features;
             FRenderQuality quality; quality.giSamples = 1; quality.giBounces = 1;
-            auto selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
+            auto selection = SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             auto render = [&]() {
                 const auto before = renderer.Stats();
                 const bool ok = renderer.Render(world, world.GetCamera(), target,
@@ -6243,25 +6202,25 @@ public:
                     off.rayFactoryCalls==0 && off.rayDispatches==0,
                     "120 RT-off frames do not compile reconstruction shaders or create ray resources");
             }
-            for (auto requested : {ERayTracingBackend::CompatibleGL33, ERayTracingBackend::Auto})
+            std::vector<ERayBackendKind> testBackends{ERayBackendKind::OpenGLCompatible};
+            if (selection.selected == ERayBackendKind::OpenGLCompute) testBackends.push_back(selection.selected);
+            for (auto expected : testBackends)
             {
                 features.rayTracing = true;
-                selection = SelectRayTracingBackend(requested, GraphicsCapabilities());
+                selection = {expected, {}};
                 const auto before = renderer.Stats();
                 const auto first = render();
-                const auto expected = requested == ERayTracingBackend::Auto && GraphicsCapabilities().SupportsComputeBackend()
-                    ? ERayTracingBackend::ComputeGL43 : ERayTracingBackend::CompatibleGL33;
                 check(first.activeRayBackend == expected && !first.backendReason.empty(),
-                    "Auto/explicit Compatible reports actual selected backend and reason");
+                    "OpenGL test routes report the active backend and reason");
                 std::printf("backend=%s reason=%s draws=%llu dispatches=%llu barriers=%llu\n",
-                    first.activeRayBackend == ERayTracingBackend::ComputeGL43 ? "ComputeGL43" : "CompatibleGL33",
+                    RayBackendName(first.activeRayBackend),
                     first.backendReason.c_str(), first.rayDraws, first.rayDispatches, first.rayMemoryBarriers);
-                check(first.rayDispatches - before.rayDispatches == (expected == ERayTracingBackend::ComputeGL43 ? 1u : 0u) &&
-                    first.rayMemoryBarriers - before.rayMemoryBarriers == (expected == ERayTracingBackend::ComputeGL43 ? 1u : 0u),
+                check(first.rayDispatches - before.rayDispatches == (expected == ERayBackendKind::OpenGLCompute ? 1u : 0u) &&
+                    first.rayMemoryBarriers - before.rayMemoryBarriers == (expected == ERayBackendKind::OpenGLCompute ? 1u : 0u),
                     "only compute backend dispatches and issues visibility barrier");
-                check(first.rayDraws - before.rayDraws == (expected == ERayTracingBackend::CompatibleGL33 ? 1u : 0u),
+                check(first.rayDraws - before.rayDraws == (expected == ERayBackendKind::OpenGLCompatible ? 1u : 0u),
                     "fragment backend draws; compute backend does not report a draw");
-                if (count == 1 && requested == ERayTracingBackend::CompatibleGL33)
+                if (count == 1 && expected == ERayBackendKind::OpenGLCompatible)
                 {
                     const auto warm = renderer.Stats();
                     const std::uint64_t targetIdentity = target.ResourceIdentity();
@@ -6337,16 +6296,15 @@ public:
             }
             // A synthetic ineligible selection exercises the production renderer
             // planner without substituting its hardware executor or ray backend.
-            selection.available = selection.rayTracingEnabled = false;
-            selection.fallbackReason = "Forced Compute unavailable: missing required Compute/SSBO entry points";
+            selection = {ERayBackendKind::None, "Injected unavailable ray backend"};
             const auto beforeDisabled = renderer.Stats();
             const auto disabled = render();
             check(disabled.backendReason == selection.fallbackReason &&
-                disabled.activeRayBackend == ERayTracingBackend::Auto &&
+                disabled.activeRayBackend == ERayBackendKind::None &&
                 disabled.rayBackendCalls == beforeDisabled.rayBackendCalls,
                 "ineligible backend preserves raster primary and meaningful disable reason");
             features.rayTracing = false;
-            selection = SelectRayTracingBackend(ERayTracingBackend::Auto, GraphicsCapabilities());
+            selection = SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             const auto beforeOff = renderer.Stats();
             const auto off = render();
             check(off.rayFactoryCalls == beforeOff.rayFactoryCalls &&
@@ -6398,7 +6356,7 @@ public:
             FSceneRenderer renderer; renderer.Init();
             FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
             FRenderFeatures features; FRenderQuality quality;
-            auto backend=SelectRayTracingBackend(ERayTracingBackend::Auto,GraphicsCapabilities());
+            auto backend=SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             auto render = [&] { world.SendAllEndOfFrameUpdates(); return renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration()); };
             const bool first=render(); auto before=renderer.Stats().drawCommandRebuilds;
             const bool still=render(); const auto stationary=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
@@ -6424,7 +6382,7 @@ public:
             FSceneRenderer renderer; renderer.Init();
             FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
             FRenderFeatures features; FRenderQuality quality; quality.shadowMapResolution=512; quality.temporalFrames=1;
-            auto backend=SelectRayTracingBackend(ERayTracingBackend::CompatibleGL33,GraphicsCapabilities());
+            const FBackendSelection backend{ERayBackendKind::OpenGLCompatible, {}};
             const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto first=renderer.Stats();
             check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
@@ -6434,13 +6392,14 @@ public:
             const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             check(ray && renderer.Stats().shadowDrawCalls==first.shadowDrawCalls && renderer.Stats().rayBackendCalls>0,
                 "RT shadows cull point shadow draws");
-            auto disabled=backend; disabled.rayTracingEnabled=false; disabled.available=false;
+            features.rayTracing=false;
             const auto beforeDisabled=renderer.Stats();
-            const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,disabled,ContextGeneration());
+            const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             check(disabledFrame && renderer.Stats().shadowDrawCalls==beforeDisabled.shadowDrawCalls+6 &&
                 renderer.Stats().rayBackendCalls==beforeDisabled.rayBackendCalls,
-                "disabled RT selection keeps point shadow fallback");
-            auto unavailable=backend; unavailable.available=false; unavailable.rayTracingEnabled=true;
+                "RT master off keeps point shadow fallback");
+            features.rayTracing=true;
+            const FBackendSelection unavailable;
             const auto beforeUnavailable=renderer.Stats();
             const bool unavailableFrame=renderer.Render(world,world.GetCamera(),target,features,quality,unavailable,ContextGeneration());
             check(unavailableFrame && renderer.Stats().shadowDrawCalls==beforeUnavailable.shadowDrawCalls+6 &&
@@ -6658,12 +6617,6 @@ struct FEditorDeletionTestAccess {
     static void SetRayTracing(EditorEngine& editor, bool enabled) {
         auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
         overrides.rayTracing = enabled;
-        overrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
-    }
-    static void SetVulkanRayTracing(EditorEngine& editor, bool enabled) {
-        auto& overrides = editor.editorWorld_->GetScene().renderOverrides;
-        overrides.rayTracing = enabled;
-        overrides.rayTracingBackend = ERayTracingBackend::ComputeGL43;
     }
 };
 
@@ -6939,7 +6892,6 @@ protected:
         auto* light = new ALight(new PointLightComponent({1, 1, 1}, {20, 20, 20}));
         light->SetActorLocation({-2, 3, -3}); world->Spawn(light);
         world->GetScene().renderOverrides.rayTracing = rt_;
-        world->GetScene().renderOverrides.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
         return world;
     }
 private:
@@ -6976,7 +6928,8 @@ static int RunRenderThreadEvidence()
             if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
             const auto stats = app.RendererStats();
             const bool routeOK = IsRenderingThreadRunning() == threaded &&
-                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+                (rt ? MatchesRayEvidence(app.RayTracingBackendSelection().selected, stats.activeRayBackend,
+                                         stats.rayDraws, stats.backendReason) : stats.rayFactoryCalls == 0);
             std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
             if (!routeOK) ++failures;
             loop.Exit();
@@ -6989,7 +6942,8 @@ static int RunRenderThreadEvidence()
             if (!CaptureRenderThreadEvidence(app, loop, root / (name + ".ppm"))) ++failures;
             const auto stats = app.RendererStats();
             const bool routeOK = IsRenderingThreadRunning() == threaded &&
-                (rt ? stats.activeRayBackend == ERayTracingBackend::CompatibleGL33 : stats.rayFactoryCalls == 0);
+                (rt ? MatchesRayEvidence(app.RayTracingBackendSelection().selected, stats.activeRayBackend,
+                                         stats.rayDraws, stats.backendReason) : stats.rayFactoryCalls == 0);
             std::printf("[%s] evidence %s backend=%d\n", routeOK ? "PASS" : "FAIL", name.c_str(), int(stats.activeRayBackend));
             if (!routeOK) ++failures;
             loop.Exit();
@@ -7663,7 +7617,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
             file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=path.string();
         }
-        FRenderQuality quality; quality.features.rayTracing=true; quality.features.rayTracingBackend=ERayTracingBackend::ComputeGL43;
+        FRenderQuality quality; quality.features.rayTracing=true;
         if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
         if(!effect.empty()) {
@@ -7674,7 +7628,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             if(effect=="gi") quality.giSamples=4;
         }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
-        const auto selection=app.ResolveRayTracingBackend(ERayTracingBackend::ComputeGL43);
+        const auto selection=app.RayTracingBackendSelection();
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
         SubmitRenderingCommand("RaySceneCapture",[&] {
             try {
@@ -7688,7 +7642,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 FSceneRenderFrame frame; frame.scene=scene; frame.target=&target; frame.targetWidth=320; frame.targetHeight=240;
                 frame.features=quality.features; frame.quality=quality;
                 frame.backendSelection=selection;
-                if(!frame.backendSelection.available || !frame.backendSelection.rayTracingEnabled) {error="GL compute ray backend unavailable"; return;}
+                if(!frame.backendSelection.IsAvailable()) {error="ray backend unavailable"; return;}
                 frame.result=std::make_shared<bool>(false);
                 for(int i=0;i<frames;++i) {
                     if(app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) {error="Vulkan frame unavailable"; return;}
@@ -7764,15 +7718,15 @@ static int RunVulkanRayCounters(int argc, char** argv) {
     frame.features.rayTracing=false; frame.features.rayTracedGI=false;
     frame.features.rayTracedReflections=false; frame.features.rayTracedTranslucency=false;
     frame.quality.features=frame.features; frame.quality.shadowSamples=1; frame.quality.shadowSoftness=0.f;
-    const auto compatibleSelection=app.ResolveRayTracingBackend(ERayTracingBackend::CompatibleGL33);
-    const auto autoSelection=app.ResolveRayTracingBackend(ERayTracingBackend::Auto);
-    frame.backendSelection=autoSelection;
     frame.result=std::make_shared<bool>(false);
     std::string error; bool okay=true;
     try {
         if(loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
         if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
         if(!IsRenderingThreadRunning()) throw std::runtime_error("ray counter gate requires the render thread");
+        frame.backendSelection=app.RayTracingBackendSelection();
+        if(frame.backendSelection.selected!=ERayBackendKind::Vulkan)
+            throw std::runtime_error("Vulkan RHI did not select the Vulkan ray backend");
         SubmitRenderingCommand("InitRayCounters",[&] {
             try {
                 auto* device=app.VulkanDevice(); renderer=std::make_unique<FSceneRenderer>(*device); renderer->Init();
@@ -7796,23 +7750,6 @@ static int RunVulkanRayCounters(int argc, char** argv) {
             });
             FlushRenderingCommands();
         };
-        if(okay && (compatibleSelection.available || compatibleSelection.rayTracingEnabled ||
-            compatibleSelection.fallbackReason!="Compatible ray effects are unavailable on Vulkan" ||
-            !autoSelection.available || !autoSelection.rayTracingEnabled ||
-            autoSelection.selected!=ERayTracingBackend::ComputeGL43)) {
-            okay=false; error="Vulkan backend selection mismatch";
-        }
-        if(okay) {
-            frame.features.rayTracing=true; frame.quality.features=frame.features;
-            frame.backendSelection=compatibleSelection; run(1);
-            const auto compatible=renderer->Stats();
-            if(compatible.rayDispatches || compatible.rayFactoryCalls ||
-               compatible.backendReason!="Compatible ray effects are unavailable on Vulkan") {
-                okay=false; error="Vulkan Compatible request did not remain disabled";
-            } else std::printf("[Vulkan ray counters] Compatible disabled dispatch=0 reason=%s\n",compatible.backendReason.c_str());
-            frame.features.rayTracing=false; frame.quality.features=frame.features;
-            frame.backendSelection=autoSelection;
-        }
         if(okay) run(120);
         FWorldRendererStats off;
         if(okay) off=renderer->Stats();
@@ -7829,7 +7766,7 @@ static int RunVulkanRayCounters(int argc, char** argv) {
         }
         FWorldRendererStats warm;
         if(okay) warm=renderer->Stats();
-        if(okay && (warm.rayBLASUploads!=1 || warm.liveRayBLAS!=1 || warm.rayDispatches!=4 ||
+        if(okay && (warm.activeRayBackend!=ERayBackendKind::Vulkan || warm.rayBLASUploads!=1 || warm.liveRayBLAS!=1 || warm.rayDispatches!=4 ||
             warm.instancesDrawn-off.instancesDrawn!=400)) {
             okay=false; error="shared scene did not produce one BLAS and one dispatch per frame";
         }
@@ -7857,9 +7794,10 @@ static int RunVulkanRayCounters(int argc, char** argv) {
         FlushRenderingCommands();
         loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
         if(validation) {okay=false; error="Vulkan validation messages";}
-        std::printf("[Vulkan ray counters] %s off-frames=120 instances=100 blas=%llu after-edit=%llu dispatches=%llu validation=%u %s\n",
+        std::printf("[Vulkan ray counters] %s off-frames=120 instances=100 blas=%llu after-edit=%llu dispatches=%llu validation=%u off-dispatches=%llu backend=%s %s\n",
             okay ? "PASS":"FAIL",(unsigned long long)warm.rayBLASUploads,(unsigned long long)edited.rayBLASUploads,
-            (unsigned long long)stable.rayDispatches,validation,error.c_str());
+            (unsigned long long)stable.rayDispatches,validation,(unsigned long long)off.rayDispatches,
+            RayBackendName(warm.activeRayBackend),error.c_str());
         return okay ? 0 : 1;
     } catch(const std::exception& e) {
         if(!started && VulkanDeviceUnavailable(app)) {std::printf("SKIP: %s\n",e.what()); try{loop.Exit();}catch(...){} return 0;}
@@ -8118,18 +8056,19 @@ static int RunEditorCompare(int argc, char** argv) {
         for(int i=0;i<3;++i) loop.Tick();
         if(rtToggle) {
             if(!app.VulkanDevice()) throw std::runtime_error("RT toggle requires Vulkan");
-            FEditorDeletionTestAccess::SetVulkanRayTracing(app,true);
+            FEditorDeletionTestAccess::SetRayTracing(app,true);
             for(int i=0;i<5;++i) loop.Tick();
             FlushRenderingCommands();
             const auto enabled=app.RendererStats();
-            FEditorDeletionTestAccess::SetVulkanRayTracing(app,false);
+            FEditorDeletionTestAccess::SetRayTracing(app,false);
             for(int i=0;i<5;++i) loop.Tick();
             FlushRenderingCommands();
             const auto disabled=app.RendererStats();
             std::printf("[Editor RT toggle] on-dispatches=%llu off-dispatch-delta=%llu\n",
                 (unsigned long long)enabled.rayDispatches,
                 (unsigned long long)(disabled.rayDispatches-enabled.rayDispatches));
-            if(!enabled.rayDispatches || disabled.rayDispatches!=enabled.rayDispatches)
+            if(enabled.activeRayBackend!=ERayBackendKind::Vulkan || !enabled.rayDispatches ||
+                disabled.activeRayBackend!=ERayBackendKind::None || disabled.rayDispatches!=enabled.rayDispatches)
                 throw std::runtime_error("editor RT on/off dispatch contract failed");
         }
         int panelChanges=0, previousWidth=-1;

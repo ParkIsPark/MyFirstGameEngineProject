@@ -58,7 +58,6 @@ int main()
     FRenderQuality invalid;
     invalid.shadingModel = 99;
     invalid.features.hardwareRaster = false;
-    invalid.features.rayTracingBackend = static_cast<ERayTracingBackend>(99);
     invalid.ssaa = 7;
     invalid.shadowSamples = 0;
     invalid.shadowMapResolution = 123;
@@ -67,7 +66,7 @@ int main()
     invalid.temporalFrames = 1000;
     invalid.anisotropy = -1.0f;
     const FRenderQuality q = SanitizeRenderQuality(invalid);
-    assert(q.shadingModel==2 && q.features.hardwareRaster && q.features.rayTracingBackend==ERayTracingBackend::Auto);
+    assert(q.shadingModel==2 && q.features.hardwareRaster);
     assert(q.ssaa == 2);
     assert(q.shadowSamples == 1);
     assert(q.shadowMapResolution == 1024);

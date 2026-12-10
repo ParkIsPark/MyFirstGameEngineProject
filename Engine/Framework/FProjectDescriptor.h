@@ -45,5 +45,4 @@ struct FProjectDescriptor
                                     const std::string& defaultWorld,
                                     const FRenderFeatures& features);
 
-    static const char* RayTracingBackendName(ERayTracingBackend backend);
 };

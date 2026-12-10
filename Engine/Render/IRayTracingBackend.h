@@ -25,8 +25,6 @@ struct FRayEffectInputs
     FRenderFeatures features;
     FRenderQuality quality;
     unsigned environmentTexture = 0;
-    // Only GL Auto may fall back from compute to the compatible backend.
-    bool allowCompatibleFallback = true;
     FRHITexture* unshadowedDirectResource = nullptr;
     FRHITexture* environmentResource = nullptr;
     int width = 0;
@@ -87,7 +85,7 @@ class IRayTracingBackendFactory
 public:
     virtual ~IRayTracingBackendFactory() = default;
     virtual std::unique_ptr<IRayTracingBackend> Create(
-        ERayTracingBackend backend, std::string* diagnostic = nullptr) = 0;
+        ERayBackendKind backend, std::string* diagnostic = nullptr) = 0;
 };
 
 class IRayEffectsWarningSink
@@ -140,13 +138,13 @@ public:
     const std::string& BackendReason() const { return backendReason_; }
     bool IsFailureLatched(const FBackendSelection& selection, std::uint64_t contextGeneration) const;
     IRayTracingBackend* ActiveBackend() const { return backend_.get(); }
-    ERayTracingBackend ActiveKind() const
+    ERayBackendKind ActiveKind() const
     {
-        return effectsActive_ && backend_ ? activeKind_ : ERayTracingBackend::Auto;
+        return effectsActive_ && backend_ ? activeKind_ : ERayBackendKind::None;
     }
 
 private:
-    bool EnsureBackend(ERayTracingBackend backend,
+    bool EnsureBackend(ERayBackendKind backend,
                        std::uint64_t contextGeneration,
                        std::string& diagnostic);
     void WarnOnce(const std::string& key, const std::string& message);
@@ -156,15 +154,14 @@ private:
     IRayTracingBackendFactory& factory_;
     IRayEffectsWarningSink& warnings_;
     std::unique_ptr<IRayTracingBackend> backend_;
-    ERayTracingBackend activeKind_ = ERayTracingBackend::Auto;
+    ERayBackendKind activeKind_ = ERayBackendKind::None;
     std::uint64_t contextGeneration_ = 0;
     std::string failureKey_;
     std::string warningKeys_;
-    bool automaticComputeFallback_ = false;
     bool effectsActive_ = false; // Last execution produced effects, not merely an initialized backend.
     std::string backendReason_;
     std::string failureReason_;
-    std::string automaticFallbackReason_;
+    std::string openGLFallbackReason_;
     FRayTracingBackendStats observedBackendStats_;
     FRayEffectsSchedulerStats stats_;
 };

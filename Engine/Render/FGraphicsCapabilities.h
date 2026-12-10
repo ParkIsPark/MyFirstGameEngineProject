@@ -1,10 +1,8 @@
 #pragma once
 
-#include "FRenderFeatures.h"
+#include "RHIDefinitions.h"
 
-#include <cstddef>
 #include <string>
-#include <unordered_set>
 
 struct FGraphicsCapabilities
 {
@@ -31,28 +29,22 @@ public:
 
 FGraphicsCapabilities ProbeGraphicsCapabilities(const IGraphicsCapabilitySource& source);
 
+enum class ERayBackendKind
+{
+    None,
+    Vulkan,
+    OpenGLCompute,
+    OpenGLCompatible,
+};
+
+const char* RayBackendName(ERayBackendKind backend);
+
 struct FBackendSelection
 {
-    ERayTracingBackend requested = ERayTracingBackend::Auto;
-    ERayTracingBackend selected = ERayTracingBackend::CompatibleGL33;
-    bool available = false;
-    bool rayTracingEnabled = false;
+    ERayBackendKind selected = ERayBackendKind::None;
     std::string fallbackReason;
+
+    bool IsAvailable() const { return selected != ERayBackendKind::None; }
 };
 
-FBackendSelection SelectRayTracingBackend(
-    ERayTracingBackend requested,
-    const FGraphicsCapabilities& capabilities);
-
-// Session-local diagnostic seam. Different authored requests and different
-// failure reasons each earn one warning; identical repeats stay quiet.
-class FBackendWarningDeduplicator
-{
-public:
-    bool ShouldEmit(const FBackendSelection& selection);
-    void Reset() { emittedKeys_.clear(); }
-    std::size_t EmittedCount() const { return emittedKeys_.size(); }
-
-private:
-    std::unordered_set<std::string> emittedKeys_;
-};
+FBackendSelection SelectRayBackend(ERHIBackend rhi, const FGraphicsCapabilities& capabilities);

@@ -50,13 +50,13 @@ public:
 #endif
     }
     void Clear() { vulkanCreator_ = {}; delegate_.reset(); }
-    std::unique_ptr<IRayTracingBackend> Create(ERayTracingBackend backend, std::string* diagnostic) override {
+    std::unique_ptr<IRayTracingBackend> Create(ERayBackendKind backend, std::string* diagnostic) override {
         if (vulkanCreator_) {
-            if (backend == ERayTracingBackend::ComputeGL43) {
+            if (backend == ERayBackendKind::Vulkan) {
                 if (diagnostic) diagnostic->clear();
                 return vulkanCreator_();
             }
-            if (diagnostic) *diagnostic = "Requested ray-effects backend is unavailable on Vulkan";
+            if (diagnostic) *diagnostic = "OpenGL ray effects are unavailable on Vulkan";
             return {};
         }
         if (delegate_) return delegate_->Create(backend, diagnostic);
@@ -324,7 +324,7 @@ private:
                 request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
             auto shadow=AddShadowDepthPass(graph,frame);
             const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
-            const bool rayShadows=hasRayEffects && request.backendSelection.available && request.backendSelection.rayTracingEnabled &&
+            const bool rayShadows=hasRayEffects && request.backendSelection.IsAvailable() &&
                 request.features.rayTracedShadows && !rayEffects_.IsFailureLatched(request.backendSelection,frame.generation);
             if (rayShadows) shadow={};
             auto scene=AddDepthPrePass(graph,frame);
@@ -441,7 +441,7 @@ private:
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
             return true;
         }
-        const ERayTracingBackend signatureBackend = rayEffects_.ActiveKind() == ERayTracingBackend::Auto
+        const ERayBackendKind signatureBackend = rayEffects_.ActiveKind() == ERayBackendKind::None
             ? request.backendSelection.selected : rayEffects_.ActiveKind();
         const std::uint64_t signature = BuildRenderHistorySignature(
             request.scene, request.features, request.quality, request.internalWidth,
@@ -454,7 +454,6 @@ private:
         glRayRaster.unshadowedDirectTarget.identity=lighting_.UnshadowedDirectTexture();
         rayInputs.rasterLighting = &glRayRaster; rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
-        rayInputs.allowCompatibleFallback = dynamic_cast<FVulkanDevice*>(CurrentDevice()) == nullptr;
         rayInputs.unshadowedDirectResource = lighting_.UnshadowedDirectResource();
         rayInputs.environmentResource = lighting_.EnvironmentResource();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
@@ -462,7 +461,7 @@ private:
         rayInputs.contextGeneration = frame.generation;
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
-        if (rayEffects_.ActiveKind() == ERayTracingBackend::Auto ||
+        if (rayEffects_.ActiveKind() == ERayBackendKind::None ||
             (!frame.rayOutputs.shadowedDirectTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget &&
              !frame.rayOutputs.shadowedDirectResource && !frame.rayOutputs.globalIlluminationResource && !frame.rayOutputs.opticalContributionResource)) {
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
@@ -543,7 +542,7 @@ bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITex
     if (!comparisonDevice_ || !initialized_) { error="final comparison renderer is not initialized"; return false; }
     auto target=FRenderTarget::ExternalTexture(output,comparisonDevice_->ContextGeneration());
     FRenderFeatures features=quality.features; features.rayTracing=false;
-    FBackendSelection backend; backend.rayTracingEnabled=false;
+    const FBackendSelection backend;
     FWorldRenderRequest request{scene,target,features,quality,output.Desc().width,output.Desc().height,backend,BuildRenderPipelinePlan(features)};
     const bool success=executor_->Execute(request);
     PublishStats();
@@ -650,7 +649,7 @@ void FSceneRenderer::Shutdown() noexcept
     executor_->Shutdown();
     comparisonDevice_ = nullptr;
     initialized_ = false;
-    stats_.activeRayBackend = ERayTracingBackend::Auto;
+    stats_.activeRayBackend = ERayBackendKind::None;
     stats_.backendReason.clear();
     PublishStats();
 }
@@ -783,11 +782,12 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     normalized.hardwareRaster = true;
     if (scene.shadingModel != ERenderShadingModel::Phong || quality.depthView) normalized.rayTracing = false;
     FRenderFeatures effective = normalized;
-    if (!backendSelection.rayTracingEnabled) effective.rayTracing = false;
+    if (!backendSelection.IsAvailable()) effective.rayTracing = false;
     const std::vector<ERenderPass> passPlan = BuildRenderPipelinePlan(effective);
-    stats_.activeRayBackend = ERayTracingBackend::Auto;
+    stats_.activeRayBackend = ERayBackendKind::None;
     stats_.backendReason = !normalized.rayTracing ? "Ray tracing master is off" :
-        (!backendSelection.fallbackReason.empty() ? backendSelection.fallbackReason : "No secondary ray effects requested");
+        (!backendSelection.IsAvailable() && !backendSelection.fallbackReason.empty()
+            ? backendSelection.fallbackReason : "No secondary ray effects requested");
     const FRenderQuality sanitizedQuality = SanitizeRenderQuality(quality);
     const FInternalRenderSize internalSize = ResolveInternalRenderSize(frame.targetWidth, frame.targetHeight, sanitizedQuality.ssaa, std::numeric_limits<int>::max());
     if (internalSize.width == 0 || internalSize.height == 0) { finish(false); return; }

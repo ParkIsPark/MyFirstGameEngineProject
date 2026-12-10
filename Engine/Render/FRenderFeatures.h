@@ -2,13 +2,6 @@
 #include <optional>
 #include <algorithm>
 
-enum class ERayTracingBackend
-{
-    Auto,
-    CompatibleGL33,
-    ComputeGL43,
-};
-
 enum class ELegacyRendererOverride
 {
     None,
@@ -25,7 +18,6 @@ struct FRenderFeatures
     bool rayTracedGI = true;
     bool rayTracedReflections = true;
     bool rayTracedTranslucency = true;
-    ERayTracingBackend rayTracingBackend = ERayTracingBackend::Auto;
 };
 
 struct FRenderFeatureOverrides
@@ -33,7 +25,6 @@ struct FRenderFeatureOverrides
     std::optional<int> shadingModel;
     std::optional<bool> shadows, rayTracing, rayTracedShadows, rayTracedGI,
                         rayTracedReflections, rayTracedTranslucency;
-    std::optional<ERayTracingBackend> rayTracingBackend;
 };
 
 struct FResolvedRenderFeatures
@@ -57,7 +48,6 @@ inline FResolvedRenderFeatures ResolveRenderFeatures(
     f.rayTracedGI = overrides.rayTracedGI.value_or(f.rayTracedGI);
     f.rayTracedReflections = overrides.rayTracedReflections.value_or(f.rayTracedReflections);
     f.rayTracedTranslucency = overrides.rayTracedTranslucency.value_or(f.rayTracedTranslucency);
-    f.rayTracingBackend = overrides.rayTracingBackend.value_or(f.rayTracingBackend);
     if (result.shadingModel < 2) f.rayTracing = false;
     return result;
 }

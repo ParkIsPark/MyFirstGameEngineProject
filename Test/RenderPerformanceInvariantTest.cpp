@@ -292,9 +292,9 @@ public:
 class Factory final : public IRayTracingBackendFactory
 {
 public:
-    bool failCompute = false;
-    std::unique_ptr<IRayTracingBackend> Create(ERayTracingBackend kind, std::string*) override
-    { return std::make_unique<AllocationBackend>(!failCompute || kind != ERayTracingBackend::ComputeGL43); }
+    ERayBackendKind failingKind = ERayBackendKind::None;
+    std::unique_ptr<IRayTracingBackend> Create(ERayBackendKind kind, std::string*) override
+    { return std::make_unique<AllocationBackend>(kind != failingKind); }
 };
 class Warnings final : public IRayEffectsWarningSink
 {
@@ -338,34 +338,35 @@ int main()
     }
     Factory factory; Warnings warnings; FRayEffectsScheduler scheduler(factory, warnings);
     FRayEffectInputs inputs; inputs.contextGeneration = 1;
-    FBackendSelection selection; selection.available = true; selection.rayTracingEnabled = true;
-    selection.requested = selection.selected = ERayTracingBackend::CompatibleGL33;
+    FBackendSelection selection{ERayBackendKind::OpenGLCompatible, {}};
     FRayEffectOutputs outputs;
     scheduler.Execute(inputs, selection, outputs);
     Require(scheduler.Stats().factoryCalls == 0 && scheduler.Stats().resourceAllocations == 0 && scheduler.Stats().backendCalls == 0, "RT master off performs no backend work");
     inputs.features.rayTracing = true;
     scheduler.Execute(inputs, selection, outputs);
     Require(scheduler.Stats().resourceAllocations == 1, "first backend allocation is observable");
-    selection.requested = selection.selected = ERayTracingBackend::ComputeGL43;
+    selection.selected = ERayBackendKind::OpenGLCompute;
     scheduler.Execute(inputs, selection, outputs);
     Require(scheduler.Stats().resourceAllocations == 2 && scheduler.Stats().sceneUploads == 2, "ray allocation/upload totals remain cumulative across backend replacement");
     scheduler.Shutdown();
-    factory.failCompute = true;
+    factory.failingKind = ERayBackendKind::Vulkan;
+    selection.selected = ERayBackendKind::Vulkan;
     scheduler.Execute(inputs, selection, outputs);
-    Require(scheduler.Stats().resourceAllocations == 3 && scheduler.ActiveKind() == ERayTracingBackend::Auto &&
+    Require(scheduler.Stats().resourceAllocations == 3 && scheduler.ActiveKind() == ERayBackendKind::None &&
         scheduler.BackendReason().find("deliberate initialization failure") != std::string::npos,
         "failed initialization retains allocation work and meaningful reason");
     inputs.features.rayTracing = false; scheduler.Execute(inputs, selection, outputs);
     inputs.features.rayTracing = true; scheduler.Execute(inputs, selection, outputs);
     Require(scheduler.BackendReason().find("deliberate initialization failure") != std::string::npos,
         "latched failure reason survives RT off/on");
-    selection.requested = ERayTracingBackend::Auto;
+    factory.failingKind = ERayBackendKind::OpenGLCompute;
+    selection.selected = ERayBackendKind::OpenGLCompute;
     scheduler.Execute(inputs, selection, outputs);
-    Require(scheduler.ActiveKind() == ERayTracingBackend::CompatibleGL33 &&
-        scheduler.BackendReason().find("falling back") != std::string::npos, "automatic initialization fallback is observable");
+    Require(scheduler.ActiveKind() == ERayBackendKind::OpenGLCompatible &&
+        scheduler.BackendReason().find("OpenGL 4.3 initialization failed") != std::string::npos, "automatic initialization fallback is observable");
     inputs.features.rayTracing = false; scheduler.Execute(inputs, selection, outputs);
     inputs.features.rayTracing = true; scheduler.Execute(inputs, selection, outputs);
-    Require(scheduler.BackendReason().find("falling back") != std::string::npos,
+    Require(scheduler.BackendReason().find("OpenGL 4.3 initialization failed") != std::string::npos,
         "successful latched fallback reason survives RT off/on");
     std::cout << "RenderPerformanceInvariantTest passed (1/100/1000 shared Actors and scheduler lifetime totals)\n";
 }

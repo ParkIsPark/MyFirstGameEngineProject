@@ -60,7 +60,6 @@ int main()
         ck("T8", "LoadSettings Display/Render/Startup",
            ok && d.windowTitle == "Game X" && d.width == 800 && d.height == 600 &&
            !d.defaultRenderFeatures.rayTracing &&
-           d.defaultRenderFeatures.rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
            d.startupWorld == "Level1");
         std::remove("ini_test.engine.tmp");
     }
@@ -85,13 +84,12 @@ int main()
         const char* path = "ini_test.settings.tmp";
         writeFile(path,
             "# Keep project-owned settings\n[Display]\nTitle = Custom Game\nWidth = 960\nHeight = 540\nVSync = 0\n"
-            "[rEnDeR]\nGISamples = 7\nShadowSamples = 5\nCustomRender = keep\nRayTracing = 0\n"
+            "[rEnDeR]\nGISamples = 7\nShadowSamples = 5\nCustomRender = keep\nRayTracing = 0\nRayTracingBackend = Compute\nraytracingbackend = Compatible\n"
             "[Startup]\nDefaultWorld = OldWorld\nCustomStartup = keep too\n"
             "[Physics]\nGravity = 0 -3 0\n");
         FRenderFeatures features;
         features.rayTracing = true;
         features.rayTracedGI = false;
-        features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
         const bool saved = FProjectDescriptor::SaveProjectSettings(path, "NewWorld", features);
         FIniFile reloaded;
         FProjectDescriptor descriptor;
@@ -103,8 +101,7 @@ int main()
             saved && loaded && rejected && descriptor.startupWorld == "NewWorld" &&
             descriptor.windowTitle == "Custom Game" && descriptor.width == 960 && descriptor.height == 540 &&
             descriptor.defaultRenderFeatures.hardwareRaster && descriptor.defaultRenderFeatures.rayTracing &&
-            !descriptor.defaultRenderFeatures.rayTracedGI &&
-            descriptor.defaultRenderFeatures.rayTracingBackend == ERayTracingBackend::CompatibleGL33 &&
+            !descriptor.defaultRenderFeatures.rayTracedGI && !reloaded.Has("Render", "RayTracingBackend") &&
             reloaded.GetInt("Display", "VSync", -1) == 0 &&
             reloaded.GetInt("Render", "GISamples") == 7 && reloaded.GetInt("Render", "ShadowSamples") == 5 &&
             reloaded.GetString("Render", "CustomRender") == "keep" &&

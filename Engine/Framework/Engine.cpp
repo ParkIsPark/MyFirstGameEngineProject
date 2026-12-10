@@ -126,7 +126,6 @@ bool Engine::Init(int width, int height, const char* title)
     if (!forceOpenGL_) vulkanInitResult_ = EVulkanInitResult::Failed;
 
     cleanupGraphics();
-    backendWarnings_.Reset();
 
     if (!glfwInit())
     {
@@ -199,11 +198,10 @@ bool Engine::Init(int width, int height, const char* title)
     }
     contextGeneration_ = NextContextGeneration();
     SetActiveRenderTargetContextGeneration(contextGeneration_);
-    backendSelection_ = SelectRayTracingBackend(
-        proj_.defaultRenderFeatures.rayTracingBackend, graphicsCapabilities_);
     std::cout << "[Engine] OpenGL " << graphicsCapabilities_.major << "."
               << graphicsCapabilities_.minor << " initialized\n";
     std::cout << "[RHI] effective OpenGL\n";
+    resolveRayTracingBackend();
 
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
     FTaskGraph::Get().Startup(0);
@@ -247,48 +245,8 @@ void Engine::cleanupGraphics()
 
 void Engine::resolveRayTracingBackend()
 {
-    ResolveRayTracingBackend(proj_.defaultRenderFeatures.rayTracingBackend);
-}
-
-const FBackendSelection& Engine::ResolveRayTracingBackend(ERayTracingBackend requested)
-{
-    FBackendSelection next;
-    if (rhiBackend_ == ERHIBackend::Vulkan) {
-        next.requested=requested;
-        if (requested == ERayTracingBackend::CompatibleGL33) {
-            next.selected=ERayTracingBackend::CompatibleGL33;
-            next.fallbackReason="Compatible ray effects are unavailable on Vulkan";
-        } else {
-            next.selected=ERayTracingBackend::ComputeGL43;
-            next.available=next.rayTracingEnabled=true;
-        }
-    }
-#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
-    else {
-        next=SelectRayTracingBackend(requested, graphicsCapabilities_);
-    }
-#endif
-    const bool changed = next.requested != backendSelection_.requested ||
-        next.selected != backendSelection_.selected ||
-        next.available != backendSelection_.available ||
-        next.rayTracingEnabled != backendSelection_.rayTracingEnabled ||
-        next.fallbackReason != backendSelection_.fallbackReason;
-    backendSelection_ = next;
-
-    if (changed)
-    {
-        std::cout << "[Engine] ray backend requested="
-                  << FProjectDescriptor::RayTracingBackendName(backendSelection_.requested)
-                  << " selected="
-                  << FProjectDescriptor::RayTracingBackendName(backendSelection_.selected)
-                  << " available=" << (backendSelection_.available ? "yes" : "no") << "\n";
-    }
-
-    if (backendWarnings_.ShouldEmit(backendSelection_))
-    {
-        std::cerr << "[Engine] warning: " << backendSelection_.fallbackReason << "\n";
-    }
-    return backendSelection_;
+    backendSelection_ = SelectRayBackend(rhiBackend_, graphicsCapabilities_);
+    std::cout << "[Engine] ray backend: " << RayBackendName(backendSelection_.selected) << '\n';
 }
 
 bool Engine::KeyDown(int glfwKey) const
@@ -377,7 +335,6 @@ void Engine::Start(const char* projPath)
                       << " shadows=" << (proj_.defaultRenderFeatures.rayTracedShadows ? "on" : "off")
                       << " gi=" << (proj_.defaultRenderFeatures.rayTracedGI ? "on" : "off")
                       << " reflections=" << (proj_.defaultRenderFeatures.rayTracedReflections ? "on" : "off")
-                      << " backend=" << FProjectDescriptor::RayTracingBackendName(proj_.defaultRenderFeatures.rayTracingBackend)
                       << " startup=" << (proj_.startupWorld.empty() ? "(none)" : proj_.startupWorld)
                       << "\n";
         }
@@ -422,6 +379,7 @@ void Engine::Start(const char* projPath)
             throw std::runtime_error("Vulkan initialization failed: " + error);
         }
         contextGeneration_=vulkanDevice_->ContextGeneration();
+        resolveRayTracingBackend();
         startupBegun_=true; OnStartup();
         BootWorld(projPath ? std::filesystem::absolute(projPath).parent_path().string() : std::filesystem::current_path().string());
         return;
@@ -431,7 +389,6 @@ void Engine::Start(const char* projPath)
     const auto mode = renderThread && renderThread->GetInt() ? ERenderThreadMode::On : ERenderThreadMode::Off;
     GLFWwindow* const renderWindow = window_;
     StartRenderingThread(mode, [renderWindow] { glfwMakeContextCurrent(renderWindow); });
-    resolveRayTracingBackend();
 
     startupBegun_ = true;
     OnStartup();

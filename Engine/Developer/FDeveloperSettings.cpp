@@ -187,7 +187,7 @@ std::string DeveloperLifecycleWarning(const FFeatureDescriptor& feature)
         feature.warning + " Replacement: " + feature.replacement;
 }
 FDeveloperSettingsDescription DescribeDeveloperSettings(
-    const FDeveloperSettings& settings, const FRenderFeatures& features, ERayTracingBackend activeBackend)
+    const FDeveloperSettings& settings, const FRenderFeatures& features, ERayBackendKind activeBackend)
 {
     FDeveloperSettingsDescription result;
     for (const auto& choice : {std::pair<ERHIBackend, const char*>{ERHIBackend::Vulkan, "rhi.vulkan"},
@@ -207,7 +207,7 @@ FDeveloperSettingsDescription DescribeDeveloperSettings(
     if (const auto* feature=LegacyFeature(settings.legacyOverride))
         result.activeWarning=DeveloperLifecycleWarning(*feature);
     if (settings.legacyOverride==ELegacyRendererOverride::None && settings.showExperimentalWarnings && features.rayTracing &&
-        (features.rayTracingBackend==ERayTracingBackend::ComputeGL43 || activeBackend==ERayTracingBackend::ComputeGL43)) {
+        activeBackend==ERayBackendKind::OpenGLCompute) {
         const auto& feature=FFeatureLifecycleRegistry::Require("renderer.rt_compute_gl43");
         result.experimentalWarning=std::string(LifecycleLabel(feature.lifecycle)) + ": " + feature.displayName + " | " + feature.purpose + " " + feature.replacement;
     }

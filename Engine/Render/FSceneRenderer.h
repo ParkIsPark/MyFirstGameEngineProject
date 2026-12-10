@@ -94,7 +94,7 @@ struct FWorldRendererStats
     std::uint64_t rayOutputAllocations = 0;
     std::uint64_t rayDispatches = 0;
     std::uint64_t rayMemoryBarriers = 0;
-    ERayTracingBackend activeRayBackend = ERayTracingBackend::Auto;
+    ERayBackendKind activeRayBackend = ERayBackendKind::None;
     std::string backendReason;
     // Current live ownership, refreshed by Stats(); target is independently
     // owned by the caller and exposes FRenderTarget::OwnedAttachmentCount().
@@ -121,20 +121,13 @@ struct FWorldRendererStats
     std::uint64_t cpuFramebufferUploads = 0;
 };
 
-// GL-free view-model used by both Editor surfaces. Auto in activeRayBackend
-// means no effective effects; requested intent must not advertise success.
+// A failed or disabled ray pass leaves the raster output visible.
 inline std::string DescribeRayTracingStatus(const FRenderFeatures& requested,
                                            const FWorldRendererStats& stats)
 {
-    const auto name = [](ERayTracingBackend backend) {
-        return backend == ERayTracingBackend::ComputeGL43 ? "Compute" :
-            backend == ERayTracingBackend::CompatibleGL33 ? "Compatible" : "Auto";
-    };
-    const bool enabled = requested.rayTracing &&
-        stats.activeRayBackend != ERayTracingBackend::Auto;
-    return std::string("Hardware Raster | RT ") + (enabled ? "On (" : "Disabled (") +
-        (enabled ? name(stats.activeRayBackend) : "raster only") + ") | requested " +
-        (requested.rayTracing ? name(requested.rayTracingBackend) : "Off");
+    if (!requested.rayTracing || stats.activeRayBackend == ERayBackendKind::None)
+        return "Hardware Raster | RT Disabled (raster only)";
+    return std::string("Hardware Raster | RT On (") + RayBackendName(stats.activeRayBackend) + ")";
 }
 
 // Narrow dispatch seam: tests observe one immutable scene extraction and one

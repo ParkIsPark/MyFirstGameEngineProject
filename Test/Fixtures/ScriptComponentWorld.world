@@ -14,7 +14,6 @@ RayTracedShadows = 1
 RayTracedGI = 1
 RayTracedReflections = 1
 RayTracedTranslucency = 1
-RayTracingBackend = Auto
 
 [Camera]
 Position = 0 0 5

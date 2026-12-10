@@ -46,7 +46,7 @@ int main()
     FRenderQuality quality;
     const auto signature = [&] {
         return BuildRenderHistorySignature(scene, features, quality, 80, 60,
-            ERayTracingBackend::CompatibleGL33, 11, 13);
+            ERayBackendKind::OpenGLCompatible, 11, 13);
     };
     const auto original = signature();
     FTemporalSequence sequence;
@@ -60,7 +60,7 @@ int main()
         auto copy = scene;
         mutate(copy);
         assert(BuildRenderHistorySignature(copy, features, quality, 80, 60,
-            ERayTracingBackend::CompatibleGL33, 11, 13) != original);
+            ERayBackendKind::OpenGLCompatible, 11, 13) != original);
     };
     requireChange([](FRenderScene& s) { s.camera.eye.x += 1.0f; });
     requireChange([](FRenderScene& s) { s.camera.fovDegrees += 1.0f; });
@@ -73,21 +73,21 @@ int main()
     requireChange([](FRenderScene& s) { s.pointLights[0].sourceIntensity.x += 1.0f; });
     requireChange([](FRenderScene& s) { s.environment.tint.x += 0.1f; });
     assert(BuildRenderHistorySignature(scene, FRenderFeatures{}, quality, 80, 60,
-        ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
+        ERayBackendKind::OpenGLCompatible, 11, 13) != signature());
     auto changedShadows = features; changedShadows.shadows = !features.shadows;
     assert(BuildRenderHistorySignature(scene, changedShadows, quality, 80, 60,
-        ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
+        ERayBackendKind::OpenGLCompatible, 11, 13) != signature());
     auto changedQuality = quality; ++changedQuality.shadowSamples;
     assert(BuildRenderHistorySignature(scene, features, changedQuality, 80, 60,
-        ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
+        ERayBackendKind::OpenGLCompatible, 11, 13) != signature());
     assert(BuildRenderHistorySignature(scene, features, quality, 81, 60,
-        ERayTracingBackend::CompatibleGL33, 11, 13) != signature());
+        ERayBackendKind::OpenGLCompatible, 11, 13) != signature());
     assert(BuildRenderHistorySignature(scene, features, quality, 80, 60,
-        ERayTracingBackend::ComputeGL43, 11, 13) != signature());
+        ERayBackendKind::OpenGLCompute, 11, 13) != signature());
     assert(BuildRenderHistorySignature(scene, features, quality, 80, 60,
-        ERayTracingBackend::CompatibleGL33, 12, 13) != signature());
+        ERayBackendKind::OpenGLCompatible, 12, 13) != signature());
     assert(BuildRenderHistorySignature(scene, features, quality, 80, 60,
-        ERayTracingBackend::CompatibleGL33, 11, 14) != signature());
+        ERayBackendKind::OpenGLCompatible, 11, 14) != signature());
     const auto beforeStamp = signature();
     std::filesystem::last_write_time(texture,
         std::filesystem::last_write_time(texture) + std::chrono::seconds(2));

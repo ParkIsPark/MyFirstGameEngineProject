@@ -17,8 +17,6 @@ FRenderQuality ReadRenderQuality(
     quality.features.rayTracedGI = ini.GetInt(section, "RayTracedGI", quality.features.rayTracedGI) != 0;
     quality.features.rayTracedReflections = ini.GetInt(section, "RayTracedReflections", quality.features.rayTracedReflections) != 0;
     quality.features.rayTracedTranslucency = ini.GetInt(section, "RayTracedTranslucency", quality.features.rayTracedTranslucency) != 0;
-    const int backend = ini.GetInt(section, "RayTracingBackend", static_cast<int>(quality.features.rayTracingBackend));
-    quality.features.rayTracingBackend = backend >= 0 && backend <= 2 ? static_cast<ERayTracingBackend>(backend) : ERayTracingBackend::Auto;
     quality.ssaa = ini.GetInt(section, "SSAA", quality.ssaa);
     quality.ambientStrength = ini.GetFloat(section, "AmbientStrength", quality.ambientStrength);
     quality.giSamples = ini.GetInt(section, "GISamples", quality.giSamples);
@@ -46,7 +44,6 @@ void WriteRenderQuality(
            << "RayTracedGI = " << quality.features.rayTracedGI << '\n'
            << "RayTracedReflections = " << quality.features.rayTracedReflections << '\n'
            << "RayTracedTranslucency = " << quality.features.rayTracedTranslucency << '\n'
-           << "RayTracingBackend = " << static_cast<int>(quality.features.rayTracingBackend) << '\n'
            << "SSAA = " << quality.ssaa << '\n'
            << "AmbientStrength = " << quality.ambientStrength << '\n'
            << "GISamples = " << quality.giSamples << '\n'

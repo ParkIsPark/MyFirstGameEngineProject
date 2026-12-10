@@ -87,7 +87,7 @@ int main() {
 #endif
         Check(!s.Save(path/"child",[](const std::string&) { throw 1; }), "throwing warning sink cannot escape persistence");
         FRenderFeatures features;
-        auto model=DescribeDeveloperSettings(s,features,ERayTracingBackend::CompatibleGL33);
+        auto model=DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompatible);
         Check(model.legacyChoices.size()==3 && model.legacyChoices[0].label=="None", "explicit None choice");
         Check(model.rhiChoices.size()==2, "RHI choices available");
         for (size_t i=0; i<2; ++i) {
@@ -105,18 +105,18 @@ int main() {
             Check(row.badge=="Deprecated" && row.details.find(registry.deprecatedVersion)!=std::string::npos && row.details.find(registry.replacement)!=std::string::npos && row.details.find(registry.purpose)!=std::string::npos && row.details.find("Removal: none")!=std::string::npos, "all lifecycle details retained");
         }
         s.showDeprecatedFeatures=false;
-        model=DescribeDeveloperSettings(s,features,ERayTracingBackend::CompatibleGL33);
+        model=DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompatible);
         Check(model.legacyChoices.empty() && model.activeWarning.find("CPU Software Rasterizer")!=std::string::npos && model.activeWarning.find("Hardware Rasterizer")!=std::string::npos, "active warning independent of hidden choices/window");
-        s.legacyOverride=ELegacyRendererOverride::None; features.rayTracing=true; features.rayTracingBackend=ERayTracingBackend::ComputeGL43;
-        model=DescribeDeveloperSettings(s,features,ERayTracingBackend::CompatibleGL33);
-        Check(model.activeWarning.empty() && model.experimentalWarning.find(FFeatureLifecycleRegistry::Require("renderer.rt_compute_gl43").displayName)!=std::string::npos, "requested Compute lifecycle warning");
-        features.rayTracingBackend=ERayTracingBackend::Auto;
-        Check(!DescribeDeveloperSettings(s,features,ERayTracingBackend::ComputeGL43).experimentalWarning.empty(), "active Auto Compute warning");
-        Check(DescribeDeveloperSettings(s,features,ERayTracingBackend::CompatibleGL33).experimentalWarning.empty(), "GL33 not experimental");
+        s.legacyOverride=ELegacyRendererOverride::None; features.rayTracing=true;
+        Check(!DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompute).experimentalWarning.empty(),
+            "active OpenGL 4.3 effects carry the experimental badge");
+        Check(DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompatible).experimentalWarning.empty() &&
+            DescribeDeveloperSettings(s,features,ERayBackendKind::Vulkan).experimentalWarning.empty(),
+            "OpenGL 3.3 and Vulkan do not carry the OpenGL 4.3 badge");
         s.showExperimentalWarnings=false;
-        Check(DescribeDeveloperSettings(s,features,ERayTracingBackend::ComputeGL43).experimentalWarning.empty(), "experimental checkbox suppresses badge");
+        Check(DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompute).experimentalWarning.empty(), "experimental checkbox suppresses badge");
         s.showExperimentalWarnings=true; features.rayTracing=false;
-        Check(DescribeDeveloperSettings(s,features,ERayTracingBackend::ComputeGL43).experimentalWarning.empty(), "disabled RT not experimental");
+        Check(DescribeDeveloperSettings(s,features,ERayBackendKind::OpenGLCompute).experimentalWarning.empty(), "disabled RT not experimental");
         Counts cpu,gpu; int normal=0; warnings.clear(); std::vector<ELegacyRendererOverride> selected;
         FDeveloperOverrideController controller([&](ELegacyRendererOverride kind) -> std::unique_ptr<IDeveloperRenderRoute> { selected.push_back(kind); return std::make_unique<Route>(kind==ELegacyRendererOverride::SoftwareRasterizer?cpu:gpu,kind); },sink);
         FDeveloperRenderFrame frame;

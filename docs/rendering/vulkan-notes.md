@@ -134,8 +134,8 @@ V5 checks are included in `Test/RunVulkanSmoke.ps1`.
 
 `UVulkanRayTracingBackend` runs the existing packed ray scene through a Vulkan
 compute pipeline for shadows, reflections, GI and translucent contributions.
-Auto and Compute select this backend on Vulkan. Explicit Compatible disables ray
-effects and records the reason; GL retains its compatible and compute backends.
+The Vulkan RHI selects this backend directly. Initialization failure disables ray
+effects and records the reason. OpenGL continues to choose its ray path from driver capabilities.
 RT off performs no ray backend initialization, allocation, upload, dispatch or
 barrier work. The compute pipeline, its shader, and reconstruction shaders are
 created on first use. Replaced Vulkan buffers are retired after the referencing

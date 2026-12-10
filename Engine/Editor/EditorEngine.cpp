@@ -83,22 +83,6 @@ void EditorEngine::TickEditorObjects(float dt) {
 namespace {
     EditorEngine* gQualityEditor = nullptr;
     const char* kShading[] = { "Flat", "Gouraud", "Phong" };
-    const char* kBackends[] = { "Auto", "Compatible", "Compute" };
-
-    int BackendIndex(ERayTracingBackend backend)
-    {
-        if (backend == ERayTracingBackend::CompatibleGL33) return 1;
-        if (backend == ERayTracingBackend::ComputeGL43) return 2;
-        return 0;
-    }
-
-    ERayTracingBackend BackendFromIndex(int index)
-    {
-        if (index == 1) return ERayTracingBackend::CompatibleGL33;
-        if (index == 2) return ERayTracingBackend::ComputeGL43;
-        return ERayTracingBackend::Auto;
-    }
-
     // Load an image file into a Material's CPU diffuse texture (used by the CPU
     // raster's SampleDiffuse). stb impl is in USkyHDRI.cpp.
     bool LoadMaterialTexture(Material& m, const std::string& path)
@@ -931,9 +915,7 @@ void EditorEngine::DrawRenderSettings()
         const bool anyOverride = overrides.shadingModel.has_value() || overrides.shadows.has_value() ||
             overrides.rayTracing.has_value() || overrides.rayTracedShadows.has_value() ||
             overrides.rayTracedGI.has_value() || overrides.rayTracedReflections.has_value() ||
-            overrides.rayTracedTranslucency.has_value() || overrides.rayTracingBackend.has_value();
-        const bool vulkan = VulkanDevice() != nullptr;
-        const char* backendItems[] = { "Auto", vulkan ? "Compatible (GL only)" : "Compatible", "Compute" };
+            overrides.rayTracedTranslucency.has_value();
         ImGui::PushID("WorldOverrides");
         if (ImGui::CollapsingHeader("World Override (this world only)", anyOverride ? ImGuiTreeNodeFlags_DefaultOpen : 0))
         {
@@ -957,12 +939,7 @@ void EditorEngine::DrawRenderSettings()
         if(ImGui::Checkbox("Override Shading",&shadingOverride)) { if(!playing_) PushUndo(); if(shadingOverride) overrides.shadingModel=playing_ ? base.shadingModel : EditorViewportShading(); else overrides.shadingModel.reset(); }
         int shading=overrides.shadingModel.value_or(base.shadingModel); ImGui::BeginDisabled(!shadingOverride);
         if(ImGui::Combo("Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
-        bool backendOverride=overrides.rayTracingBackend.has_value();
-        if(ImGui::Checkbox("Override Backend",&backendOverride)) { if(!playing_) PushUndo(); if(backendOverride) overrides.rayTracingBackend=base.features.rayTracingBackend; else overrides.rayTracingBackend.reset(); }
-        int worldBackend=BackendIndex(overrides.rayTracingBackend.value_or(base.features.rayTracingBackend)); ImGui::BeginDisabled(!backendOverride);
-        if(ImGui::Combo("Ray Backend",&worldBackend,backendItems,3)) { if(!playing_) PushUndo(); overrides.rayTracingBackend=BackendFromIndex(worldBackend); }
-        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
-        ImGui::EndDisabled();
+
         ImGui::EndDisabled();
         }
         ImGui::PopID();
@@ -985,9 +962,6 @@ void EditorEngine::DrawRenderSettings()
         changed |= ImGui::Checkbox("Ray GI",&rs.features.rayTracedGI);
         changed |= ImGui::Checkbox("Ray Reflections",&rs.features.rayTracedReflections);
         changed |= ImGui::Checkbox("Ray Translucency",&rs.features.rayTracedTranslucency);
-        int profileBackend=BackendIndex(rs.features.rayTracingBackend);
-        if(ImGui::Combo("Ray Backend",&profileBackend,backendItems,3)) { rs.features.rayTracingBackend=BackendFromIndex(profileBackend); changed=true; }
-        if (vulkan && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Compatible disables ray effects on Vulkan.");
 
         if (ImGui::CollapsingHeader("Rasterization", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -1152,12 +1126,7 @@ void EditorEngine::DrawProjectSettings()
         ImGui::Checkbox("Ray-Traced GI", &projectFeatures.rayTracedGI);
         ImGui::Checkbox("Ray-Traced Reflections", &projectFeatures.rayTracedReflections);
         ImGui::Checkbox("Ray-Traced Translucency", &projectFeatures.rayTracedTranslucency);
-        int backend = BackendIndex(projectFeatures.rayTracingBackend);
-        if (ImGui::Combo("Ray Tracing Backend", &backend, kBackends, 3))
-            projectFeatures.rayTracingBackend = BackendFromIndex(backend);
         ImGui::EndDisabled();
-        ImGui::TextDisabled("Requested backend: %s",
-            projectFeatures.rayTracing ? FProjectDescriptor::RayTracingBackendName(projectFeatures.rayTracingBackend) : "Off");
         ImGui::TextWrapped("Current viewport: %s", DescribeRayTracingStatus(
             ResolveRenderFeatures(activeRS().features,activeRS().shadingModel,
                 playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()},
@@ -1270,7 +1239,7 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
         playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, world.GetScene().renderOverrides);
     FRenderFeatures requestFeatures = resolved.features;
     const FBackendSelection& backend =
-        ResolveRayTracingBackend(requestFeatures.rayTracingBackend);
+        RayTracingBackendSelection();
     const FDeveloperRenderFrame developerFrame{&world, &cam, &viewportTarget_,
         &requestFeatures, &frameQuality, &backend, ContextGeneration(), resolved.shadingModel};
     FSceneViewOptions viewOptions;

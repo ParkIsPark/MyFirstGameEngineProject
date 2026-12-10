@@ -57,7 +57,6 @@ public:
 
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
     const FBackendSelection& RayTracingBackendSelection() const { return backendSelection_; }
-    const FBackendSelection& ResolveRayTracingBackend(ERayTracingBackend requested);
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
 
 protected:
@@ -114,7 +113,6 @@ private:
     std::unique_ptr<FOpenGLDevice> screenshotDevice_;
 #endif
     std::uint32_t vulkanValidationMessages_ = 0;
-    FBackendWarningDeduplicator backendWarnings_;
     FGraphicsCapabilities graphicsCapabilities_;
     FBackendSelection backendSelection_;
     std::uint64_t contextGeneration_ = 0;

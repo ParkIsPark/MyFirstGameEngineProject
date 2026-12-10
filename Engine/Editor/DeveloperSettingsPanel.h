@@ -1,5 +1,6 @@
 #pragma once
 #include "../Developer/FDeveloperSettings.h"
+#include "../Render/FGraphicsCapabilities.h"
 #include <vector>
 
 struct FDeveloperLegacyChoice
@@ -28,7 +29,7 @@ struct FDeveloperSettingsDescription
 // This view-model is implemented with the GL-free settings module.
 FDeveloperSettingsDescription DescribeDeveloperSettings(
     const FDeveloperSettings& settings, const FRenderFeatures& features,
-    ERayTracingBackend activeBackend);
+    ERayBackendKind activeBackend);
 bool DrawDeveloperSettingsPanel(bool& open, FDeveloperSettings& settings,
                                const FDeveloperSettingsDescription& description);
 void DrawDeveloperLifecycleBadges(const FDeveloperSettingsDescription& description);

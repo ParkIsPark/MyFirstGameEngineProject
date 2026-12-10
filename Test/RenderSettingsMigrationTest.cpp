@@ -48,8 +48,7 @@ namespace
     bool IsLegacyAllOn(const FRenderFeatures& f)
     {
         return f.hardwareRaster && f.rayTracing && f.rayTracedShadows &&
-               f.rayTracedGI && f.rayTracedReflections && f.rayTracedTranslucency &&
-               f.rayTracingBackend == ERayTracingBackend::Auto;
+               f.rayTracedGI && f.rayTracedReflections && f.rayTracedTranslucency;
     }
 
     FRenderFeatures Effective(const UWorld& world, const FRenderFeatures& defaults = {})
@@ -144,7 +143,6 @@ int main()
             defaults.rayTracedGI = false;
             defaults.rayTracedReflections = false;
             defaults.rayTracedTranslucency = false;
-            defaults.rayTracingBackend = ERayTracingBackend::ComputeGL43;
             std::vector<std::string> warnings;
             FWorldSerializer::SetWarningSink([&](std::string_view message) { warnings.emplace_back(message); });
             std::unique_ptr<UWorld> world(FWorldSerializer::Load(
@@ -155,14 +153,12 @@ int main()
                 !Effective(*world, defaults).rayTracedGI &&
                 !Effective(*world, defaults).rayTracedReflections &&
                 !Effective(*world, defaults).rayTracedTranslucency &&
-                Effective(*world, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
                 warnings.empty();
         }
         Check("malformed legacy world mode tokens preserve caller defaults without migration diagnostic", preserved);
     }
 
-    // Mutation caught: omitting a named field, spelling a backend incorrectly,
-    // writing legacy state, or allowing hardware primary visibility to turn off.
+    // A round trip writes named effects and drops retired settings.
     {
         UWorld source;
         auto& f = source.GetScene().renderOverrides;
@@ -172,7 +168,6 @@ int main()
         f.rayTracedGI = true;
         f.rayTracedReflections = false;
         f.rayTracedTranslucency = false;
-        f.rayTracingBackend = ERayTracingBackend::ComputeGL43;
         const std::string saved = FWorldSerializer::Save(source);
         std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved));
         const auto& got = Effective(*loaded);
@@ -181,10 +176,9 @@ int main()
             saved.find("HardwareRaster = 1") == std::string::npos && saved.find("RayTracing = 1") != std::string::npos &&
             saved.find("RayTracedShadows = 0") != std::string::npos && saved.find("RayTracedGI = 1") != std::string::npos &&
             saved.find("RayTracedReflections = 0") != std::string::npos && saved.find("RayTracedTranslucency = 0") != std::string::npos &&
-            saved.find("RayTracingBackend = Compute") != std::string::npos &&
+            saved.find("RayTracingBackend") == std::string::npos &&
             saved.find("RenderMode") == std::string::npos && got.hardwareRaster && got.rayTracing && !got.rayTracedShadows &&
-            got.rayTracedGI && !got.rayTracedReflections && !got.rayTracedTranslucency &&
-            got.rayTracingBackend == ERayTracingBackend::ComputeGL43);
+            got.rayTracedGI && !got.rayTracedReflections && !got.rayTracedTranslucency);
         Check("format 3 save-load-save is byte stable", loaded && saved == FWorldSerializer::Save(*loaded));
     }
 
@@ -193,7 +187,7 @@ int main()
         std::unique_ptr<UWorld> world(FWorldSerializer::Load(
             "WorldFormat = 3\n\n[World]\nRenderMode = 2\n\n[RenderFeatures]\nRayTracing = 0\nRayTracingBackend = Compatible\n"));
         const auto& f = Effective(*world);
-        Check("format 3 named fields override stray legacy mode", !f.rayTracing && f.rayTracingBackend == ERayTracingBackend::CompatibleGL33);
+        Check("format 3 named fields override stray legacy mode", !f.rayTracing);
     }
 
     // Mutation caught: replacing missing named fields with hard-coded defaults
@@ -205,30 +199,36 @@ int main()
         defaults.rayTracedGI = false;
         defaults.rayTracedReflections = false;
         defaults.rayTracedTranslucency = false;
-        defaults.rayTracingBackend = ERayTracingBackend::ComputeGL43;
         std::unique_ptr<UWorld> absent(FWorldSerializer::Load("WorldFormat = 3\n\n[World]\nShadingModel = 1\n", defaults));
         std::unique_ptr<UWorld> partial(FWorldSerializer::Load(
             "WorldFormat = 3\n\n[RenderFeatures]\nRayTracing = 0\n", defaults));
         Check("caller project defaults seed absent and partial feature fields",
             absent && Effective(*absent, defaults).rayTracing &&
-            Effective(*absent, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43 &&
             partial && !Effective(*partial, defaults).rayTracing &&
             !Effective(*partial, defaults).rayTracedShadows &&
             !Effective(*absent, defaults).rayTracedTranslucency &&
-            !Effective(*partial, defaults).rayTracedTranslucency &&
-            Effective(*partial, defaults).rayTracingBackend == ERayTracingBackend::ComputeGL43);
+            !Effective(*partial, defaults).rayTracedTranslucency);
     }
 
-    // Mutation caught: accepting false mandatory hardware or an unknown backend.
+    // All historical and unrecognized backend tokens are ignored.
     {
         std::vector<std::string> warnings;
         FWorldSerializer::SetWarningSink([&](std::string_view message) { warnings.emplace_back(message); });
-        std::unique_ptr<UWorld> world(FWorldSerializer::Load(
-            "WorldFormat = 3\n\n[RenderFeatures]\nHardwareRaster = 0\nRayTracingBackend = Vulkan\n"));
+        bool ignored = true;
+        for (const char* value : {"Auto", "Compatible", "Compute", "Vulkan"})
+        {
+            const std::string oldWorld = "WorldFormat = 3\n\n[RenderFeatures]\nRayTracing = 1\nRayTracingBackend = " +
+                std::string(value) + "\n";
+            std::unique_ptr<UWorld> world(FWorldSerializer::Load(oldWorld));
+            ignored &= world && Effective(*world).rayTracing &&
+                FWorldSerializer::Save(*world).find("RayTracingBackend") == std::string::npos;
+        }
+        std::unique_ptr<UWorld> badHardware(FWorldSerializer::Load(
+            "WorldFormat = 3\n\n[RenderFeatures]\nHardwareRaster = 0\n"));
         FWorldSerializer::SetWarningSink({});
-        Check("invalid named hardware and backend normalize with warnings",
-            world && Effective(*world).hardwareRaster &&
-            Effective(*world).rayTracingBackend == ERayTracingBackend::Auto && warnings.size() == 2);
+        Check("old world backend keys are ignored, discarded on save and never warned about",
+            ignored && badHardware && Effective(*badHardware).hardwareRaster &&
+            warnings.size() == 1 && warnings.front().find("HardwareRaster") != std::string::npos);
     }
 
     // Mutation caught: legacy Mode winning over named fields, or losing normal
@@ -246,8 +246,7 @@ int main()
         Check("named project settings override legacy mode and preserve boot settings",
             loaded && project.windowTitle == "Project X" && project.width == 900 && project.height == 500 &&
             project.startupWorld == "Maps/Start" && f.hardwareRaster && !f.rayTracing && !f.rayTracedShadows &&
-            f.rayTracedGI && !f.rayTracedReflections && !f.rayTracedTranslucency &&
-            f.rayTracingBackend == ERayTracingBackend::CompatibleGL33);
+            f.rayTracedGI && !f.rayTracedReflections && !f.rayTracedTranslucency);
     }
 
     // Mutation caught: changing any historical project mode mapping.
@@ -285,16 +284,13 @@ int main()
             "[Render]\nHardwareRaster = maybe\nRayTracing = perhaps\nRayTracingBackend = Metal\n");
         FProjectDescriptor project;
         project.defaultRenderFeatures.rayTracing = true;
-        project.defaultRenderFeatures.rayTracingBackend = ERayTracingBackend::ComputeGL43;
         std::ostringstream warning;
         auto* previous = std::cerr.rdbuf(warning.rdbuf());
         project.LoadSettings("render_settings_unknown.tmp");
         std::cerr.rdbuf(previous);
         std::remove("render_settings_unknown.tmp");
-        Check("unknown project backend warns and falls back to Auto while other invalid values retain defaults",
-            project.defaultRenderFeatures.hardwareRaster && project.defaultRenderFeatures.rayTracing &&
-            project.defaultRenderFeatures.rayTracingBackend == ERayTracingBackend::Auto &&
-            warning.str().find("Metal") != std::string::npos && warning.str().find("Auto") != std::string::npos);
+        Check("retired project backend is ignored silently and invalid fields retain defaults",
+            project.defaultRenderFeatures.hardwareRaster && project.defaultRenderFeatures.rayTracing && warning.str().empty());
     }
 
     // Mutation caught: treating an absent optional project field as enabled

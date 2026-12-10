@@ -102,7 +102,7 @@ void GameEngine::RenderViewport(FSceneRenderer& renderer)
     const auto resolved = ResolveRenderFeatures(renderQuality_.features, renderQuality_.shadingModel,
                                                 std::nullopt, scene.renderOverrides);
     auto features=resolved.features;
-    const FBackendSelection& backend = ResolveRayTracingBackend(features.rayTracingBackend);
+    const FBackendSelection& backend = RayTracingBackendSelection();
     renderer.Render(*w, cam, backbufferTarget_, features,
                     renderQuality_, backend, ContextGeneration(), nullptr, resolved.shadingModel);
 }

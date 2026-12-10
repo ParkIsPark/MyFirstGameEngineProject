@@ -5,7 +5,6 @@
 #include <sstream>
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <filesystem>
 #include <vector>
 
@@ -34,15 +33,6 @@ namespace
         return false;
     }
 
-    bool parseBackend(const std::string& value, ERayTracingBackend& result)
-    {
-        const std::string v = lower(trim(value));
-        if (v == "auto")       { result = ERayTracingBackend::Auto; return true; }
-        if (v == "compatible") { result = ERayTracingBackend::CompatibleGL33; return true; }
-        if (v == "compute")    { result = ERayTracingBackend::ComputeGL43; return true; }
-        return false;
-    }
-
     bool applyLegacyMode(const std::string& value, FRenderFeatures& features)
     {
         const std::string mode = lower(trim(value));
@@ -57,7 +47,6 @@ namespace
         features.rayTracedGI = true;
         features.rayTracedReflections = true;
         features.rayTracedTranslucency = true;
-        features.rayTracingBackend = ERayTracingBackend::Auto;
         return true;
     }
 
@@ -78,30 +67,8 @@ namespace
             features.rayTracedReflections = value;
         if (ini.Has(section, "RayTracedTranslucency") && parseBool(ini.GetString(section, "RayTracedTranslucency"), value))
             features.rayTracedTranslucency = value;
-        if (ini.Has(section, "RayTracingBackend"))
-        {
-            ERayTracingBackend backend;
-            if (parseBackend(ini.GetString(section, "RayTracingBackend"), backend))
-                features.rayTracingBackend = backend;
-            else {
-                features.rayTracingBackend = ERayTracingBackend::Auto;
-                std::cerr << "[Project] Unknown RayTracingBackend '"
-                    << ini.GetString(section, "RayTracingBackend") << "'; using Auto\n";
-            }
-        }
         features.hardwareRaster = true;
     }
-}
-
-const char* FProjectDescriptor::RayTracingBackendName(ERayTracingBackend backend)
-{
-    switch (backend)
-    {
-        case ERayTracingBackend::Auto:           return "Auto";
-        case ERayTracingBackend::CompatibleGL33: return "Compatible";
-        case ERayTracingBackend::ComputeGL43:    return "Compute";
-    }
-    return "Auto";
 }
 
 bool FProjectDescriptor::LoadFromFile(const char* path)
@@ -212,6 +179,13 @@ bool FProjectDescriptor::SaveProjectSettings(const char* iniPath,
             const std::size_t eq = text.find('=');
             if (eq == std::string::npos) continue;
             const std::string key = lower(trim(text.substr(0, eq)));
+            if (target == "render" && key == "raytracingbackend")
+            {
+                lines.erase(lines.begin() + i);
+                --i;
+                insertAt = lines.size();
+                continue;
+            }
             for (FSetting& setting : settings)
                 if (key == lower(setting.key))
                 {
@@ -242,7 +216,6 @@ bool FProjectDescriptor::SaveProjectSettings(const char* iniPath,
         {"RayTracedGI", features.rayTracedGI ? "1" : "0"},
         {"RayTracedReflections", features.rayTracedReflections ? "1" : "0"},
         {"RayTracedTranslucency", features.rayTracedTranslucency ? "1" : "0"},
-        {"RayTracingBackend", RayTracingBackendName(features.rayTracingBackend)},
     });
     updateSection("Startup", {{"DefaultWorld", defaultWorld}});
 

@@ -1,7 +1,9 @@
 // Current complete recipe:
 // powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name RenderQualityPersistenceTest
 #include "FIniFile.h"
+#include "FConsoleManager.h"
 #include "FRenderQuality.h"
+#include "FRenderQualityCVars.h"
 #include "FRenderQualitySettings.h"
 
 #include <cassert>
@@ -62,12 +64,28 @@ int main()
 
     // Mutation caught: new keys defaulting to zero or inheriting stale profile state.
     FIniFile old;
-    old.Parse("[Editor]\nSSAA=2\nGISamples=8\n[Game]\nSSAA=1\nGISamples=2\n");
+    old.Parse("[Editor]\nSSAA=2\nRayTracingBackend=2\nRayTracing=1\nGISamples=8\n"
+              "[Game]\nSSAA=1\nRayTracingBackend=1\nRayTracing=0\nGISamples=2\n");
     const FRenderQuality correctedDefaults;
     const FRenderQuality oldEditor = ReadRenderQuality(old, "Editor", correctedDefaults);
     const FRenderQuality oldGame = ReadRenderQuality(old, "Game", correctedDefaults);
     assert(Near(oldEditor.exposureEV, 0.0f) && oldEditor.temporalFrames == 32 && Near(oldEditor.anisotropy, 8.0f));
     assert(Near(oldGame.exposureEV, 0.0f) && oldGame.temporalFrames == 32 && Near(oldGame.anisotropy, 8.0f));
+
+    std::ostringstream migrated;
+    WriteRenderQuality(migrated, "Editor", oldEditor);
+    WriteRenderQuality(migrated, "Game", oldGame);
+    FIniFile reloaded;
+    reloaded.Parse(migrated.str());
+    assert(reloaded.GetInt("Editor", "SSAA", 0) == 2 && reloaded.GetInt("Editor", "GISamples", 0) == 8);
+    assert(reloaded.GetInt("Game", "SSAA", 0) == 1 && reloaded.GetInt("Game", "GISamples", 0) == 2);
+    assert(reloaded.GetBool("Editor", "RayTracing", false) && !reloaded.GetBool("Game", "RayTracing", true));
+    assert(!reloaded.Has("Editor", "RayTracingBackend") && !reloaded.Has("Game", "RayTracingBackend"));
+
+    FRenderQualityCVars::Register("Editor");
+    FRenderQualityCVars::Register("Game");
+    assert(FConsoleManager::Get().FindConsoleVariable("r.Editor.RayTracingBackend") == nullptr);
+    assert(FConsoleManager::Get().FindConsoleVariable("r.Game.RayTracingBackend") == nullptr);
 
     // Mutation caught: Editor and Game taking different clamping paths.
     FIniFile invalid;

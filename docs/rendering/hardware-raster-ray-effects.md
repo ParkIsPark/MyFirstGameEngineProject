@@ -54,16 +54,15 @@ Presentation evaluates `exposed = HDR * exp2(ExposureEV)`, applies the ACES fitt
 
 Use Windows, VS2022 with C++ workload/Windows SDK, C++17, and Win32. Dependency setup is vendored: headers in `include`, libraries in `lib`, runtime DLLs beside the executable in `bin`, and upstream Lua 5.4.9 in `ThirdParty/Lua`. No dependency download is part of the build; a suitable graphics driver is still required.
 
-`Engine::Init` tries OpenGL 4.3 compatibility and then 3.3 compatibility, initializes GLEW after making the context current, probes the actual version/entry points and establishes a context-generation identity. Below 3.3 is fatal. Hardware geometry/G-buffer, raster lighting/composite and the Compatible ray backend use GLSL 330. Compute uses GLSL 430, SSBOs and image outputs on a capable context.
+`Engine::Init` tries OpenGL 4.3 compatibility and then 3.3 compatibility, initializes GLEW after making the context current, probes the actual version/entry points and establishes a context-generation identity. Below 3.3 is fatal. Hardware geometry, G-buffer, raster lighting, composition, and the OpenGL 3.3 ray path use GLSL 330. The OpenGL 4.3 ray path uses GLSL 430, SSBOs and image outputs.
 
-| Request | Selected behavior | Failure behavior |
-|---|---|---|
-| RT master off | Raster only; no ray pass | No ray factory/init/allocation/upload/draw/dispatch/barrier work. Already cached ray resources may remain owned until switch/shutdown. |
-| RT on / Auto | ComputeGL43 when version, Compute/SSBO support and all required entry points pass; otherwise CompatibleGL33 | Capability fallback records a reason. Compute initialization failure tries Compatible once and latches the successful fallback. |
-| RT on / Compatible | CompatibleGL33 fragment pass, even on a capable 4.3 driver | Failed initialization disables ray effects for that request and retains raster output. |
-| RT on / Compute | ComputeGL43 | Ineligible or failed initialization disables ray effects; forced Compute does not fall back to Compatible. |
+| Runtime route | Ray behavior |
+|---|---|
+| RT off | No ray backend initialization, allocation, upload, draw, dispatch, or synchronization. |
+| Vulkan | Uses `UVulkanRayTracingBackend`. If initialization fails, raster rendering continues. |
+| OpenGL | Uses the OpenGL 4.3 path when driver capabilities and the required entry points are present, with OpenGL 3.3 fragments otherwise. An initialization failure on the OpenGL 4.3 path tries OpenGL 3.3 once. |
 
-A recoverable backend upload/draw failure clears that frame's secondary outputs, keeps raster output, records a reason and retries next frame. The scheduler deduplicates warnings. A backend being allocated is not proof it contributed to the current frame: inspect effective backend, reason and call/draw/dispatch deltas. `activeRayBackend=Auto` represents no active ray execution for the current raster-only/disabled frame, not an unresolved capability choice.
+A recoverable backend upload/draw failure clears that frame's secondary outputs, keeps raster output, records a reason and retries next frame. The scheduler deduplicates warnings. A backend being allocated is not proof it contributed to the current frame: inspect effective backend, reason and call/draw/dispatch deltas. `activeRayBackend=None` identifies a raster-only frame or a frame where ray effects failed.
 
 ## Editor and Game call stacks
 
@@ -71,10 +70,10 @@ Context and capability setup precede either route:
 
 ```text
 Template/main.cpp or Test/main.cpp
-  -> Engine::Init
-     -> GLFW compatibility context (4.3 preferred, 3.3 fallback)
-     -> make current -> glewInit -> ProbeGraphicsCapabilities
-     -> context generation -> SelectRayTracingBackend
+  -> Engine::Init -> choose RHI and create the GLFW window
+     -> OpenGL: compatibility context -> glewInit -> ProbeGraphicsCapabilities -> SelectRayBackend
+  -> Engine::Start
+     -> Vulkan: initialize the Vulkan device -> SelectRayBackend
 ```
 
 The Editor route uses an offscreen texture destination:
@@ -84,7 +83,7 @@ Engine::Run (Editor role) -> EditorEngine::OnStartup
   -> worldRenderer_.Init + local Developer Settings + editor world load/build
 frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
   -> choose ActiveWorld and Editor/PIE quality -> update camera
-  -> viewportTarget_.Resize -> ResolveRayTracingBackend
+  -> viewportTarget_.Resize -> RayTracingBackendSelection() (read the startup selection)
   -> Developer override controller (None -> normal callback)
   -> FSceneRenderer::Render
      -> ExtractRenderScene (one immutable snapshot)
@@ -99,7 +98,7 @@ frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
         -> RasterLighting: URasterLightingPass::Render
         -> close command list before the direct-GL ray backend
         -> optional RayTracedEffects: FRayEffectsScheduler::Execute
-           -> factory -> GL33 fragment or GL43 Compute secondary backend
+           -> factory -> Vulkan or the capability-selected OpenGL ray backend
            -> URayEffectsReconstruction::Reconstruct
         -> Composite: new command list -> UHybridPresentationPass::CompositeHDR
         -> close command list -> Present -> target
@@ -122,7 +121,7 @@ Template Game main or Editor executable --game <world>
         -> FWorldSerializer -> script subsystem -> UWorld::BeginPlay
 frame -> world Tick -> GameEngine::Render -> FGameViewportClient::Draw
   -> camera/frustum + backbufferTarget_.Resize
-  -> ResolveRayTracingBackend(world named features)
+  -> RayTracingBackendSelection() from the active RHI
   -> FSceneRenderer::Render -> same extraction/planner/cache/G-buffer/
      raster lighting/optional scheduler/backend/composite chain above
   -> default framebuffer -> swap
@@ -169,7 +168,7 @@ The reset-on-change history signature covers output/internal dimensions; camera 
 
 Clear glass uses `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`. The absorption conversion is `sigmaA=-log(clamp(color,.0001,1))/max(distance,.0001)` and `Beer=exp(-sigmaA*travelledDistance)`. Transport supports one closed-volume entry, same-instance/material exit search, one continuation hit/environment miss, Schlick Fresnel, and Snell refraction. Exit-boundary total internal reflection continues inside that same volume for at most four surface encounters, accumulating Beer distance, rather than substituting the unrelated camera-side entry reflection. An open/malformed volume or exhausted bounded search falls back to reflection and emits the existing deduplicated diagnostic. Transmissive shadows apply Fresnel and Beer attenuation without bending the shadow ray. Masked/general alpha blending, sorting, nested dielectrics, recursive mirrors, rough/frosted optics, metallic PBR, and caustics are out of scope.
 
-`Legacy Mirror` is the transitional compatibility scalar `mirrorFactor`; a value of 1 replaces local light when ray reflections are available. Clear glass does not overload it. When the requested ray backend is unavailable or a pass fails, mirror and glass weights fall back to local 1 / mirror 0 / transmission 0, shadow falls back to raster direct, and GI/optical outputs are neutral. No optional failure may blacken or remove the raster surface.
+`Legacy Mirror` is the transitional compatibility scalar `mirrorFactor`; a value of 1 replaces local light when ray reflections are available. Clear glass does not overload it. When the ray backend is unavailable or a pass fails, mirror and glass weights fall back to local 1 / mirror 0 / transmission 0, shadow falls back to raster direct, and GI/optical outputs are neutral. No optional failure may blacken or remove the raster surface.
 
 Defaults and accepted ranges are:
 
@@ -207,7 +206,7 @@ With `r.RenderThread=1`, `gameThreadMs`, `renderThreadMs`, and `overlapMs` descr
 | `cpuFramebufferGenerations`, `cpuReadbacks`, `cpuFramebufferUploads` | Zero in every normal hardware frame. |
 | `activeRayBackend`, `backendReason` | Effective backend and selected/fallback/disable/failure explanation. |
 
-`--render-performance-selftest` uses real OpenGL and production FSceneRenderer, tests 1/100/1000 shared cubes, raster/Compatible/Auto routes, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
+`--render-performance-selftest` uses real OpenGL and production FSceneRenderer, tests 1/100/1000 shared cubes, raster and both OpenGL ray paths, off-after-on, ineligible backend, three BeginPlay/EndPlay cycles for each backend, repeated 64x64 -> 96x64 -> 64x64 targets, shutdown and restart. It also runs bounded production Editor and Game hooks with RT off/on, isolating local settings in a temporary directory. After warm-up, 100 size-stable frames must add zero ray GL allocations, buffer/texture uploads, or reconstruction allocations. Stable live counts with all effects and a textured/HDRI scene are geometry 1, G-buffer textures 9 + FBO 1, material texture 1, HDRI 1, raster outputs 2 + FBO 1, hybrid HDR 1 + FBO 1, ray output textures 3, reconstruction textures 8 + FBO 1, BLAS 1, target attachments 3. These are structural ownership invariants, not a GPU byte-memory or timing benchmark.
 
 From repository root after `Engine.sln Debug|Win32`:
 
@@ -229,7 +228,7 @@ Standalone tests own their own main and are outside Test.vcxproj. The runner doc
 
 The ray gate injects real initialization, output-allocation and scene-upload failures in both implementations. Actual-work totals rise before rollback; committed revision/upload counters and prior live outputs remain unchanged. Retry records a second attempt and commits once. With a valid owning context, created/deleted name totals balance after shutdown, including retired scheduler backends. `liveRayBLAS` describes successfully committed GPU scene residency, not a CPU-packed candidate waiting for upload.
 
-For startup failures check the actual GL version/capability diagnostic, GPU driver and DLLs beside the executable. The Editor status bar and viewport show the effective RT backend (or Disabled/raster only) separately from the requested selection. The viewport persistently displays `backendReason`; the status bar also exposes it as a tooltip. Unsupported explicit selection, initialization failure/fallback, and effect-pass failure remain visible even after one-time logging is suppressed. A retained initialized backend with a failed effect pass is not advertised as RT On; a successful retry restores its effective label. UI reflects the last completed frame. Unknown project `RayTracingBackend` values warn and fall back to Auto, matching world loading. Explicit Compatible is a useful 3.3 diagnostic even on a 4.3 machine. For black output verify positive target size, current generation, camera orientation and G-buffer gate; then run raster and ray gates separately. A missing HDRI/material texture reports its own upload diagnostic. Long Windows build paths can exceed MSVC limits; generate verification projects under a short temporary parent.
+For startup failures check the active RHI, the actual GL version when using OpenGL, the driver, and the DLLs beside the executable. The Editor reports the effective backend for the last completed frame. The viewport and status bar expose `backendReason` for initialization, fallback and effect-pass failures. A successful retry restores the effective backend label. World, project and quality-profile readers ignore the retired `RayTracingBackend` key without warnings. Saved settings omit it. For black output verify positive target size, current generation, camera orientation and the G-buffer gate, then run raster and ray gates separately. A missing HDRI or material texture reports its own upload diagnostic. Long Windows build paths can exceed MSVC limits. Generate verification projects under a short temporary parent.
 
 Upload paths isolate the caller's unpack PBO and all baseline alignment/row/image/skip layout fields, restoring them on success and failure. Lighting uploads use a captured texture unit, never an uncaptured caller unit 10+. Render-target allocation and Begin/End preserve distinct read/draw framebuffer bindings. Compatible effect FBOs select `GL_NONE` for reading before completeness checks, including GI-only and reflection-only masks. The ray gate enforces the GL3.3 read-buffer rule on actual FBOs even when the driver implements a newer relaxed rule, and exercises hostile-state allocation, refresh, resize, rollback and exact uploaded texels. This is not a claim of testing on a physical 3.3-only driver.
 

@@ -74,7 +74,7 @@ void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
 std::uint64_t BuildRenderHistorySignature(
     const FRenderScene& scene, const FRenderFeatures& features,
     const FRenderQuality& quality, int internalWidth, int internalHeight,
-    ERayTracingBackend backend, std::uint64_t contextGeneration,
+    ERayBackendKind backend, std::uint64_t contextGeneration,
     std::uint64_t environmentRevision)
 {
     FExactHasher hash;
@@ -118,7 +118,6 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Scalar(features.shadows);
     hash.Scalar(features.rayTracedShadows); hash.Scalar(features.rayTracedGI);
     hash.Scalar(features.rayTracedReflections); hash.Scalar(features.rayTracedTranslucency);
-    hash.Scalar(features.rayTracingBackend);
     hash.Scalar(quality.ssaa); hash.Float(quality.ambientStrength);
     hash.Scalar(quality.giSamples); hash.Scalar(quality.giBounces);
     hash.Float(quality.giStrength); hash.Float(quality.reflStrength);

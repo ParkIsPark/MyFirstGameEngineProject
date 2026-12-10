@@ -301,7 +301,8 @@ void CheckHiddenActorsAndDepthPlan()
                 "all hidden point lights use the existing no-light fallback");
         options.hiddenActors.erase(visiblePoint);
     }
-    features.rayTracing = true; backend.rayTracingEnabled = true;
+    features.rayTracing = true;
+    backend.selected = ERayBackendKind::Vulkan;
     Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options,0), "Flat render request");
     Require(!observed->features.rayTracing &&
             std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(),
@@ -380,16 +381,12 @@ void CheckSceneExtractionAndRouting()
     features.rayTracedShadows = false;
     features.rayTracedGI = true;
     features.rayTracedReflections = false;
-    features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
     FRenderQuality quality;
     quality.ssaa = 2;
     quality.ambientStrength = 0.35f;
     quality.giSamples = 17;
     FBackendSelection backend;
-    backend.requested = ERayTracingBackend::CompatibleGL33;
-    backend.selected = ERayTracingBackend::CompatibleGL33;
-    backend.available = true;
-    backend.rayTracingEnabled = true;
+    backend.selected = ERayBackendKind::OpenGLCompatible;
 
     assert(renderer.Render(world, camera, target, features, quality, backend, 0, nullptr, 1));
     assert(observed->calls == 1);
@@ -403,7 +400,7 @@ void CheckSceneExtractionAndRouting()
     assert(!observed->features.rayTracedReflections);
     assert(observed->quality.ssaa == 2 && Near(observed->quality.ambientStrength, 0.35f));
     assert(observed->quality.giSamples == 17);
-    assert(observed->backend.available && observed->backend.rayTracingEnabled);
+    assert(observed->backend.IsAvailable());
     assert(observed->plan == std::vector<ERenderPass>({
         ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
@@ -468,8 +465,6 @@ void CheckDefaultLightAndTargetValidation()
     features.rayTracedTranslucency = false;
     FRenderQuality quality;
     FBackendSelection backend;
-    backend.available = true;
-    backend.rayTracingEnabled = true;
 
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(320, 200, 7);
     assert(target.IsValidForContext(7));
@@ -537,32 +532,21 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
     FRenderTarget target = FRenderTarget::DefaultFramebuffer(64, 64, 3);
     FRenderFeatures features;
     features.rayTracing = true;
-    features.rayTracingBackend = ERayTracingBackend::ComputeGL43;
     FRenderQuality quality;
 
     FBackendSelection unavailableCompute;
-    unavailableCompute.requested = ERayTracingBackend::ComputeGL43;
-    unavailableCompute.selected = ERayTracingBackend::ComputeGL43;
-    unavailableCompute.available = false;
-    unavailableCompute.rayTracingEnabled = false;
+    unavailableCompute.fallbackReason = "injected unavailable ray backend";
     assert(renderer.Render(world, world.GetCamera(), target, features, quality,
                            unavailableCompute));
     assert(observed->calls == 1);
-    assert(observed->backend.requested == ERayTracingBackend::ComputeGL43);
-    assert(observed->features.rayTracingBackend == ERayTracingBackend::ComputeGL43);
     assert(observed->features.rayTracing); // authored request is preserved; plan is session-effective
     assert(observed->plan.size() == 4);
 
-    features.rayTracingBackend = ERayTracingBackend::CompatibleGL33;
     FBackendSelection compatible;
-    compatible.requested = ERayTracingBackend::CompatibleGL33;
-    compatible.selected = ERayTracingBackend::CompatibleGL33;
-    compatible.available = true;
-    compatible.rayTracingEnabled = true;
+    compatible.selected = ERayBackendKind::OpenGLCompatible;
     assert(renderer.Render(world, world.GetCamera(), target, features, quality,
                            compatible));
     assert(observed->calls == 2);
-    assert(observed->backend.requested == ERayTracingBackend::CompatibleGL33);
     assert(observed->features.rayTracing);
     assert(observed->plan.size() == 5);
     assert(observed->plan[3] == ERenderPass::RayTracedEffects);

@@ -28,11 +28,7 @@ The editor provides an Outliner, Details, Content Browser and viewport. Click to
 
 The toolbar offers Flat/Gouraud/Phong shading and named ray features. Hardware raster primary visibility is mandatory. RT master off plans no ray pass and performs no ray factory, initialization, allocation, upload, draw, dispatch, or barrier work. RT master on adds only selected secondary effects.
 
-| Backend | Behavior |
-|---|---|
-| Auto | Compute on a capable 4.3 context; otherwise Compatible with a recorded reason. Compute initialization failure falls back to Compatible. |
-| Compatible | Explicit OpenGL 3.3 fragment backend, even on a 4.3-capable driver. |
-| Compute | Requires the 4.3 Compute/SSBO entry points. Unavailable or failed initialization disables ray effects and retains raster output; forced Compute does not silently select Compatible. |
+Ray effects follow the active RHI. Vulkan uses its Vulkan ray-effects pipeline. The deprecated OpenGL diagnostic RHI uses its OpenGL 4.3 path when supported and otherwise uses its OpenGL 3.3 fragment path. A failure to initialize the OpenGL 4.3 path also falls back to the fragment path. If ray effects are unavailable, raster rendering continues. Existing worlds and project files can still be opened with their old backend key present.
 
 Materials support diffuse/specular/emissive values, shininess, diffuse textures and component UV tiling. Multiple inverse-square point lights and environment/HDRI contribute in linear HDR. **Legacy Mirror** is a transitional compatibility control for perfect ray reflection. Clear glass instead uses Unreal-familiar `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`; it is closed-volume dielectric transport, not general alpha blending. The mesh cache is keyed by immutable asset identity and explicit geometry revision: 1, 100 or 1000 Actors sharing one cube upload one geometry, then submit one indexed draw per cube. Unchanged frames and transform edits never reupload its vertices or indices. Editing geometry requires `MarkGeometryDirty`/`FinalizeGeometry`.
 

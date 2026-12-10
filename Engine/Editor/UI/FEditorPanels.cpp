@@ -147,9 +147,6 @@ const char* AssetGlyph(const std::string& type) {
     if(type == "Script") return u8"\ue0c3"; if(type == "HDRI") return u8"\ue178";
     return u8"\ue0d7";
 }
-const char* kBackends[] = { "Auto", "Compatible", "Compute" };
-int BackendIndex(ERayTracingBackend b) { return b == ERayTracingBackend::CompatibleGL33 ? 1 : b == ERayTracingBackend::ComputeGL43 ? 2 : 0; }
-ERayTracingBackend BackendFromIndex(int i) { return i == 1 ? ERayTracingBackend::CompatibleGL33 : i == 2 ? ERayTracingBackend::ComputeGL43 : ERayTracingBackend::Auto; }
 }
 void EditorEngine::DrawMenuBar()
 {
@@ -291,7 +288,6 @@ void EditorEngine::DrawToolbar()
     features.rayTracedGI = worldOverrides.rayTracedGI.value_or(features.rayTracedGI);
     features.rayTracedReflections = worldOverrides.rayTracedReflections.value_or(features.rayTracedReflections);
     features.rayTracedTranslucency = worldOverrides.rayTracedTranslucency.value_or(features.rayTracedTranslucency);
-    features.rayTracingBackend = worldOverrides.rayTracingBackend.value_or(features.rayTracingBackend);
     auto editBool = [&](const char* label, bool& value, std::optional<bool>& overrideValue, bool& profileValue) {
         bool edited=value;
         ImGui::BeginDisabled(playing_ && overrideValue.has_value());
@@ -309,8 +305,8 @@ void EditorEngine::DrawToolbar()
     ImGui::SameLine();
     const bool rtOverride = worldOverrides.rayTracing.has_value() || worldOverrides.rayTracedShadows.has_value() ||
         worldOverrides.rayTracedGI.has_value() || worldOverrides.rayTracedReflections.has_value() ||
-        worldOverrides.rayTracedTranslucency.has_value() || worldOverrides.rayTracingBackend.has_value();
-    char rtLabel[80]; std::snprintf(rtLabel, sizeof(rtLabel), "Ray Tracing%s \xc2\xb7 %s", rtOverride ? " *" : "", features.rayTracing ? kBackends[BackendIndex(features.rayTracingBackend)] : "Off");
+        worldOverrides.rayTracedTranslucency.has_value();
+    char rtLabel[80]; std::snprintf(rtLabel, sizeof(rtLabel), "Ray Tracing%s \xc2\xb7 %s", rtOverride ? " *" : "", features.rayTracing ? "On" : "Off");
     const int effectiveShading=worldOverrides.shadingModel.value_or(sm);
     ImGui::BeginDisabled(effectiveShading < 2);
     if (ImGui::Button(rtLabel, ImVec2(0,28))) ImGui::OpenPopup("RayTracingMenu");
@@ -330,16 +326,7 @@ void EditorEngine::DrawToolbar()
         editBool("Global Illumination",features.rayTracedGI,worldOverrides.rayTracedGI,toolbarProfile.features.rayTracedGI);
         editBool("Reflections",features.rayTracedReflections,worldOverrides.rayTracedReflections,toolbarProfile.features.rayTracedReflections);
         editBool("Ray-Traced Translucency",features.rayTracedTranslucency,worldOverrides.rayTracedTranslucency,toolbarProfile.features.rayTracedTranslucency); ImGui::Unindent();
-        ImGui::TextDisabled("Backend"); ImGui::SameLine();
-        int backend = BackendIndex(features.rayTracingBackend);
-        ImGui::BeginDisabled(playing_ && worldOverrides.rayTracingBackend.has_value());
-        const bool backendChanged=EditorWidgets::Segmented("RTBackend", kBackends, 3, &backend);
-        ImGui::EndDisabled();
-        if (backendChanged) {
-            if(worldOverrides.rayTracingBackend) { PushUndo(); worldOverrides.rayTracingBackend=BackendFromIndex(backend); }
-            else { toolbarProfile.features.rayTracingBackend=BackendFromIndex(backend); FRenderQualityCVars::Write("Editor",toolbarProfile); SaveRenderSettings(); }
-        }
-        if(worldOverrides.rayTracingBackend && ImGui::IsItemHovered()) ImGui::SetTooltip("World override active");
+        ImGui::TextDisabled("Ray backend: %s", RayBackendName(RayTracingBackendSelection().selected));
         ImGui::EndDisabled(); ImGui::EndDisabled();
         ImGui::Separator(); if (ImGui::MenuItem("Render Settings...")) showRenderSettings_ = true;
         ImGui::EndPopup();
@@ -602,7 +589,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
         const FRenderFeatures features = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
             playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides).features;
         const bool available = features.rayTracing && features.rayTracedTranslucency &&
-            uiStats_.activeRayBackend != ERayTracingBackend::Auto;
+            uiStats_.activeRayBackend != ERayBackendKind::None;
         if (!available && MatchesDetail("Ray-traced translucency"))
             ImGui::TextColored(ImVec4(0.88f, 0.66f, 0.35f, 1.0f),
                 "Ray-traced translucency unavailable: using safe opaque/local fallback.");

@@ -71,8 +71,7 @@ try {
         $output=Get-Content -LiteralPath $log -Raw
         if($code -eq 0 -and $output -match '(?m)^SKIP:') {Write-Host "ray counters $device SKIP"; continue}
         if($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
-           $output -notmatch '\[Vulkan ray counters\] Compatible disabled dispatch=0 reason=Compatible ray effects are unavailable on Vulkan' -or
-           $output -notmatch '\[Vulkan ray counters\] PASS off-frames=120 instances=100 blas=1 after-edit=2 dispatches=8 validation=0')
+           $output -notmatch '\[Vulkan ray counters\] PASS off-frames=120 instances=100 blas=1 after-edit=2 dispatches=8 validation=0 off-dispatches=0 backend=Vulkan')
             {throw "ray counters $device failed; see $log"}
         Write-Host "ray counters $device PASS"
     }

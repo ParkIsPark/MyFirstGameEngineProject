@@ -87,29 +87,6 @@ void CheckEachRayEffectSchedulesOnePass()
     RequirePlan(allEffects, withRayEffects);
 }
 
-void CheckBackendDoesNotAffectOrdering()
-{
-    const std::vector<ERenderPass> expected = {
-        ERenderPass::DepthPrePass,
-        ERenderPass::HardwareGBuffer,
-        ERenderPass::RasterLighting,
-        ERenderPass::RayTracedEffects,
-        ERenderPass::Composite,
-    };
-
-    for (const ERayTracingBackend backend : {
-             ERayTracingBackend::Auto,
-             ERayTracingBackend::CompatibleGL33,
-             ERayTracingBackend::ComputeGL43,
-         })
-    {
-        FRenderFeatures features;
-        features.rayTracing = true;
-        features.rayTracingBackend = backend;
-        assert(BuildRenderPipelinePlan(features) == expected);
-    }
-}
-
 void CheckPlansAreFreshAndDeterministic()
 {
     FRenderFeatures features;
@@ -128,7 +105,6 @@ int main()
 {
     CheckRasterOnlyPlans();
     CheckEachRayEffectSchedulesOnePass();
-    CheckBackendDoesNotAffectOrdering();
     CheckPlansAreFreshAndDeterministic();
     std::cout << "RenderPipelinePlanTest passed\n";
     return 0;

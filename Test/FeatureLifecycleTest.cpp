@@ -58,13 +58,13 @@ void CheckExactRegistrationsAndOrder()
         },
         {
             "renderer.rt_compute_gl43",
-            "OpenGL 4.3 Compute RT",
+            "OpenGL 4.3 Ray Effects",
             EFeatureLifecycle::Experimental,
             "2.0",
             "",
-            "Use renderer.ray_traced_effects with the Compatible path when OpenGL 4.3 Compute is unavailable.",
+            "Ray effects use OpenGL 3.3 when the OpenGL 4.3 path is unavailable.",
             EFeatureRemovalPolicy::None,
-            "Accelerates ray-traced effects with OpenGL 4.3 Compute.",
+            "Accelerates ray-traced effects on capable OpenGL 4.3 drivers.",
             "",
         },
         {

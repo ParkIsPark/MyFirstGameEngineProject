@@ -1,6 +1,6 @@
 // Current complete recipe: powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name RayEffectsSchedulingTest
 // Prerequisite: Engine.sln Debug|Win32. Older direct compile examples follow.
-// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./include -I./Engine/Render -I./Engine/Core Test/RayEffectsSchedulingTest.cpp Engine/Render/IRayTracingBackend.cpp -o RayEffectsSchedulingTest.exe; if ($LASTEXITCODE -eq 0) { .\RayEffectsSchedulingTest.exe }
+// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./include -I./Engine/Render -I./Engine/RHI -I./Engine/Core -I./Engine/Mesh Test/RayEffectsSchedulingTest.cpp Engine/Render/FGraphicsCapabilities.cpp Engine/Render/IRayTracingBackend.cpp -o RayEffectsSchedulingTest.exe; if ($LASTEXITCODE -eq 0) { .\RayEffectsSchedulingTest.exe }
 #include "IRayTracingBackend.h"
 #include "FSceneRenderer.h"
 
@@ -64,6 +64,7 @@ public:
     int calls = 0;
     int compatibleCreates = 0;
     int computeCreates = 0;
+    int vulkanCreates = 0;
     int initCalls = 0;
     int renderCalls = 0;
     bool computeAvailable = false;
@@ -73,11 +74,11 @@ public:
     FRenderFeatures observed;
     std::vector<std::string> sceneWarnings;
 
-    std::unique_ptr<IRayTracingBackend> Create(ERayTracingBackend backend,
+    std::unique_ptr<IRayTracingBackend> Create(ERayBackendKind backend,
                                                std::string* diagnostic) override
     {
         ++calls;
-        if (backend == ERayTracingBackend::ComputeGL43)
+        if (backend == ERayBackendKind::OpenGLCompute)
         {
             ++computeCreates;
             if (!computeAvailable)
@@ -85,6 +86,12 @@ public:
                 if (diagnostic) *diagnostic = "Compute backend is not implemented";
                 return {};
             }
+        }
+        else if (backend == ERayBackendKind::Vulkan)
+        {
+            ++vulkanCreates;
+            if (diagnostic) *diagnostic = "injected Vulkan initialization failure";
+            return {};
         }
         else ++compatibleCreates;
         auto result = std::make_unique<FFakeBackend>();
@@ -105,18 +112,6 @@ public:
     void Warn(const std::string& warning) override { messages.push_back(warning); }
     std::vector<std::string> messages;
 };
-
-FBackendSelection Selection(ERayTracingBackend requested,
-                            ERayTracingBackend selected,
-                            bool enabled = true)
-{
-    FBackendSelection result;
-    result.requested = requested;
-    result.selected = selected;
-    result.available = enabled;
-    result.rayTracingEnabled = enabled;
-    return result;
-}
 
 FRayEffectInputs Inputs(const FRenderFeatures& features)
 {
@@ -166,16 +161,14 @@ void CheckNoWorkCombinations()
     features.rayTracedTranslucency = true;
     SeedNonNeutralOutputs(outputs);
     assert(scheduler.Execute(Inputs(features),
-        Selection(ERayTracingBackend::CompatibleGL33,
-                  ERayTracingBackend::CompatibleGL33), outputs));
+        FBackendSelection{ERayBackendKind::OpenGLCompatible, {}}, outputs));
 
     features.rayTracing = true;
     features.rayTracedShadows = features.rayTracedGI =
         features.rayTracedReflections = false;
     features.rayTracedTranslucency = false;
     assert(scheduler.Execute(Inputs(features),
-        Selection(ERayTracingBackend::CompatibleGL33,
-                  ERayTracingBackend::CompatibleGL33), outputs));
+        FBackendSelection{ERayBackendKind::OpenGLCompatible, {}}, outputs));
 
     assert(factory.calls == 0);
     assert(factory.initCalls == 0);
@@ -205,8 +198,7 @@ void CheckExactChildMasksUseOneCall()
         features.rayTracedTranslucency = mask[3];
         FRayEffectOutputs outputs;
         assert(scheduler.Execute(Inputs(features),
-            Selection(ERayTracingBackend::CompatibleGL33,
-                      ERayTracingBackend::CompatibleGL33), outputs));
+            FBackendSelection{ERayBackendKind::OpenGLCompatible, {}}, outputs));
         assert(factory.calls == 1);
         assert(factory.initCalls == 1);
         assert(factory.renderCalls == 1);
@@ -220,7 +212,7 @@ void CheckExactChildMasksUseOneCall()
     }
 }
 
-void CheckAutoFallsBackOnceAndForcedComputeDoesNot()
+void CheckOpenGLFallbackAndVulkanFailure()
 {
     FRenderFeatures features;
     features.rayTracing = true;
@@ -232,20 +224,19 @@ void CheckAutoFallsBackOnceAndForcedComputeDoesNot()
         FWarnings warnings;
         FRayEffectsScheduler scheduler(factory, warnings);
         FRayEffectOutputs outputs;
-        const FBackendSelection automatic = Selection(
-            ERayTracingBackend::Auto, ERayTracingBackend::ComputeGL43);
+        const FBackendSelection automatic = FBackendSelection{ERayBackendKind::OpenGLCompute, {}};
         assert(scheduler.Execute(Inputs(features), automatic, outputs));
         assert(factory.computeCreates == 1);
         assert(factory.compatibleCreates == 1);
         assert(factory.renderCalls == 1);
         assert(warnings.messages.size() == 1);
-        CheckStatus(scheduler, features, "On (Compatible)", "falling back");
+        CheckStatus(scheduler, features, "On (OpenGL 3.3)", "OpenGL 4.3 initialization failed");
         assert(scheduler.Execute(Inputs(features), automatic, outputs));
         assert(factory.computeCreates == 1);
         assert(factory.compatibleCreates == 1);
         assert(factory.renderCalls == 2);
         assert(warnings.messages.size() == 1);
-        CheckStatus(scheduler, features, "On (Compatible)", "falling back");
+        CheckStatus(scheduler, features, "On (OpenGL 3.3)", "OpenGL 4.3 initialization failed");
     }
 
     {
@@ -253,23 +244,37 @@ void CheckAutoFallsBackOnceAndForcedComputeDoesNot()
         FWarnings warnings;
         FRayEffectsScheduler scheduler(factory, warnings);
         FRayEffectOutputs outputs;
-        features.rayTracingBackend = ERayTracingBackend::ComputeGL43;
-        const FBackendSelection forced = Selection(
-            ERayTracingBackend::ComputeGL43, ERayTracingBackend::ComputeGL43);
+        const FBackendSelection vulkan{ERayBackendKind::Vulkan, {}};
         SeedNonNeutralOutputs(outputs);
-        assert(scheduler.Execute(Inputs(features), forced, outputs));
+        assert(scheduler.Execute(Inputs(features), vulkan, outputs));
         AssertNeutralOutputs(outputs);
-        assert(factory.computeCreates == 1);
+        assert(factory.vulkanCreates == 1 && factory.computeCreates == 0);
         assert(factory.compatibleCreates == 0);
         assert(factory.renderCalls == 0);
         assert(warnings.messages.size() == 1);
         SeedNonNeutralOutputs(outputs);
-        assert(scheduler.Execute(Inputs(features), forced, outputs));
+        assert(scheduler.Execute(Inputs(features), vulkan, outputs));
         AssertNeutralOutputs(outputs);
-        assert(factory.computeCreates == 1);
+        assert(factory.vulkanCreates == 1 && factory.computeCreates == 0);
         assert(warnings.messages.size() == 1);
-        CheckStatus(scheduler, features, "Disabled", "failed to initialize");
+        CheckStatus(scheduler, features, "Disabled", "Vulkan failed to initialize");
     }
+}
+
+void CheckOpenGLCapabilityFallbackKeepsItsReason()
+{
+    FFakeFactory factory;
+    FWarnings warnings;
+    FRayEffectsScheduler scheduler(factory, warnings);
+    FRenderFeatures features;
+    features.rayTracing = true;
+    const FGraphicsCapabilities missingEntryPoints{4, 3, true, true, false};
+    const auto selection = SelectRayBackend(ERHIBackend::OpenGL, missingEntryPoints);
+    assert(selection.selected == ERayBackendKind::OpenGLCompatible);
+    FRayEffectOutputs outputs;
+    assert(scheduler.Execute(Inputs(features), selection, outputs));
+    CheckStatus(scheduler, features, "On (OpenGL 3.3)", "required compute entry points are unavailable");
+    assert(factory.compatibleCreates == 1 && factory.computeCreates == 0 && warnings.messages.empty());
 }
 
 void CheckPermanentInitFailureIsNeutralWarnedAndLatched()
@@ -283,8 +288,7 @@ void CheckPermanentInitFailureIsNeutralWarnedAndLatched()
     features.rayTracedShadows = true;
     features.rayTracedGI = features.rayTracedReflections = false;
     FRayEffectOutputs outputs;
-    const FBackendSelection selection = Selection(
-        ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33);
+    const FBackendSelection selection = FBackendSelection{ERayBackendKind::OpenGLCompatible, {}};
 
     assert(!scheduler.IsFailureLatched(selection, 7));
     SeedNonNeutralOutputs(outputs);
@@ -293,7 +297,7 @@ void CheckPermanentInitFailureIsNeutralWarnedAndLatched()
     assert(factory.initCalls == 1 && factory.renderCalls == 0);
     assert(scheduler.IsFailureLatched(selection, 7));
     assert(!scheduler.IsFailureLatched(selection, 8));
-    auto changedSelection=selection; changedSelection.selected=ERayTracingBackend::ComputeGL43;
+    auto changedSelection=selection; changedSelection.selected=ERayBackendKind::OpenGLCompute;
     assert(!scheduler.IsFailureLatched(changedSelection, 7));
     assert(warnings.messages.size() == 1);
     CheckStatus(scheduler, features, "Disabled", "injected initialization failure");
@@ -322,9 +326,7 @@ void CheckAvailabilityChangeInvalidatesPermanentFailureLatch()
     features.rayTracedShadows = true;
     FRayEffectOutputs outputs;
 
-    FBackendSelection unavailable = Selection(
-        ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33,
-        false);
+    FBackendSelection unavailable = FBackendSelection{};
     unavailable.fallbackReason = "injected capability unavailable";
     SeedNonNeutralOutputs(outputs);
     assert(scheduler.Execute(Inputs(features), unavailable, outputs));
@@ -336,8 +338,7 @@ void CheckAvailabilityChangeInvalidatesPermanentFailureLatch()
     AssertNeutralOutputs(outputs);
     CheckStatus(scheduler, features, "Disabled", "injected capability unavailable");
 
-    const FBackendSelection available = Selection(
-        ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33);
+    const FBackendSelection available = FBackendSelection{ERayBackendKind::OpenGLCompatible, {}};
     assert(scheduler.Execute(Inputs(features), available, outputs));
     assert(factory.calls == 1 && factory.initCalls == 1 && factory.renderCalls == 1);
     assert(outputs.shadowedDirectTarget);
@@ -353,14 +354,13 @@ void CheckTransientRenderFailureRetriesNextFrame()
     features.rayTracing = true;
     features.rayTracedShadows = true;
     FRayEffectOutputs outputs;
-    const FBackendSelection selection = Selection(
-        ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33);
+    const FBackendSelection selection = FBackendSelection{ERayBackendKind::OpenGLCompatible, {}};
 
     SeedNonNeutralOutputs(outputs);
     assert(scheduler.Execute(Inputs(features), selection, outputs));
     AssertNeutralOutputs(outputs);
     assert(factory.renderCalls == 1 && warnings.messages.size() == 1);
-    assert(scheduler.ActiveKind() == ERayTracingBackend::Auto);
+    assert(scheduler.ActiveKind() == ERayBackendKind::None);
     const auto failureReason = scheduler.BackendReason();
     assert(failureReason.find("retaining raster") != std::string::npos);
     FWorldRendererStats display;
@@ -373,7 +373,7 @@ void CheckTransientRenderFailureRetriesNextFrame()
     assert(scheduler.Execute(Inputs(features), selection, outputs));
     assert(factory.renderCalls == 3);
     display.activeRayBackend = scheduler.ActiveKind();
-    assert(DescribeRayTracingStatus(features, display).find("On (Compatible)") != std::string::npos);
+    assert(DescribeRayTracingStatus(features, display).find("On (OpenGL 3.3)") != std::string::npos);
     assert(outputs.shadowedDirectTarget);
     assert(warnings.messages.size() == 1);
 }
@@ -391,8 +391,7 @@ void CheckSceneWarningsAreForwardedOnce()
     features.rayTracedReflections = false;
     features.rayTracedTranslucency = true;
     FRayEffectOutputs outputs;
-    const FBackendSelection selection = Selection(
-        ERayTracingBackend::CompatibleGL33, ERayTracingBackend::CompatibleGL33);
+    const FBackendSelection selection = FBackendSelection{ERayBackendKind::OpenGLCompatible, {}};
     assert(scheduler.Execute(Inputs(features), selection, outputs));
     assert(scheduler.Execute(Inputs(features), selection, outputs));
     assert(warnings.messages.size() == 1u);
@@ -404,7 +403,8 @@ int main()
 {
     CheckNoWorkCombinations();
     CheckExactChildMasksUseOneCall();
-    CheckAutoFallsBackOnceAndForcedComputeDoesNot();
+    CheckOpenGLFallbackAndVulkanFailure();
+    CheckOpenGLCapabilityFallbackKeepsItsReason();
     CheckPermanentInitFailureIsNeutralWarnedAndLatched();
     CheckAvailabilityChangeInvalidatesPermanentFailureLatch();
     CheckTransientRenderFailureRetriesNextFrame();

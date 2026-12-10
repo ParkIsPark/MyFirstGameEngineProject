@@ -1,6 +1,6 @@
 // Current complete recipe: powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name GraphicsBackendSelectionTest
 // Prerequisite: Engine.sln Debug|Win32. Older direct compile examples follow.
-// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./Engine/Render Test/GraphicsBackendSelectionTest.cpp Engine/Render/FGraphicsCapabilities.cpp -o GraphicsBackendSelectionTest.exe; if ($LASTEXITCODE -eq 0) { .\GraphicsBackendSelectionTest.exe }
+// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./Engine/Render -I./Engine/RHI Test/GraphicsBackendSelectionTest.cpp Engine/Render/FGraphicsCapabilities.cpp -o GraphicsBackendSelectionTest.exe; if ($LASTEXITCODE -eq 0) { .\GraphicsBackendSelectionTest.exe }
 #include "FGraphicsCapabilities.h"
 
 #include <cassert>
@@ -115,136 +115,39 @@ void CheckCapabilityProbeUsesIntegerVersionAndSafeStringFallback()
     assert(overflowResult.minor == 0);
 }
 
-void CheckBelowMinimumIsRejected()
+void CheckRHISelection()
 {
-    const FBackendSelection selection =
-        SelectRayTracingBackend(ERayTracingBackend::Auto, Capabilities(3, 2));
+    const auto vulkan = SelectRayBackend(ERHIBackend::Vulkan, {});
+    assert(vulkan.IsAvailable() && vulkan.selected == ERayBackendKind::Vulkan);
+    assert(vulkan.fallbackReason.empty());
+    assert(std::string(RayBackendName(vulkan.selected)) == "Vulkan");
 
-    assert(selection.requested == ERayTracingBackend::Auto);
-    assert(selection.selected == ERayTracingBackend::CompatibleGL33);
-    assert(!selection.available);
-    assert(!selection.rayTracingEnabled);
-    assert(selection.fallbackReason.find("OpenGL 3.3") != std::string::npos);
-}
+    const auto tooOld = SelectRayBackend(ERHIBackend::OpenGL, Capabilities(3, 2));
+    assert(!tooOld.IsAvailable() && tooOld.selected == ERayBackendKind::None);
+    assert(tooOld.fallbackReason.find("OpenGL 3.3") != std::string::npos);
 
-void CheckCompatibleOnOpenGL33()
-{
-    const FBackendSelection selection = SelectRayTracingBackend(
-        ERayTracingBackend::CompatibleGL33, Capabilities(3, 3));
-
-    assert(selection.requested == ERayTracingBackend::CompatibleGL33);
-    assert(selection.selected == ERayTracingBackend::CompatibleGL33);
-    assert(selection.available);
-    assert(selection.rayTracingEnabled);
-    assert(selection.fallbackReason.empty());
-}
-
-void CheckAutoSelection()
-{
-    const FBackendSelection fallback =
-        SelectRayTracingBackend(ERayTracingBackend::Auto, Capabilities(3, 3));
-    assert(fallback.selected == ERayTracingBackend::CompatibleGL33);
-    assert(fallback.available);
-    assert(fallback.rayTracingEnabled);
-    assert(fallback.fallbackReason.find("Compute") != std::string::npos);
-    assert(fallback.fallbackReason.find("Compatible") != std::string::npos);
-
-    const FBackendSelection compute = SelectRayTracingBackend(
-        ERayTracingBackend::Auto, Capabilities(4, 3, true, true, true));
-    assert(compute.selected == ERayTracingBackend::ComputeGL43);
-    assert(compute.available);
-    assert(compute.rayTracingEnabled);
+    const auto compute = SelectRayBackend(ERHIBackend::OpenGL, Capabilities(4, 3, true, true, true));
+    assert(compute.IsAvailable() && compute.selected == ERayBackendKind::OpenGLCompute);
     assert(compute.fallbackReason.empty());
-}
 
-void CheckEveryComputePrerequisite()
-{
-    const FGraphicsCapabilities missing[] = {
-        Capabilities(4, 2, true, true, true),
-        Capabilities(4, 3, false, true, true),
-        Capabilities(4, 3, true, false, true),
-        Capabilities(4, 3, true, true, false),
+    const struct {
+        FGraphicsCapabilities capabilities;
+        const char* reason;
+    } fallbackCases[] = {
+        {Capabilities(3, 3), "OpenGL 4.3"},
+        {Capabilities(4, 2, true, true, true), "OpenGL 4.3"},
+        {Capabilities(4, 3, false, true, true), "compute shader support"},
+        {Capabilities(4, 3, true, false, true), "shader storage buffer support"},
+        {Capabilities(4, 3, true, true, false), "compute entry points"},
     };
-    const char* expectedReasons[] = {
-        "OpenGL 4.3",
-        "compute shader",
-        "shader storage buffer",
-        "entry points",
-    };
-
-    for (int index = 0; index < 4; ++index)
+    for (const auto& fallback : fallbackCases)
     {
-        const FGraphicsCapabilities& capabilities = missing[index];
-        assert(!capabilities.SupportsComputeBackend());
-        const FBackendSelection selection =
-            SelectRayTracingBackend(ERayTracingBackend::Auto, capabilities);
-        assert(selection.selected == ERayTracingBackend::CompatibleGL33);
-        assert(selection.available);
-        assert(selection.rayTracingEnabled);
-        assert(selection.fallbackReason.find(expectedReasons[index]) != std::string::npos);
+        const auto fragment = SelectRayBackend(ERHIBackend::OpenGL, fallback.capabilities);
+        assert(fragment.IsAvailable() && fragment.selected == ERayBackendKind::OpenGLCompatible);
+        assert(fragment.fallbackReason.find(fallback.reason) != std::string::npos);
+        const auto sameVulkan = SelectRayBackend(ERHIBackend::Vulkan, fallback.capabilities);
+        assert(sameVulkan.selected == ERayBackendKind::Vulkan && sameVulkan.fallbackReason.empty());
     }
-}
-
-void CheckForcedCompute()
-{
-    const FBackendSelection supported = SelectRayTracingBackend(
-        ERayTracingBackend::ComputeGL43, Capabilities(4, 3, true, true, true));
-    assert(supported.requested == ERayTracingBackend::ComputeGL43);
-    assert(supported.selected == ERayTracingBackend::ComputeGL43);
-    assert(supported.available);
-    assert(supported.rayTracingEnabled);
-    assert(supported.fallbackReason.empty());
-
-    const FBackendSelection unsupported = SelectRayTracingBackend(
-        ERayTracingBackend::ComputeGL43, Capabilities(4, 3, true, false, true));
-    assert(unsupported.requested == ERayTracingBackend::ComputeGL43);
-    assert(unsupported.selected == ERayTracingBackend::ComputeGL43);
-    assert(!unsupported.available);
-    assert(!unsupported.rayTracingEnabled);
-    assert(unsupported.fallbackReason.find("shader storage buffer") != std::string::npos);
-    assert(unsupported.fallbackReason.find("disabled") != std::string::npos);
-
-    const FBackendSelection unsupportedVersion = SelectRayTracingBackend(
-        ERayTracingBackend::ComputeGL43, Capabilities(3, 3));
-    assert(unsupportedVersion.selected == ERayTracingBackend::ComputeGL43);
-    assert(!unsupportedVersion.available);
-    assert(!unsupportedVersion.rayTracingEnabled);
-    assert(unsupportedVersion.fallbackReason.find("OpenGL 4.3") != std::string::npos);
-}
-
-void CheckSelectionIsDeterministic()
-{
-    const FGraphicsCapabilities capabilities = Capabilities(3, 3);
-    const FBackendSelection first =
-        SelectRayTracingBackend(ERayTracingBackend::Auto, capabilities);
-    const FBackendSelection second =
-        SelectRayTracingBackend(ERayTracingBackend::Auto, capabilities);
-
-    assert(first.requested == second.requested);
-    assert(first.selected == second.selected);
-    assert(first.available == second.available);
-    assert(first.rayTracingEnabled == second.rayTracingEnabled);
-    assert(first.fallbackReason == second.fallbackReason);
-}
-
-void CheckWarningDedupeDistinguishesRequestAndReason()
-{
-    const FGraphicsCapabilities capabilities = Capabilities(3, 3);
-    FBackendWarningDeduplicator warnings;
-
-    const FBackendSelection automatic =
-        SelectRayTracingBackend(ERayTracingBackend::Auto, capabilities);
-    const FBackendSelection forced =
-        SelectRayTracingBackend(ERayTracingBackend::ComputeGL43, capabilities);
-
-    assert(warnings.ShouldEmit(automatic));
-    assert(warnings.ShouldEmit(forced));
-    assert(!warnings.ShouldEmit(forced));
-    assert(warnings.EmittedCount() == 2);
-
-    warnings.Reset();
-    assert(warnings.EmittedCount() == 0);
-    assert(warnings.ShouldEmit(automatic));
 }
 } // namespace
 
@@ -252,13 +155,7 @@ int main()
 {
     CheckVersionBoundary();
     CheckCapabilityProbeUsesIntegerVersionAndSafeStringFallback();
-    CheckBelowMinimumIsRejected();
-    CheckCompatibleOnOpenGL33();
-    CheckAutoSelection();
-    CheckEveryComputePrerequisite();
-    CheckForcedCompute();
-    CheckSelectionIsDeterministic();
-    CheckWarningDedupeDistinguishesRequestAndReason();
+    CheckRHISelection();
     std::cout << "GraphicsBackendSelectionTest passed\n";
     return 0;
 }

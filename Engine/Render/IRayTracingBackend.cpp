@@ -12,20 +12,9 @@ bool HasRequestedEffects(const FRenderFeatures& features)
         features.rayTracedTranslucency);
 }
 
-const char* BackendName(ERayTracingBackend backend)
-{
-    switch (backend)
-    {
-        case ERayTracingBackend::CompatibleGL33: return "CompatibleGL33";
-        case ERayTracingBackend::ComputeGL43: return "ComputeGL43";
-        default: return "Auto";
-    }
-}
 std::string RequestKey(const FBackendSelection& selection, std::uint64_t generation)
 {
-    return std::to_string(generation) + ":" + BackendName(selection.requested) + ":" +
-        BackendName(selection.selected) + ":" + (selection.available ? "available" : "unavailable") + ":" +
-        (selection.rayTracingEnabled ? "enabled" : "disabled");
+    return std::to_string(generation) + ":" + RayBackendName(selection.selected);
 }
 } // namespace
 
@@ -62,15 +51,14 @@ void FRayEffectsScheduler::ResetForContext(
 {
     if (backend_) { backend_->Shutdown(); CollectBackendStats(); }
     backend_.reset();
-    activeKind_ = ERayTracingBackend::Auto;
+    activeKind_ = ERayBackendKind::None;
     contextGeneration_ = contextGeneration;
     failureKey_.clear();
     warningKeys_.clear();
-    automaticComputeFallback_ = false;
     observedBackendStats_ = {};
     backendReason_.clear();
     failureReason_.clear();
-    automaticFallbackReason_.clear();
+    openGLFallbackReason_.clear();
 }
 
 void FRayEffectsScheduler::CollectBackendStats() noexcept
@@ -101,7 +89,7 @@ void FRayEffectsScheduler::CollectBackendStats() noexcept
     observedBackendStats_ = current;
 }
 
-bool FRayEffectsScheduler::EnsureBackend(ERayTracingBackend kind,
+bool FRayEffectsScheduler::EnsureBackend(ERayBackendKind kind,
                                          std::uint64_t contextGeneration,
                                          std::string& diagnostic)
 {
@@ -148,58 +136,38 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         return true;
     }
 
-    if (!selection.rayTracingEnabled || !selection.available)
+    if (!selection.IsAvailable())
     {
         failureKey_ = requestKey;
         WarnOnce(requestKey + ":unavailable",
             selection.fallbackReason.empty()
-                ? std::string("Ray effects disabled because requested backend is unavailable")
+                ? std::string("Ray effects disabled because the RHI backend is unavailable")
                 : selection.fallbackReason);
         failureReason_ = backendReason_;
         return true;
     }
 
-    const bool automaticComputeRequest =
-        inputs.allowCompatibleFallback &&
-        selection.requested == ERayTracingBackend::Auto &&
-        selection.selected == ERayTracingBackend::ComputeGL43;
-    if (!automaticComputeRequest) automaticComputeFallback_ = false;
-    ERayTracingBackend selected = selection.selected;
-    if (automaticComputeRequest && automaticComputeFallback_ && backend_ &&
-        activeKind_ == ERayTracingBackend::CompatibleGL33)
-        selected = ERayTracingBackend::CompatibleGL33;
+    const bool canFallBack = selection.selected == ERayBackendKind::OpenGLCompute;
+    ERayBackendKind selected = selection.selected;
+    if (canFallBack && !openGLFallbackReason_.empty())
+        selected = ERayBackendKind::OpenGLCompatible;
     std::string diagnostic;
-    if (!EnsureBackend(selected, inputs.contextGeneration, diagnostic))
+    bool initialized = EnsureBackend(selected, inputs.contextGeneration, diagnostic);
+    if (!initialized && selected == ERayBackendKind::OpenGLCompute)
     {
-        const bool automaticCompute = inputs.allowCompatibleFallback && selection.requested == ERayTracingBackend::Auto &&
-            selected == ERayTracingBackend::ComputeGL43;
-        if (automaticCompute)
-        {
-            WarnOnce(requestKey + ":auto-fallback",
-                "OpenGL 4.3 Compute ray effects are unavailable (" + diagnostic +
-                "); falling back to the OpenGL 3.3 compatible backend");
-            automaticFallbackReason_ = backendReason_;
-            diagnostic.clear();
-            selected = ERayTracingBackend::CompatibleGL33;
-            if (!EnsureBackend(selected, inputs.contextGeneration, diagnostic))
-            {
-                failureKey_ = requestKey;
-                WarnOnce(requestKey + ":fallback-failed",
-                    "Compatible ray-effects fallback failed: " + diagnostic);
-                failureReason_ = backendReason_;
-                return true;
-            }
-            automaticComputeFallback_ = true;
-        }
-        else
-        {
-            failureKey_ = requestKey;
-            WarnOnce(requestKey + ":init-failed",
-                std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
-                " failed to initialize: " + diagnostic);
-            failureReason_ = backendReason_;
-            return true;
-        }
+        openGLFallbackReason_ = "OpenGL 4.3 initialization failed: " + diagnostic;
+        WarnOnce(requestKey + ":fallback", openGLFallbackReason_ + "; trying OpenGL 3.3");
+        selected = ERayBackendKind::OpenGLCompatible;
+        diagnostic.clear();
+        initialized = EnsureBackend(selected, inputs.contextGeneration, diagnostic);
+    }
+    if (!initialized)
+    {
+        failureKey_ = requestKey;
+        WarnOnce(requestKey + ":init-failed", std::string("Ray-effects backend ") +
+            RayBackendName(selected) + " failed to initialize: " + diagnostic);
+        failureReason_ = backendReason_;
+        return true;
     }
 
     ++stats_.backendCalls;
@@ -211,18 +179,16 @@ bool FRayEffectsScheduler::Execute(const FRayEffectInputs& inputs,
         // Per-frame uploads and draws are transactional. Their failures are
         // recoverable, so keep the initialized backend and retry next frame.
         WarnOnce(requestKey + ":render-failed:" + diagnostic,
-            std::string("Ray-effects backend ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") +
+            std::string("Ray-effects backend ") + RayBackendName(selected) +
             " failed; retaining raster output: " + diagnostic);
         return true;
     }
     for (const std::string& warning : backend_->SceneWarnings())
         WarnOnce("scene:" + warning, warning);
     effectsActive_ = true;
-    if (automaticComputeFallback_)
-        backendReason_ = automaticFallbackReason_;
-    else
-        backendReason_ = selection.fallbackReason.empty()
-            ? std::string("Selected ") + (inputs.allowCompatibleFallback ? BackendName(selected) : "Vulkan Compute") : selection.fallbackReason;
+    backendReason_ = std::string("Selected ") + RayBackendName(selected);
+    const auto& fallbackReason = canFallBack ? openGLFallbackReason_ : selection.fallbackReason;
+    if (!fallbackReason.empty()) backendReason_ += "; " + fallbackReason;
     return true;
 }
 
@@ -231,15 +197,14 @@ void FRayEffectsScheduler::Shutdown() noexcept
     effectsActive_ = false;
     if (backend_) { backend_->Shutdown(); CollectBackendStats(); }
     backend_.reset();
-    activeKind_ = ERayTracingBackend::Auto;
+    activeKind_ = ERayBackendKind::None;
     contextGeneration_ = 0;
     failureKey_.clear();
     warningKeys_.clear();
-    automaticComputeFallback_ = false;
     observedBackendStats_ = {};
     backendReason_.clear();
     failureReason_.clear();
-    automaticFallbackReason_.clear();
+    openGLFallbackReason_.clear();
 }
 
 void FStderrRayEffectsWarningSink::Warn(const std::string& warning)

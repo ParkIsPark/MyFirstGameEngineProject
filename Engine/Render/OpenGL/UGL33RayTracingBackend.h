@@ -87,19 +87,16 @@ public:
         : compatibleCreator_(std::move(compatibleCreator)),
           computeCreator_(std::move(computeCreator)) {}
     std::unique_ptr<IRayTracingBackend> Create(
-        ERayTracingBackend backend, std::string* diagnostic = nullptr) override
+        ERayBackendKind backend, std::string* diagnostic = nullptr) override
     {
         FBackendCreator* creator = nullptr;
-        if (backend == ERayTracingBackend::CompatibleGL33)
+        if (backend == ERayBackendKind::OpenGLCompatible)
             creator = &compatibleCreator_;
-        else if (backend == ERayTracingBackend::ComputeGL43)
+        else if (backend == ERayBackendKind::OpenGLCompute)
             creator = &computeCreator_;
         if (!creator || !*creator)
         {
-            if (diagnostic)
-                *diagnostic = backend == ERayTracingBackend::Auto
-                    ? "Auto must be resolved before creating an OpenGL ray-effects backend"
-                    : "Requested OpenGL ray-effects backend has no registered creator";
+            if (diagnostic) *diagnostic = "No OpenGL ray-effects factory for " + std::string(RayBackendName(backend));
             return {};
         }
         if (diagnostic) diagnostic->clear();

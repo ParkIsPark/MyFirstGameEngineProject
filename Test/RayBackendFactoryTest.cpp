@@ -1,6 +1,6 @@
 // Current complete recipe: powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name RayBackendFactoryTest
 // Prerequisite: Engine.sln Debug|Win32. Older direct compile examples follow.
-// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./include -I./Engine/Render -I./Engine/RayTracing Test/RayBackendFactoryTest.cpp Engine/Render/FGraphicsCapabilities.cpp Engine/Render/IRayTracingBackend.cpp Engine/Render/FGL43ComputeApi.cpp -o RayBackendFactoryTest.exe; if ($LASTEXITCODE -eq 0) { .\RayBackendFactoryTest.exe }
+// & 'C:\msys64\ucrt64\bin\g++.exe' -std=c++17 -Wall -Wextra -pedantic -I./include -I./Engine/Render -I./Engine/Render/OpenGL -I./Engine/RHI -I./Engine/RayTracing Test/RayBackendFactoryTest.cpp Engine/Render/FGraphicsCapabilities.cpp Engine/Render/IRayTracingBackend.cpp Engine/Render/OpenGL/FGL43ComputeApi.cpp -o RayBackendFactoryTest.exe; if ($LASTEXITCODE -eq 0) { .\RayBackendFactoryTest.exe }
 #include "FGL43ComputeApi.h"
 #include "FGraphicsCapabilities.h"
 #include "IRayTracingBackend.h"
@@ -16,42 +16,6 @@
 
 namespace
 {
-FGraphicsCapabilities Capabilities(int major, int minor, bool compute)
-{
-    FGraphicsCapabilities value;
-    value.major = major;
-    value.minor = minor;
-    value.computeShaders = compute;
-    value.shaderStorageBuffers = compute;
-    value.requiredComputeEntryPoints = compute;
-    return value;
-}
-
-void CheckSyntheticSelectionMatrix()
-{
-    const FGraphicsCapabilities gl33 = Capabilities(3, 3, false);
-    const FGraphicsCapabilities gl43 = Capabilities(4, 3, true);
-
-    FBackendSelection selected = SelectRayTracingBackend(
-        ERayTracingBackend::Auto, gl33);
-    assert(selected.available && selected.rayTracingEnabled);
-    assert(selected.selected == ERayTracingBackend::CompatibleGL33);
-
-    selected = SelectRayTracingBackend(ERayTracingBackend::Auto, gl43);
-    assert(selected.available && selected.rayTracingEnabled);
-    assert(selected.selected == ERayTracingBackend::ComputeGL43);
-
-    selected = SelectRayTracingBackend(
-        ERayTracingBackend::CompatibleGL33, gl43);
-    assert(selected.available && selected.rayTracingEnabled);
-    assert(selected.selected == ERayTracingBackend::CompatibleGL33);
-
-    selected = SelectRayTracingBackend(
-        ERayTracingBackend::ComputeGL43, gl33);
-    assert(!selected.available && !selected.rayTracingEnabled);
-    assert(selected.selected == ERayTracingBackend::ComputeGL43);
-}
-
 class FCompatibleBackend final : public IRayTracingBackend
 {
 public:
@@ -83,12 +47,12 @@ void CheckProductionFactoryRoutesDistinctRegisteredBackends()
         [] { return std::make_unique<FComputeBackend>(); });
     std::string diagnostic;
     std::unique_ptr<IRayTracingBackend> compatible = factory.Create(
-        ERayTracingBackend::CompatibleGL33, &diagnostic);
+        ERayBackendKind::OpenGLCompatible, &diagnostic);
     assert(compatible);
     assert(dynamic_cast<FCompatibleBackend*>(compatible.get()));
 
     std::unique_ptr<IRayTracingBackend> compute = factory.Create(
-        ERayTracingBackend::ComputeGL43, &diagnostic);
+        ERayBackendKind::OpenGLCompute, &diagnostic);
     assert(compute);
     assert(dynamic_cast<FComputeBackend*>(compute.get()));
     assert(typeid(*compatible) != typeid(*compute));
@@ -164,9 +128,9 @@ public:
     explicit FFakeFactory(bool computeInit = false) : computeInit_(computeInit) {}
 
     std::unique_ptr<IRayTracingBackend> Create(
-        ERayTracingBackend backend, std::string*) override
+        ERayBackendKind backend, std::string*) override
     {
-        if (backend == ERayTracingBackend::ComputeGL43)
+        if (backend == ERayBackendKind::OpenGLCompute)
         {
             ++computeCreates;
             return std::make_unique<FFakeBackend>(computeInit_, computeInits,
@@ -203,16 +167,6 @@ FRayEffectInputs Inputs(bool master, bool shadows)
     return inputs;
 }
 
-FBackendSelection Selection(ERayTracingBackend requested)
-{
-    FBackendSelection value;
-    value.requested = requested;
-    value.selected = ERayTracingBackend::ComputeGL43;
-    value.available = true;
-    value.rayTracingEnabled = true;
-    return value;
-}
-
 void CheckSchedulerFallbackAndLazyWork()
 {
     {
@@ -221,9 +175,9 @@ void CheckSchedulerFallbackAndLazyWork()
         FRayEffectsScheduler scheduler(factory, warnings);
         FRayEffectOutputs outputs;
         assert(scheduler.Execute(Inputs(false, true),
-                                 Selection(ERayTracingBackend::Auto), outputs));
+                                 FBackendSelection{ERayBackendKind::OpenGLCompute, {}}, outputs));
         assert(scheduler.Execute(Inputs(true, false),
-                                 Selection(ERayTracingBackend::Auto), outputs));
+                                 FBackendSelection{ERayBackendKind::OpenGLCompute, {}}, outputs));
         assert(factory.computeCreates == 0 && factory.compatibleCreates == 0);
     }
 
@@ -232,20 +186,17 @@ void CheckSchedulerFallbackAndLazyWork()
         FWarnings warnings;
         FRayEffectsScheduler scheduler(factory, warnings);
         FRayEffectOutputs outputs;
-        FBackendSelection compatible = Selection(
-            ERayTracingBackend::CompatibleGL33);
-        compatible.selected = ERayTracingBackend::CompatibleGL33;
+        const FBackendSelection compatible{ERayBackendKind::OpenGLCompatible, {}};
         assert(scheduler.Execute(Inputs(true, true), compatible, outputs));
         assert(factory.compatibleCreates == 1 && factory.compatibleRenders == 1);
-        assert(scheduler.ActiveKind() == ERayTracingBackend::CompatibleGL33);
+        assert(scheduler.ActiveKind() == ERayBackendKind::OpenGLCompatible);
 
-        const FBackendSelection automatic = Selection(
-            ERayTracingBackend::Auto);
+        const FBackendSelection automatic{ERayBackendKind::OpenGLCompute, {}};
         assert(scheduler.Execute(Inputs(true, true), automatic, outputs));
         assert(factory.computeCreates == 1 && factory.computeInits == 1);
         assert(factory.computeRenders == 1);
         assert(factory.compatibleRenders == 1);
-        assert(scheduler.ActiveKind() == ERayTracingBackend::ComputeGL43);
+        assert(scheduler.ActiveKind() == ERayBackendKind::OpenGLCompute);
         assert(warnings.messages.empty());
     }
 
@@ -254,37 +205,21 @@ void CheckSchedulerFallbackAndLazyWork()
         FWarnings warnings;
         FRayEffectsScheduler scheduler(factory, warnings);
         FRayEffectOutputs outputs;
-        const FBackendSelection automatic = Selection(ERayTracingBackend::Auto);
+        const FBackendSelection automatic{ERayBackendKind::OpenGLCompute, {}};
         assert(scheduler.Execute(Inputs(true, true), automatic, outputs));
         assert(scheduler.Execute(Inputs(true, true), automatic, outputs));
         assert(factory.computeCreates == 1 && factory.computeInits == 1);
         assert(factory.compatibleCreates == 1 && factory.compatibleInits == 1);
         assert(factory.compatibleRenders == 2);
-        assert(scheduler.ActiveKind() == ERayTracingBackend::CompatibleGL33);
+        assert(scheduler.ActiveKind() == ERayBackendKind::OpenGLCompatible);
         assert(warnings.messages.size() == 1);
     }
 
-    {
-        FFakeFactory factory;
-        FWarnings warnings;
-        FRayEffectsScheduler scheduler(factory, warnings);
-        FRayEffectOutputs outputs;
-        const FBackendSelection forced = Selection(
-            ERayTracingBackend::ComputeGL43);
-        assert(scheduler.Execute(Inputs(true, true), forced, outputs));
-        assert(scheduler.Execute(Inputs(true, true), forced, outputs));
-        assert(factory.computeCreates == 1 && factory.computeInits == 1);
-        assert(factory.compatibleCreates == 0 && factory.compatibleRenders == 0);
-        assert(!outputs.shadowedDirectTarget);
-        assert(scheduler.ActiveKind() == ERayTracingBackend::Auto);
-        assert(warnings.messages.size() == 1);
-    }
 }
 } // namespace
 
 int main()
 {
-    CheckSyntheticSelectionMatrix();
     CheckProductionFactoryRoutesDistinctRegisteredBackends();
     CheckSchedulerFallbackAndLazyWork();
     CheckLoaderNamesMissingEntryPoint();

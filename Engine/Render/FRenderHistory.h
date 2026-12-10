@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FRenderFeatures.h"
+#include "FGraphicsCapabilities.h"
 
 #include <cstdint>
 
@@ -30,7 +31,7 @@ std::uint64_t BuildRenderHistorySignature(
     const FRenderQuality& quality,
     int internalWidth,
     int internalHeight,
-    ERayTracingBackend backend,
+    ERayBackendKind backend,
     std::uint64_t contextGeneration,
     std::uint64_t environmentRevision);
 

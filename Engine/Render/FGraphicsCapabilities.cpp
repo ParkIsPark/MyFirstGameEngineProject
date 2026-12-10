@@ -37,18 +37,17 @@ bool ParseVersion(const char* text, int& major, int& minor)
     return true;
 }
 
-std::string ComputeUnavailabilityReason(const FGraphicsCapabilities& capabilities)
+const char* ComputeUnavailabilityReason(const FGraphicsCapabilities& capabilities)
 {
     if (!VersionAtLeast(capabilities.major, capabilities.minor, 4, 3))
-        return "the Compute backend requires OpenGL 4.3 or newer";
+        return "OpenGL 4.3 is required for the compute path";
     if (!capabilities.computeShaders)
         return "compute shader support is unavailable";
     if (!capabilities.shaderStorageBuffers)
         return "shader storage buffer support is unavailable";
-    if (!capabilities.requiredComputeEntryPoints)
-        return "one or more required OpenGL Compute entry points are unavailable";
-    return "the OpenGL Compute backend is unavailable";
+    return "required compute entry points are unavailable";
 }
+
 } // namespace
 
 bool FGraphicsCapabilities::MeetsOpenGL33() const
@@ -84,59 +83,27 @@ FGraphicsCapabilities ProbeGraphicsCapabilities(const IGraphicsCapabilitySource&
     return capabilities;
 }
 
-FBackendSelection SelectRayTracingBackend(
-    ERayTracingBackend requested,
-    const FGraphicsCapabilities& capabilities)
-{
-    FBackendSelection result;
-    result.requested = requested;
-    result.selected = requested == ERayTracingBackend::Auto
-        ? ERayTracingBackend::CompatibleGL33
-        : requested;
-
-    if (!capabilities.MeetsOpenGL33())
-    {
-        result.fallbackReason =
-            "Ray tracing requires OpenGL 3.3 or newer; ray tracing is disabled for this session.";
-        return result;
-    }
-
-    if (requested == ERayTracingBackend::CompatibleGL33)
-    {
-        result.available = true;
-        result.rayTracingEnabled = true;
-        return result;
-    }
-
-    if (capabilities.SupportsComputeBackend())
-    {
-        result.selected = ERayTracingBackend::ComputeGL43;
-        result.available = true;
-        result.rayTracingEnabled = true;
-        return result;
-    }
-
-    const std::string unavailable = ComputeUnavailabilityReason(capabilities);
-    if (requested == ERayTracingBackend::ComputeGL43)
-    {
-        result.selected = ERayTracingBackend::ComputeGL43;
-        result.fallbackReason = unavailable + "; ray tracing is disabled for this session.";
-        return result;
-    }
-
-    result.selected = ERayTracingBackend::CompatibleGL33;
-    result.available = true;
-    result.rayTracingEnabled = true;
-    result.fallbackReason = unavailable + "; using the Compatible OpenGL 3.3 backend.";
-    return result;
-}
-
 #endif // ENGINE_WITH_GL
 
-bool FBackendWarningDeduplicator::ShouldEmit(const FBackendSelection& selection)
+const char* RayBackendName(ERayBackendKind backend)
 {
-    if (selection.fallbackReason.empty()) return false;
-    const std::string key = std::to_string(static_cast<int>(selection.requested))
-        + ":" + selection.fallbackReason;
-    return emittedKeys_.insert(key).second;
+    switch (backend)
+    {
+        case ERayBackendKind::Vulkan: return "Vulkan";
+        case ERayBackendKind::OpenGLCompute: return "OpenGL 4.3";
+        case ERayBackendKind::OpenGLCompatible: return "OpenGL 3.3";
+        default: return "None";
+    }
+}
+
+FBackendSelection SelectRayBackend(ERHIBackend rhi, const FGraphicsCapabilities& capabilities)
+{
+    if (rhi == ERHIBackend::Vulkan) return {ERayBackendKind::Vulkan, {}};
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+    if (capabilities.SupportsComputeBackend())
+        return {ERayBackendKind::OpenGLCompute, {}};
+    if (capabilities.MeetsOpenGL33())
+        return {ERayBackendKind::OpenGLCompatible, ComputeUnavailabilityReason(capabilities)};
+#endif
+    return {ERayBackendKind::None, "Ray effects require Vulkan or OpenGL 3.3 or newer"};
 }
