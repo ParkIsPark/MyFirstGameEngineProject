@@ -182,6 +182,39 @@ return D[Degree];
 - 안쪽 lerp는 `FMath::Lerp`(확정)를 쓴다. Bézier의 `EvaluateBezierDeCasteljau`와 같은 "lerp 반복"을 knot 간격으로 넓힌 것이다.
 - 언리얼은 같은 계산을 기저함수 값(`Math::ComputeBSplineBasisFunctions`, `SplineMath.h:391`)을 먼저 구해 가중합하는 방식으로 한다. 결과는 같다.
 
+### `ComputeBasis` — 가중치 길 (결정, 2026-12-11, 사용자 "ㅇㅇ. 그렇게 넘겨보자")
+
+Evaluate(de Boor, 점 길) 옆에 가중치 길 함수를 같이 둔다. u 한 점에서 0이 아닌 기저함수 값 Degree+1개를 한 번에 구한다(p_{k−Degree}~p_k에 곱할 비율). 두 길은 같은 경사를 가중치에 곱하느냐 점에 곱하느냐의 차이라 결과가 같다.
+
+```cpp
+// OutBasis[0..Degree] = B_{Span-Degree}(U) ... B_{Span}(U). Span은 FindSpan 결과.
+static void ComputeBasis(const std::vector<float>& Knots, int Span, float U, int Degree, std::vector<float>& OutBasis)
+{
+    OutBasis.assign(Degree + 1, 0.f);
+    std::vector<float> Left(Degree + 1), Right(Degree + 1);
+    OutBasis[0] = 1.f;
+    for (int j = 1; j <= Degree; ++j)
+    {
+        Left[j]  = U - Knots[Span + 1 - j];
+        Right[j] = Knots[Span + j] - U;
+        float Saved = 0.f;
+        for (int r = 0; r < j; ++r)
+        {
+            const float Den  = Right[r + 1] + Left[j - r];
+            const float Temp = FMath::IsNearlyEqual(Den, 0.f) ? 0.f : OutBasis[r] / Den;
+            OutBasis[r] = Saved + Right[r + 1] * Temp;
+            Saved       = Left[j - r] * Temp;
+        }
+        OutBasis[j] = Saved;
+    }
+}
+```
+
+- 근거: UE `Math::ComputeBSplineBasisFunctions`(`GeometryCore/Public/Splines/SplineMath.h:391`, NURBS Book A2.2 BasisFuns). UE는 위치도 이 길로 구한다(`BSpline.h:1308` InterpolateWindow). 이 엔진은 위치를 `Evaluate`(de Boor)로 구하고 이 함수는 아래 용도로 쓴다.
+- 위치: `TBSpline` 정적 함수 또는 `FMath::BSplineBasis`, 구현 때 정한다.
+- 용도: ① 1차 미분(제어점 차이에 Degree−1 가중치, 이 함수를 Degree−1로 다시 부름, UE `SplineMath.h:644`). 카메라 진행 방향에 쓴다. ② 에디터 언덕 그래프 디버그. ③ 테스트에서 `Evaluate(U)`와 Σ OutBasis[j]·p_{Span−Degree+j} 검산.
+- 확인: knot 0~7, Degree 3, Span 3, U = 3 → [1] → [1, 0] → [½, ½, 0] → [1/6, 4/6, 1/6, 0]. 모든 U에서 합 1.
+
 ### NURBS (rational, ACG_C09 p.22–23)
 
 - 별도 알고리즘이 아니다. 가중치 배열 `Weights`를 두고, 각 점을 (w·p, w)로 바꿔 **같은 de Boor**를 돌린 뒤 앞부분을 w로 나눈다. P(u) = Σ wₖ pₖ Bₖ(u) / Σ wₖ Bₖ(u).
