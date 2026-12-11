@@ -18,6 +18,7 @@
 | [09-math-utility.md](09-math-utility.md) | 수학 유틸리티 `FMath`: glm을 감싼 정적 함수, Lerp·Clamp·CubicInterp·SmoothStep·FInterpTo 등 | 계획 6 |
 | [04-lecture-roadmap.md](04-lecture-roadmap.md) | 고컴그 강의 목차 → 엔진 기능, 곡선 기반 오브젝트·기본 도형 늘리기 후보 | 계획 3 (재료) |
 | [05-render-features.md](05-render-features.md) | 지금 렌더 순서, Vulkan 대응표, 라이트맵·PBR 후보 | 계획 4 (재료) |
+| [12-compute-tessellation-visbuffer.md](12-compute-tessellation-visbuffer.md) | 컴퓨트 테셀레이션, 컴퓨트 래스터(VisBuffer)+MaterialResolve, RT BVH 재구성, GPU picking, Vulkan 전용 | 계획 7 |
 
 ## 전체 단계 순서
 
@@ -201,6 +202,7 @@
 | 2026-12-08 | **V8 GL 처리 결정**(사용자 "ㅇㅇ", 열린 질문 4): V8은 기본 Vulkan, GL은 "Deprecated(진단용)"로 표시·선택 시 경고, GL 전용 코드(GL RHI·GL 레이 백엔드·GL 컨텍스트 협상·ImGui GL 백엔드)를 한곳에 모아 `ENGINE_WITH_GL` 빌드 스위치 뒤에 둠(기본 켬). GL 이점: 비교 기준 화면, 기존 실제 GL 게이트, Vulkan 불가 PC 비상용 → 10 | 확정 |
 | 2026-12-08 | **Vulkan V8(20묶음)**: 해석 순서 `--rhi` > Developer Settings > **Vulkan**. `rhi.vulkan`(Stable)/`rhi.opengl`(Deprecated) 수명 서술자, GL이 골라지면 경고 1회. Vulkan 사용 불가(Unavailable·요청 GPU 없음)면 Editor·Game 모두 GL이 빌드돼 있을 때 경고와 함께 GL로, 아니면 이유 남기고 종료. GL 기준 스크립트·GL 전용 자체 검사는 GL 명시. MSBuild `EngineWithGL`(기본 true) → `ENGINE_WITH_GL`, 끄면 GL 라이브러리 미링크. 끈 빌드 대상은 Engine.lib·Template(Test는 GL 기준 하네스라 항상 켬). GL 레이 백엔드·GL 교육용 렌더러는 `Engine/Render/OpenGL/`로, GL RHI는 제자리. 계획: `plans/2026-12-08-engine-refactor-batch20-vulkan-v8.md` → 10. 완료: 묶음 A 3cad219·06ad881·7b68132, 묶음 B 36d067d·d685b50·c6529b9(Neon 한도로 B 정식 검수는 Sol). 레이 생성자는 중립 팩토리로 바인딩, Vulkan 타깃은 GL 어댑터를 쓰지 않음 | 완료 |
 | 2026-12-02 | PBR | 미승인 |
+| 2026-12-11 | **컴퓨트 테셀레이션·VisBuffer(계획 7)**(C10 공부 중 사용자 결정): ① 테셀레이션은 하드웨어 TCS/TES 대신 GPU 컴퓨트(Nanite 방향), 래스터도 컴퓨트 VisBuffer(B안) ② GL 백엔드를 빼고 Vulkan 전용, `VK_EXT_shader_image_atomic_int64` 필요(5060 Ti·2060 지원) ③ 땜질한 RT BVH를 분할 결과 GPU 버퍼에서 다시 만듦 ④ 에디터 선택은 VisBuffer 픽셀 리드백 GPU picking으로 `EditorEngine::PickActor` 대체. 프레임: 컴퓨트 Cull+Tessellate(모서리 두 끝점 화면 길이로 레벨, displacement, indirect) → 컴퓨트 깊이 섀도 → VisRaster(깊이32+ID32 `atomicMax`, 큰 삼각형은 HW) + MaterialResolve(기존 G-buffer 8장) → 나머지 그대로. 머티리얼 displacement·Magnitude/Center(4.0/0.5)·켬 플래그, RHI indirect·64비트 atomic. CLAUDE.md·rendering 문서의 "HW 래스터 유일 경로"·"BasePass equal depth" 문구는 변경 필요(사용자 승인 사항). A안 먼저 측정 후 B안은 제안 → 12, 04 | 방향 확정, 순서는 제안 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
 
