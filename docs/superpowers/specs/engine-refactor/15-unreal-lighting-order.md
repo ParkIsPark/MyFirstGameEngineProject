@@ -1,6 +1,6 @@
 # 계획 10: 라이팅을 언리얼 순서로 (Composite 없애고 SceneColor에 바로 쌓기)
 
-상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 "계획 10" 줄. 세부는 계획 9와 같은 원칙으로 **언리얼 코드를 읽고 따른다**(문서에 없는 세부, 문서와 언리얼이 다르면 언리얼).
+상태: **구현 완료(2026-12-12, `refactor/batch2` L1 94d840e·265611a, L2 7543f56, L3 48d025d·d707a51)**. 아래 "구현에서 정한 것" 절이 실제 구조다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 "계획 10" 줄. 세부는 계획 9와 같은 원칙으로 **언리얼 코드를 읽고 따른다**(문서에 없는 세부, 문서와 언리얼이 다르면 언리얼).
 
 출처: 고컴그 C13·C14 공부 중 사용자(2026-12-12): "언리얼도 우리처럼 RasterLighting → (RayEffects) → Composite 해서 지연 렌더링하니? 그게 아니면 우리도 RenderLights → (반사·스카이·반투명·포그 …) → AddPostProcessingPasses(그 안에 포스트 프로세스..)로 간소화해놓는게 나을 것 같은데".
 
@@ -70,6 +70,17 @@ AddPostProcessingPasses                     // 계획 9, 지금 Present 자리
 - 라이트가 여러 개면 라이트마다 `ShadowMask` + `LightPass`(언리얼과 같음). 지금 그림자는 첫 PointLight 하나뿐이므로(8묶음 판단) 그 라이트만 마스크가 있고 나머지는 마스크 없이 가산.
 - 에디터 그리드를 PostProcessing 안으로 옮기는 것은 사용자 확정(2026-12-12 "ㅇㅇ 맞음")이다. 언리얼 구조(EPass의 `EditorPrimitive`·`SelectionOutline`, `PostProcessing.cpp:514` 목록)를 따른 것이다. 지금 위치(조명 뒤·Present 앞)와 결과가 같은지 L1에서 확인한다.
 - 포워드 그래프(Flat·Gouraud)는 `RenderShadowDepthMaps → ForwardBasePass → RenderTranslucency → AddPostProcessingPasses`로, 조명 단계 함수가 없다(정점 단계에서 색이 정해짐, RT 못 켬).
+
+## 구현에서 정한 것 (2026-12-12)
+
+언리얼과 구조가 다른 네 곳. 모두 지금 엔진의 레이 백엔드(한 번의 디스패치로 그림자·GI·반사를 함께 구함)를 그대로 쓰기 위해서다.
+
+1. **레이 작업은 프레임 앞에서 한 번.** 언리얼은 RT 그림자를 라이트마다, GI·반사를 각 단계 안에서 따로 쏜다. 우리는 BasePass 뒤 RayEffects 한 패스가 가시성(그림자)·GI·반사를 모두 만들고, 각 단계는 그 결과를 읽기만 한다.
+2. **LightPass는 라이트를 한 패스에 모두 그린다.** 언리얼은 라이트마다 ShadowMask → LightPass를 반복한다. 우리 마스크는 RGBA16F/R8 한 장이고, 섀도 맵 모드에서는 uShadowLightIndex 라이트에만, RT 모드에서는 모든 라이트의 직접광 합에 곱한다(RT 가시성은 라이트들의 기여 가중 비율이라 라이트별로 나뉘지 않음). 라이트별 RT 마스크는 라이트마다 디스패치·히스토리가 필요해 하지 않았다.
+3. **ShadowDepth는 BasePass 뒤.** RT 실패를 같은 프레임 안에서 섀도 맵으로 대신하려고, ShadowDepth·ShadowProjection을 RT 켬일 때도 항상 기록하고 실행 시점에 레이 마스크가 유효하면 건너뛴다. 대가는 풀에서 큐브·마스크 한 장씩.
+4. **Emissive는 RenderDiffuseIndirect에서 쓴다.** 반사 단계는 블렌드 src=One, dst=SrcAlpha로 optical.rgb + optical.a·dst를 만들고, emissive가 optical.a에 곱해지지 않도록 보정해 옛 Composite 식 emissive + optical.a·(indirect + direct) + optical.rgb와 같게 맞췄다. 재구성(디노이즈)만 실패하면 반사는 유지한다.
+
+RT 화면: 디노이즈 대상이 "가시성×빛"에서 "가시성"으로 바뀌어(언리얼 마스크 방식), 계획 전 기준 대비 결정적 RT 장면 12개가 평균 최대 0.15/255, 8 넘는 화소 최대 0.44%로 달라졌다(윤곽·명암 경계). 사용 판단으로 받아들였다. RT off 화면은 기준과 같다.
 
 ## 지켜야 할 계약
 
