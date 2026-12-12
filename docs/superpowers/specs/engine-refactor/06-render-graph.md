@@ -34,6 +34,10 @@
 - 셰이딩 분기: Phong/PBR은 재질의 셰이딩 모델 분기로 처리한다. Gouraud·Flat은 정점 단계 셰이딩이라 별도 포워드 그래프가 필요하다(R6c (3)).
 - 확인: 패스로 나눈 뒤 결과가 같음(스크린샷 비교). RT off 계약(레이 백엔드를 초기화·할당·업로드·드로우·디스패치·동기화하지 않음) 유지.
 
+### 목표 단계 구조 (계획 7·9·10 반영, 2026-12-12)
+
+위 패스 표는 R6a 당시의 분할이다. 최종 목표는 언리얼처럼 **최상위 단계 함수 + 함수 안의 패스**다: `RenderShadowDepthMaps` → `RenderPrePass` → `RenderBasePass` → `RenderDiffuseIndirect` → `RenderLights`(라이트마다 ShadowMask → LightPass) → `RenderReflections` → `RenderTranslucency` → `AddPostProcessingPasses`. RasterLighting·RayEffects·Composite·Present는 이 구조로 흡수된다. 전체 그림과 패스 목록은 [15-unreal-lighting-order.md](15-unreal-lighting-order.md)의 "목표 그래프", 포스트프로세스 안쪽은 [14-postprocess-chain.md](14-postprocess-chain.md).
+
 ### PrePass (결정, 2026-12-03, 사용자 "ㅇㅇ")
 
 - BasePass(GBuffer 패스) 앞에 **깊이만 쓰는 PrePass**를 둔다. 정점 셰이더만 쓰고 프래그먼트 셰이더는 없다. 알파 마스크 재질만 FS를 붙여 `discard`한다.

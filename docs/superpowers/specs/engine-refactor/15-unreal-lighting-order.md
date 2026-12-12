@@ -33,22 +33,43 @@ RenderPrePass → RenderBasePass → RenderShadowDepthMaps
 - **그림자는 라이트보다 먼저**: 라이트마다 `ScreenShadowMaskTexture`를 만든다. RT 그림자는 `RenderRayTracingShadows`(`LightRendering.cpp` 2190·2346), 섀도 맵은 `RenderDeferredShadowProjections`(2476·2480). 그다음 `RenderLight`(630, 인자 `ScreenShadowMaskTexture` 636)가 마스크를 읽어 그림자 적용된 빛을 SceneColor에 더한다. 그래서 "그림자 없는 직접광"을 따로 둘 필요가 없다.
 - GI가 켜지면 스카이라이트 확산광을 GI가 맡는다(우리 10묶음 GI 이중 합산 수정과 같은 규칙).
 
-## 바꾸는 구조
+## 바꾸는 구조 (확정 2026-12-12: 언리얼대로 4단계, 그림자만 안으로)
+
+사용자 결정: "언리얼대로 4단계 유지(그림자만 안으로)로 가도록 하자". 조명은 최상위 단계 함수 4개로 두고, 그림자 마스크(섀도 맵 투영·RT 그림자)는 `RenderLights` **안의** 패스로 둔다. GI·반사를 `RenderLights` 안에 넣지 않는 이유: `RenderLights`는 라이트마다 도는 루프이고 GI·반사는 라이트 수와 무관하게 화면당 한 번이라서다(언리얼도 별도 단계 함수: `RenderDiffuseIndirectAndAmbientOcclusion`, `RenderDeferredReflectionsAndSkyLighting`). 조명 4단계를 감싸는 `RenderLighting()` 같은 래퍼는 두지 않는다.
+
+### 목표 그래프 (계획 7·9·10 반영, 디퍼드)
+
+최상위 줄 = Draw(`BuildDeferredPhongGraph`)가 부르는 단계 함수, 들여쓴 줄 = 그 함수 안에서 `AddPass`하는 패스.
 
 ```
-Draw → BuildDeferredPhongGraph
-  ShadowDepth → DepthPrePass → BasePass
-  → RenderDiffuseIndirect   : 환경광 또는 RT GI(+디노이즈) → SceneColorHDR에 씀(첫 기록이라 Clear+Store, 이후 단계는 Load+가산)
-  → RenderLights            : 라이트마다 [그림자 마스크: 섀도 맵 투영 또는 RT 그림자(+디노이즈)] → 라이트 패스가 마스크 읽고 SceneColorHDR에 가산
-  → RenderReflections       : RT 반사(광학 기여, +디노이즈) → SceneColorHDR에 블렌드
-  → Emissive                : BasePass에서 SceneColor에 바로 쓰는 것으로 옮김(언리얼 BasePass가 emissive·정적 조명을 SceneColor에 씀) 또는 RenderLights 앞 가산
-  → AddPostProcessingPasses : 계획 9
+RenderShadowDepthMaps                       // 언리얼 RenderShadowDepthMaps
+    ShadowDepth                             // 첫 PointLight 큐브 6면 (RT 그림자 쓰는 라이트는 건너뜀), 계획 7 테셀 변형
+RenderPrePass
+    DepthPrePass                            // 계획 7 테셀 변형
+RenderBasePass
+    BasePass                                // GBuffer 8장 + emissive를 SceneColorHDR에 첫 기록(Clear+Store)
+RenderDiffuseIndirect                       // 언리얼 RenderDiffuseIndirectAndAmbientOcclusion
+    RT off: EnvironmentAmbient              // 환경광 → SceneColor 가산
+    RT on : RayGI → GIDenoise → GIApply     // GI가 환경 확산광을 대신(10묶음 규칙)
+RenderLights                                // 언리얼 RenderLights
+    라이트마다:
+      ShadowMask                            // RT off: 섀도 맵 투영 / RT on + RT 그림자: RayShadow → ShadowDenoise / 그림자 없는 라이트: 생략
+      LightPass                             // 마스크 읽고 Phong 직접광 → SceneColor 가산(BO_Add, One, One)
+RenderReflections                           // 언리얼 RenderDeferredReflectionsAndSkyLighting, RT on일 때만
+    RayReflection → ReflectionDenoise → ReflectionApply   // SceneColor = SceneColor·a + rgb
+RenderTranslucency                          // 계획 7 ④ 포워드 반투명, 뒤→앞, 깊이 테스트만
+AddPostProcessingPasses                     // 계획 9, 지금 Present 자리
+    [이웃 필터] · Histogram → EyeAdaptation · Bloom · Tonemap · FXAA · [이웃 필터]
+    에디터 그리드·선택 외곽선 등 에디터 프리미티브(언리얼 EPass::EditorPrimitive처럼 PostProcessing 안)
+    마지막 켜진 패스가 sRGB까지 하고 출력 타깃에 씀
 ```
 
-- `RasterLighting`의 `LightingDirect`(그림자 없는 직접광) 중간 텍스처와 `Composite` 패스·셰이더가 없어진다.
-- `RayEffects` 한 덩어리는 쓰임새별로 나뉜다: 그림자 마스크는 `RenderLights` 안, GI는 `RenderDiffuseIndirect` 안, 반사는 `RenderReflections` 안. 레이 백엔드·`FRaySceneCache`·시간 누적(`URayEffectsReconstruction`)은 재사용하고, 호출 위치만 단계별로 옮긴다.
-- 반사의 `optical.a` 곱(지금 Composite 42줄)은 고정 블렌드로 바꾼다: `SceneColor = SceneColor * a + rgb` → 블렌드 `src=One, dst=SrcAlpha`(셰이더가 `vec4(optical.rgb, optical.a)` 출력). 언리얼 반사 합성 식과 다르면 언리얼을 따른다.
-- 라이트가 여러 개면 라이트마다 마스크 + 라이트 패스(언리얼과 같음). 지금 그림자는 첫 PointLight 하나뿐이므로(8묶음 판단) 그 라이트만 마스크가 있고 나머지는 마스크 없이 가산.
+- 없어지는 것: `RasterLighting`의 `LightingDirect`(그림자 없는 직접광) 중간 텍스처, `RayEffects` 한 덩어리 패스, `Composite` 패스·셰이더, 별도 `Present` 패스(계획 9).
+- `RayEffects`는 쓰임새별로 나뉜다: RT 그림자는 `RenderLights` 안 `ShadowMask`, GI는 `RenderDiffuseIndirect` 안, 반사는 `RenderReflections` 안. 레이 백엔드·`FRaySceneCache`·시간 누적(`URayEffectsReconstruction`)은 재사용하고 호출 위치만 옮긴다. 장면 업로드(BVH 등)는 첫 레이 패스 앞에서 프레임당 한 번.
+- 반사의 `optical.a` 곱(지금 Composite 42줄)은 고정 블렌드로: 셰이더가 `vec4(optical.rgb, optical.a)`를 내고 블렌드 `src=One, dst=SrcAlpha`. 언리얼 반사 합성 식과 다르면 언리얼을 따른다.
+- 라이트가 여러 개면 라이트마다 `ShadowMask` + `LightPass`(언리얼과 같음). 지금 그림자는 첫 PointLight 하나뿐이므로(8묶음 판단) 그 라이트만 마스크가 있고 나머지는 마스크 없이 가산.
+- 에디터 그리드를 PostProcessing 안으로 옮기는 줄은 언리얼 구조(EPass의 `EditorPrimitive`·`SelectionOutline`, `PostProcessing.cpp:514` 목록)를 따른 것이다. 지금 위치(조명 뒤·Present 앞)와 결과가 같은지 L1에서 확인한다.
+- 포워드 그래프(Flat·Gouraud)는 `RenderShadowDepthMaps → ForwardBasePass → RenderTranslucency → AddPostProcessingPasses`로, 조명 단계 함수가 없다(정점 단계에서 색이 정해짐, RT 못 켬).
 
 ## 지켜야 할 계약
 
