@@ -36,7 +36,7 @@
   - `Bezier(P0, P1, P2, P3, A)`: 점 하나. (1−A)³P0 + 3A(1−A)²P1 + 3A²(1−A)P2 + A³P3 = [A³ A² A 1]·M·[P0..P3], M 행 [−1 3 −3 1], [3 −6 3 0], [−3 3 0 0], [1 0 0 0] (ACG_C07 p.7). `CubicInterp`와 같은 꼴, 곡선 위 이동·애니메이션용.
   - `EvaluateBezier(P0, P1, P2, P3, NumPoints, OutPoints) -> 길이`: A = i/(NumPoints−1), i = 0…NumPoints−1 균일 샘플을 `OutPoints`에 추가(NumPoints = numTess + 1, 끝점 포함). 그리기용. 계수 a=P0, b=3(P1−P0), c=3(P2−2P1+P0), d=P3−3P2+3P1−P0를 한 번 구하고 전진 차분으로 덧셈만(UE `TVector::EvaluateBezier`, `Vector.h:2193-2242`). 출력은 매 프레임 버퍼 재사용을 위해 반환값이 아닌 출력 인자, 반환값은 꺾은선 길이(UE와 같음).
   - `EvaluateBezierDeCasteljau(const T* Points, int NumControlPoints, int NumTess, OutPoints)` (결정, 2026-12-04, 사용자 "ㅇㅇ 그렇게 하고"): 임의 차수 Bézier. u = i/NumTess (i = 0…NumTess, 출력 NumTess+1개)마다 제어점을 임시 배열에 복사하고, r = 1…n 단계마다 k = 0…n−r에 대해 `tmp[k] = FMath::Lerp(tmp[k], tmp[k+1], u)`(k 오름차순이라 덮어써도 됨), 남은 `tmp[0]`을 출력. 3차는 `EvaluateBezier`(전진 차분)가 더 빠르고, 이 함수는 아무 차수·수치 안정이 목적(ACG_C07 p.21–23, UE `deCasteljauSplit` `ElementBatcher.cpp:2008`).
-- B-스플라인 평가 함수는 이후 강의에서 더한다([04-lecture-roadmap.md](04-lecture-roadmap.md)).
+- B-스플라인은 아래 "다음 단계: B-스플라인 `TBSpline<T, Degree>`"(2026-12-11).
 
 ## 쓰는 곳
 
@@ -121,6 +121,119 @@
 - `CurveUser`는 키 양쪽 기울기가 같고, `CurveBreak`는 다르게 줄 수 있다(커브 에디터 스크린샷).
 - `CurveAuto` 곡선이 키를 모두 지나고 키에서 꺾이지 않는다.
 - 키 간격이 다른 곡선(Δt가 구간마다 다름)에서도 접선 크기가 시간 단위대로 유지된다.
+
+## 다음 단계: B-스플라인 `TBSpline<T, Degree>` (결정, 2026-12-11, 사용자 "그 쪽에 적어두고 … 계획으로 추가하라고", C09 공부 중)
+
+`FMath`·`FInterpCurve` 다음에 둔다. 제어점이 곡선을 지나지 않는 대신, 제어점 하나가 Degree+1칸에만 영향을 주고(local control) 이음매가 자동으로 매끄러운(큐빅이면 C²) 곡선이다. `FInterpCurve`(Hermite, C¹, 키를 지남)를 대신하지 않고 옆에 둔다. 언리얼 5.7 실험 기능 `TBSpline<ValueType, Degree>`(`Source/Runtime/GeometryCore/Public/Splines/BSpline.h`)와 같은 구조다.
+
+### 사용자 초안과 정리한 점
+
+- 사용자 초안: 템플릿으로 ValueType·degree를 받고, d와 제어점 벡터를 입력으로 받아 만들고, 균일/비균일을 정하게 하고, 큐빅 균일은 [u³ u² u 1]·M·G_B, 비균일은 de Boor로 내부 평가 함수를 나눠 탄다. 사용자가 스스로 "만들기와 평가가 섞인 것 같다"고 짚음.
+- 정리(제 판단, 언리얼과 같음): **만들기(데이터 저장)와 평가(계산)를 나누고, 평가는 de Boor 하나로 통일**한다. 종류(균일·양 끝 고정·비균일·NURBS)는 knot 벡터와 가중치만 다르고 평가 함수는 갈라지지 않는다. de Boor는 균일 knot에서도 행렬식과 같은 답을 준다(검산: knot 0~7, Degree 3, u = 3 → (p₀ + 4p₁ + p₂)/6). 균일 큐빅 행렬식은 나중에 최적화가 필요할 때만 붙인다(YAGNI).
+
+### 이름 규약
+
+- 템플릿 인자 `Degree`는 **차수 p**(언리얼과 같음). 강의(ACG_C09)의 d는 계수(order) = Degree + 1. 한쪽으로만 쓴다. 섞으면 knot 개수가 1씩 틀린다.
+- knot 개수 = 제어점 수 + Degree + 1(언리얼 `GetExpectedNumKnots`). 곡선이 정의되는 범위는 `Knots[Degree]` ~ `Knots[제어점 수]`(언리얼 `FirstValidKnot`).
+
+### 인터페이스 (제 판단)
+
+```cpp
+template <typename T, int Degree>
+class TBSpline
+{
+public:
+    void SetPoints(const std::vector<T>& InPoints);
+    void MakeUniformKnots(bool bClamped);              // 균일 / 양 끝 Degree+1번 겹쳐 첫·끝 점을 지남
+    bool SetKnots(const std::vector<float>& InKnots);  // 비균일. 개수·비감소 검사, 틀리면 false
+    T Evaluate(float U) const;                         // U는 [Knots[Degree], Knots[점 수]]로 클램프
+    float GetMinParam() const;
+    float GetMaxParam() const;
+    // 그리기용(EvaluateBezier와 같은 꼴): 균일 샘플을 OutPoints에, 반환값은 꺾은선 길이
+    float Sample(int NumPoints, std::vector<T>& OutPoints) const;
+
+private:
+    int FindSpan(float U) const; // Knots[k] <= U < Knots[k+1], Degree <= k < 점 수, 이진 탐색. U = 끝값이면 k = 점 수 − 1
+    std::vector<T> Points;
+    std::vector<float> Knots;
+};
+```
+
+- knot 만드는 방법은 세 가지: `MakeUniformKnots(false)`(0, 1, 2, …), `MakeUniformKnots(true)`(양 끝 고정, ACG_C09 p.14, `[0,0,0,0,1,1,1,1]`이면 3차 Bézier와 같음), `SetKnots`(비균일 직접 지정). 언리얼 대응: `SetKnotVector`, `SetClampedEnds`, `EParameterizationPolicy`.
+- 같은 knot 값을 k번 겹치면 그 점에서 연속성이 C^(Degree−k)로 떨어진다(ACG_C09 p.13–14). 모서리를 일부러 만들 때 쓴다.
+
+### `Evaluate(U)` — de Boor (ACG_C09 p.15–18)
+
+```cpp
+const int k = FindSpan(U);
+T D[Degree + 1];
+for (int j = 0; j <= Degree; ++j) D[j] = Points[k - Degree + j];   // 이 구간의 제어점 Degree+1개
+for (int r = 1; r <= Degree; ++r)                                  // 층마다 점이 하나씩 줄어듦
+    for (int j = Degree; j >= r; --j)
+    {
+        const int i = k - Degree + j;
+        const float Den = Knots[i + Degree - r + 1] - Knots[i];    // 경사 구간, 층마다 짧아짐
+        const float A = (Den == 0.f) ? 0.f : (U - Knots[i]) / Den; // 겹친 knot이면 0(언리얼과 같음)
+        D[j] = FMath::Lerp(D[j - 1], D[j], A);
+    }
+return D[Degree];
+```
+
+- 안쪽 lerp는 `FMath::Lerp`(확정)를 쓴다. Bézier의 `EvaluateBezierDeCasteljau`와 같은 "lerp 반복"을 knot 간격으로 넓힌 것이다.
+- 언리얼은 같은 계산을 기저함수 값(`Math::ComputeBSplineBasisFunctions`, `SplineMath.h:391`)을 먼저 구해 가중합하는 방식으로 한다. 결과는 같다.
+
+### `ComputeBasis` — 가중치 길 (결정, 2026-12-11, 사용자 "ㅇㅇ. 그렇게 넘겨보자")
+
+Evaluate(de Boor, 점 길) 옆에 가중치 길 함수를 같이 둔다. u 한 점에서 0이 아닌 기저함수 값 Degree+1개를 한 번에 구한다(p_{k−Degree}~p_k에 곱할 비율). 두 길은 같은 경사를 가중치에 곱하느냐 점에 곱하느냐의 차이라 결과가 같다.
+
+```cpp
+// OutBasis[0..Degree] = B_{Span-Degree}(U) ... B_{Span}(U). Span은 FindSpan 결과.
+static void ComputeBasis(const std::vector<float>& Knots, int Span, float U, int Degree, std::vector<float>& OutBasis)
+{
+    OutBasis.assign(Degree + 1, 0.f);
+    std::vector<float> Left(Degree + 1), Right(Degree + 1);
+    OutBasis[0] = 1.f;
+    for (int j = 1; j <= Degree; ++j)
+    {
+        Left[j]  = U - Knots[Span + 1 - j];
+        Right[j] = Knots[Span + j] - U;
+        float Saved = 0.f;
+        for (int r = 0; r < j; ++r)
+        {
+            const float Den  = Right[r + 1] + Left[j - r];
+            const float Temp = FMath::IsNearlyEqual(Den, 0.f) ? 0.f : OutBasis[r] / Den;
+            OutBasis[r] = Saved + Right[r + 1] * Temp;
+            Saved       = Left[j - r] * Temp;
+        }
+        OutBasis[j] = Saved;
+    }
+}
+```
+
+- 근거: UE `Math::ComputeBSplineBasisFunctions`(`GeometryCore/Public/Splines/SplineMath.h:391`, NURBS Book A2.2 BasisFuns). UE는 위치도 이 길로 구한다(`BSpline.h:1308` InterpolateWindow). 이 엔진은 위치를 `Evaluate`(de Boor)로 구하고 이 함수는 아래 용도로 쓴다.
+- 위치: `TBSpline` 정적 함수 또는 `FMath::BSplineBasis`, 구현 때 정한다.
+- 용도: ① 1차 미분(제어점 차이에 Degree−1 가중치, 이 함수를 Degree−1로 다시 부름, UE `SplineMath.h:644`). 카메라 진행 방향에 쓴다. ② 에디터 언덕 그래프 디버그. ③ 테스트에서 `Evaluate(U)`와 Σ OutBasis[j]·p_{Span−Degree+j} 검산.
+- 확인: knot 0~7, Degree 3, Span 3, U = 3 → [1] → [1, 0] → [½, ½, 0] → [1/6, 4/6, 1/6, 0]. 모든 U에서 합 1.
+
+### NURBS (rational, ACG_C09 p.22–23)
+
+- 별도 알고리즘이 아니다. 가중치 배열 `Weights`를 두고, 각 점을 (w·p, w)로 바꿔 **같은 de Boor**를 돌린 뒤 앞부분을 w로 나눈다. P(u) = Σ wₖ pₖ Bₖ(u) / Σ wₖ Bₖ(u).
+- 모든 w = 1이면 일반 B-스플라인. 원·타원 같은 원뿔 곡선을 정확히 표현한다(예: 2차, 3점, w₁ = √2/2 → 사분원).
+- 넣는 시점은 쓸 곳(CAD 가져오기, 정확한 원호)이 생길 때. 지금은 자리만(제 판단).
+
+### 넣지 않는 것 (제 판단)
+
+- 균일 큐빅 전용 행렬식 분기(de Boor로 충분, 최적화가 필요할 때만).
+- 보간(점을 지나는 B-스플라인, ACG_C09 p.21: 1·4·1 삼중대각 연립 + 양 끝 조건 2개). 점을 지나는 곡선은 지금 `FInterpCurve`가 맡는다. 필요해지면 "점 목록 → 제어점" 함수 하나로 더한다.
+- 스플라인 컴포넌트를 B-스플라인으로 바꾸는 것. 컴포넌트는 언리얼처럼 `FInterpCurve` 기반을 유지한다.
+
+### 확인
+
+- knot 0~7, Degree 3, 점 4개에서 u = 3(시작)은 (p₀ + 4p₁ + p₂)/6, u = 4(끝)는 (p₁ + 4p₂ + p₃)/6. 끝값에서 범위 밖을 읽지 않는다.
+- 점 수가 Degree + 1보다 적거나 knot이 없으면 `Evaluate`가 터지지 않는다(점이 없으면 기본값, 아니면 첫 점).
+- 양 끝 고정 `[0,0,0,0,1,1,1,1]`의 결과가 `FMath::Bezier`와 같다.
+- 모든 가중치 1인 NURBS가 일반 B-스플라인과 같다.
+- 제어점 하나를 옮기면 Degree+1칸 밖의 샘플은 바뀌지 않는다.
 
 ## 곡선 그리기 (결정, 2026-12-04, 사용자 "GPU로 계산까지 하는건 아니고 CPU로 점 계산해서 정점을 버퍼에 모아서 드로우콜 보내는 … 구조")
 

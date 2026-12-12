@@ -17,9 +17,10 @@ C12(GLSL)는 Vulkan 셰이더도 GLSL로 쓰므로 그대로 쓴다. 실습 Vulk
 |---|---|---|
 | C02 조명·투영 | 라이팅 패스(Phong/Lambert)·카메라 행렬 | Vulkan 첫 목표 "삼각형 → 메시 → 라이팅"의 검증 기준 |
 | C05~C09 곡선(Hermite, Bézier, B-spline, NURBS) | `USplineComponent`(De Casteljau / De Boor), 카메라 레일·경로 배치, 에디터 제어점 드래그. 게임 UI: C05 SDF 원·고리·원형 게이지, C06~07 커브로 UI 이징([08](08-game-ui.md)) | C15~16 호 길이 재매개변수화(일정 속도 이동) |
-| C11 곡면·세분 곡면 | 메시 도구: 곡면 패치 → 메시, Subdivision | 결과는 계획 1의 `.mesh`로 굽기 |
-| C08 지오메트리 셰이더 / C10 테셀레이션 | 테셀레이션으로 지형 LOD, Bézier 패치 GPU 분할 / 지오메트리 셰이더는 법선 시각화 디버그 뷰 | Vulkan 파이프라인 tessellation 단계 |
-| C13~C14 영상 처리 | 포스트 프로세스 패스(블러, 경계 검출, 히스토그램 자동 노출). 설정값은 포스트프로세스 볼륨으로([05](05-render-features.md), 결정), 게임 UI 배경 블러([08](08-game-ui.md)) | 컴퓨트 셰이더, 기존 `UPostProcessFilter` |
+| C11 곡면·세분 곡면 | 메시 도구: 곡면 패치 → 메시, Subdivision. B-스플라인 높이 곡면 랜드스케이프([13](13-bspline-landscape.md), 계획 8) | 결과는 계획 1의 `.mesh`로 굽기 |
+| C08 지오메트리 셰이더 | 법선 시각화 디버그 뷰 | |
+| C10 테셀레이션 | 하드웨어 TCS/TES + displacement 맵(화면 길이 기준 모서리 레벨, 세 깊이 패스가 같은 TCS/TES). 함께: RT BVH 교체, G-buffer Identity 기반 GPU 클릭 선택, 포워드 반투명, 거리·그림자 컬링(결정, 2026-12-12) → [12](12-hardware-tessellation-displacement.md) | 계획 7 |
+| C13~C14 영상 처리 | 포스트 프로세스 패스(블러, 경계 검출, 히스토그램 자동 노출). 설정값은 포스트프로세스 볼륨으로([05](05-render-features.md), 결정), 패스 체인은 계획 9([14](14-postprocess-chain.md)), 게임 UI 배경 블러([08](08-game-ui.md)) | 컴퓨트 셰이더, 기존 `UPostProcessFilter` |
 | C14-2 FBO | 기존 G-buffer / `FRenderTarget`, 월드 공간 UI([08](08-game-ui.md)) | Vulkan 오프스크린 렌더 패스 + 프레임버퍼, 계획 2 R6 |
 | C15~C16 보간·쿼터니언 | Transform 회전을 쿼터니언 + Slerp로 | 스플라인 이동 |
 | C17~C18 키프레임·FFD·모핑 | 타임라인/시퀀서(키프레임 트랙), FFD 변형기, 모프 타깃 | |
