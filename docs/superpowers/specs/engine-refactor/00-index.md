@@ -19,6 +19,7 @@
 | [04-lecture-roadmap.md](04-lecture-roadmap.md) | 고컴그 강의 목차 → 엔진 기능, 곡선 기반 오브젝트·기본 도형 늘리기 후보 | 계획 3 (재료) |
 | [05-render-features.md](05-render-features.md) | 지금 렌더 순서, Vulkan 대응표, 라이트맵·PBR 후보 | 계획 4 (재료) |
 | [12-hardware-tessellation-displacement.md](12-hardware-tessellation-displacement.md) | 하드웨어 테셀레이션 + displacement, RT BVH 교체, GPU 클릭 선택, 포워드 반투명, 거리·그림자 컬링 | 계획 7 |
+| [13-bspline-landscape.md](13-bspline-landscape.md) | B-스플라인 높이 곡면 랜드스케이프 `ULandscapeComponent`: 높이 제어점 격자 → 텐서곱 3차 B-스플라인 곡면 메시, 에디터 제어점 편집, Bake to Mesh | 계획 8 |
 
 ## 전체 단계 순서
 
@@ -205,6 +206,7 @@
 | 2026-12-11 | **컴퓨트 테셀레이션·VisBuffer(계획 7)**(C10 공부 중 사용자 결정): ① 테셀레이션은 하드웨어 TCS/TES 대신 GPU 컴퓨트(Nanite 방향), 래스터도 컴퓨트 VisBuffer(B안) ② GL 백엔드를 빼고 Vulkan 전용, `VK_EXT_shader_image_atomic_int64` 필요(5060 Ti·2060 지원) ③ 땜질한 RT BVH를 분할 결과 GPU 버퍼에서 다시 만듦 ④ 에디터 선택은 VisBuffer 픽셀 리드백 GPU picking으로 `EditorEngine::PickActor` 대체. 프레임: 컴퓨트 Cull+Tessellate(모서리 두 끝점 화면 길이로 레벨, displacement, indirect) → 컴퓨트 깊이 섀도 → VisRaster(깊이32+ID32 `atomicMax`, 큰 삼각형은 HW) + MaterialResolve(기존 G-buffer 8장) → 나머지 그대로. 머티리얼 displacement·Magnitude/Center(4.0/0.5)·켬 플래그, RHI indirect·64비트 atomic. CLAUDE.md·rendering 문서의 "HW 래스터 유일 경로"·"BasePass equal depth" 문구는 변경 필요(사용자 승인 사항). A안 먼저 측정 후 B안은 제안 → 12, 04 | 아래 2026-12-12 줄로 대체 |
 | 2026-12-12 | **계획 7 수정: 하드웨어 테셀레이션 + displacement**(C10 공부 중 사용자 "ㅇㅇ 고쳐달라고 해"): Nanite식 구조는 필요 없음. 컴퓨트 테셀레이션·저장된 분할 버퍼·VisBuffer 컴퓨트 래스터·분할 버퍼 BVH 재구성·GL 제거를 철회하고 렌더러 규칙 문구 변경도 불필요. ① 패스 순서 그대로, Shadow·PrePass·Base에 테셀 변형, 같은 TCS/TES(`invariant gl_Position`), 레벨 = 모서리 화면 길이 ÷ 8px, inner = 최댓값, 화면 밖·뒷면 0, `fractional_even_spacing`, TES `textureLod` 높이맵, 머티리얼 displacement·Magnitude/Center(4.0/0.5)·켬, RHI tesc/tese·PATCH_LIST·`tessellationShader`, GL `GL_PATCHES` ② 땜빵 BVH 교체, 테셀 메시의 RT 처리(displacement 무시 vs 낮은 레벨로 구운 메시)는 열린 질문 ③ Identity 장 1픽셀 영역 리드백 GPU 선택, 빈 곳 클릭 = 해제(사용자 확정) ④ 포워드 반투명(Composite 뒤·Grid 앞, 뒤→앞, Phong+알파, 깊이 테스트만), clear glass는 기존 경로 ⑤ 거리 컬링(`MaxDrawDistance`)·그림자 컬링, displacement 바운드 확장 ⑥ GPU-driven·HZB 컬링, 클러스터 LOD는 나중. 파일 이름을 `12-hardware-tessellation-displacement.md`로 바꿈 → 12, 04 | 확정, 순서는 제안 |
 | 2026-12-12 | **테셀 메시의 RT 처리 = 구운 메시**(사용자 "② displacement를 구운 메시 … ㅇㅇ"): 화면은 래스터 TES, BVH에는 머티리얼·메시가 바뀔 때 한 번 정해진 레벨로 쪼개고 밀어 구운 메시. RT 그림자·반사·GI가 솟은 모양 기준, 메모리·BVH 빌드 비용 증가는 감수. 굽기는 TES와 같은 변위 공식((h−Center)·Magnitude)·같은 높이맵 샘플링을 공유. 기각: displacement 무시, 레이로 높이맵 직접 따라가기. 남은 결정: 구울 레벨(메시당 고정 레벨 또는 목표 삼각형 수)과 메모리 상한 → 12 | 확정 |
+| 2026-12-12 | **계획 8: B-스플라인 높이 곡면 랜드스케이프**(C11 공부 중 사용자 아이디어 "랜드스케이프 기능을 넣어서 … 컴포넌트에서 그 값들을 조정해서 랜드스케이프를 만든다", B-spline 제안에 "ㅇㅇ 그렇게 넣고"): `ULandscapeComponent : UMeshComponent`가 높이 제어점 격자(`Heights[NumX*NumZ]`, 간격·샘플 수·배율)를 들고, 값이 바뀌면 open uniform knot 3차 텐서곱 B-스플라인 곡면을 CPU에서 샘플링해 액터 전용 메시를 다시 만듦(`FinalizeGeometry` → `MarkRenderStateDirty`). Bézier 패치 대신 B-스플라인인 이유는 국소 제어와 패치 이음새 C² 자동. 기저·법선은 09 `ComputeBasis` 재사용, Bake to Mesh는 04 출구 공유. 세부 설계(속성 표, knot, 에디터 단계, 검증)는 제 판단. 순서: `TBSpline` 뒤. 계획 7 TES 평가로 옮기기는 이후 → 13, 04 | 확정(넣기), 세부는 제 판단 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
 
