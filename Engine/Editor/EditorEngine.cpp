@@ -487,6 +487,7 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
     auto destination = std::make_unique<UWorld>();
     UWorld* dst = destination.get();
     dst->TimeDilation = src.TimeDilation;
+    dst->PostProcessSettings = src.PostProcessSettings;
     dst->GetScene().renderOverrides = src.GetScene().renderOverrides;
     dst->GetScene().skyHDRI      = src.GetScene().skyHDRI;
     dst->GetCamera() = src.GetCamera();                 // value copy of all camera fields
@@ -973,7 +974,14 @@ void EditorEngine::DrawRenderSettings()
             const char* aaItems[] = { "Off (1x)", "SSAA 2x" };
             if (ImGui::Combo("Anti-Aliasing", &aaIdx, aaItems, 2)) { rs.ssaa = (aaIdx == 1) ? 2 : 1; changed = true; }
             changed |= ImGui::SliderFloat("Ambient Strength", &rs.ambientStrength, 0.0f, 3.0f);
-            changed |= ImGui::SliderFloat("Exposure EV", &rs.exposureEV, -16.0f, 16.0f);
+            if (editorWorld_) {
+                auto& pp = editorWorld_->PostProcessSettings;
+                float exposure = pp.bHasExposureBiasEV ? pp.ExposureBiasEV : rs.exposureEV;
+                if (ImGui::SliderFloat("Exposure EV", &exposure, -16.0f, 16.0f)) {
+                    if (!playing_) PushUndo();
+                    pp.ExposureBiasEV = exposure; pp.bHasExposureBiasEV = true;
+                }
+            }
             changed |= ImGui::SliderFloat("Anisotropy", &rs.anisotropy, 1.0f, 16.0f, "%.0fx");
         }
         if (ImGui::CollapsingHeader("Ray Tracing", ImGuiTreeNodeFlags_DefaultOpen))

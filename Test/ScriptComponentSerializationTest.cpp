@@ -243,12 +243,14 @@ int main()
         const std::string fixture = ReadFixture();
         UWorld* fixtureLoaded = FWorldSerializer::Load(fixture);
         const std::string resaved = fixtureLoaded ? FWorldSerializer::Save(*fixtureLoaded) : "";
+        UWorld* migratedFixture = FWorldSerializer::Load(resaved);
         Check("format 1/2 preserve component defaults and format 3 fixture is save-load-save stable",
             old && old->GetScene().Actors.size() == 1 && old->GetScene().Actors.front()->name == "Legacy" &&
             old->GetScene().Actors.front()->physics && old->GetScene().Actors.front()->physics->IsEnabled() &&
             old2 && old2->GetScene().Actors.size() == 1 && ScriptComponents(*old2->GetScene().Actors.front()).size() == 1 &&
             !ScriptComponents(*old2->GetScene().Actors.front()).front()->IsEnabled() &&
-            fixtureLoaded && fixture == resaved);
+            fixtureLoaded && migratedFixture && FWorldSerializer::Save(*migratedFixture) == resaved);
+        delete migratedFixture;
         delete old;
         delete old2;
         delete fixtureLoaded;

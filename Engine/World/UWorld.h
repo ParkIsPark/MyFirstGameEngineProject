@@ -1,5 +1,6 @@
 #pragma once
 #include "UScene.h"
+#include "../Render/FRenderQuality.h"
 #include "ACamera.h"
 #include "../Input/FInputState.h"
 #include "../Player/ASpectatorCamera.h"
@@ -69,6 +70,7 @@ public:
     void SetPaused(bool paused) { paused_ = paused; }
     bool IsPaused() const { return paused_; }
     float TimeDilation = 1.f;
+    FPostProcessSettings PostProcessSettings;
     template<class T> T* GetSubsystem() const {
         for (const auto& subsystem : subsystems_) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
         return nullptr;

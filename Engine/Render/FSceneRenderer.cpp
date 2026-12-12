@@ -397,20 +397,26 @@ private:
             }
         });
     }
-    void AddPresentPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
-                        FRDGTextureHandle output, const char* passName = "Present") {
-        FRDGPassParameters present;
-        present.accesses.push_back({hdr, ERDGAccess::Read});
-        present.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
-        graph.AddPass(passName, &present, ERDGPassFlags::NoCommandList, [this, &frame, &graph, hdr]() {
-            const auto& request = frame.request;
-            if (!presentation_.Present(*graph.GetTexture(hdr), request.target, request.quality,
-                                       request.internalWidth, request.internalHeight, &frame.diagnostic)) {
-                LogFailure(frame.diagnostic);
-                throw std::runtime_error("Present failed");
-            }
-            ++stats_.presentPasses;
-        });
+    void AddPostProcessingPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
+                                 FRDGTextureHandle output) {
+        // Ordered enabled passes; the last pass writes the output and encodes sRGB.
+        enum class EPass { Tonemap };
+        static const std::array<EPass, 1> sequence{EPass::Tonemap};
+        for (const auto pass : sequence) {
+            if (pass != EPass::Tonemap) continue;
+            FRDGPassParameters present;
+            present.accesses.push_back({hdr, ERDGAccess::Read});
+            present.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
+            graph.AddPass("PostProcess.Tonemap", &present, ERDGPassFlags::NoCommandList, [this, &frame, &graph, hdr]() {
+                const auto& request = frame.request;
+                if (!presentation_.Present(*graph.GetTexture(hdr), request.target, request.quality,
+                                           request.internalWidth, request.internalHeight, &frame.diagnostic, &request.scene.postProcessSettings)) {
+                    LogFailure(frame.diagnostic);
+                    throw std::runtime_error("Present failed");
+                }
+                ++stats_.presentPasses;
+            });
+        }
     }
     bool BuildDeferredGraph(FPassContext& frame) {
         const auto& request=frame.request;
@@ -446,7 +452,7 @@ private:
             if (std::find(request.passPlan.begin(), request.passPlan.end(), ERenderPass::Reflections) != request.passPlan.end())
                 RenderReflections(graph, frame, scene);
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
-            AddPresentPass(graph,frame,scene.SceneColorHDR,output);
+            AddPostProcessingPasses(graph,frame,scene.SceneColorHDR,output);
             const std::string dump=graph.Dump();
             if (dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
@@ -509,8 +515,7 @@ private:
                 if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),true,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }
             });
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
-            // Retain the forward graph's presentation label for existing dumps.
-            AddPresentPass(graph,frame,scene.SceneColorHDR,output,"Composite");
+            AddPostProcessingPasses(graph,frame,scene.SceneColorHDR,output);
             const auto dump=graph.Dump(); if(dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0; return true;

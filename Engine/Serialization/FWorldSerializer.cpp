@@ -71,6 +71,38 @@ namespace
         return true;
     }
 
+    void SerializePostProcess(FArchive& a, FPostProcessSettings& pp)
+    {
+        int method = static_cast<int>(pp.ExposureMethod);
+        a.Field("ExposureMethod", method);
+        if (a.IsLoading()) pp.ExposureMethod = method == 1 ? EExposureMethod::AutoHistogram : EExposureMethod::Manual;
+        if (a.IsLoading() || pp.bHasExposureBiasEV) {
+            a.Field("ExposureBiasEV", pp.ExposureBiasEV);
+            if (a.IsLoading() && a.HasField("ExposureBiasEV")) pp.bHasExposureBiasEV = true;
+        }
+#define PP_FIELD(name) a.Field(#name, pp.name); a.Field("bOverride_" #name, pp.bOverride_##name)
+        a.Field("bOverride_ExposureMethod", pp.bOverride_ExposureMethod);
+        a.Field("bOverride_ExposureBiasEV", pp.bOverride_ExposureBiasEV);
+        PP_FIELD(AutoExposureMinEV); PP_FIELD(AutoExposureMaxEV); PP_FIELD(SpeedUp); PP_FIELD(SpeedDown);
+        PP_FIELD(BloomIntensity); PP_FIELD(BloomThreshold); PP_FIELD(BloomSize);
+        PP_FIELD(Contrast); PP_FIELD(Saturation); PP_FIELD(VignetteIntensity); PP_FIELD(VignetteRadius);
+        PP_FIELD(bFXAA);
+#undef PP_FIELD
+        a.Field("bOverride_Filters", pp.bOverride_Filters);
+        int count = static_cast<int>(pp.Filters.size()); a.Field("FilterCount", count);
+        if (a.IsLoading()) pp.Filters.resize(static_cast<size_t>(std::max(0, std::min(count, 1024))));
+        for (size_t i = 0; i < pp.Filters.size(); ++i) {
+            auto& filter = pp.Filters[i]; const std::string prefix = "Filter" + std::to_string(i) + ".";
+            int type = static_cast<int>(filter.Type), location = static_cast<int>(filter.Location);
+            a.Field((prefix + "Type").c_str(), type); a.Field((prefix + "Location").c_str(), location);
+            a.Field((prefix + "Weight").c_str(), filter.Weight); a.Field((prefix + "Params").c_str(), filter.Params);
+            if (a.IsLoading()) {
+                filter.Type = static_cast<EPostProcessFilter>(std::max(0, std::min(type, 9)));
+                filter.Location = location == 1 ? EPostProcessLocation::AfterTonemap : EPostProcessLocation::BeforeTonemap;
+            }
+        }
+    }
+
     bool ParseLegacyMode(const std::string& text, int& mode)
     {
         const std::string token = trim(text);
@@ -121,6 +153,10 @@ std::string FWorldSerializer::Save(UWorld& world)
         writeBool("RayTracedReflections",o.rayTracedReflections); writeBool("RayTracedTranslucency",o.rayTracedTranslucency);
         out += a.str();
     }
+    out += "\n";
+
+    out += "[PostProcess]\n";
+    { FSaveArchive a; SerializePostProcess(a, world.PostProcessSettings); out += a.str(); }
     out += "\n";
 
     out += "[Camera]\n";
@@ -249,6 +285,10 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             readBool("RayTracedReflections", o.rayTracedReflections); readBool("RayTracedTranslucency", o.rayTracedTranslucency);
             if (a.HasField("HardwareRaster")) { std::string value; a.Field("HardwareRaster",value); bool hardware=true;
                 if (ParseBool(value,hardware) && !hardware) Warn("HardwareRaster=0 is unsupported; normalized to 1"); }
+        }
+        else if (hdr == "PostProcess")
+        {
+            SerializePostProcess(a, world->PostProcessSettings);
         }
         else if (hdr == "Camera")
         {

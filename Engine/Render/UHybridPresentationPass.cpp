@@ -79,7 +79,7 @@ bool UHybridPresentationPass::Resize(int internalWidth, int internalHeight,
 
 bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
                                       const FRenderQuality& quality, int expectedWidth,
-                                      int expectedHeight, std::string* diagnostic)
+                                      int expectedHeight, std::string* diagnostic, const FPostProcessSettings* settings)
 {
     if (!IsReady() || contextGeneration_ != outputTarget.ContextGeneration() ||
         !outputTarget.IsValidForContext(contextGeneration_) ||
@@ -111,6 +111,11 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
     if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
     else commands->SetPipeline(*pipeline);
     FPresentShader::FParameters params; params.uHDRInput=&hdrInput; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
+    if (settings) {
+        if (settings->bHasExposureBiasEV) params.uExposureEV=settings->ExposureBiasEV;
+        params.uContrast=settings->Contrast; params.uSaturation=settings->Saturation;
+        params.uVignetteIntensity=settings->VignetteIntensity; params.uVignetteRadius=settings->VignetteRadius;
+    }
     commands->SetParameters(*pipeline,&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
     if (!commands->CheckError("Hybrid presentation",error)) { if (diagnostic) *diagnostic=error; return false; }
     if (diagnostic) diagnostic->clear(); return true;

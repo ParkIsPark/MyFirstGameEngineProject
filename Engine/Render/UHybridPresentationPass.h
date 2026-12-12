@@ -7,6 +7,7 @@
 #include <string>
 
 struct FRenderQuality;
+struct FPostProcessSettings;
 class FRenderTarget;
 class FRHIDevice;
 class FRHITexture;
@@ -34,7 +35,7 @@ public:
                 std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
     bool Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
                  const FRenderQuality& quality, int expectedWidth, int expectedHeight,
-                 std::string* diagnostic = nullptr);
+                 std::string* diagnostic = nullptr, const FPostProcessSettings* settings = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return device_ != nullptr; }

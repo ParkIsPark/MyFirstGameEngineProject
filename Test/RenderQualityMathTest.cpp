@@ -30,6 +30,7 @@ int main()
     FRenderQuality profile;
     assert(profile.shadingModel==2 && !profile.features.rayTracing && profile.features.shadows);
     profile.features.rayTracing=true; profile.features.rayTracedGI=false;
+    profile.exposureEV=1.25f;
     FRenderFeatureOverrides overrides;
     const auto editor=ResolveRenderFeatures(profile.features,profile.shadingModel,0,overrides);
     const auto game=ResolveRenderFeatures(profile.features,profile.shadingModel,std::nullopt,overrides);
@@ -40,10 +41,10 @@ int main()
     assert(overridden.shadingModel==1 && !overridden.features.rayTracing);
     FRenderQualityCVars::Register("QualityTest"); FRenderQualityCVars::Write("QualityTest",profile);
     const auto cvars=FRenderQualityCVars::Read("QualityTest");
-    assert(cvars.features.rayTracing && !cvars.features.rayTracedGI && cvars.shadingModel==2);
+    assert(cvars.features.rayTracing && !cvars.features.rayTracedGI && cvars.shadingModel==2 && Near(cvars.exposureEV, 1.25f));
     std::ostringstream output; WriteRenderQuality(output,"Game",profile);
     FIniFile ini; ini.Parse(output.str()); const auto loaded=ReadRenderQuality(ini,"Game",FRenderQuality{});
-    assert(loaded.features.rayTracing && !loaded.features.rayTracedGI && loaded.shadingModel==2);
+    assert(loaded.features.rayTracing && !loaded.features.rayTracedGI && loaded.shadingModel==2 && Near(loaded.exposureEV, 1.25f));
     profile.shadingModel = 3;
     FRenderQualityCVars::Write("QualityTest", profile);
     assert(FRenderQualityCVars::Read("QualityTest").shadingModel == 3);

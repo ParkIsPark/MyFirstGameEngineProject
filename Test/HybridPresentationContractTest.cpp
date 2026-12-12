@@ -99,8 +99,8 @@ void CheckSingleDisplayConversion()
     const std::string presentation = HybridPresentationShaders::PresentationFragment;
     assert(CountOccurrences(presentation, "vec3 linearToSRGB(") == 1);
     assert(CountOccurrences(presentation, "linearToSRGB(mapped)") == 1);
-    assert(CountOccurrences(presentation, "max(") == 1);
-    assert(CountOccurrences(presentation, "clamp(") == 1);
+    assert(presentation.find("uSaturation != 1.0") != std::string::npos);
+    assert(presentation.find("uContrast != 1.0") != std::string::npos);
     assert(presentation.find(
         "vec3 linearColor = texture(uHDRInput, vUV).rgb;") != std::string::npos);
 }

@@ -1,5 +1,32 @@
 #pragma once
 #include "FRenderFeatures.h"
+#include <vector>
+enum class EExposureMethod { Manual, AutoHistogram };
+enum class EPostProcessFilter { Negative, Grayscale, Threshold, Posterize, BoxBlur, GaussianBlur, Median, Sharpen, SobelEdge, Emboss };
+enum class EPostProcessLocation { BeforeTonemap, AfterTonemap };
+struct FPostProcessFilterSettings {
+    EPostProcessFilter Type = EPostProcessFilter::Negative;
+    EPostProcessLocation Location = EPostProcessLocation::BeforeTonemap;
+    float Weight = 1.0f, Params = 0.0f;
+};
+struct FPostProcessSettings {
+    EExposureMethod ExposureMethod = EExposureMethod::Manual;
+    float ExposureBiasEV = 0.0f, AutoExposureMinEV = -4.0f, AutoExposureMaxEV = 16.0f;
+    float SpeedUp = 3.0f, SpeedDown = 1.0f;
+    float BloomIntensity = 0.0f, BloomThreshold = 1.0f, BloomSize = 1.0f;
+    float Contrast = 1.0f, Saturation = 1.0f, VignetteIntensity = 0.0f, VignetteRadius = 0.75f;
+    bool bFXAA = false;
+    std::vector<FPostProcessFilterSettings> Filters;
+    bool bOverride_ExposureMethod = false, bOverride_ExposureBiasEV = false;
+    bool bOverride_AutoExposureMinEV = false, bOverride_AutoExposureMaxEV = false;
+    bool bOverride_SpeedUp = false, bOverride_SpeedDown = false;
+    bool bOverride_BloomIntensity = false, bOverride_BloomThreshold = false, bOverride_BloomSize = false;
+    bool bOverride_Contrast = false, bOverride_Saturation = false;
+    bool bOverride_VignetteIntensity = false, bOverride_VignetteRadius = false;
+    bool bOverride_bFXAA = false, bOverride_Filters = false;
+    // An absent world value inherits the legacy project profile exposure.
+    bool bHasExposureBiasEV = false;
+};
 
 // ---------------------------------------------------------------------------
 // FRenderQuality — render-quality knobs shared by the editor viewport and the

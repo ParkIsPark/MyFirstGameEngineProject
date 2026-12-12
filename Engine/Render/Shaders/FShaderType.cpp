@@ -78,6 +78,10 @@ std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameter
     {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
     {"uExposureEV",offsetof(P,uExposureEV),EShaderParameterType::Float},
     {"uDepthView",offsetof(P,uDepthView),EShaderParameterType::Int},
+    {"uContrast",offsetof(P,uContrast),EShaderParameterType::Float},
+    {"uSaturation",offsetof(P,uSaturation),EShaderParameterType::Float},
+    {"uVignetteIntensity",offsetof(P,uVignetteIntensity),EShaderParameterType::Float},
+    {"uVignetteRadius",offsetof(P,uVignetteRadius),EShaderParameterType::Float},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FPresentShader, HybridPresentationShaders, Graphics)
 std::vector<FShaderParameterField> FDepthShader::Fields() { using P=FParameters; return {

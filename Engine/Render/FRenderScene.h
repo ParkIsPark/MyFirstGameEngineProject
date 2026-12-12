@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FRenderOutputs.h"
+#include "FRenderQuality.h"
 #include "FMeshDrawCommand.h"
 #include "../Mesh/MaterialShading.h"
 
@@ -129,6 +130,7 @@ struct FRenderEnvironment
 struct FRenderScene
 {
     FRenderCamera camera;
+    FPostProcessSettings postProcessSettings;
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::vector<FRenderMeshInstance> meshes;
     // Raster-only visibility; meshes retains the complete ray input.
