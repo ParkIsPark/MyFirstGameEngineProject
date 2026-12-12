@@ -27,7 +27,7 @@
 ### 기능 후보
 1. **섀도 맵 (결정, 2026-12-03 → 계획 2 R6c)**: G-buffer와 라이팅 사이에 라이트 시점 깊이 패스를 넣고, 라이팅 셰이더에서 비교한다(방향광은 정사영 1장 → 이후 CSM, 점광원은 큐브맵). RT를 켜면 RT 그림자를 고급 옵션으로 쓸 수 있게 남긴다(제 판단, 사용자가 빼라고 하면 제거). RT off 계약(ray 백엔드 초기화·할당 금지)은 그대로 지킨다.
 2. **오프라인 "Build Lighting" 라이트맵 (미승인)**: 기존 RT 백엔드로 정적 메시의 간접광을 구워 라이트맵 텍스처로 저장하고, G-buffer 패스에서 샘플링한다. Tick에서는 절대 굽지 않는다(에디터 메뉴 명령). 라이트맵 UV(두 번째 UV 채널)와 `.mesh` 형식 확장이 필요하다(호환 없이 `.mesh` 형식을 바꾸고 BasicShapes를 다시 굽는다).
-3. **PBR (초안, 저장소 밖 `3-2/Advanced_Computer_Graphics/docs/2026-12-08-pbr-material-plan-draft.md`)**: 강의(ACG C15) 식대로 Cook-Torrance BRDF(D = GGX, G = 강의 p.15 Cook-Torrance 식, F = Schlick, r = Roughness 그대로). 재질은 강의 p.25–29의 BaseColor·Metallic·Roughness·Normal·AO·Micro Occlusion·Emissive이고 언리얼식 Specular 속성은 없다(비금속 F0 = 0.04 고정). G-buffer는 8장을 유지하고 PBR 속성을 그대로 담도록 칸을 다시 배치한다(Phong 전용 칸과 모델 채널 자리에 Metallic·Roughness·MicroOcclusion, 배치는 초안 3.6). Phong/PBR 전환은 패스를 따로 두지 않고 RasterLighting 셰이더 퍼뮤테이션(`SHADING_PBR` 0/1). Sky HDRI로 IBL(계획 3 표와 같음). 머티리얼 직렬화·`.material` 형식과 교육용 Phong/Gouraud/Flat 경로 유지 여부를 함께 정한다.
+3. **PBR → 계획 11 [16-pbr-materials.md](16-pbr-materials.md)로 확정(2026-12-12)**: 강의(ACG C15) 식대로 Cook-Torrance BRDF(D = GGX, G = 강의 p.15 Cook-Torrance 식, F = Schlick, r = Roughness 그대로). 재질은 강의 p.25–29의 BaseColor·Metallic·Roughness·Normal·AO·Micro Occlusion·Emissive이고 언리얼식 Specular 속성은 없다(비금속 F0 = 0.04 고정). G-buffer는 8장을 유지하고 PBR 속성을 그대로 담도록 칸을 다시 배치한다(Phong 전용 칸과 모델 채널 자리에 Metallic·Roughness·MicroOcclusion, 배치는 초안 3.6). Phong/PBR 전환은 패스를 따로 두지 않고 RasterLighting 셰이더 퍼뮤테이션(`SHADING_PBR` 0/1). Sky HDRI로 IBL(계획 3 표와 같음). 머티리얼 직렬화·`.material` 형식과 교육용 Phong/Gouraud/Flat 경로 유지 여부를 함께 정한다.
 
 ### 포스트프로세스 볼륨 (결정, 2026-12-03)
 
