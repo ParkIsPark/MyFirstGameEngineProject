@@ -19,15 +19,16 @@ layout(std140) uniform FSParams {
     vec3 uShadowLightPosition;
     float uShadowNear, uShadowFar, uShadowTexel;
     int uShadowLightIndex;
+    int uShadowMaskMode;
 };
 layout(location=0) in vec2 vUV;
-#if LIGHT_STAGE_INDIRECT || LIGHT_STAGE_DIRECT
+#if LIGHT_STAGE_INDIRECT || LIGHT_STAGE_DIRECT || LIGHT_STAGE_SHADOW_PROJECTION
 layout(location = 0) out vec4 oSceneColor;
 vec4 oEnvironmentAmbient;
-vec4 oUnshadowedDirect;
+vec4 oDirect;
 #else
 layout(location = 0) out vec4 oEnvironmentAmbient;
-layout(location = 1) out vec4 oUnshadowedDirect;
+layout(location = 1) out vec4 oDirect;
 #endif
 uniform sampler2D uPositionCoverage;
 uniform sampler2D uGeometricNormal;
@@ -39,6 +40,9 @@ uniform sampler2D uPrecomputedLighting;
 uniform sampler2D uEmissive;
 uniform sampler2D uDepth;
 uniform sampler2D uSky;
+uniform sampler2D uShadowMask;
+const int SHADOW_RASTER = 1;
+const int SHADOW_RAY = 2;
 
 
 
@@ -131,7 +135,7 @@ vec3 ambientAt(vec3 normal, vec3 ambientCoefficient)
            (0.5 * uAmbientStrength);
 }
 vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
-                   vec3 specularColor, float shininess)
+                   vec3 specularColor, float shininess, vec3 mask)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(uEye - position);
@@ -143,10 +147,10 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
         evaluatePointLight(position, N, V, albedo, specularColor, shininess,
                            uPointLightPositions[i], uPointLightSources[i],
                            diffuse, specular);
-        float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;
+        float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
         direct += (diffuse + specular) * visibility;
     }
-    return direct;
+    return uShadowMaskMode == SHADOW_RAY ? direct * mask : direct;
 }
 void rasterLighting()
 {
@@ -156,13 +160,13 @@ void rasterLighting()
     {
         float value = positionCoverage.a > 0.5 ? clamp(1.0 - depth, 0.0, 1.0) : 0.0;
         oEnvironmentAmbient = vec4(vec3(value), 1.0);
-        oUnshadowedDirect = vec4(0.0, 0.0, 0.0, 1.0);
+        oDirect = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
     if (positionCoverage.a <= 0.5)
     {
         oEnvironmentAmbient = vec4(skyColor(viewRay(vUV)), 1.0);
-        oUnshadowedDirect = vec4(0.0, 0.0, 0.0, 1.0);
+        oDirect = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
     vec4 normalModel = texture(uShadingNormalModel, vec2(vUV.x, 1.0-vUV.y));
@@ -176,25 +180,34 @@ void rasterLighting()
     vec3 ambientNormal = model == 0 ? geometricNormal.xyz : normalModel.xyz;
     oEnvironmentAmbient = vec4(
         ambientAt(ambientNormal, ambientCoefficient), 1.0);
+    vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, vec2(vUV.x, 1.0-vUV.y)).rgb;
     if (model == 0 || model == 1)
     {
-        oUnshadowedDirect = vec4(precomputedLighting.rgb, 1.0);
+        oDirect = vec4(uShadowMaskMode == SHADOW_RAY ? precomputedLighting.rgb * mask : precomputedLighting.rgb, 1.0);
         return;
     }
     vec4 albedoShininess = texture(uAlbedoShininess, vec2(vUV.x, 1.0-vUV.y));
     vec4 specularMirror = texture(uSpecularMirror, vec2(vUV.x, 1.0-vUV.y));
-    oUnshadowedDirect = vec4(phongDirectAt(
+    oDirect = vec4(phongDirectAt(
         positionCoverage.xyz, normalModel.xyz, albedoShininess.rgb,
-        specularMirror.rgb, albedoShininess.a), 1.0);
+        specularMirror.rgb, albedoShininess.a, mask), 1.0);
 }
 
 void main()
 {
+#if LIGHT_STAGE_SHADOW_PROJECTION
+    vec2 uv = vec2(vUV.x, 1.0-vUV.y);
+    vec4 positionCoverage = texture(uPositionCoverage, uv);
+    vec3 normal = texture(uShadingNormalModel, uv).xyz;
+    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
+    oSceneColor = vec4(vec3(visibility), 1.0);
+#else
     rasterLighting();
 #if LIGHT_STAGE_INDIRECT
     vec3 emissive = texture(uPositionCoverage, vec2(vUV.x, 1.0-vUV.y)).a > 0.5 ? texture(uEmissive, vec2(vUV.x, 1.0-vUV.y)).rgb : vec3(0.0);
     oSceneColor = vec4(emissive + oEnvironmentAmbient.rgb, 1.0);
 #elif LIGHT_STAGE_DIRECT
-    oSceneColor = vec4(oUnshadowedDirect.rgb, 0.0);
+    oSceneColor = vec4(oDirect.rgb, 0.0);
+#endif
 #endif
 }

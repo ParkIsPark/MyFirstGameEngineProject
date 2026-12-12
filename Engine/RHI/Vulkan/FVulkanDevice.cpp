@@ -309,7 +309,7 @@ bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     auto* image=dynamic_cast<FVulkanTexture*>(&texture);
     if(!s.device || !image || !image->IsValidFor(s.bufferOwner) || image->layout==VK_IMAGE_LAYOUT_UNDEFINED)
         return fail("Vulkan readback requires an initialized texture");
-    const size_t stride=desc.format==ERHIPixelFormat::RGBA32F ? 16 :
+    const size_t stride=desc.format==ERHIPixelFormat::R8 ? 1 : desc.format==ERHIPixelFormat::RGBA32F ? 16 :
         desc.format==ERHIPixelFormat::RGB16F || desc.format==ERHIPixelFormat::RGBA16F || desc.format==ERHIPixelFormat::RG32UI ? 8 : 4;
     item.size=static_cast<size_t>(desc.width)*desc.height*item.result.layers*stride;
     if(!CreateNativeBuffer(*s.bufferOwner,item.size,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -425,7 +425,7 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
             std::memcpy(converted.data() + (i * 4 + c) * 2, &value, 2);
         }
     } else {
-        const size_t stride = desc.format == ERHIPixelFormat::RGBA32F ? 16 : desc.format == ERHIPixelFormat::RG32UI ? 8 : 4;
+        const size_t stride = desc.format == ERHIPixelFormat::R8 ? 1 : desc.format == ERHIPixelFormat::RGBA32F ? 16 : desc.format == ERHIPixelFormat::RG32UI ? 8 : 4;
         const auto* source = static_cast<const uint8_t*>(desc.initialData); converted.assign(source, source + pixels * stride);
     }
     if (desc.cube) { const auto face=converted; converted.reserve(face.size()*6); for (int i=1;i<6;++i) converted.insert(converted.end(),face.begin(),face.end()); }

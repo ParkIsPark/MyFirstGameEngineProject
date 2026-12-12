@@ -24,7 +24,7 @@ namespace
 using RayEffectsBackendCommon::ShadowBit;
 using RayEffectsBackendCommon::GIBit;
 using RayEffectsBackendCommon::ReflectionBit;
-constexpr int UsedTextureUnits = 16;
+constexpr int UsedTextureUnits = 15;
 constexpr int CapturedDrawBuffers = 8;
 constexpr int MaxShaderLights = 16;
 constexpr std::size_t ExactFloatIntegerLimit = 16777216u;
@@ -294,7 +294,7 @@ bool UGL33RayTracingBackend::Init(std::uint64_t contextGeneration,
         maxTextureBufferTexels_ <= 0)
     {
         if (diagnostic)
-            *diagnostic = "GL33 ray effects need 16 fragment texture units, 192 uniforms, and texture buffers";
+            *diagnostic = "GL33 ray effects need 15 fragment texture units, 192 uniforms, and texture buffers";
         return false;
     }
     maxLights_ = MaxShaderLights;
@@ -322,7 +322,7 @@ bool UGL33RayTracingBackend::Init(std::uint64_t contextGeneration,
     glUseProgram(program_);
     const char* names[] = {"uPositionCoverage", "uGeometricNormal",
         "uShadingNormalModel", "uAlbedoShininess", "uSpecularMirror",
-        "uIdentity", "uUnshadowedDirect", "uSky", "uTriangles", "uBLASNodes",
+        "uIdentity", "uSky", "uTriangles", "uBLASNodes",
         "uBLASIndices", "uInstances", "uTLASNodes", "uTLASIndices",
         "uMaterials", "uMaterialAtlas"};
     for (int unit = 0; unit < UsedTextureUnits; ++unit)
@@ -341,7 +341,7 @@ bool UGL33RayTracingBackend::Init(std::uint64_t contextGeneration,
 
 std::size_t UGL33RayTracingBackend::OwnedOutputTextureCount() const
 {
-    return (shadowedDirectTexture_ ? 1u : 0u) + (giTexture_ ? 1u : 0u) +
+    return (shadowMaskTexture_ ? 1u : 0u) + (giTexture_ ? 1u : 0u) +
         (reflectionTexture_ ? 1u : 0u);
 }
 
@@ -403,12 +403,12 @@ bool UGL33RayTracingBackend::ResizeOutputs(int width, int height, unsigned mask,
         if (diagnostic && diagnostic->empty()) *diagnostic = "GL33 ray-effects framebuffer is incomplete";
         return false;
     }
-    if (shadowedDirectTexture_) { glDeleteTextures(1, &shadowedDirectTexture_); ++stats.releasedResources; }
+    if (shadowMaskTexture_) { glDeleteTextures(1, &shadowMaskTexture_); ++stats.releasedResources; }
     if (giTexture_) { glDeleteTextures(1, &giTexture_); ++stats.releasedResources; }
     if (reflectionTexture_) { glDeleteTextures(1, &reflectionTexture_); ++stats.releasedResources; }
     if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++stats.releasedResources; }
     framebuffer_ = candidateFBO;
-    shadowedDirectTexture_ = candidateShadow;
+    shadowMaskTexture_ = candidateShadow;
     giTexture_ = candidateGI;
     reflectionTexture_ = candidateReflection;
     width_ = width;
@@ -624,10 +624,9 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
-        static_cast<GLuint>(inputs.rasterLighting->unshadowedDirectTarget.identity),
         inputs.environmentTexture,
     };
-    for (int unit = 0; unit < 8; ++unit)
+    for (int unit = 0; unit < 7; ++unit)
     {
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_2D, textures2D[unit]);
@@ -638,21 +637,21 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
         materialTexture_};
     for (int index = 0; index < 7; ++index)
     {
-        const int unit = 8 + index;
+        const int unit = 7 + index;
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_BUFFER, bufferTextures[index]);
         glBindSampler(unit, 0);
     }
-    glActiveTexture(GL_TEXTURE15);
+    glActiveTexture(GL_TEXTURE0 + UsedTextureUnits - 1);
     glBindTexture(GL_TEXTURE_2D_ARRAY, materialAtlasTexture_);
-    glBindSampler(15, 0);
+    glBindSampler(UsedTextureUnits - 1, 0);
     RayEffectsBackendCommon::UploadEffectUniforms(program_, inputs, packed, mask, maxLights_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     ++stats_.rayDraws;
     if (!CollectError("GL33 ray-effects draw", diagnostic)) return false;
     ++stats_.renderCalls;
-    if (shadowedDirectTexture_) outputs.shadowedDirectTarget = FRenderOutputView{
-        shadowedDirectTexture_, width_, height_, true};
+    if (shadowMaskTexture_) outputs.shadowMaskTarget = FRenderOutputView{
+        shadowMaskTexture_, width_, height_, true};
     if (giTexture_) outputs.globalIlluminationTarget = FRenderOutputView{
         giTexture_, width_, height_, true};
     if (reflectionTexture_) outputs.opticalContributionTarget = FRenderOutputView{
@@ -672,7 +671,7 @@ void UGL33RayTracingBackend::Shutdown() noexcept
 void UGL33RayTracingBackend::DeleteCurrentResources() noexcept
 {
     auto& stats = stats_;
-    if (shadowedDirectTexture_) { glDeleteTextures(1, &shadowedDirectTexture_); ++stats.releasedResources; }
+    if (shadowMaskTexture_) { glDeleteTextures(1, &shadowMaskTexture_); ++stats.releasedResources; }
     if (giTexture_) { glDeleteTextures(1, &giTexture_); ++stats.releasedResources; }
     if (reflectionTexture_) { glDeleteTextures(1, &reflectionTexture_); ++stats.releasedResources; }
     if (framebuffer_) { glDeleteFramebuffers(1, &framebuffer_); ++stats.releasedResources; }
@@ -701,7 +700,7 @@ void UGL33RayTracingBackend::ForgetCurrentResources() noexcept
     if (contextGeneration_ && contextGeneration_ != ActiveRenderTargetContextGeneration())
         stats_.abandonedResources += abandoned;
     program_ = fullscreenVAO_ = framebuffer_ = 0;
-    shadowedDirectTexture_ = giTexture_ = reflectionTexture_ = 0;
+    shadowMaskTexture_ = giTexture_ = reflectionTexture_ = 0;
     triangleBuffer_ = triangleTexture_ = 0;
     blasNodeBuffer_ = blasNodeTexture_ = 0;
     blasIndexBuffer_ = blasIndexTexture_ = 0;

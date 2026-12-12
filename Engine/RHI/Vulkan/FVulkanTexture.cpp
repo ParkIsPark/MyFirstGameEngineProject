@@ -4,6 +4,7 @@ VkFormat VulkanTextureFormat(ERHIPixelFormat format) {
     switch (format) {
     case ERHIPixelFormat::SRGBA8: return VK_FORMAT_R8G8B8A8_SRGB;
     case ERHIPixelFormat::BGRA8: return VK_FORMAT_B8G8R8A8_UNORM;
+    case ERHIPixelFormat::R8: return VK_FORMAT_R8_UNORM;
     case ERHIPixelFormat::RGB8:
     case ERHIPixelFormat::RGBA8: return VK_FORMAT_R8G8B8A8_UNORM;
     case ERHIPixelFormat::RGB16F:

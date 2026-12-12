@@ -102,6 +102,8 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},
     {"uPointLightSources",offsetof(P,uPointLightSources),EShaderParameterType::Vec3Array,16},
+    {"uShadowMask",offsetof(P,uShadowMask),EShaderParameterType::Texture},
+    {"uShadowMaskMode",offsetof(P,uShadowMaskMode),EShaderParameterType::Int},
 }; AppendShadowFields(fields,offsetof(P,shadow)); return fields; }
 IMPLEMENT_GLOBAL_SHADER(FLightingShader, RasterLightingShaders, Graphics)
 std::vector<FShaderParameterField> FCompositeShader::Fields() { using P=FParameters; return {

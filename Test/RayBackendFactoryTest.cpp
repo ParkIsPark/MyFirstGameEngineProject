@@ -110,7 +110,7 @@ public:
     {
         ++renderCalls_;
         if (inputs.features.rayTracedShadows)
-            outputs.shadowedDirectTarget = FRenderOutputView{1, 64, 64, true};
+            outputs.shadowMaskTarget = FRenderOutputView{1, 64, 64, true};
         return true;
     }
     void Shutdown() noexcept override {}

@@ -59,17 +59,18 @@ struct FRasterLightingOutput
 {
     bool valid = false;
     FRenderOutputView environmentAmbientTarget;
-    FRenderOutputView unshadowedDirectTarget;
+    FRenderOutputView directTarget;
     // Borrowed from the G-buffer so optical local weighting never attenuates emission.
     FRenderOutputView emissiveTarget;
 };
 
 struct FRayEffectOutputs
 {
-    std::optional<FRenderOutputView> shadowedDirectTarget;
+    // Contribution-weighted RGB visibility for the sum of direct lights.
+    std::optional<FRenderOutputView> shadowMaskTarget;
     std::optional<FRenderOutputView> globalIlluminationTarget;
     std::optional<FRenderOutputView> opticalContributionTarget;
-    FRHITexture* shadowedDirectResource = nullptr;
+    FRHITexture* shadowMaskResource = nullptr;
     FRHITexture* globalIlluminationResource = nullptr;
     FRHITexture* opticalContributionResource = nullptr;
 };

@@ -16,7 +16,7 @@ class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
 struct FPointShadowParameters;
-enum class ERasterLightingStage { Combined, Indirect, Direct };
+enum class ERasterLightingStage { Combined, Indirect, Direct, ShadowProjection = 4 };
 
 struct FRasterLightingPassStats
 {
@@ -58,14 +58,15 @@ public:
                 FRasterLightingOutput& output, FRHIDevice& device,
                 FRHICommandList& commands, std::string* diagnostic = nullptr,
                 const FPointShadowParameters* shadow = nullptr,
-                ERasterLightingStage stage = ERasterLightingStage::Combined, FRHITexture* sceneColor = nullptr);
+                ERasterLightingStage stage = ERasterLightingStage::Combined, FRHITexture* target = nullptr,
+                FRHITexture* shadowMask = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return initialized_; }
     FRHITexture* EnvironmentAmbientResource() const { return environmentAmbientTexture_.get(); }
-    FRHITexture* UnshadowedDirectResource() const { return unshadowedDirectTexture_.get(); }
+    FRHITexture* DirectResource() const { return directTexture_.get(); }
     unsigned EnvironmentAmbientTexture() const { return environmentAmbientTexture_ ? environmentAmbientTexture_->NativeHandle() : 0; }
-    unsigned UnshadowedDirectTexture() const { return unshadowedDirectTexture_ ? unshadowedDirectTexture_->NativeHandle() : 0; }
+    unsigned DirectTexture() const { return directTexture_ ? directTexture_->NativeHandle() : 0; }
     unsigned EnvironmentTexture() const { return environmentTexture_ ? environmentTexture_->NativeHandle() : 0; }
     FRHITexture* EnvironmentResource() const { return environmentTexture_.get(); }
     int Width() const { return width_; }
@@ -76,7 +77,7 @@ public:
     std::uint64_t ResourceIdentity() const;
     std::size_t OwnedTextureCount() const {
         return (environmentAmbientTexture_ ? 1u : 0u) +
-               (unshadowedDirectTexture_ ? 1u : 0u);
+               (directTexture_ ? 1u : 0u);
     }
     const FRasterLightingPassStats& Stats() const { return stats_; }
     void InjectNextEnvironmentTextureUploadFailureForTesting() {
@@ -92,7 +93,7 @@ private:
 
     bool initialized_ = false;
     std::unique_ptr<FRHITexture> environmentAmbientTexture_;
-    std::unique_ptr<FRHITexture> unshadowedDirectTexture_;
+    std::unique_ptr<FRHITexture> directTexture_;
     std::unique_ptr<FRHITexture> environmentTexture_;
     FRHIDevice* device_ = nullptr;
     int width_ = 0;

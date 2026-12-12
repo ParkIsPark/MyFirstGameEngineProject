@@ -22,7 +22,7 @@ namespace
 using RayEffectsBackendCommon::ShadowBit;
 using RayEffectsBackendCommon::GIBit;
 using RayEffectsBackendCommon::ReflectionBit;
-constexpr int UsedTextureUnits = 9;
+constexpr int UsedTextureUnits = 8;
 constexpr int UsedSSBOBindings = 8;
 constexpr int UsedImageUnits = 3;
 constexpr int MaxShaderLights = 16;
@@ -403,7 +403,7 @@ bool UGL43RayTracingBackend::Init(std::uint64_t contextGeneration,
         maxWorkGroupCountX_ <= 0 || maxWorkGroupCountY_ <= 0 || maxBlock <= 0)
     {
         if (diagnostic)
-            *diagnostic = "GL43 ray effects need 8 SSBO bindings, 9 compute textures, "
+            *diagnostic = "GL43 ray effects need 8 SSBO bindings, 8 compute textures, "
                 "3 image units, 192 uniforms, and 8x8 compute work groups";
         return false;
     }
@@ -437,7 +437,7 @@ bool UGL43RayTracingBackend::Init(std::uint64_t contextGeneration,
     glUseProgram(program_);
     const char* names[] = {"uPositionCoverage", "uGeometricNormal",
         "uShadingNormalModel", "uAlbedoShininess", "uSpecularMirror",
-        "uIdentity", "uUnshadowedDirect", "uSky", "uMaterialAtlas"};
+        "uIdentity", "uSky", "uMaterialAtlas"};
     for (int unit = 0; unit < UsedTextureUnits; ++unit)
         glUniform1i(glGetUniformLocation(program_, names[unit]), unit);
     if (!CollectError("GL43 ray-effects sampler setup", diagnostic))
@@ -454,7 +454,7 @@ bool UGL43RayTracingBackend::Init(std::uint64_t contextGeneration,
 
 std::size_t UGL43RayTracingBackend::OwnedOutputTextureCount() const
 {
-    return (shadowedDirectTexture_ ? 1u : 0u) + (giTexture_ ? 1u : 0u) +
+    return (shadowMaskTexture_ ? 1u : 0u) + (giTexture_ ? 1u : 0u) +
         (reflectionTexture_ ? 1u : 0u);
 }
 
@@ -507,10 +507,10 @@ bool UGL43RayTracingBackend::ResizeOutputs(int width, int height, unsigned mask,
         if (candidateReflection) { glDeleteTextures(1, &candidateReflection); ++stats.releasedResources; }
         return false;
     }
-    if (shadowedDirectTexture_) { glDeleteTextures(1, &shadowedDirectTexture_); ++stats.releasedResources; }
+    if (shadowMaskTexture_) { glDeleteTextures(1, &shadowMaskTexture_); ++stats.releasedResources; }
     if (giTexture_) { glDeleteTextures(1, &giTexture_); ++stats.releasedResources; }
     if (reflectionTexture_) { glDeleteTextures(1, &reflectionTexture_); ++stats.releasedResources; }
-    shadowedDirectTexture_ = candidateShadow;
+    shadowMaskTexture_ = candidateShadow;
     giTexture_ = candidateGI;
     reflectionTexture_ = candidateReflection;
     width_ = width;
@@ -698,25 +698,24 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
-        static_cast<GLuint>(inputs.rasterLighting->unshadowedDirectTarget.identity),
         inputs.environmentTexture,
     };
-    for (int unit = 0; unit < 8; ++unit)
+    for (int unit = 0; unit < 7; ++unit)
     {
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_2D, textures2D[unit]);
         glBindSampler(unit, 0);
     }
-    glActiveTexture(GL_TEXTURE8);
+    glActiveTexture(GL_TEXTURE0 + UsedTextureUnits - 1);
     glBindTexture(GL_TEXTURE_2D_ARRAY, materialAtlasTexture_);
-    glBindSampler(8, 0);
+    glBindSampler(UsedTextureUnits - 1, 0);
 
     const GLuint buffers[UsedSSBOBindings] = {triangleBuffer_, blasNodeBuffer_,
         blasIndexBuffer_, instanceBuffer_, tlasNodeBuffer_, tlasIndexBuffer_,
         instanceIdentityBuffer_, materialBuffer_};
     for (int binding = 0; binding < UsedSSBOBindings; ++binding)
         glBindBufferBase(ShaderStorageBuffer, binding, buffers[binding]);
-    glBindImageTexture(0, shadowedDirectTexture_, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
+    glBindImageTexture(0, shadowMaskTexture_, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glBindImageTexture(1, giTexture_, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
     glBindImageTexture(2, reflectionTexture_, 0, GL_FALSE, 0,
                        GL_WRITE_ONLY, GL_RGBA16F);
@@ -733,8 +732,8 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     ++stats_.memoryBarriers;
     if (!CollectError("GL43 ray-effects dispatch", diagnostic)) return false;
     ++stats_.renderCalls;
-    if (shadowedDirectTexture_) outputs.shadowedDirectTarget = FRenderOutputView{
-        shadowedDirectTexture_, width_, height_, true};
+    if (shadowMaskTexture_) outputs.shadowMaskTarget = FRenderOutputView{
+        shadowMaskTexture_, width_, height_, true};
     if (giTexture_) outputs.globalIlluminationTarget = FRenderOutputView{
         giTexture_, width_, height_, true};
     if (reflectionTexture_) outputs.opticalContributionTarget = FRenderOutputView{
@@ -755,7 +754,7 @@ void UGL43RayTracingBackend::Shutdown() noexcept
 void UGL43RayTracingBackend::DeleteCurrentResources() noexcept
 {
     auto& stats = stats_;
-    if (shadowedDirectTexture_) { glDeleteTextures(1, &shadowedDirectTexture_); ++stats.releasedResources; }
+    if (shadowMaskTexture_) { glDeleteTextures(1, &shadowMaskTexture_); ++stats.releasedResources; }
     if (giTexture_) { glDeleteTextures(1, &giTexture_); ++stats.releasedResources; }
     if (reflectionTexture_) { glDeleteTextures(1, &reflectionTexture_); ++stats.releasedResources; }
     DeleteBuffer(triangleBuffer_, stats); DeleteBuffer(blasNodeBuffer_, stats);
@@ -780,7 +779,7 @@ void UGL43RayTracingBackend::ForgetCurrentResources() noexcept
         contextGeneration_ != ActiveRenderTargetContextGeneration())
         stats_.abandonedResources += abandoned;
     program_ = 0;
-    shadowedDirectTexture_ = giTexture_ = reflectionTexture_ = 0;
+    shadowMaskTexture_ = giTexture_ = reflectionTexture_ = 0;
     triangleBuffer_ = blasNodeBuffer_ = blasIndexBuffer_ = 0;
     instanceBuffer_ = tlasNodeBuffer_ = tlasIndexBuffer_ = 0;
     instanceIdentityBuffer_ = materialBuffer_ = materialAtlasTexture_ = 0;

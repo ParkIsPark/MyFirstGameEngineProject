@@ -69,11 +69,11 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
         if(resource) return resource->Desc().width==width && resource->Desc().height==height;
         return !view || (view->valid && view->identity && view->width==width && view->height==height);
     };
-    if(!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation || !valid(raw.shadowedDirectResource,raw.shadowedDirectTarget) ||
+    if(!gbuffer.IsComplete() || gbuffer.ContextGeneration()!=generation || !valid(raw.shadowMaskResource,raw.shadowMaskTarget) ||
        !valid(raw.globalIlluminationResource,raw.globalIlluminationTarget) || !valid(raw.opticalContributionResource,raw.opticalContributionTarget)) {
         if(diagnostic) *diagnostic="Ray reconstruction rejected invalid inputs"; return false;
     }
-    const bool hasShadow=raw.shadowedDirectResource || raw.shadowedDirectTarget;
+    const bool hasShadow=raw.shadowMaskResource || raw.shadowMaskTarget;
     const bool hasGI=raw.globalIlluminationResource || raw.globalIlluminationTarget;
     if(!hasShadow && !hasGI) {out=raw; if(diagnostic) diagnostic->clear(); return true;}
     if(!EnsureResources(width,height,generation,device,diagnostic)) return false;
@@ -84,12 +84,12 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     TShaderRef<FRayFilterShader> filterShader(*map,0,&error);
     if(!filterShader) {if(diagnostic) *diagnostic=error; return false;}
     FRHITextureDesc externalDesc; externalDesc.width=width; externalDesc.height=height; externalDesc.format=ERHIPixelFormat::RGBA16F;
-    auto shadowExternal=hasShadow && !raw.shadowedDirectResource ? device.RegisterExternalTexture(externalDesc,raw.shadowedDirectTarget->identity) : nullptr;
+    auto shadowExternal=hasShadow && !raw.shadowMaskResource ? device.RegisterExternalTexture(externalDesc,raw.shadowMaskTarget->identity) : nullptr;
     auto giExternal=hasGI && !raw.globalIlluminationResource ? device.RegisterExternalTexture(externalDesc,raw.globalIlluminationTarget->identity) : nullptr;
-    auto* shadow=raw.shadowedDirectResource ? raw.shadowedDirectResource : shadowExternal.get();
+    auto* shadow=raw.shadowMaskResource ? raw.shadowMaskResource : shadowExternal.get();
     auto* gi=raw.globalIlluminationResource ? raw.globalIlluminationResource : giExternal.get();
     if((hasShadow && !shadow) || (hasGI && !gi)) {if(diagnostic) *diagnostic="Ray reconstruction texture registration failed"; return false;}
-    if(raw.shadowedDirectResource) commands.Transition(*shadow,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
+    if(raw.shadowMaskResource) commands.Transition(*shadow,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
     if(raw.globalIlluminationResource) commands.Transition(*gi,ERHIAccess::ShaderWrite,ERHIAccess::ShaderRead);
     const bool reset=frame.reset || !historyValid_;
     auto pass=[&](FRHITexture& target,ERHILoadOp load) {
@@ -120,8 +120,8 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     if(hasShadow) {
         accumulate(*shadow,*shadowHistory_[read],*shadowHistory_[write]);
         filter(*shadowHistory_[write],*scratch_[0],1,1,0,false); filter(*scratch_[0],*scratch_[1],2,0,1,false);
-        out.shadowedDirectResource=scratch_[1].get();
-        out.shadowedDirectTarget=FRenderOutputView{scratch_[1]->NativeHandle(),width,height,true};
+        out.shadowMaskResource=scratch_[1].get();
+        out.shadowMaskTarget=FRenderOutputView{scratch_[1]->NativeHandle(),width,height,true};
     }
     if(hasGI) {
         accumulate(*gi,*giHistory_[read],*giHistory_[write]);

@@ -32,8 +32,8 @@ inline unsigned BuildEffectMask(const FRayEffectInputs& inputs)
 inline bool ValidateInputs(const FRayEffectInputs& inputs, const char* backend,
                            std::string* diagnostic)
 {
-    if (!inputs.gbuffer || !inputs.scene || !inputs.rasterLighting ||
-        !inputs.gbuffer->IsComplete() || !inputs.rasterLighting->valid ||
+    if (!inputs.gbuffer || !inputs.scene ||
+        !inputs.gbuffer->IsComplete() ||
         inputs.gbuffer->ContextGeneration() != inputs.contextGeneration)
     {
         if (diagnostic)

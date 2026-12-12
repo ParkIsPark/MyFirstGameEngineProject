@@ -32,6 +32,7 @@ struct FFormat { GLint internal; GLenum external, type; };
 FFormat Format(ERHIPixelFormat f)
 {
     switch (f) {
+    case ERHIPixelFormat::R8: return {GL_R8, GL_RED, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::RGB8: return {GL_RGB8, GL_RGB, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::RGBA8: return {GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE};
     case ERHIPixelFormat::BGRA8: return {GL_RGBA8, GL_BGRA, GL_UNSIGNED_BYTE};
@@ -164,6 +165,7 @@ static bool ReadOpenGLTexture(FRHITexture& texture, std::uint64_t generation, st
     GLenum type = fmt.type;
     std::size_t channels = 4, componentBytes = 1;
     switch (desc.format) {
+    case ERHIPixelFormat::R8: channels=1; break;
     case ERHIPixelFormat::RGB8: channels=3; break;
     case ERHIPixelFormat::RGB16F: channels=3; componentBytes=2; type=GL_HALF_FLOAT; break;
     case ERHIPixelFormat::RGBA16F: componentBytes=2; type=GL_HALF_FLOAT; break;

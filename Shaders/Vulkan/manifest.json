@@ -71,21 +71,32 @@
           "id": 0,
           "defines": [
             "LIGHT_STAGE_INDIRECT=0",
-            "LIGHT_STAGE_DIRECT=0"
+            "LIGHT_STAGE_DIRECT=0",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0"
           ]
         },
         {
           "id": 1,
           "defines": [
             "LIGHT_STAGE_INDIRECT=1",
-            "LIGHT_STAGE_DIRECT=0"
+            "LIGHT_STAGE_DIRECT=0",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0"
           ]
         },
         {
           "id": 2,
           "defines": [
             "LIGHT_STAGE_INDIRECT=0",
-            "LIGHT_STAGE_DIRECT=1"
+            "LIGHT_STAGE_DIRECT=1",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0"
+          ]
+        },
+        {
+          "id": 4,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=0",
+            "LIGHT_STAGE_DIRECT=0",
+            "LIGHT_STAGE_SHADOW_PROJECTION=1"
           ]
         }
       ]

@@ -84,16 +84,18 @@ struct FLightingShader {
         int uPointLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
+        FRHITexture* uShadowMask{};
+        int uShadowMaskMode{};
         FPointShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
 template<> struct TShaderPermutationDomain<FLightingShader> {
-    static std::vector<const char*> Dimensions() { return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT"}; }
-    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 3; }
+    static std::vector<const char*> Dimensions() { return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT", "LIGHT_STAGE_SHADOW_PROJECTION"}; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 3 || id == 4; }
     static std::vector<FShaderParameterField> Fields(std::uint32_t) { return FLightingShader::Fields(); }
     static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {
-        if (id != 0) desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+        if (id != 0) desc.colorFormats = {id == 4 ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA16F};
         if (id == 2) desc.blendMode = ERHIBlendMode::Additive;
     }
 };

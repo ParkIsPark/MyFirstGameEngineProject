@@ -164,9 +164,8 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
         ((in.features.rayTracedReflections && in.quality.reflStrength > 0.0f) ||
           in.features.rayTracedTranslucency ? Optical : 0u);
     if (!in.features.rayTracing || !mask) return true;
-    if (!in.gbuffer || !in.scene || !in.rasterLighting || !in.rasterLighting->valid ||
-        !in.gbuffer->IsComplete() || in.gbuffer->ContextGeneration() != in.contextGeneration ||
-        !in.unshadowedDirectResource) {
+    if (!in.gbuffer || !in.scene ||
+        !in.gbuffer->IsComplete() || in.gbuffer->ContextGeneration() != in.contextGeneration) {
         if (diagnostic) *diagnostic = "Vulkan ray effects rejected invalid immutable inputs";
         return false;
     }
@@ -188,7 +187,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
             if (diagnostic) *diagnostic = commands->ComputeDiagnostic();
             return false;
         }
-    const char* imageNames[] = {"oShadowedDirect", "oGIRadiance", "oOpticalContribution"};
+    const char* imageNames[] = {"oShadowMask", "oGIRadiance", "oOpticalContribution"};
     for (unsigned i = 0; i < outputs_.size(); ++i)
         if (outputs_[i] && !commands->SetStorageImage(imageNames[i], *outputs_[i])) {
             if (diagnostic) *diagnostic = commands->ComputeDiagnostic();
@@ -204,7 +203,6 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     texture("uAlbedoShininess", in.gbuffer->TextureResource(EHardwareGBufferSemantic::AlbedoShininess));
     texture("uSpecularMirror", in.gbuffer->TextureResource(EHardwareGBufferSemantic::SpecularMirror));
     texture("uIdentity", in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
-    texture("uUnshadowedDirect", in.unshadowedDirectResource);
     texture("uSky", in.environmentResource);
     texture("uMaterialAtlas", atlas_.get());
     auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader_->UniformLocation(name), value); };
@@ -250,7 +248,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     }
     ++stats_.renderCalls;
     auto view = [&](unsigned i) { return FRenderOutputView{outputs_[i]->ResourceId(), width_, height_, true}; };
-    if (outputs_[0]) { out.shadowedDirectResource = outputs_[0].get(); out.shadowedDirectTarget = view(0); }
+    if (outputs_[0]) { out.shadowMaskResource = outputs_[0].get(); out.shadowMaskTarget = view(0); }
     if (outputs_[1]) { out.globalIlluminationResource = outputs_[1].get(); out.globalIlluminationTarget = view(1); }
     if (outputs_[2]) { out.opticalContributionResource = outputs_[2].get(); out.opticalContributionTarget = view(2); }
     if (diagnostic) diagnostic->clear();

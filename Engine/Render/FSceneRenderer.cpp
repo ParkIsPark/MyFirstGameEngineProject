@@ -174,6 +174,12 @@ private:
         FRayEffectOutputs rayOutputs;
         FRenderOutputView presentationInput;
         FPointShadowParameters shadow;
+
+        FRHITexture* RayShadowMask() const {
+            auto* mask = rayOutputs.shadowMaskResource;
+            return mask && mask->Desc().width == request.internalWidth &&
+                mask->Desc().height == request.internalHeight ? mask : nullptr;
+        }
     };
     static bool UseDeferredGraph(const FWorldRenderRequest& request) {
         return request.scene.shadingModel==ERenderShadingModel::Phong && !request.quality.depthView;
@@ -206,6 +212,7 @@ private:
         FRDGPassParameters depth; depth.accesses.push_back({cube,ERDGAccess::DepthWrite,ERHILoadOp::Clear,ERHIStoreOp::Store});
         auto* f=&frame; auto* g=&graph;
         graph.AddPass("ShadowDepth",&depth,ERDGPassFlags::None,[this,f,g,cube,index](FRHICommandList& commands) {
+            if (f->RayShadowMask()) return;
             f->shadow.uShadowLightIndex=index;
             f->shadow.uShadowCube=g->GetTexture(cube);
             if (!rasterizer_.RenderPointShadow(f->request.scene,meshCache_,*f->shadow.uShadowCube,
@@ -242,50 +249,71 @@ private:
         auto* f=&frame;
         graph.AddPass("BasePass",&base,ERDGPassFlags::None,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunBasePass(*f)) throw std::runtime_error("BasePass failed"); });
     }
-    void AddRasterLightingPass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle shadow) {
-        FRDGPassParameters lighting;
-        for (auto handle:scene.GBuffer) lighting.accesses.push_back({handle,ERDGAccess::Read});
-        lighting.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
-        if (shadow.IsValid()) lighting.accesses.push_back({shadow,ERDGAccess::Read});
-        lighting.accesses.push_back({scene.LightingAmbient,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
-        lighting.accesses.push_back({scene.LightingDirect,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
-        auto* f=&frame;
-        graph.AddPass("RasterLighting",&lighting,ERDGPassFlags::NeverCull,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunLighting(*f)) throw std::runtime_error("RasterLighting failed"); });
-    }
-    void AddLightingStage(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene,
-                          FRDGTextureHandle shadow, ERasterLightingStage stage) {
+    static FRDGPassParameters LightingInputs(const FSceneTextures& scene) {
         FRDGPassParameters params;
         for (auto handle:scene.GBuffer) params.accesses.push_back({handle,ERDGAccess::Read});
         params.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
-        if (shadow.IsValid()) params.accesses.push_back({shadow,ERDGAccess::Read});
-        params.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,
-            stage == ERasterLightingStage::Direct ? ERHILoadOp::Load : ERHILoadOp::DontCare,ERHIStoreOp::Store});
-        auto* f=&frame; auto* g=&graph;
-        graph.AddPass(stage == ERasterLightingStage::Indirect ? "RenderDiffuseIndirect" : "RenderLights",
-            &params,ERDGPassFlags::None,[this,f,g,scene,stage](FRHICommandList& commands) {
-                const auto& request=f->request;
-                if (!lighting_.Render(request.scene,request.quality,gbuffer_,f->generation,f->rasterOutput,
-                        *CurrentDevice(),commands,&f->diagnostic,&f->shadow,stage,g->GetTexture(scene.SceneColorHDR))) {
-                    LogFailure(f->diagnostic); throw std::runtime_error("Lighting stage failed");
-                }
-                if (stage == ERasterLightingStage::Indirect) {
-                    ++stats_.rasterLightingPasses;
-                    temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0;
-                }
-            });
+        return params;
     }
-    void RenderDiffuseIndirect(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle shadow) {
-        AddLightingStage(graph,frame,scene,shadow,ERasterLightingStage::Indirect);
+    void RenderDiffuseIndirect(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
+        auto params=LightingInputs(scene);
+        params.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+        graph.AddPass("RenderDiffuseIndirect",&params,ERDGPassFlags::None,[this,&frame,&graph,scene](FRHICommandList& commands) {
+            RunLightingStage(frame,commands,ERasterLightingStage::Indirect,graph.GetTexture(scene.SceneColorHDR));
+            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0;
+        });
     }
-    void RenderLights(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle shadow) {
-        AddLightingStage(graph,frame,scene,shadow,ERasterLightingStage::Direct);
+    FRDGTextureHandle AddShadowProjectionPass(FRDGBuilder& graph, FPassContext& frame,
+                                              const FSceneTextures& scene, FRDGTextureHandle cube) {
+        if (!cube.IsValid()) return {};
+        FRHITextureDesc desc;
+        desc.width=frame.request.internalWidth; desc.height=frame.request.internalHeight;
+        // Five-tap PCF gives k/5, exactly representable as 51*k in R8 UNORM.
+        desc.format=ERHIPixelFormat::R8; desc.renderTarget=true;
+        auto mask=graph.CreateTexture(desc,"ShadowMask");
+        auto params=LightingInputs(scene);
+        params.accesses.push_back({cube,ERDGAccess::Read});
+        params.accesses.push_back({mask,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+        graph.AddPass("ShadowProjection",&params,ERDGPassFlags::None,[this,&frame,&graph,mask](FRHICommandList& commands) {
+            if (frame.RayShadowMask()) return;
+            RunLightingStage(frame,commands,ERasterLightingStage::ShadowProjection,graph.GetTexture(mask));
+        });
+        return mask;
+    }
+    void RenderLights(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
+        const bool combined=scene.LightingDirect.IsValid();
+        if (combined) AddRayEffectsPass(graph,frame,scene);
+
+        // Keep both fallback producers live until this frame's ray execution has succeeded.
+        const auto cube=AddShadowDepthPass(graph,frame);
+        const auto mask=AddShadowProjectionPass(graph,frame,scene,cube);
+        auto params=LightingInputs(scene);
+        if (cube.IsValid()) params.accesses.push_back({cube,ERDGAccess::Read});
+        if (mask.IsValid()) params.accesses.push_back({mask,ERDGAccess::Read});
+        if (combined) {
+            params.accesses.push_back({scene.LightingAmbient,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+            params.accesses.push_back({scene.LightingDirect,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
+        } else {
+            params.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
+        }
+        graph.AddPass("LightPass",&params,ERDGPassFlags::None,[this,&frame,&graph,scene,combined,mask](FRHICommandList& commands) {
+            auto* visibility=frame.RayShadowMask();
+            if (!visibility && mask.IsValid()) visibility=graph.GetTexture(mask);
+            RunLightingStage(frame,commands,combined ? ERasterLightingStage::Combined : ERasterLightingStage::Direct,
+                             combined ? nullptr : graph.GetTexture(scene.SceneColorHDR),visibility);
+            ++stats_.rasterLightingPasses;
+        });
+    }
+    void RunLightingStage(FPassContext& frame, FRHICommandList& commands, ERasterLightingStage stage,
+                          FRHITexture* target, FRHITexture* mask=nullptr) {
+        const auto& request=frame.request;
+        if (!lighting_.Render(request.scene,request.quality,gbuffer_,frame.generation,frame.rasterOutput,
+                *CurrentDevice(),commands,&frame.diagnostic,&frame.shadow,stage,target,mask)) {
+            LogFailure(frame.diagnostic); throw std::runtime_error("Lighting stage failed");
+        }
     }
     void AddRayEffectsPass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
-        FRDGPassParameters ray;
-        for (auto handle:scene.GBuffer) ray.accesses.push_back({handle,ERDGAccess::Read});
-        ray.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
-        ray.accesses.push_back({scene.LightingAmbient,ERDGAccess::Read});
-        ray.accesses.push_back({scene.LightingDirect,ERDGAccess::Read});
+        auto ray=LightingInputs(scene);
         auto* f=&frame;
         graph.AddPass("RayEffects",&ray,ERDGPassFlags::NoCommandList|ERDGPassFlags::NeverCull,[this,f]() { f->commands=nullptr; if(!RunRayEffects(*f)) throw std::runtime_error("RayEffects failed"); });
     }
@@ -299,7 +327,7 @@ private:
         composite.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("Composite",&composite,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
-            if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*CurrentDevice(),commands,&f->diagnostic,lighting_.EnvironmentAmbientResource(),lighting_.UnshadowedDirectResource())) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
+            if (!presentation_.CompositeHDR(gbuffer_,f->rasterOutput,f->rayOutputs,f->request.quality,f->presentationInput,*CurrentDevice(),commands,&f->diagnostic,lighting_.EnvironmentAmbientResource(),lighting_.DirectResource())) { LogFailure(f->diagnostic); throw std::runtime_error("Composite failed"); }
         });
     }
     void AddEditorGridPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr, FRDGTextureHandle depth) {
@@ -353,23 +381,17 @@ private:
             if (!target) throw std::runtime_error("Viewport texture registration failed");
             auto output=graph.RegisterExternalTexture(target,"Viewport",ERHIAccess::Undefined,
                 request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
-            auto shadow=AddShadowDepthPass(graph,frame);
-            const bool rayShadows=hasRayEffects && request.backendSelection.IsAvailable() &&
-                request.features.rayTracedShadows && !rayEffects_.IsFailureLatched(request.backendSelection,frame.generation);
-            if (rayShadows) shadow={};
             auto scene=AddDepthPrePass(graph,frame);
             scene.SceneColorHDR=graph.RegisterExternalTexture(presentation_.HDRResource(),"SceneColorHDR");
             AddBasePass(graph,frame,scene);
             if (hasRayEffects) {
                 scene.LightingAmbient=graph.RegisterExternalTexture(lighting_.EnvironmentAmbientResource(),"LightingAmbient");
-                scene.LightingDirect=graph.RegisterExternalTexture(lighting_.UnshadowedDirectResource(),"LightingDirect");
-                AddRasterLightingPass(graph,frame,scene,shadow);
-                AddRayEffectsPass(graph,frame,scene);
-                AddCompositePass(graph,frame,scene);
+                scene.LightingDirect=graph.RegisterExternalTexture(lighting_.DirectResource(),"LightingDirect");
             } else {
-                RenderDiffuseIndirect(graph,frame,scene,shadow);
-                RenderLights(graph,frame,scene,shadow);
+                RenderDiffuseIndirect(graph,frame,scene);
             }
+            RenderLights(graph,frame,scene);
+            if (hasRayEffects) AddCompositePass(graph,frame,scene);
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
             const std::string dump=graph.Dump();
@@ -459,17 +481,6 @@ private:
         ++stats_.hardwareGBufferPasses;
         return true;
     }
-    bool RunLighting(FPassContext& frame) {
-        const auto& request = frame.request;
-        if (!lighting_.Render(request.scene, request.quality, gbuffer_, frame.generation, frame.rasterOutput, *CurrentDevice(), *frame.commands, &frame.diagnostic, &frame.shadow)) {
-            LogFailure(frame.diagnostic); return false;
-        }
-        ++stats_.rasterLightingPasses;
-        if (std::find(request.passPlan.begin(), request.passPlan.end(), ERenderPass::RayTracedEffects) == request.passPlan.end()) {
-            temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
-        }
-        return true;
-    }
     bool RunRayEffects(FPassContext& frame) {
         const auto& request = frame.request;
         if (request.quality.depthView) {
@@ -485,11 +496,8 @@ private:
         stats_.temporalFrameIndex = temporal.frameIndex;
         FRayEffectInputs rayInputs;
         rayInputs.gbuffer = &gbuffer_; rayInputs.scene = &request.scene;
-        FRasterLightingOutput glRayRaster=frame.rasterOutput;
-        glRayRaster.unshadowedDirectTarget.identity=lighting_.UnshadowedDirectTexture();
-        rayInputs.rasterLighting = &glRayRaster; rayInputs.features = request.features;
+        rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
-        rayInputs.unshadowedDirectResource = lighting_.UnshadowedDirectResource();
         rayInputs.environmentResource = lighting_.EnvironmentResource();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
@@ -497,15 +505,19 @@ private:
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
         if (rayEffects_.ActiveKind() == ERayBackendKind::None ||
-            (!frame.rayOutputs.shadowedDirectTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget &&
-             !frame.rayOutputs.shadowedDirectResource && !frame.rayOutputs.globalIlluminationResource && !frame.rayOutputs.opticalContributionResource)) {
+            (!frame.rayOutputs.shadowMaskTarget && !frame.rayOutputs.globalIlluminationTarget && !frame.rayOutputs.opticalContributionTarget &&
+             !frame.rayOutputs.shadowMaskResource && !frame.rayOutputs.globalIlluminationResource && !frame.rayOutputs.opticalContributionResource)) {
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex = 0;
         } else {
             FRayEffectOutputs reconstructed;
             auto commands=CurrentDevice()->CreateCommandList();
             if (commands && reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, *CurrentDevice(), *commands, &frame.diagnostic))
                 frame.rayOutputs = reconstructed;
-            else { reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic); }
+            else {
+                // Raw backend images are not reconstructed, shader-readable masks.
+                frame.rayOutputs = {};
+                reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic);
+            }
         }
         return true;
     }

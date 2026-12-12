@@ -42,7 +42,7 @@ public:
             return false;
         }
         if (inputs.features.rayTracedShadows)
-            outputs.shadowedDirectTarget = FRenderOutputView{1, 64, 64, true};
+            outputs.shadowMaskTarget = FRenderOutputView{1, 64, 64, true};
         if (inputs.features.rayTracedGI)
             outputs.globalIlluminationTarget = FRenderOutputView{2, 64, 64, true};
         if (inputs.features.rayTracedReflections || inputs.features.rayTracedTranslucency)
@@ -125,14 +125,14 @@ FRayEffectInputs Inputs(const FRenderFeatures& features)
 
 void SeedNonNeutralOutputs(FRayEffectOutputs& outputs)
 {
-    outputs.shadowedDirectTarget = FRenderOutputView{91, 64, 64, true};
+    outputs.shadowMaskTarget = FRenderOutputView{91, 64, 64, true};
     outputs.globalIlluminationTarget = FRenderOutputView{92, 64, 64, true};
     outputs.opticalContributionTarget = FRenderOutputView{93, 64, 64, true};
 }
 
 void AssertNeutralOutputs(const FRayEffectOutputs& outputs)
 {
-    assert(!outputs.shadowedDirectTarget);
+    assert(!outputs.shadowMaskTarget);
     assert(!outputs.globalIlluminationTarget);
     assert(!outputs.opticalContributionTarget);
 }
@@ -206,7 +206,7 @@ void CheckExactChildMasksUseOneCall()
         assert(factory.observed.rayTracedGI == mask[1]);
         assert(factory.observed.rayTracedReflections == mask[2]);
         assert(factory.observed.rayTracedTranslucency == mask[3]);
-        assert(outputs.shadowedDirectTarget.has_value() == mask[0]);
+        assert(outputs.shadowMaskTarget.has_value() == mask[0]);
         assert(outputs.globalIlluminationTarget.has_value() == mask[1]);
         assert(outputs.opticalContributionTarget.has_value() == (mask[2] || mask[3]));
     }
@@ -341,7 +341,7 @@ void CheckAvailabilityChangeInvalidatesPermanentFailureLatch()
     const FBackendSelection available = FBackendSelection{ERayBackendKind::OpenGLCompatible, {}};
     assert(scheduler.Execute(Inputs(features), available, outputs));
     assert(factory.calls == 1 && factory.initCalls == 1 && factory.renderCalls == 1);
-    assert(outputs.shadowedDirectTarget);
+    assert(outputs.shadowMaskTarget);
 }
 
 void CheckTransientRenderFailureRetriesNextFrame()
@@ -374,7 +374,7 @@ void CheckTransientRenderFailureRetriesNextFrame()
     assert(factory.renderCalls == 3);
     display.activeRayBackend = scheduler.ActiveKind();
     assert(DescribeRayTracingStatus(features, display).find("On (OpenGL 3.3)") != std::string::npos);
-    assert(outputs.shadowedDirectTarget);
+    assert(outputs.shadowMaskTarget);
     assert(warnings.messages.size() == 1);
 }
 

@@ -108,7 +108,7 @@ static GLuint TestLightingFramebuffer(const URasterLightingPass& lighting) {
     GLint oldDraw=0, oldRead=0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
     glBindFramebuffer(GL_FRAMEBUFFER,name);
-    auto* ambient=lighting.EnvironmentAmbientResource(); auto* direct=lighting.UnshadowedDirectResource();
+    auto* ambient=lighting.EnvironmentAmbientResource(); auto* direct=lighting.DirectResource();
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ambient ? ambient->NativeHandle() : 0,0);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,direct ? direct->NativeHandle() : 0,0);
     const GLenum attachments[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,attachments);
@@ -1142,7 +1142,7 @@ public:
         check("Phong G-buffer shades into HDR output",
               lighting.Render(scene, quality, gbuffer, ContextGeneration(), lit, &diagnostic) &&
               lit.valid && lit.environmentAmbientTarget.valid &&
-              lit.unshadowedDirectTarget.valid);
+              lit.directTarget.valid);
 
         glDrawBuffer(GL_NONE);
         glViewport(3, 4, 17, 19);
@@ -1415,7 +1415,7 @@ public:
             probe.valid = geometryOK && lighting.Render(
                 probeScene, probeQuality, gbuffer, ContextGeneration(), split, &diagnostic) &&
                 split.valid && split.environmentAmbientTarget.valid &&
-                split.unshadowedDirectTarget.valid;
+                split.directTarget.valid;
             if (probe.valid)
             {
                 float pixel[4] = {};
@@ -1967,7 +1967,7 @@ public:
         const unsigned environmentAmbientBeforeFailedResize =
             lighting.EnvironmentAmbientTexture();
         const unsigned unshadowedDirectBeforeFailedResize =
-            lighting.UnshadowedDirectTexture();
+            lighting.DirectTexture();
         GLint maximumTextureSize = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
         {
@@ -1998,7 +1998,7 @@ public:
                                &diagnostic) &&
               lighting.EnvironmentAmbientTexture() ==
                   environmentAmbientBeforeFailedResize &&
-              lighting.UnshadowedDirectTexture() ==
+              lighting.DirectTexture() ==
                   unshadowedDirectBeforeFailedResize &&
               lighting.Width() == 64 && lighting.Height() == 64 &&
               lighting.ResourceRevision() == lightingRevision &&
@@ -2023,18 +2023,18 @@ public:
             lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Indirect, presentation.HDRResource());
         check("indirect stage allocates no combined outputs and reports none valid",
               indirectOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
-              !stageOutput.environmentAmbientTarget.valid && !stageOutput.unshadowedDirectTarget.valid && !stageOutput.emissiveTarget.valid);
+              !stageOutput.environmentAmbientTarget.valid && !stageOutput.directTarget.valid && !stageOutput.emissiveTarget.valid);
         const bool directOK = stageCommands && lighting.Render(scene, quality, gbuffer, ContextGeneration(), stageOutput,
             lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Direct, presentation.HDRResource());
         check("direct stage allocates no combined outputs and reports none valid",
               directOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
-              !stageOutput.environmentAmbientTarget.valid && !stageOutput.unshadowedDirectTarget.valid && !stageOutput.emissiveTarget.valid);
+              !stageOutput.environmentAmbientTarget.valid && !stageOutput.directTarget.valid && !stageOutput.emissiveTarget.valid);
         stageCommands.reset();
         FRasterLightingOutput restoredCombined;
         check("RT-on combined lighting recreates both outputs",
               lighting.Render(scene, quality, gbuffer, ContextGeneration(), restoredCombined, &diagnostic) &&
               lighting.OwnedTextureCount() == 2 && restoredCombined.valid &&
-              restoredCombined.environmentAmbientTarget.valid && restoredCombined.unshadowedDirectTarget.valid && restoredCombined.emissiveTarget.valid);
+              restoredCombined.environmentAmbientTarget.valid && restoredCombined.directTarget.valid && restoredCombined.emissiveTarget.valid);
         const std::uint64_t presentationRevision = presentation.ResourceRevision();
         const unsigned committedHDR = presentation.HDRTexture();
         check("failed HDR resize preserves the committed target",
@@ -2920,11 +2920,11 @@ public:
         check("RT off preserves raster-only bytes", rasterOnlyA.first &&
               rasterOnlyB.first && rasterOnlyA.second == rasterOnlyB.second &&
               rays.Stats().resourceAllocations == 0 && rays.Stats().renderCalls == 0);
-        FRayEffectOutputs invalidShadowedDirect;
-        invalidShadowedDirect.shadowedDirectTarget =
+        FRayEffectOutputs unusedShadowMask;
+        unusedShadowMask.shadowMaskTarget =
             FRenderOutputView{999999u, 1, 1, true};
-        const auto invalidShadowFallback = composite(invalidShadowedDirect);
-        check("invalid shadowed-direct output falls back to raster direct bytes",
+        const auto invalidShadowFallback = composite(unusedShadowMask);
+        check("Composite ignores a shadow mask and preserves the lighting pass direct bytes",
               invalidShadowFallback.first &&
               invalidShadowFallback.second == rasterOnlyA.second);
 
@@ -2966,7 +2966,7 @@ public:
         }
         controlledRaster.valid = true;
         controlledRaster.environmentAmbientTarget = {controlledTextures[0], 64, 64, true};
-        controlledRaster.unshadowedDirectTarget = {controlledTextures[1], 64, 64, true};
+        controlledRaster.directTarget = {controlledTextures[1], 64, 64, true};
         controlledRaster.emissiveTarget = {controlledTextures[2], 64, 64, true};
         FRayEffectOutputs controlledEffects;
         controlledEffects.globalIlluminationTarget = FRenderOutputView{
@@ -2990,7 +2990,7 @@ public:
                 pixels[center], pixels[center + 1u], pixels[center + 2u]));
         };
         const auto directVisible = compositeLinearCenter(controlledEffects);
-        controlledEffects.shadowedDirectTarget = FRenderOutputView{
+        controlledRaster.directTarget = FRenderOutputView{
             controlledTextures[5], 64, 64, true};
         const auto directFullyShadowed = compositeLinearCenter(controlledEffects);
         const glm::vec3 ambient(0.20f, 0.30f, 0.40f);
@@ -3018,7 +3018,6 @@ public:
             FRayEffectInputs inputs;
             inputs.gbuffer = &gbuffer;
             inputs.scene = &scene;
-            inputs.rasterLighting = &lit;
             inputs.features.rayTracing = true;
             inputs.features.rayTracedShadows = shadows;
             inputs.features.rayTracedGI = gi;
@@ -3077,11 +3076,11 @@ public:
         const bool shadowOK = execute(true, false, false, shadow);
         std::vector<float> shadowPixels(64u * 64u * 4u, 0.0f);
         GLint shadowInternalFormat = 0;
-        if (shadowOK && shadow.shadowedDirectTarget)
+        if (shadowOK && shadow.shadowMaskTarget)
         {
             glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
             glBindTexture(GL_TEXTURE_2D,
-                static_cast<unsigned>(shadow.shadowedDirectTarget->identity));
+                static_cast<unsigned>(shadow.shadowMaskTarget->identity));
             glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, shadowPixels.data());
             glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT,
                 &shadowInternalFormat);
@@ -3090,7 +3089,7 @@ public:
         const auto shadowMinMax = std::minmax_element(
             shadowPixels.begin(), shadowPixels.end());
         check("shadows-only allocates and draws only shadow output", shadowOK &&
-              shadow.shadowedDirectTarget && !shadow.globalIlluminationTarget &&
+              shadow.shadowMaskTarget && !shadow.globalIlluminationTarget &&
               !shadow.opticalContributionTarget && rays.OwnedOutputTextureCount() == 1u &&
               shadowInternalFormat == GL_RGBA16F &&
               rays.Stats().rayDraws == beforeShadowDraws + 1u &&
@@ -3120,7 +3119,7 @@ public:
                 giEnergy += std::fabs(value);
             }
         check("GI-only allocates finite non-neutral GI", giOK &&
-              !gi.shadowedDirectTarget && gi.globalIlluminationTarget &&
+              !gi.shadowMaskTarget && gi.globalIlluminationTarget &&
               !gi.opticalContributionTarget && rays.OwnedOutputTextureCount() == 1u &&
               giFinite && giEnergy > 0.01);
 
@@ -3144,7 +3143,7 @@ public:
                 reflectionEnergy += std::fabs(value);
             }
         check("reflections-only allocates finite non-neutral reflection", reflectionOK &&
-              !reflection.shadowedDirectTarget && !reflection.globalIlluminationTarget &&
+              !reflection.shadowMaskTarget && !reflection.globalIlluminationTarget &&
               reflection.opticalContributionTarget && rays.OwnedOutputTextureCount() == 1u &&
               reflectionFinite && reflectionEnergy > 0.01);
 
@@ -3162,7 +3161,6 @@ public:
         FRayEffectInputs hdriInputs;
         hdriInputs.gbuffer = &gbuffer;
         hdriInputs.scene = &scene;
-        hdriInputs.rasterLighting = &lit;
         hdriInputs.features.rayTracing = true;
         hdriInputs.features.rayTracedReflections = true;
         hdriInputs.quality = quality;
@@ -3230,7 +3228,7 @@ public:
         const GLenum rayRestoreError = glGetError();
         const auto combined = composite(all);
         check("all effects share one backend draw", allOK && rayRestoreError == GL_NO_ERROR &&
-              all.shadowedDirectTarget && all.globalIlluminationTarget &&
+              all.shadowMaskTarget && all.globalIlluminationTarget &&
               all.opticalContributionTarget && rays.OwnedOutputTextureCount() == 3u);
         check("all effect targets composite", combined.first);
 
@@ -3274,7 +3272,6 @@ public:
                 FRayEffectInputs inputs;
                 inputs.gbuffer = &gbuffer;
                 inputs.scene = &scene;
-                inputs.rasterLighting = &lit;
                 inputs.features.rayTracing = true;
                 inputs.features.rayTracedShadows = shadowsEnabled;
                 inputs.features.rayTracedGI = giEnabled;
@@ -3291,7 +3288,7 @@ public:
             const bool parityGL33ShadowOK = execute(
                 true, false, false, parityGL33Shadow);
             const std::vector<float> gl33Shadow = readTarget(
-                parityGL33Shadow.shadowedDirectTarget, GL_RGBA, 4);
+                parityGL33Shadow.shadowMaskTarget, GL_RGBA, 4);
             const bool parityGL33GIOK = execute(
                 false, true, false, parityGL33GI);
             const std::vector<float> gl33GI = readTarget(
@@ -3303,7 +3300,7 @@ public:
             const bool parityGL33AllOK = execute(
                 true, true, true, parityGL33All);
             const std::vector<float> gl33AllShadow = readTarget(
-                parityGL33All.shadowedDirectTarget, GL_RGBA, 4);
+                parityGL33All.shadowMaskTarget, GL_RGBA, 4);
             const std::vector<float> gl33AllGI = readTarget(
                 parityGL33All.globalIlluminationTarget, GL_RGBA, 4);
             const std::vector<float> gl33AllReflection = readTarget(
@@ -3314,7 +3311,7 @@ public:
             const bool computeShadowOK = executeCompute(
                 true, false, false, computeShadow);
             const std::vector<float> gl43Shadow = readComputeTarget(
-                computeShadow.shadowedDirectTarget, GL_RGBA, 4);
+                computeShadow.shadowMaskTarget, GL_RGBA, 4);
             const bool computeGIOK = executeCompute(
                 false, true, false, computeGI);
             const std::vector<float> gl43GI = readComputeTarget(
@@ -3329,7 +3326,7 @@ public:
             // test-only CPU texture-transfer barrier is issued.
             const auto computeComposite = composite(computeAll);
             const std::vector<float> gl43AllShadow = readComputeTarget(
-                computeAll.shadowedDirectTarget, GL_RGBA, 4);
+                computeAll.shadowMaskTarget, GL_RGBA, 4);
             const std::vector<float> gl43AllGI = readComputeTarget(
                 computeAll.globalIlluminationTarget, GL_RGBA, 4);
             const std::vector<float> gl43AllReflection = readComputeTarget(
@@ -3337,23 +3334,23 @@ public:
 
             check("GL43 shadows-only mask and values match GL33 tolerance",
                   parityGL33ShadowOK && computeShadowOK &&
-                  computeShadow.shadowedDirectTarget &&
+                  computeShadow.shadowMaskTarget &&
                   !computeShadow.globalIlluminationTarget &&
                   !computeShadow.opticalContributionTarget &&
                   nearImages(gl33Shadow, gl43Shadow));
             check("GL43 GI-only mask and values match GL33 tolerance",
-                  parityGL33GIOK && computeGIOK && !computeGI.shadowedDirectTarget &&
+                  parityGL33GIOK && computeGIOK && !computeGI.shadowMaskTarget &&
                   computeGI.globalIlluminationTarget &&
                   !computeGI.opticalContributionTarget && nearImages(gl33GI, gl43GI));
             check("GL43 reflections-only mask and values match GL33 tolerance",
                   parityGL33ReflectionOK && computeReflectionOK &&
-                  !computeReflection.shadowedDirectTarget &&
+                  !computeReflection.shadowMaskTarget &&
                   !computeReflection.globalIlluminationTarget &&
                   computeReflection.opticalContributionTarget &&
                   nearImages(gl33Reflection, gl43Reflection));
             check("GL43 all-effects outputs match GL33 tolerance",
                   parityGL33AllOK && computeAllOK &&
-                  computeAll.shadowedDirectTarget &&
+                  computeAll.shadowMaskTarget &&
                   computeAll.globalIlluminationTarget &&
                   computeAll.opticalContributionTarget &&
                   nearImages(gl33AllShadow, gl43AllShadow) &&
@@ -3417,7 +3414,6 @@ public:
             FRayEffectInputs inputs;
             inputs.gbuffer = &gbuffer;
             inputs.scene = &scene;
-            inputs.rasterLighting = &lit;
             inputs.features.rayTracing = true;
             inputs.features.rayTracedShadows = shadowsEnabled;
             inputs.features.rayTracedGI = giEnabled;
@@ -3631,14 +3627,14 @@ public:
         const bool computeMaximumQualityOK = computeQualityAvailable &&
             executeComputeQuality(true, true, false, computeMaximumQuality);
         check("GL33 honors GI 32x4 shadows 16 and point lights 9 through 16",
-              maximumQualityOK && maximumQuality.shadowedDirectTarget &&
+              maximumQualityOK && maximumQuality.shadowMaskTarget &&
               maximumQuality.globalIlluminationTarget && glGetError() == GL_NO_ERROR);
         if (computeQualityAvailable)
             check("GL43 honors maximum quality and all 16 lights with GL33 parity",
                   computeMaximumQualityOK &&
-                  nearImages(readTarget(maximumQuality.shadowedDirectTarget,
+                  nearImages(readTarget(maximumQuality.shadowMaskTarget,
                                         GL_RGBA, 4),
-                              readComputeTarget(computeMaximumQuality.shadowedDirectTarget,
+                              readComputeTarget(computeMaximumQuality.shadowMaskTarget,
                                         GL_RGBA, 4)) &&
                   nearImages(readTarget(maximumQuality.globalIlluminationTarget,
                                         GL_RGBA, 4),
@@ -3725,15 +3721,12 @@ public:
         controlledScene.environment.zenith = glm::vec3(0.0f);
         controlledScene.meshes.push_back(controlledInstance);
         controlledScene.meshes.push_back(largerAtlasInstance);
-        FRasterLightingOutput controlledLighting;
-        controlledLighting.valid = true;
         FRenderQuality controlledQuality;
         controlledQuality.reflStrength = 1.0f;
         UGL33RayTracingBackend controlledRays;
         FRayEffectInputs controlledInputs;
         controlledInputs.gbuffer = &controlledGBuffer;
         controlledInputs.scene = &controlledScene;
-        controlledInputs.rasterLighting = &controlledLighting;
         controlledInputs.features.rayTracing = true;
         controlledInputs.features.rayTracedReflections = true;
         controlledInputs.features.rayTracedTranslucency = false;
@@ -3744,7 +3737,7 @@ public:
         // The centered triangle blocks only the red light. The green light is
         // far enough to the side that its segment misses the triangle. An
         // averaged scalar visibility would leave both channels non-zero;
-        // per-light shadowed direct radiance removes red while preserving green.
+        // the RGB mask blocks red, preserves green and leaves zero-energy blue neutral.
         controlledScene.pointLights = {
             {glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(16.0f, 0.0f, 0.0f)},
             {glm::vec3(8.0f, 0.0f, 4.0f), glm::vec3(0.0f, 180.0f, 0.0f)},
@@ -3758,33 +3751,55 @@ public:
         const bool coloredShadowOK = controlledGBufferOK &&
             controlledRays.RenderEffects(controlledInputs, coloredShadow,
                 &diagnostic);
-        if (coloredShadowOK && coloredShadow.shadowedDirectTarget)
+        if (coloredShadowOK && coloredShadow.shadowMaskTarget)
         {
             glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-                coloredShadow.shadowedDirectTarget->identity));
+                coloredShadow.shadowMaskTarget->identity));
             glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
                 &coloredShadowPixel[0]);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         check("per-light colored shadow removes only the blocked light",
-              coloredShadowOK && coloredShadow.shadowedDirectTarget &&
-              coloredShadowPixel.r < 0.01f && coloredShadowPixel.g > 0.1f &&
-              coloredShadowPixel.b < 0.01f &&
+              coloredShadowOK && coloredShadow.shadowMaskTarget &&
+              coloredShadowPixel.r < 0.01f && coloredShadowPixel.g > 0.99f &&
+              coloredShadowPixel.b > 0.99f &&
               std::fabs(coloredShadowPixel.a - 1.0f) < 0.001f);
         std::printf("visual-probe per-light-shadow rgba=(%.6f,%.6f,%.6f,%.6f)\n",
             coloredShadowPixel.r, coloredShadowPixel.g, coloredShadowPixel.b,
             coloredShadowPixel.a);
 
-        GLuint precomputedDirectTexture = 0;
-        const GLfloat precomputedDirect[4] = {0.8f, 0.6f, 0.4f, 1.0f};
-        glGenTextures(1, &precomputedDirectTexture);
-        glBindTexture(GL_TEXTURE_2D, precomputedDirectTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA,
-            GL_FLOAT, precomputedDirect);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        controlledLighting.unshadowedDirectTarget =
-            FRenderOutputView{precomputedDirectTexture, 1, 1, true};
+        // Both lights contribute red. A raster mask attenuates only the first,
+        // while an RGB ray mask attenuates the sum, including the second light.
+        {
+            FRenderScene lights;
+            lights.camera.eye=glm::vec3(0,0,1);
+            lights.pointLights={{glm::vec3(0,0,1),glm::vec3(1,0,0)},
+                                {glm::vec3(0,0,1),glm::vec3(1,1,1)}};
+            URasterLightingPass pass;
+            const bool ready=pass.Init(ContextGeneration(),lightingDevice,&diagnostic);
+            auto checkMask=[&](ERHIPixelFormat format, const void* data, int lightIndex, glm::vec3 expected) {
+                FRHITextureDesc desc; desc.width=desc.height=1; desc.format=format; desc.initialData=data;
+                auto mask=lightingDevice.CreateTexture(desc);
+                auto commands=lightingDevice.CreateCommandList();
+                FPointShadowParameters shadowParams; shadowParams.uShadowLightIndex=lightIndex;
+                FRasterLightingOutput output;
+                if (!ready || !mask || !commands || !pass.Render(lights,controlledQuality,controlledGBuffer,
+                        ContextGeneration(),output,lightingDevice,*commands,&diagnostic,&shadowParams,
+                        ERasterLightingStage::Combined,nullptr,mask.get())) return false;
+                commands.reset();
+                glm::vec4 pixel;
+                glBindTexture(GL_TEXTURE_2D,pass.DirectTexture());
+                glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,&pixel[0]);
+                glBindTexture(GL_TEXTURE_2D,0);
+                return glm::length(glm::vec3(pixel)-expected)<0.002f;
+            };
+            const unsigned char rasterMask=51;
+            const float rayMask[]={0.25f,0.5f,0.75f,1.0f};
+            check("raster mask only attenuates the indexed point light",
+                  checkMask(ERHIPixelFormat::R8,&rasterMask,0,glm::vec3(1.2f,1,1)));
+            check("ray mask attenuates summed direct light per channel",
+                  checkMask(ERHIPixelFormat::RGBA16F,rayMask,-1,glm::vec3(0.5f,0.5f,0.75f)));
+        }
         bool interpolatedModelsPreserved = true;
         for (float model : {0.0f, 1.0f})
         {
@@ -3798,19 +3813,19 @@ public:
             glm::vec4 interpolatedPixel(0.0f);
             const bool okay = controlledRays.RenderEffects(
                 controlledInputs, interpolatedShadow, &diagnostic);
-            if (okay && interpolatedShadow.shadowedDirectTarget)
+            if (okay && interpolatedShadow.shadowMaskTarget)
             {
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-                    interpolatedShadow.shadowedDirectTarget->identity));
+                    interpolatedShadow.shadowMaskTarget->identity));
                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
                     &interpolatedPixel[0]);
             }
             interpolatedModelsPreserved = interpolatedModelsPreserved && okay &&
                 interpolatedPixel.r < 0.01f &&
-                std::fabs(interpolatedPixel.g - 0.6f) < 0.01f &&
-                std::fabs(interpolatedPixel.b - 0.4f) < 0.01f;
+                std::fabs(interpolatedPixel.g - 1.0f) < 0.01f &&
+                std::fabs(interpolatedPixel.b - 1.0f) < 0.01f;
         }
-        check("Flat and Gouraud preserve precomputed direct with per-channel shadow ratios",
+        check("Flat and Gouraud produce the same per-channel visibility as Phong",
               interpolatedModelsPreserved);
         if (controlledGBuffer.BindForGeometry())
         {
@@ -3818,9 +3833,7 @@ public:
             glClearBufferfv(GL_COLOR, 2, phongNormal);
             controlledGBuffer.EndGeometry();
         }
-        controlledLighting.unshadowedDirectTarget = {};
         glBindTexture(GL_TEXTURE_2D, 0);
-        glDeleteTextures(1, &precomputedDirectTexture);
         controlledScene.pointLights.clear();
         controlledInputs.features.rayTracedShadows = false;
         controlledInputs.features.rayTracedReflections = true;
@@ -4001,7 +4014,7 @@ public:
             glm::vec4 pixel(-1.0f);
             const bool okay = backend.RenderEffects(inputs, output, &diagnostic);
             const std::optional<FRenderOutputView>& target = optical
-                ? output.opticalContributionTarget : output.shadowedDirectTarget;
+                ? output.opticalContributionTarget : output.shadowMaskTarget;
             if (okay && target)
             {
                 glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
@@ -4244,16 +4257,6 @@ public:
         controlledInputs.features.rayTracedTranslucency = false;
         controlledInputs.scene = &controlledScene;
 
-        GLuint lowEnergyDirectTexture = 0;
-        const GLfloat lowEnergyPrecomputed[4] = {0.8f, 0.6f, 0.4f, 1.0f};
-        glGenTextures(1, &lowEnergyDirectTexture);
-        glBindTexture(GL_TEXTURE_2D, lowEnergyDirectTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, 1, 1, 0, GL_RGBA,
-            GL_FLOAT, lowEnergyPrecomputed);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        controlledLighting.unshadowedDirectTarget =
-            FRenderOutputView{lowEnergyDirectTexture, 1, 1, true};
         if (controlledGBuffer.BindForGeometry())
         {
             const GLfloat geometric[4] = {0.0f, 0.0f, 1.0f, 0.0f};
@@ -4276,13 +4279,13 @@ public:
             computeControlledRays.RenderEffects(
                 controlledInputs, lowEnergy43, &diagnostic);
         const auto lowEnergy33Pixel = readTarget(
-            lowEnergy33.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            lowEnergy33.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         const auto lowEnergy43Pixel = readComputeTarget(
-            lowEnergy43.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            lowEnergy43.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         check("sub-epsilon nonzero Flat direct channels remain fully shadowable",
               lowEnergy33OK && lowEnergy33Pixel[0] < 0.01f &&
-              std::fabs(lowEnergy33Pixel[1] - 0.6f) < 0.01f &&
-              std::fabs(lowEnergy33Pixel[2] - 0.4f) < 0.01f);
+              std::fabs(lowEnergy33Pixel[1] - 1.0f) < 0.01f &&
+              std::fabs(lowEnergy33Pixel[2] - 1.0f) < 0.01f);
         if (computeQualityAvailable)
             check("GL43 sub-epsilon Flat shadow ratio matches GL33",
                   lowEnergy43OK && nearImages(lowEnergy33Pixel, lowEnergy43Pixel));
@@ -4303,25 +4306,23 @@ public:
             computeControlledRays.RenderEffects(
                 controlledInputs, partialLowEnergy43, &diagnostic);
         const auto partialLowEnergy33Pixel = readTarget(
-            partialLowEnergy33.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            partialLowEnergy33.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         const auto partialLowEnergy43Pixel = readComputeTarget(
-            partialLowEnergy43.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            partialLowEnergy43.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         check("partial sub-epsilon Flat shadow uses clamped denominator",
               partialLowEnergy33OK &&
-              std::fabs(partialLowEnergy33Pixel[0] - 0.2f) < 0.02f &&
-              std::fabs(partialLowEnergy33Pixel[1] - 0.6f) < 0.01f &&
-              std::fabs(partialLowEnergy33Pixel[2] - 0.4f) < 0.01f);
+              std::fabs(partialLowEnergy33Pixel[0] - 0.25f) < 0.02f &&
+              std::fabs(partialLowEnergy33Pixel[1] - 1.0f) < 0.01f &&
+              std::fabs(partialLowEnergy33Pixel[2] - 1.0f) < 0.01f);
         if (computeQualityAvailable)
         {
             check("GL43 partial sub-epsilon Flat shadow uses clamped denominator",
                   partialLowEnergy43OK &&
-                  std::fabs(partialLowEnergy43Pixel[0] - 0.2f) < 0.02f);
+                  std::fabs(partialLowEnergy43Pixel[0] - 0.25f) < 0.02f);
             check("partial sub-epsilon Flat shadow keeps GL parity",
                   partialLowEnergy43OK && nearImages(
                       partialLowEnergy33Pixel, partialLowEnergy43Pixel));
         }
-        controlledLighting.unshadowedDirectTarget = {};
-        glDeleteTextures(1, &lowEnergyDirectTexture);
 
         controlledSurface.vertices = {
             {glm::vec3(0.003f, -1.0f, -1.0f), glm::vec3(-1.0f, 0.0f, 0.0f), {}},
@@ -4346,9 +4347,9 @@ public:
             computeControlledRays.RenderEffects(
                 controlledInputs, geometricBias43, &diagnostic);
         const auto geometricBias33Pixel = readTarget(
-            geometricBias33.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            geometricBias33.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         const auto geometricBias43Pixel = readComputeTarget(
-            geometricBias43.shadowedDirectTarget, GL_RGBA, 4, 1, 1);
+            geometricBias43.shadowMaskTarget, GL_RGBA, 4, 1, 1);
         check("divergent shading normal keeps shadow origin on geometric side",
               geometricBias33OK && geometricBias33Pixel[0] < 0.01f);
         if (computeQualityAvailable)
@@ -4426,7 +4427,7 @@ public:
                 controlledScene.pointLights.push_back({
                     light < 8 ? glm::vec3(0.0f, 0.0f, 4.0f)
                               : glm::vec3(8.0f, 0.0f, 4.0f),
-                    light < 8 ? glm::vec3(1.0f, 0.0f, 0.0f)
+                    light < 8 ? glm::vec3(1.0f, 1.0f, 0.0f)
                               : glm::vec3(0.0f, 1.0f, 0.0f)});
             controlledInputs.features.rayTracedReflections = false;
             controlledInputs.features.rayTracedShadows = true;
@@ -4435,10 +4436,10 @@ public:
             FRayEffectOutputs output;
             glm::vec4 pixel(-1.0f);
             if (controlledRays.RenderEffects(controlledInputs, output, &diagnostic) &&
-                output.shadowedDirectTarget)
+                output.shadowMaskTarget)
             {
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-                    output.shadowedDirectTarget->identity));
+                    output.shadowMaskTarget->identity));
                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, &pixel);
                 glBindTexture(GL_TEXTURE_2D, 0);
             }
@@ -4452,7 +4453,7 @@ public:
                 controlledScene.pointLights.push_back({
                     light < 8 ? glm::vec3(0.0f, 0.0f, 4.0f)
                               : glm::vec3(8.0f, 0.0f, 4.0f),
-                    light < 8 ? glm::vec3(1.0f, 0.0f, 0.0f)
+                    light < 8 ? glm::vec3(1.0f, 1.0f, 0.0f)
                               : glm::vec3(0.0f, 1.0f, 0.0f)});
             controlledInputs.features.rayTracedReflections = false;
             controlledInputs.features.rayTracedShadows = true;
@@ -4462,31 +4463,31 @@ public:
             glm::vec4 pixel(-1.0f);
             if (computeControlledRays.RenderEffects(
                     controlledInputs, output, &diagnostic) &&
-                output.shadowedDirectTarget)
+                output.shadowMaskTarget)
             {
                 glMemoryBarrier(GL_TEXTURE_UPDATE_BARRIER_BIT);
                 glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-                    output.shadowedDirectTarget->identity));
+                    output.shadowMaskTarget->identity));
                 glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, &pixel);
                 glBindTexture(GL_TEXTURE_2D, 0);
             }
             return pixel;
         };
-        const glm::vec4 firstEightDirect = readControlledShadow(8, 1, 0.0f);
-        const glm::vec4 allSixteenDirect = readControlledShadow(16, 1, 0.0f);
+        const glm::vec4 firstEightMask = readControlledShadow(8, 1, 0.0f);
+        const glm::vec4 allSixteenMask = readControlledShadow(16, 1, 0.0f);
         check("shadow output accumulates unblocked lights 9 through 16 per channel",
-              glm::length(glm::vec3(firstEightDirect)) < 0.001f &&
-              allSixteenDirect.r < 0.001f && allSixteenDirect.g > 0.01f);
+              firstEightMask.r < 0.001f && firstEightMask.g < 0.001f &&
+              allSixteenMask.r < 0.001f && allSixteenMask.g > 0.01f);
         if (computeQualityAvailable)
         {
-            const glm::vec4 computeFirstEightDirect =
+            const glm::vec4 computeFirstEightMask =
                 readComputeControlledShadow(8, 1, 0.0f);
-            const glm::vec4 computeAllSixteenDirect =
+            const glm::vec4 computeAllSixteenMask =
                 readComputeControlledShadow(16, 1, 0.0f);
             check("GL43 shadow contribution from lights 9 through 16 matches GL33",
-                  glm::length(glm::vec3(firstEightDirect - computeFirstEightDirect)) <
+                  glm::length(glm::vec3(firstEightMask - computeFirstEightMask)) <
                       0.015f &&
-                  glm::length(glm::vec3(allSixteenDirect - computeAllSixteenDirect)) <
+                  glm::length(glm::vec3(allSixteenMask - computeAllSixteenMask)) <
                       0.015f);
         }
         controlledSurface.vertices[0].position = glm::vec3(-0.35f, -0.3f, 2.0f);
@@ -4497,7 +4498,7 @@ public:
         const float sixteenShadowSamples = readControlledShadow(1, 16, 0.2f).r;
         check("maximum shadow samples change controlled soft-shadow visibility",
               oneShadowSample >= 0.0f && sixteenShadowSamples > 0.0f &&
-              sixteenShadowSamples < 0.07f &&
+              sixteenShadowSamples < 1.0f &&
               std::fabs(oneShadowSample - sixteenShadowSamples) > 0.001f);
         if (computeQualityAvailable)
         {
@@ -4591,7 +4592,6 @@ public:
         // Reuse the controlled 3x2 + 7x5 material scene so unpack=8 would
         // corrupt its odd-width padded atlas unless the backend normalizes it.
         hostileInputs.scene = &controlledScene;
-        hostileInputs.rasterLighting = &lit;
         hostileInputs.features.rayTracing = true;
         hostileInputs.features.rayTracedShadows = true;
         hostileInputs.quality = quality;
@@ -4708,7 +4708,7 @@ public:
             glGetIntegerv(GL_UNPACK_SKIP_IMAGES,
                 &computeRestoredUnpackSkipImages);
             check("GL43 restores hostile indexed SSBO image and pixel-store state",
-                  computeHostileOK && computeHostileOutput.shadowedDirectTarget &&
+                  computeHostileOK && computeHostileOutput.shadowMaskTarget &&
                   restoredGenericSSBO == static_cast<GLint>(hostileSSBOs[1]) &&
                   restoredIndexedSSBO == static_cast<GLint>(hostileSSBOs[0]) &&
                   restoredIndexedSSBOStart == 0 &&
@@ -4751,7 +4751,7 @@ public:
                 &computeRestoredUnpackSkipImages);
             check("failed GL43 upload is transactional and restores hostile state",
                   computeHostileFailed &&
-                  !computeHostileFailure.shadowedDirectTarget &&
+                  !computeHostileFailure.shadowMaskTarget &&
                   restoredGenericSSBO == static_cast<GLint>(hostileSSBOs[1]) &&
                   restoredImageName == static_cast<GLint>(hostileImageTexture) &&
                   computeRestoredUnpackAlignment == 8 &&
@@ -4786,7 +4786,7 @@ public:
         glGetIntegeri_v(GL_SAMPLER_BINDING, hostileUnit, &failedSampler);
         glGetIntegerv(GL_UNPACK_ALIGNMENT, &failedUnpackAlignment);
         check("failed ray upload restores high texture-unit and pixel-store state",
-              hostileFailure && !hostileFailureOutput.shadowedDirectTarget &&
+              hostileFailure && !hostileFailureOutput.shadowMaskTarget &&
               failedActiveTexture == GL_TEXTURE0 + hostileUnit &&
               failedTexture2D == static_cast<GLint>(hostileTextures[0]) &&
               failedTextureArray == static_cast<GLint>(hostileTextures[1]) &&
@@ -4824,8 +4824,8 @@ public:
         const bool uploadFailed = !execute(true, false, false, failedUpload);
         const bool uploadRetried = execute(true, false, false, retriedUpload);
         check("failed scene upload is transactional and retries", uploadFailed &&
-              !failedUpload.shadowedDirectTarget && uploadRetried &&
-              retriedUpload.shadowedDirectTarget &&
+              !failedUpload.shadowMaskTarget && uploadRetried &&
+              retriedUpload.shadowMaskTarget &&
               rays.Stats().sceneUploads == uploadsBeforeFailure + 1u);
 
         class FFailOnceGLFactory final : public IRayTracingBackendFactory
@@ -4859,7 +4859,6 @@ public:
         FRayEffectInputs retryInputs;
         retryInputs.gbuffer = &gbuffer;
         retryInputs.scene = &scene;
-        retryInputs.rasterLighting = &lit;
         retryInputs.features.rayTracing = true;
         retryInputs.features.rayTracedShadows = true;
         retryInputs.features.rayTracedTranslucency = false;
@@ -4884,8 +4883,8 @@ public:
         const bool schedulerRecovered = retryScheduler.Execute(
             retryInputs, retrySelection, schedulerRetry);
         check("scheduler retries a transactional real-GL upload failure next frame",
-              schedulerNeutral && !schedulerFailure.shadowedDirectTarget &&
-              schedulerRecovered && schedulerRetry.shadowedDirectTarget &&
+              schedulerNeutral && !schedulerFailure.shadowMaskTarget &&
+              schedulerRecovered && schedulerRetry.shadowMaskTarget &&
               schedulerWarnings.count == 1 &&
               retryScheduler.Stats().backendCalls == 2u);
         check("GL33 retry performs a second real upload and commits only once",
@@ -4925,8 +4924,8 @@ public:
                 retryInputs, autoComputeSelection, autoFallbackSecond);
             check("OpenGL 4.3 initialization failure falls back to OpenGL 3.3 once",
                   autoFallbackFirstOK && autoFallbackSecondOK &&
-                  autoFallbackFirst.shadowedDirectTarget &&
-                  autoFallbackSecond.shadowedDirectTarget &&
+                  autoFallbackFirst.shadowMaskTarget &&
+                  autoFallbackSecond.shadowMaskTarget &&
                   autoComputeCreates == 1 && autoCompatibleCreates == 1 &&
                   autoWarnings.count == 1 &&
                   dynamic_cast<UGL33RayTracingBackend*>(
@@ -4976,8 +4975,8 @@ public:
                 retryInputs, autoComputeSelection, computeRetrySecond);
             check("scheduler retries transactional GL43 upload failure next frame",
                   computeRetryFirstOK && computeRetrySecondOK &&
-                  !computeRetryFirst.shadowedDirectTarget &&
-                  computeRetrySecond.shadowedDirectTarget &&
+                  !computeRetryFirst.shadowMaskTarget &&
+                  computeRetrySecond.shadowMaskTarget &&
                   retryComputeCreates == 1 &&
                   computeRetryWarnings.count == 1 &&
                   computeRetryScheduler.Stats().backendCalls == 2u);
@@ -5023,13 +5022,13 @@ public:
             FRayEffectOutputs prior, rejected, recovered;
             check("fault telemetry fixture commits initial scene", backend.RenderEffects(faultInputs, prior, &diagnostic));
             const auto beforeOutput = backend.Stats();
-            const auto oldTexture = static_cast<GLuint>(prior.shadowedDirectTarget->identity);
+            const auto oldTexture = static_cast<GLuint>(prior.shadowMaskTarget->identity);
             faultInputs.width = 96;
             glEnable(0xffffffffu); // Real GL error rejected after real candidate output allocation.
             const bool outputFailed = !backend.RenderEffects(faultInputs, rejected, &diagnostic);
             const auto outputFailure = backend.Stats();
             check("failed output transaction counts allocations and rollback without changing live output",
-                  outputFailed && !rejected.shadowedDirectTarget && glIsTexture(oldTexture) &&
+                  outputFailed && !rejected.shadowMaskTarget && glIsTexture(oldTexture) &&
                   outputFailure.outputAllocationAttempts == beforeOutput.outputAllocationAttempts + 1 &&
                   outputFailure.outputAllocations == beforeOutput.outputAllocations &&
                   outputFailure.textureUploadCalls == beforeOutput.textureUploadCalls + 3 &&
@@ -5180,7 +5179,7 @@ public:
                     check("lighting allocation/resize preserves caller unit 12 and unpack state", litOkay && hostile.Preserved() && hostile.NoError());
                     FRayEffectInputs uploadInputs = retryInputs;
                     uploadInputs.scene = &uploadScene; uploadInputs.gbuffer = &uploadGBuffer;
-                    uploadInputs.rasterLighting = &uploadLit; uploadInputs.width = width;
+                    uploadInputs.width = width;
                     hostile.Set();
                     FRayEffectOutputs effects;
                     const bool rayOkay = uploadRays.RenderEffects(uploadInputs, effects, &diagnostic);
@@ -5234,7 +5233,7 @@ public:
                 FRayEffectOutputs maskOutputs;
                 const bool maskOkay = maskRays.RenderEffects(maskInputs, maskOutputs, &diagnostic);
                 check(("GL33 baseline read-buffer rule effect mask " + std::to_string(mask)).c_str(),
-                      maskOkay && bool(maskOutputs.shadowedDirectTarget) == bool(mask & 1) &&
+                      maskOkay && bool(maskOutputs.shadowMaskTarget) == bool(mask & 1) &&
                       bool(maskOutputs.globalIlluminationTarget) == bool(mask & 2) &&
                       bool(maskOutputs.opticalContributionTarget) == bool(mask & 4));
             }
@@ -5247,7 +5246,6 @@ public:
         FRayEffectInputs scaleInputs;
         scaleInputs.gbuffer = &gbuffer;
         scaleInputs.scene = &sharedScene;
-        scaleInputs.rasterLighting = &lit;
         scaleInputs.features.rayTracing = true;
         scaleInputs.features.rayTracedShadows = true;
         scaleInputs.quality = quality;
@@ -5422,7 +5420,6 @@ public:
         FRayEffectInputs resizeInputs;
         resizeInputs.gbuffer = &gbuffer;
         resizeInputs.scene = &scene;
-        resizeInputs.rasterLighting = &lit;
         resizeInputs.features.rayTracing = true;
         resizeInputs.features.rayTracedShadows = true;
         resizeInputs.features.rayTracedGI = resizeInputs.features.rayTracedReflections = false;
@@ -6407,7 +6404,7 @@ public:
             FSceneRenderer renderer; renderer.Init();
             FRenderTarget target=FRenderTarget::TextureViewport(*renderer.Device(),64,64,ContextGeneration());
             FRenderFeatures features; FRenderQuality quality; quality.shadowMapResolution=512; quality.temporalFrames=1;
-            const FBackendSelection backend{ERayBackendKind::OpenGLCompatible, {}};
+            const auto backend=SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto first=renderer.Stats();
             check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
@@ -6415,8 +6412,43 @@ public:
                 "point shadow cube draws six faces without changing BasePass or upload counts");
             features.rayTracing=true; features.rayTracedShadows=true; features.rayTracedGI=false; features.rayTracedReflections=false;
             const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
-            check(ray && renderer.Stats().shadowDrawCalls==first.shadowDrawCalls && renderer.Stats().rayBackendCalls>0,
-                "RT shadows cull point shadow draws");
+            const auto healthy=renderer.Stats();
+            const bool compute=backend.selected==ERayBackendKind::OpenGLCompute;
+            check(ray && healthy.shadowDrawCalls==first.shadowDrawCalls &&
+                (compute ? healthy.rayDispatches>first.rayDispatches : healthy.rayDraws>first.rayDraws),
+                "healthy ray shadows skip point shadow draws");
+
+            // The ray cache validates all instances, including ones without raster draw commands.
+            // An empty mesh rejects this frame after backend initialization and before dispatch.
+            UMesh invalidMesh;
+            FSceneRenderFrameInputs inputs;
+            inputs.target=&target; inputs.features=features; inputs.quality=quality; inputs.backendSelection=backend;
+            auto failing=renderer.BuildFrame(world,world.GetCamera(),inputs);
+            failing.scene.meshes.emplace_back().mesh=&invalidMesh;
+            failing.result=std::make_shared<bool>(false);
+            renderer.RenderFrame_RenderThread(nullptr,failing);
+            const auto failedFrame=renderer.Stats();
+            check(*failing.result && failedFrame.rayBackendCalls==healthy.rayBackendCalls+1 &&
+                failedFrame.backendReason.find("has no vertices")!=std::string::npos &&
+                failedFrame.shadowDrawCalls==healthy.shadowDrawCalls+6 && failedFrame.geometryUploads==healthy.geometryUploads &&
+                failedFrame.compositePasses==healthy.compositePasses+1,
+                "ray render failure draws six fallback faces and presents in the same frame");
+            const bool retry=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto recovered=renderer.Stats();
+            check(retry && recovered.shadowDrawCalls==failedFrame.shadowDrawCalls &&
+                (compute ? recovered.rayDispatches>failedFrame.rayDispatches : recovered.rayDraws>failedFrame.rayDraws),
+                "successful ray retry skips fallback on the next frame");
+
+            const FBackendSelection incompatible{ERayBackendKind::Vulkan, {}};
+            const bool initFailed=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
+            const auto latched=renderer.Stats();
+            check(initFailed && latched.shadowDrawCalls==recovered.shadowDrawCalls+6 &&
+                latched.rayFactoryCalls>recovered.rayFactoryCalls && latched.rayBackendCalls==recovered.rayBackendCalls,
+                "ray initialization failure falls back on its first frame");
+            const bool repeated=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
+            check(repeated && renderer.Stats().shadowDrawCalls==latched.shadowDrawCalls+6 &&
+                renderer.Stats().rayFactoryCalls==latched.rayFactoryCalls,
+                "latched ray failure retains shadows without retrying initialization");
             features.rayTracing=false;
             const auto beforeDisabled=renderer.Stats();
             const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());

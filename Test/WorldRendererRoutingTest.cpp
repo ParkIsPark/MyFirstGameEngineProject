@@ -499,7 +499,7 @@ void CheckDefaultLightAndTargetValidation()
 void CheckNeutralRayOutputs()
 {
     const FRayEffectOutputs outputs;
-    assert(!outputs.shadowedDirectTarget.has_value());
+    assert(!outputs.shadowMaskTarget.has_value());
     assert(!outputs.globalIlluminationTarget.has_value());
     assert(!outputs.opticalContributionTarget.has_value());
 
