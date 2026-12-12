@@ -24,20 +24,19 @@ UVulkanRayTracingBackend::~UVulkanRayTracingBackend() noexcept { Shutdown(); }
 
 bool UVulkanRayTracingBackend::Init(std::uint64_t generation, std::string* diagnostic)
 {
-    if (shaders_[0] && shaders_[1] && generation_ == generation && device_.IsContextActive()) return true;
     if (generation_ && generation_ != generation) ReleaseResources(false);
     if (!generation || generation != device_.ContextGeneration() || !device_.IsContextActive()) {
         if (diagnostic) *diagnostic = "Vulkan ray backend requires the active device generation";
         return false;
     }
-    std::string error;
+    if (generation_ == generation) return true;
     auto* map = device_.GlobalShaderMap();
     RegisterLazyComputeShader("RayEffects");
-    // Warm both variants only at first RT use. Switching models needs no pipeline creation.
+    // The scheduler latches Init failures for the entire backend. Cache each
+    // result at first RT use and report failures only for the selected mode.
     if (!map) { if (diagnostic) *diagnostic = "Vulkan ray shader map is unavailable"; return false; }
     for (unsigned id = 0; id < shaders_.size(); ++id) {
-        shaders_[id] = map->FindCompute("RayEffects", id, error);
-        if (!shaders_[id]) { if (diagnostic) *diagnostic = error; return false; }
+        shaders_[id] = map->FindCompute("RayEffects", id, shaderErrors_[id]);
     }
     generation_ = generation;
     return true;
@@ -173,7 +172,13 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
         return false;
     }
     if (!Init(in.contextGeneration, diagnostic)) return false;
-    auto* shader = shaders_[in.scene->shadingModel == ERenderShadingModel::Pbr ? 1u : 0u];
+    const unsigned id = in.scene->shadingModel == ERenderShadingModel::Pbr ? 1u : 0u;
+    auto* shader = shaders_[id];
+    if (!shader) {
+        if (diagnostic) *diagnostic = std::string(id ? "RayEffects PBR (p1): " : "RayEffects Phong (p0): ") +
+                                      shaderErrors_[id];
+        return false;
+    }
     const auto& packed = sceneCache_.Prepare(*in.scene);
     warnings_ = packed.warnings;
     if (!packed.valid) { if (diagnostic) *diagnostic = packed.diagnostic; return false; }
@@ -266,6 +271,7 @@ void UVulkanRayTracingBackend::ReleaseResources(bool active) noexcept
     for (auto& p : outputs_) Release(p, stats_, active);
     Release(atlas_, stats_, active);
     shaders_ = {};
+    shaderErrors_ = {};
     width_ = height_ = 0; mask_ = 0;
     blasRevision_ = instanceRevision_ = materialRevision_ = 0;
     stats_.ownedOutputTextures = 0; stats_.residentBLAS = 0;

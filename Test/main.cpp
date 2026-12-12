@@ -5775,7 +5775,7 @@ public:
             routed.Init();
             const bool firstRender = routed.Render(
                 world, world.GetCamera(), target, features, quality, backend,
-                ContextGeneration());
+                ContextGeneration(), nullptr, 3);
             check("software override maps exactly and renders once per route",
                   observed->OverrideKind() ==
                       ELegacyRendererOverride::SoftwareRasterizer &&
@@ -5789,7 +5789,7 @@ public:
             routed.Init();
             const bool reusedRender = routed.Render(
                 world, world.GetCamera(), target, features, quality, backend,
-                ContextGeneration());
+                ContextGeneration(), nullptr, 3);
             check("software override is reusable without double execution",
                   reusedRender &&
                   observed->LifecycleStats().initializations == 2 &&
@@ -7697,7 +7697,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         map->IsComputeCompiled("RayEffects", 0) || map->IsComputeCompiled("RayEffects", 1))
                         throw std::runtime_error("RT-off grid loaded ray shaders");
                 } else if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {
-                    throw std::runtime_error("ray dispatch or reconstruction missing");
+                    throw std::runtime_error("ray dispatch or reconstruction missing: " + stats.backendReason);
                 }
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);

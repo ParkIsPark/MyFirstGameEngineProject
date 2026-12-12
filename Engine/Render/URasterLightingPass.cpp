@@ -3,6 +3,7 @@
 
 #include "FRenderQuality.h"
 #include "FRenderScene.h"
+#include "EShadingModel.h"
 #include "UHardwareGBuffer.h"
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
@@ -186,10 +187,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     auto permutation = useGI ? Domain::IndirectWithGI : static_cast<std::uint32_t>(stage);
     if (scene.shadingModel == ERenderShadingModel::Pbr && stage != ERasterLightingStage::ShadowProjection) {
         if (dynamic_cast<FVulkanDevice*>(&device)) permutation |= Domain::Pbr;
-        else {
-            static const int warned = std::fprintf(stderr, "[Renderer] warning: PBR unavailable on OpenGL, using Phong\n");
-            (void)warned;
-        }
+        else WarnOpenGLPbrFallback();
     }
     TShaderRef<FLightingShader> shader(*map, permutation, &error);
     if (!shader) {

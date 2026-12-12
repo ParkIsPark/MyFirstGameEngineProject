@@ -10,6 +10,20 @@ $oldSync = $env:VK_LAYER_VALIDATE_SYNC
 try {
     $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
     $env:VK_LAYER_VALIDATE_SYNC = '1'
+    $gl = Join-Path $evidence 'P1-gl-fallback'
+    New-Item -ItemType Directory -Force -Path $gl | Out-Null
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & .\bin\Test.exe --rhi=gl --ray-scene-capture --config=pbr-off --frames=3 "--output-dir=$gl" *> "$gl/capture.log"
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $saved }
+    $output = Get-Content -LiteralPath "$gl/capture.log" -Raw
+    if ($code -ne 0 -or $output -notmatch '\[Ray capture\] PASS' -or
+        [regex]::Matches($output, 'PBR unavailable on OpenGL, using Phong').Count -ne 1) {
+        throw "GL PBR fallback failed. See $gl/capture.log"
+    }
+    Write-Host 'OpenGL PBR fallback PASS'
     foreach ($device in 'NVIDIA','AMD') {
         foreach ($rt in 'off','on') {
             $firstHash = $null

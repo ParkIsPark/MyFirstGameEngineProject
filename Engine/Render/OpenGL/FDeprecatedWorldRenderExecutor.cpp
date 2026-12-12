@@ -106,7 +106,7 @@ public:
         if (!initialized_) return false;
         ++stats_.executions;
         FRenderShowFlag flags;
-        flags.shading = static_cast<EShadingModel>(request.scene.shadingModel);
+        flags.shading = ResolveOpenGLShadingModel(request.scene.shadingModel);
         flags.depthView = request.quality.depthView;
         flags.ambientStrength = request.quality.ambientStrength;
         sky_.GetOrLoad(request.scene.environment.skyPath);

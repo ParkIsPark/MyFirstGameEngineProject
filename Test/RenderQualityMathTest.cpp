@@ -26,6 +26,7 @@ bool NearVec(const glm::vec3& a, const glm::vec3& b, float epsilon)
 
 int main()
 {
+    assert(SanitizeShadingModel(-1) == 0 && SanitizeShadingModel(4) == 2);
     FRenderQuality profile;
     assert(profile.shadingModel==2 && !profile.features.rayTracing && profile.features.shadows);
     profile.features.rayTracing=true; profile.features.rayTracedGI=false;
