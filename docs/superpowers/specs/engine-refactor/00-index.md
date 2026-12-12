@@ -21,6 +21,7 @@
 | [12-hardware-tessellation-displacement.md](12-hardware-tessellation-displacement.md) | 하드웨어 테셀레이션 + displacement, RT BVH 교체, GPU 클릭 선택, 포워드 반투명, 거리·그림자 컬링 | 계획 7 |
 | [13-bspline-landscape.md](13-bspline-landscape.md) | B-스플라인 높이 곡면 랜드스케이프 `ULandscapeComponent`: 높이 제어점 격자 → 텐서곱 3차 B-스플라인 곡면 메시, 에디터 제어점 편집, Bake to Mesh | 계획 8 |
 | [14-postprocess-chain.md](14-postprocess-chain.md) | GPU 포스트프로세스 패스 체인(언리얼 `PostProcessing.cpp` EPass 축소판): 효과마다 풀스크린 커널 패스, RDG 텍스처 체인, Bloom·AutoExposure·Tonemap·FXAA, 볼륨이 섞는 `FPostProcessSettings`, 내장 필터 목록(Post Process Material 자리) | 계획 9 |
+| [15-unreal-lighting-order.md](15-unreal-lighting-order.md) | 라이팅을 언리얼 순서로: 그림자 마스크 먼저 → 라이트가 SceneColor에 가산, GI·반사도 단계별 가산, `LightingDirect` 중간 텍스처와 Composite 제거, RayEffects를 쓰임새별로 나눔 | 계획 10 |
 
 ## 전체 단계 순서
 
@@ -212,6 +213,7 @@
 | 2026-12-12 | **계획 9 세부는 언리얼 기준**(사용자 "세부적인 내용은 언리얼을 참고하라하고"): 14에 적지 않은 세부(패스 순서·셰이더 식·설정 이름·기본값·blend·히스토그램·FXAA 값)는 언리얼 코드를 읽고 따르고, 문서와 다르면 언리얼을 따라 문서를 고친다. 참고 위치 표를 14에 둠. 우리 판단은 축소(내장 필터 목록, 모바일·DOF·TSR 제외)뿐 → 14 | 확정 |
 | 2026-12-12 | **계획 9 패스 끊는 기준**(사용자 "이걸 그냥 present 안에 넣으면 되는거 아니냐" → 언리얼 확인 "언리얼도 실제로 패스가 그렇게 분리되어 있어?"): 점 연산(노출·ACES·대비·채도·비네트·점 연산 필터·블룸 더하기)은 Tonemap 한 패스에, 다른 픽셀의 이번 결과가 필요한 히스토그램·블룸 만들기·FXAA·이웃 필터·가우시안 가로/세로만 별도 패스. 언리얼 `PostProcessing.cpp` 1428·1473·1586·1111·1651·1670, `PostProcessTonemap.usf` 근거 → 14 | 확정(언리얼 기준 원칙) |
 | 2026-12-12 | **계획 9는 최상위 그래프의 단계 하나**(사용자 "present add할때 present 내부에서 그것들을 add해주는거 아니야? draw에서 조립되는 pass 자체 말이야"): 언리얼 `Render`는 단계마다 함수 하나(`RenderBasePass`·`RenderLights`·…·`AddPostProcessingPasses` 4329)를 부르고 함수 안에서 여러 패스를 AddPass, 따로 Present 없이 `PassSequence(ViewFamilyOutput)`(PostProcessing.cpp:637)가 마지막 켜진 패스를 출력 타깃에 씀. 우리도 `AddPresentPass`를 `AddPostProcessingPasses`로 바꾸고, 효과별 패스는 그 안에서 등록, 마지막 켜진 패스가 sRGB까지 하고 출력에 씀 → 14 | 확정(언리얼 기준 원칙) |
+| 2026-12-12 | **계획 10: 라이팅을 언리얼 순서로**(사용자 "언리얼도 우리처럼 RasterLighting → (RayEffects) → Composite 해서 지연 렌더링하니? 그게 아니면 우리도 RenderLights → (반사·스카이·반투명·포그 …) → AddPostProcessingPasses로 간소화해놓는게 나을 것 같은데"): 언리얼은 Composite 없이 단계마다 SceneColor에 가산(`LightRendering.cpp` 2660, `IndirectLightRendering.cpp` 1560), 그림자 마스크를 라이트 **앞**에서 만들어 `RenderLight`(630)가 읽음. 우리 Composite는 조명 뒤에 RT 그림자를 구해서 생긴 단계. 바꿈: RenderDiffuseIndirect → RenderLights(라이트별 마스크: 섀도 맵 또는 RT 그림자) → RenderReflections → PostProcessing, `LightingDirect`·Composite 제거, RayEffects를 쓰임새별로 나누고 백엔드·재구성은 재사용. RT off 계약·RT off 화면 불변 유지, 단계 L1~L3. 세부는 언리얼 기준 → 15 | 확정(방향), 세부는 제 판단 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
 
