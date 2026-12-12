@@ -140,7 +140,7 @@ void CheckMeshIdentityAndRevisionContract()
     assert(first.GeometryRevision() == initialRevision + 1);
     const std::uint64_t finalizedRevision = first.GeometryRevision();
 
-    first.material.shininess = 17.0f;
+    first.material.roughness = 0.3f;
     assert(first.GeometryRevision() == finalizedRevision);
 
     first.BuildBVH();
@@ -244,7 +244,7 @@ void CheckAcquireAndRevisionUploads()
 
         const std::uint64_t unchangedRevision = mesh.GeometryRevision();
         mesh.vertices[0].position.x = 4.0f;
-        mesh.material.shininess = 32.0f;
+        mesh.material.roughness = 0.24f;
         glm::mat4 transformOnly(1.0f);
         transformOnly[3][0] = 9.0f;
         assert(transformOnly[3][0] == 9.0f);

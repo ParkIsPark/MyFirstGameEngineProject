@@ -278,9 +278,8 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
         mc->mesh = mesh;
         mc->meshRef = ref;
         mc->hasMaterialOverride = true;
-        mc->materialOverride.kd        = glm::vec3(0.7f);
-        mc->materialOverride.ks        = glm::vec3(0.4f);
-        mc->materialOverride.shininess = 32.0f;
+        mc->materialOverride.baseColor = glm::vec3(0.7f);
+        mc->materialOverride.roughness = 0.2425356f;
         a->SetMesh(mc);
     }
     else  // "Empty" / "Actor"
@@ -1048,7 +1047,7 @@ void EditorEngine::NewMaterial()
         path = contentDir_ + "/Material_" + std::to_string(i) + ".material";
         if (!fs::exists(path, ec)) break;
     }
-    Material m; m.kd = glm::vec3(0.7f); m.ks = glm::vec3(0.3f); m.shininess = 32.0f;
+    Material m; m.baseColor = glm::vec3(0.7f); m.roughness = 0.2425356f;
     UMaterial::Save(path, m);
     content_.clear(); ScanContent();
     matEditPath_ = path; showMatEditor_ = true;   // open the editor on the new material

@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 #include "FArchive.h"
 #include "Material.h"
+#include "MaterialShading.h"
 #include "USceneComponent.h"
 #include "AActor.h"
 #include <cstdio>
@@ -36,8 +37,8 @@ int main()
     // T1: Material round-trip
     {
         Material m;
-        m.kd = {0.8f, 0.3f, 0.3f}; m.ks = {0.4f, 0.4f, 0.4f}; m.ka = {0.0f, 1.0f, 0.0f};
-        m.shininess = 64.0f; m.km = {0.1f, 0.1f, 0.1f}; m.emissive = {0.2f, 0.0f, 0.0f};
+        m.baseColor = {0.8f, 0.3f, 0.3f}; m.metallic = 0.2f; m.ao = 0.7f;
+        m.roughness = 0.4f; m.microOcclusion = 0.6f; m.emissive = {0.2f, 0.0f, 0.0f};
         m.blendMode = EMaterialBlendMode::Translucent;
         m.opacity = 0.25f;
         m.refraction = 1.33f;
@@ -47,8 +48,8 @@ int main()
         FSaveArchive sa; m.Serialize(sa);
         Material n; FLoadArchive la(sa.str()); n.Serialize(la);
         ck("T1", "Material round-trip",
-           veq(n.kd, m.kd) && veq(n.ks, m.ks) && veq(n.ka, m.ka) &&
-           std::fabs(n.shininess - 64.0f) < 1e-4f && veq(n.km, m.km) && veq(n.emissive, m.emissive) &&
+           veq(n.baseColor, m.baseColor) && n.metallic == m.metallic && n.ao == m.ao &&
+           n.roughness == m.roughness && n.microOcclusion == m.microOcclusion && veq(n.emissive, m.emissive) &&
            n.blendMode == EMaterialBlendMode::Translucent && std::fabs(n.opacity - 0.25f) < 1e-4f &&
            std::fabs(n.refraction - 1.33f) < 1e-4f && veq(n.transmittanceColor, {0.8f, 0.6f, 0.4f}) &&
            std::fabs(n.transmittanceDistance - 2.5f) < 1e-4f && !n.castRayTracedShadows &&
@@ -129,6 +130,34 @@ int main()
            std::fabs(material.refraction - 1.52f) < 1e-6f &&
            veq(material.transmittanceColor, {1.0f, 1.0f, 1.0f}) &&
            material.transmittanceDistance == 1.0f && material.castRayTracedShadows);
+    }
+
+    {
+        const float rough[] = {0.045f, 0.3f, 0.5f, 1.0f};
+        const float exponent[] = {985.6543f, 20.22222f, 6.0f, 1.0f};
+        bool ok = true;
+        for (int r = 0; r < 4; ++r) for (int metal = 0; metal < 2; ++metal) {
+            Material m; m.baseColor = {0.8f, 0.4f, 0.2f}; m.metallic = float(metal); m.roughness = rough[r]; m.ao = 0.5f; m.microOcclusion = 0.25f;
+            const auto p = ToPhong(m);
+            const glm::vec3 f0 = metal ? m.baseColor : glm::vec3(0.04f);
+            ok &= veq(p.kd, metal ? glm::vec3(0) : m.baseColor) && veq(p.ks, f0) &&
+                std::fabs(p.shininess - exponent[r]) < 0.002f && veq(p.ka, p.kd * 0.5f) &&
+                veq(p.km, f0 * ((1.0f - rough[r]) * (1.0f - rough[r]))) && p.microOcclusion == 0.25f;
+        }
+        ck("PBR", "ToPhong table", ok);
+    }
+    {
+        Material diffuse, metal, mirror;
+        FromPhong(diffuse, {0.2f,0.4f,0.6f}, glm::vec3(0.4f), 48.0f);
+        FromPhong(metal, glm::vec3(0.1f), {0.8f,0.4f,0.2f}, 48.0f);
+        FromPhong(mirror, glm::vec3(0.1f), glm::vec3(0.0f), 48.0f, glm::vec3(0.8f));
+        ck("PBR", "FromPhong diffuse, metal, mirror", diffuse.metallic == 0 && veq(diffuse.baseColor, {0.2f,0.4f,0.6f}) &&
+            std::fabs(diffuse.roughness - 0.2f) < 1e-5f && metal.metallic == 1 && veq(metal.baseColor, {0.8f,0.4f,0.2f}) &&
+            mirror.metallic == 1 && veq(mirror.baseColor, glm::vec3(0.8f)) && std::fabs(mirror.roughness - 0.05f) < 1e-5f);
+        Material legacy; FLoadArchive old("kd = 0.1 0.2 0.3\nks = 0.1 0.1 0.1\nshininess = 48\n"); legacy.Serialize(old);
+        FSaveArchive saved; legacy.Serialize(saved); Material again; FLoadArchive read(saved.str()); again.Serialize(read);
+        ck("PBR", "legacy load and new save", veq(again.baseColor, {0.1f,0.2f,0.3f}) && std::fabs(again.roughness - 0.2f) < 1e-5f &&
+            saved.str().find("baseColor =") != std::string::npos && saved.str().find("kd =") == std::string::npos && saved.str().find("shininess =") == std::string::npos);
     }
 
     std::printf("=== serialize: %d passed, %d failed ===\n", g_pass, g_fail);

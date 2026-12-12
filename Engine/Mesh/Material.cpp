@@ -1,4 +1,5 @@
 #include "Material.h"
+#include "MaterialShading.h"
 #include "FArchive.h"
 
 #include <cmath>
@@ -40,18 +41,32 @@ void Material::SanitizeOptics()
     transmittanceDistance = std::max(transmittanceDistance, 0.0001f);
 }
 
-// Numeric Blinn-Phong fields + diffuse-texture metadata (path / wrap / tiling).
+// PBR fields + texture metadata (path / wrap / tiling).
 // Texture pixels are never serialized here — only the Content-relative path;
 // CPU/GL texture data stays runtime-only.
 void Material::Serialize(FArchive& ar)
 {
-    ar.Color("kd",         kd);
-    ar.Color("ks",         ks);
-    ar.Color("ka",         ka);
-    ar.Field("shininess",  shininess);
-    ar.Color("km",         km);
-    ar.Color("emissive",   emissive);
-    ar.Field("diffuseTex", diffuseTexPath);
+    if (ar.IsLoading() && !ar.HasField("baseColor") && !ar.HasField("metallic") &&
+        !ar.HasField("roughness") && (ar.HasField("kd") || ar.HasField("ks") ||
+        ar.HasField("shininess") || ar.HasField("km")))
+    {
+        glm::vec3 kd(1.0f), ks(0.0f), km(0.0f), ka(0.2f);
+        float ns = 0.0f;
+        ar.Color("kd", kd); ar.Color("ks", ks); ar.Color("ka", ka);
+        ar.Field("shininess", ns); ar.Color("km", km);
+        FromPhong(*this, kd, ks, ns, km);
+    }
+    ar.Color("baseColor", baseColor);
+    ar.Field("metallic", metallic);
+    ar.Field("roughness", roughness);
+    ar.Field("ao", ao);
+    ar.Field("microOcclusion", microOcclusion);
+    ar.Color("emissive", emissive);
+    if (ar.IsLoading() && !ar.HasField("baseColorTex")) ar.Field("diffuseTex", diffuseTexPath);
+    ar.Field("baseColorTex", diffuseTexPath);
+    ar.Field("normalTex", normalTexPath);
+    ar.Field("ormTex", ormTexPath);
+    ar.Field("emissiveTex", emissiveTexPath);
     int wm = static_cast<int>(wrapMode);
     ar.Field("wrap", wm);
     wrapMode = static_cast<EWrapMode>(wm);     // no-op when saving
@@ -78,7 +93,7 @@ void Material::Serialize(FArchive& ar)
 
 glm::vec3 Material::SampleDiffuse(glm::vec2 uv) const
 {
-    if (texData.empty() || texWidth <= 0 || texHeight <= 0) return kd;
+    if (texData.empty() || texWidth <= 0 || texHeight <= 0) return ToPhong(*this).kd;
 
     uv *= uvTiling;
     if (wrapMode == EWrapMode::Repeat) { uv.x -= std::floor(uv.x); uv.y -= std::floor(uv.y); }

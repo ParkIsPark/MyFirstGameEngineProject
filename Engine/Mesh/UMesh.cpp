@@ -1,3 +1,4 @@
+#include "MaterialShading.h"
 #include "FMeshRenderData.h"
 #include "../Render/RenderingThread.h"
 #include "UMesh.h"
@@ -442,7 +443,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 2; version 1 remains readable)
+// .mesh binary I/O   (magic 'UMSH', version 3; versions 1 and 2 remain readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -457,21 +458,26 @@ namespace
     }
     void wrMat(std::ostream& o, const Material& m)
     {
-        wr(o, m.ka); wr(o, m.kd); wr(o, m.ks); wr(o, m.shininess);
-        wr(o, m.km); wr(o, m.emissive);
-        wrStr(o, m.diffuseTexPath);
-        int32_t wm = (int32_t)m.wrapMode; wr(o, wm);
-        wr(o, m.uvTiling);
+        wr(o, m.baseColor); wr(o, m.metallic); wr(o, m.roughness); wr(o, m.ao); wr(o, m.microOcclusion);
+        wr(o, m.emissive); wrStr(o, m.diffuseTexPath);
+        wrStr(o, m.normalTexPath); wrStr(o, m.ormTexPath); wrStr(o, m.emissiveTexPath);
+        int32_t wm = (int32_t)m.wrapMode; wr(o, wm); wr(o, m.uvTiling);
     }
-    bool rdMat(std::istream& i, Material& m)
+    bool rdMat(std::istream& i, Material& m, uint32_t version)
     {
-        if (!rd(i, m.ka) || !rd(i, m.kd) || !rd(i, m.ks) || !rd(i, m.shininess)) return false;
-        if (!rd(i, m.km) || !rd(i, m.emissive)) return false;
+        if (version < 3) {
+            glm::vec3 ka, kd, ks, km; float ns;
+            if (!rd(i, ka) || !rd(i, kd) || !rd(i, ks) || !rd(i, ns) || !rd(i, km) || !rd(i, m.emissive)) return false;
+            FromPhong(m, kd, ks, ns, km);
+        } else {
+            if (!rd(i, m.baseColor) || !rd(i, m.metallic) || !rd(i, m.roughness) || !rd(i, m.ao) || !rd(i, m.microOcclusion) || !rd(i, m.emissive)) return false;
+        }
         if (!rdStr(i, m.diffuseTexPath)) return false;
+        if (version >= 3 && (!rdStr(i, m.normalTexPath) || !rdStr(i, m.ormTexPath) || !rdStr(i, m.emissiveTexPath))) return false;
         int32_t wm = 0; if (!rd(i, wm)) return false; m.wrapMode = (EWrapMode)wm;
-        if (!rd(i, m.uvTiling)) return false;
-        return true;
+        return rd(i, m.uvTiling);
     }
+
 }
 
 bool UMesh::SaveBinary(const char* path) const
@@ -480,7 +486,7 @@ bool UMesh::SaveBinary(const char* path) const
     if (!f) return false;
 
     f.write("UMSH", 4);
-    uint32_t version = 2; wr(f, version);
+    uint32_t version = 3; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
     for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); }
@@ -511,7 +517,7 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2)) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2 && version != 3)) return nullptr;
 
     UMesh* m = new UMesh();
 
@@ -526,14 +532,14 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     uint32_t sn = 0; if (!rd(f, sn) || sn > (1u << 20)) { delete m; return nullptr; }
     m->materials.resize(sn);
-    for (uint32_t i = 0; i < sn; ++i) if (!rdMat(f, m->materials[i])) { delete m; return nullptr; }
+    for (uint32_t i = 0; i < sn; ++i) if (!rdMat(f, m->materials[i], version)) { delete m; return nullptr; }
     if (!m->materials.empty()) m->material = m->materials[0];
 
     uint32_t tn = 0; if (!rd(f, tn) || tn > (1u << 29)) { delete m; return nullptr; }
     m->triMaterial.resize(tn);
     for (uint32_t i = 0; i < tn; ++i) if (!rd(f, m->triMaterial[i])) { delete m; return nullptr; }
 
-    if (version == 2) {
+    if (version >= 2) {
         uint32_t count = 0;
         if (!rd(f, count) || m->indices.size() % 3 != 0 || count > m->indices.size() / 3 ||
             (!m->triMaterial.empty() && m->triMaterial.size() != m->indices.size() / 3)) { delete m; return nullptr; }

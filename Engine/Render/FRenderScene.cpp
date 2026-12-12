@@ -8,6 +8,7 @@
 #include "ALight.h"
 #include "EnvironmentLightComponent.h"
 #include "Material.h"
+#include "MaterialShading.h"
 #include "PointLightComponent.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
@@ -33,13 +34,14 @@ ERenderShadingModel ResolveShadingModel(int value)
 FResolvedRenderMaterial ResolveMaterial(const Material& material)
 {
     FResolvedRenderMaterial result;
+    const auto phong = ToPhong(material);
     result.source = &material;
-    result.ambient = material.ka;
-    result.albedo = material.kd;
-    result.specularColor = material.ks;
+    result.ambient = phong.ka;
+    result.albedo = phong.kd;
+    result.specularColor = phong.ks * phong.microOcclusion;
     result.emissive = material.emissive;
-    result.shininess = material.shininess;
-    result.mirrorFactor = std::max(material.km.x, std::max(material.km.y, material.km.z));
+    result.shininess = phong.shininess;
+    result.mirrorFactor = std::max(phong.km.x, std::max(phong.km.y, phong.km.z));
     Material optics;
     optics.blendMode = material.blendMode;
     optics.opacity = material.opacity;

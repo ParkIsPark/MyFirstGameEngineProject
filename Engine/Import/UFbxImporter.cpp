@@ -1,5 +1,6 @@
 #include "UFbxImporter.h"
 #include "UMesh.h"
+#include "MaterialShading.h"
 #include "UObjImporter.h"
 
 #include <iostream>
@@ -17,11 +18,15 @@ namespace
     void ConvertMaterial(const aiMaterial* am, Material& out)
     {
         aiColor3D c;
-        if (am->Get(AI_MATKEY_COLOR_AMBIENT,  c) == AI_SUCCESS) out.ka = glm::vec3(c.r, c.g, c.b);
-        if (am->Get(AI_MATKEY_COLOR_DIFFUSE,  c) == AI_SUCCESS) out.kd = glm::vec3(c.r, c.g, c.b);
-        if (am->Get(AI_MATKEY_COLOR_SPECULAR, c) == AI_SUCCESS) out.ks = glm::vec3(c.r, c.g, c.b);
-        float shin = 0.0f;
-        if (am->Get(AI_MATKEY_SHININESS, shin) == AI_SUCCESS) out.shininess = shin;
+        glm::vec3 kd(1.0f), ks(0.0f); float shin = 0.0f;
+        if (am->Get(AI_MATKEY_COLOR_DIFFUSE, c) == AI_SUCCESS) kd = glm::vec3(c.r, c.g, c.b);
+        if (am->Get(AI_MATKEY_COLOR_SPECULAR, c) == AI_SUCCESS) ks = glm::vec3(c.r, c.g, c.b);
+        am->Get(AI_MATKEY_SHININESS, shin);
+        FromPhong(out, kd, ks, shin);
+        aiColor4D base;
+        if (am->Get(AI_MATKEY_BASE_COLOR, base) == AI_SUCCESS) out.baseColor = glm::vec3(base.r, base.g, base.b);
+        am->Get(AI_MATKEY_METALLIC_FACTOR, out.metallic);
+        am->Get(AI_MATKEY_ROUGHNESS_FACTOR, out.roughness);
         // map_Kd texture path resolution / stb_image upload is a later concern.
     }
 

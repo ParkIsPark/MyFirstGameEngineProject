@@ -12,6 +12,9 @@
 // ---------------------------------------------------------------------------
 #include "UMesh.h"
 #include "Material.h"
+#include "UMaterial.h"
+#include <fstream>
+#include <sstream>
 #include "FArchive.h"
 #include <cstdio>
 #include <cmath>
@@ -34,7 +37,7 @@ static UMesh* tri(const glm::vec3& kd)
     UMesh* m = new UMesh();
     m->vertices = { {{0,0,0},{0,0,1},{0,0}}, {{1,0,0},{0,0,1},{1,0}}, {{0,1,0},{0,0,1},{0,1}} };
     m->indices  = { 0, 1, 2 };
-    m->material.kd = kd;
+    m->material.baseColor = kd;
     return m;
 }
 
@@ -59,13 +62,13 @@ int main()
     // T3: .mesh round-trip (single material)
     {
         UMesh* s = UMesh::GenerateSphere(1.6f, 16, 8);
-        s->material.kd = {0.2f, 0.7f, 0.9f};
+        s->material.baseColor = {0.2f, 0.7f, 0.9f};
         bool saved = s->SaveBinary(TMP);
         UMesh* l = UMesh::LoadBinary(TMP);
         bool ok = saved && l &&
                   l->vertices.size() == s->vertices.size() &&
                   l->indices.size()  == s->indices.size()  &&
-                  veq(l->material.kd, s->material.kd);
+                  veq(l->material.baseColor, s->material.baseColor);
         ck("T3", ".mesh round-trip (single material)", ok);
         delete s; delete l;
     }
@@ -75,15 +78,15 @@ int main()
         m.vertices = { {{0,0,0},{0,0,1},{0,0}}, {{1,0,0},{0,0,1},{1,0}},
                        {{0,1,0},{0,0,1},{0,1}}, {{1,1,0},{0,0,1},{1,1}} };
         m.indices  = { 0,1,2,  1,3,2 };           // 2 triangles
-        Material a; a.kd = {1,0,0}; Material b; b.kd = {0,0,1};
+        Material a; a.baseColor = {1,0,0}; Material b; b.baseColor = {0,0,1};
         m.materials = { a, b }; m.triMaterial = { 0, 1 };
         m.FinalizeGeometry();
         m.SaveBinary(TMP);
         UMesh* l = UMesh::LoadBinary(TMP);
         bool ok = l && l->materials.size() == 2 && l->triMaterial.size() == 2 &&
                   l->triMaterial[0] == 0 && l->triMaterial[1] == 1 &&
-                  veq(l->materials[0].kd, {1,0,0}) && veq(l->materials[1].kd, {0,0,1}) &&
-                  veq(l->material.kd, {1,0,0});     // material == slot 0
+                  veq(l->materials[0].baseColor, {1,0,0}) && veq(l->materials[1].baseColor, {0,0,1}) &&
+                  veq(l->material.baseColor, {1,0,0});     // material == slot 0
         ck("T4", ".mesh round-trip (material slots)", ok);
         delete l;
     }
@@ -103,27 +106,27 @@ int main()
     {
         UMesh m;
         m.indices = { 0,1,2, 3,4,5 };
-        Material a; a.kd = {0.1f,0,0}; Material b; b.kd = {0,0.2f,0};
+        Material a; a.baseColor = {0.1f,0,0}; Material b; b.baseColor = {0,0.2f,0};
         m.materials = { a, b }; m.triMaterial = { 1, 0 };
-        bool ok = veq(m.materialForTri(0).kd, {0,0.2f,0}) && veq(m.materialForTri(1).kd, {0.1f,0,0});
-        UMesh single; single.material.kd = {0.5f,0.5f,0.5f};
-        ok = ok && veq(single.materialForTri(0).kd, {0.5f,0.5f,0.5f});   // empty slots -> material
+        bool ok = veq(m.materialForTri(0).baseColor, {0,0.2f,0}) && veq(m.materialForTri(1).baseColor, {0.1f,0,0});
+        UMesh single; single.material.baseColor = {0.5f,0.5f,0.5f};
+        ok = ok && veq(single.materialForTri(0).baseColor, {0.5f,0.5f,0.5f});   // empty slots -> material
         ck("T6", "materialForTri slot resolution + fallback", ok);
     }
     // T7: Material serialize round-trip (incl diffuse-texture fields)
     {
-        Material m; m.kd = {0.3f,0.4f,0.5f}; m.shininess = 48.0f;
+        Material m; m.baseColor = {0.3f,0.4f,0.5f}; m.roughness = 0.2f;
         m.diffuseTexPath = "Content/brick.png"; m.wrapMode = EWrapMode::Clamp; m.uvTiling = {2.0f, 3.0f};
         FSaveArchive sa; m.Serialize(sa);
         Material n; FLoadArchive la(sa.str()); n.Serialize(la);
-        bool ok = veq(n.kd, m.kd) && std::fabs(n.shininess - 48.0f) < 1e-4f &&
+        bool ok = veq(n.baseColor, m.baseColor) && std::fabs(n.roughness - 0.2f) < 1e-4f &&
                   n.diffuseTexPath == "Content/brick.png" && n.wrapMode == EWrapMode::Clamp &&
                   std::fabs(n.uvTiling.x - 2.0f) < 1e-4f && std::fabs(n.uvTiling.y - 3.0f) < 1e-4f;
         ck("T7", "Material round-trip (path/wrap/tiling)", ok);
     }
     // T8: SampleDiffuse with no texture returns kd
     {
-        Material m; m.kd = {0.7f, 0.2f, 0.1f};
+        Material m; m.baseColor = {0.7f, 0.2f, 0.1f};
         ck("T8", "SampleDiffuse (no texture) == kd", veq(m.SampleDiffuse({0.5f,0.5f}), {0.7f,0.2f,0.1f}));
     }
     // T9: SampleDiffuse reads texData (sRGB->linear). 1x1 white -> ~1.0 linear.
@@ -140,6 +143,21 @@ int main()
         m.wrapMode = EWrapMode::Repeat; glm::vec3 r = m.SampleDiffuse({1.5f, 0.0f}); // -> u 0.5 -> mid
         m.wrapMode = EWrapMode::Clamp;  glm::vec3 c = m.SampleDiffuse({1.5f, 0.0f}); // -> u 1.0 -> white
         ck("T10", "wrap repeat<clamp for uv>1", r.x < c.x - 0.1f);
+    }
+
+    {
+        const char* oldPath = "legacy-material-roundtrip.material";
+        const char* newPath = "converted-material-roundtrip.material";
+        { std::ofstream file(oldPath); file << "kd = 0.1 0.2 0.3\nks = 0.1 0.1 0.1\nshininess = 48\n"; }
+        Material* old = UMaterial::Resolve(oldPath);
+        bool ok = old && veq(old->baseColor, {0.1f,0.2f,0.3f}) && std::fabs(old->roughness - 0.2f) < 1e-5f;
+        ok = ok && UMaterial::Save(newPath, *old);
+        std::ifstream saved(newPath); std::stringstream text; text << saved.rdbuf(); saved.close();
+        Material* restored = UMaterial::Resolve(newPath);
+        ok = ok && restored && veq(restored->baseColor, old->baseColor) &&
+             text.str().find("baseColor =") != std::string::npos && text.str().find("kd =") == std::string::npos;
+        ck("T11", "legacy .material file loads and saves PBR", ok);
+        std::remove(oldPath); std::remove(newPath);
     }
 
     std::remove(TMP);

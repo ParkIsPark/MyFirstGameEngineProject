@@ -595,14 +595,12 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
                 "Ray-traced translucency unavailable: using safe opaque/local fallback.");
     }
 
-    if (MatchesDetail("Diffuse")) track(ImGui::ColorEdit3("Diffuse",   &edited.kd.x));
-    if (MatchesDetail("Specular")) track(ImGui::ColorEdit3("Specular",  &edited.ks.x));
-    if (MatchesDetail("Shininess")) track(ImGui::DragFloat ("Shininess", &edited.shininess, 1.0f, 0.0f, 256.0f));
-    float mir = glm::max(edited.km.x, glm::max(edited.km.y, edited.km.z));
-    bool mirrorChanged = false;
-    if (MatchesDetail("Legacy Mirror")) { mirrorChanged = ImGui::SliderFloat("Legacy Mirror", &mir, 0.0f, 1.0f); track(mirrorChanged); }
-    if (mirrorChanged) edited.km = glm::vec3(mir);
-    if (MatchesDetail("Legacy Mirror")) ImGui::TextDisabled("Legacy control; future PBR migration uses Metallic/Roughness.");
+    if (MatchesDetail("Base Color")) track(ImGui::ColorEdit3("Base Color", &edited.baseColor.x));
+    if (MatchesDetail("Metallic")) track(ImGui::SliderFloat("Metallic", &edited.metallic, 0.0f, 1.0f));
+    if (MatchesDetail("Roughness")) track(ImGui::SliderFloat("Roughness", &edited.roughness, 0.0f, 1.0f));
+    if (MatchesDetail("AO")) track(ImGui::SliderFloat("AO", &edited.ao, 0.0f, 1.0f));
+    if (MatchesDetail("Micro Occlusion")) track(ImGui::SliderFloat("Micro Occlusion", &edited.microOcclusion, 0.0f, 1.0f));
+    if (MatchesDetail("Emissive")) track(ImGui::ColorEdit3("Emissive", &edited.emissive.x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR));
 
     if (MatchesDetail("Texture Diffuse")) {
     const std::string tex = edited.diffuseTexPath.empty() ? "(none)" : edited.diffuseTexPath;

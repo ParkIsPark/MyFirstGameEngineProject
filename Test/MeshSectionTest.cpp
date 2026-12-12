@@ -1,4 +1,5 @@
 #include "UMesh.h"
+#include "MaterialShading.h"
 #include "URay.h"
 #include <cassert>
 #include <cstdint>
@@ -13,8 +14,9 @@ template<class T> static void Write(std::ostream& out, const T& value) {
     out.write(reinterpret_cast<const char*>(&value), sizeof(value));
 }
 static void WriteMaterial(std::ostream& out, const Material& m) {
-    Write(out,m.ka); Write(out,m.kd); Write(out,m.ks); Write(out,m.shininess);
-    Write(out,m.km); Write(out,m.emissive);
+    const auto ph=ToPhong(m);
+    Write(out,ph.ka); Write(out,ph.kd); Write(out,ph.ks); Write(out,ph.shininess);
+    Write(out,ph.km); Write(out,m.emissive);
     const std::uint32_t n=0; Write(out,n); const std::int32_t wrap=0; Write(out,wrap); Write(out,m.uvTiling);
 }
 static void WriteV1(const std::filesystem::path& path, const UMesh& mesh) {
@@ -53,11 +55,11 @@ int main() {
     assert(loaded->GeometryRevision()==revision+1 && loaded->indices[0]==3 && loaded->indices[6]==0);
     assert(loaded->SaveBinary(v2.string().c_str()));
     std::ifstream in(v2,std::ios::binary); std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{}); in.close();
-    assert(bytes.size()>32 && bytes[4]==2); std::unique_ptr<UMesh> roundtrip(UMesh::LoadBinary(v2.string().c_str()));
+    assert(bytes.size()>32 && bytes[4]==3); std::unique_ptr<UMesh> roundtrip(UMesh::LoadBinary(v2.string().c_str()));
     assert(roundtrip && roundtrip->indices==loaded->indices && roundtrip->triMaterial==loaded->triMaterial && roundtrip->Sections().size()==2);
     bytes[bytes.size()-12]=0; // second section firstIndex becomes invalid
     { std::ofstream out(broken,std::ios::binary); out.write(bytes.data(),bytes.size()); }
     assert(!UMesh::LoadBinary(broken.string().c_str()));
     std::filesystem::remove(v1); std::filesystem::remove(v2); std::filesystem::remove(broken); std::filesystem::remove(root);
-    std::cout << "Mesh sections: stable order, v1/v2 round trip and validation PASS\n";
+    std::cout << "Mesh sections: stable order, v1/v3 round trip and validation PASS\n";
 }

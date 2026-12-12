@@ -76,13 +76,14 @@ FEditorScriptAssignment AssignEditorLuaScript(
 // large decoded texture pixels, which must not be copied simply to draw widgets.
 struct FEditorMaterialDraft
 {
-    glm::vec3 ka = glm::vec3(0.2f);
-    glm::vec3 kd = glm::vec3(1.0f);
-    glm::vec3 ks = glm::vec3(0.0f);
-    float shininess = 0.0f;
-    glm::vec3 km = glm::vec3(0.0f);
+    glm::vec3 baseColor = glm::vec3(0.8f);
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    float ao = 1.0f;
+    float microOcclusion = 1.0f;
     glm::vec3 emissive = glm::vec3(0.0f);
     std::string diffuseTexPath;
+    std::string normalTexPath, ormTexPath, emissiveTexPath;
     EWrapMode wrapMode = EWrapMode::Repeat;
     glm::vec2 uvTiling = glm::vec2(1.0f);
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;

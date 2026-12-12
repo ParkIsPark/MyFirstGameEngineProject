@@ -408,4 +408,7 @@
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.h" /></ItemGroup>
   <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp" /></ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\MaterialShading.h"></ClInclude>
+  </ItemGroup>
 </Project>

@@ -1,3 +1,4 @@
+#include "MaterialShading.h"
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "URenderer.h"
 #include "FTransform.h"
@@ -168,7 +169,7 @@ void URenderer::GBufferWorld(UScene& scene, const ACamera& cam, int nx, int ny)
 
         const Material* materialOverride = comp->EffectiveOverride();
         const glm::vec3 albedo = materialOverride
-            ? materialOverride->kd : comp->mesh->material.kd;
+            ? ToPhong(*materialOverride).kd : ToPhong(comp->mesh->material).kd;
 
         const FTransform xf = ActorTransform(comp->GetWorldMatrix(), cam, nx, ny);
         raster_.DrawMeshGBuffer(*comp->mesh, xf, albedo, gbuffer_,

@@ -20,6 +20,7 @@
 #include "UFrameBuffer.h"
 #include "UMesh.h"
 #include "Material.h"
+#include "MaterialShading.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstdio>
 #include <cmath>
@@ -51,8 +52,9 @@ static glm::vec3 expectShade(const glm::vec3& P, const glm::vec3& N, const Mater
     glm::vec3 v = glm::normalize(sp.eye - P);
     glm::vec3 h = glm::normalize(l + v);
     float ndl = glm::max(0.0f, glm::dot(N,l)), ndh = glm::max(0.0f, glm::dot(N,h));
-    float p = glm::max(m.shininess, 1.0f);
-    glm::vec3 lin = m.ka*sp.ambient + m.kd*sp.lightColor*ndl + m.ks*sp.lightColor*std::pow(ndh,p);
+    const auto ph = ToPhong(m);
+    float p = glm::max(ph.shininess, 1.0f);
+    glm::vec3 lin = ph.ka*sp.ambient + ph.kd*sp.lightColor*ndl + ph.ks*ph.microOcclusion*sp.lightColor*std::pow(ndh,p);
     return glm::pow(glm::clamp(lin, 0.0f, 1.0f), glm::vec3(1.0f/2.2f));
 }
 static UMesh* bigTri()  // covers the screen center, in the z=-7 plane, normal +z
@@ -74,7 +76,7 @@ int main()
     const int N = 64;
     URasterizer R;
     FShadeParams sp; sp.lightPos = {-4,4,-3}; sp.lightColor = {1,1,1}; sp.ambient = {0.2f,0.2f,0.2f}; sp.eye = {0,0,0};
-    Material mat; mat.ka = {0,1,0}; mat.kd = {0,0.5f,0}; mat.ks = {0.8f,0.8f,0.8f}; mat.shininess = 64.0f;
+    Material mat; mat.baseColor = {0,0.5f,0}; mat.roughness = 0.1740777f;
 
     // T1: Flat fill is uniform across the triangle interior
     {
@@ -106,9 +108,9 @@ int main()
     {
         UMesh near_, far_;
         near_.vertices = { {{-5,-5,-5},{0,0,1},{0,0}}, {{5,-5,-5},{0,0,1},{1,0}}, {{0,5,-5},{0,0,1},{0,1}} };
-        near_.indices = {0,1,2}; near_.material.kd = {1,0,0}; near_.material.ka={0,0,0}; near_.material.ks={0,0,0};
+        near_.indices = {0,1,2}; near_.material.baseColor = {1,0,0}; near_.material.ao=0.0f;
         far_.vertices  = { {{-5,-5,-7},{0,0,1},{0,0}}, {{5,-5,-7},{0,0,1},{1,0}}, {{0,5,-7},{0,0,1},{0,1}} };
-        far_.indices = {0,1,2}; far_.material.kd = {0,0,1}; far_.material.ka={0,0,0}; far_.material.ks={0,0,0};
+        far_.indices = {0,1,2}; far_.material.baseColor = {0,0,1}; far_.material.ao=0.0f;
         UFrameBuffer fb; fb.Init(N,N); fb.Clear(glm::vec3(0));
         R.DrawMeshShaded(far_,  hwXf(N,N), nullptr, sp, EShadingModel::Flat, fb);
         R.DrawMeshShaded(near_, hwXf(N,N), nullptr, sp, EShadingModel::Flat, fb);
@@ -144,8 +146,8 @@ int main()
         m.vertices = { {{-5,-5,-7},{0,0,1},{0,0}}, {{5,-5,-7},{0,0,1},{1,0}},
                        {{5,5,-7},{0,0,1},{1,1}},   {{-5,5,-7},{0,0,1},{0,1}} };
         m.indices = { 0,1,2,  0,2,3 };
-        Material r; r.kd={1,0,0}; r.ka={0,0,0}; r.ks={0,0,0};
-        Material b; b.kd={0,0,1}; b.ka={0,0,0}; b.ks={0,0,0};
+        Material r; r.baseColor={1,0,0}; r.ao=0.0f; r.microOcclusion=0.0f;
+        Material b; b.baseColor={0,0,1}; b.ao=0.0f; b.microOcclusion=0.0f;
         m.materials = { r, b }; m.triMaterial = { 0, 1 };
         UFrameBuffer fb; fb.Init(N,N); fb.Clear(glm::vec3(0));
         R.DrawMeshShaded(m, hwXf(N,N), nullptr, sp, EShadingModel::Flat, fb);
@@ -156,8 +158,8 @@ int main()
     }
     // T9: brighter kd -> brighter pixel (gamma monotonic, diffuse scales)
     {
-        Material dim = mat; dim.kd = {0,0.2f,0}; dim.ka={0,0,0}; dim.ks={0,0,0};
-        Material bright = mat; bright.kd = {0,0.8f,0}; bright.ka={0,0,0}; bright.ks={0,0,0};
+        Material dim = mat; dim.baseColor = {0,0.2f,0}; dim.ao=0.0f;
+        Material bright = mat; bright.baseColor = {0,0.8f,0}; bright.ao=0.0f;
         UMesh* t = bigTri();
         UFrameBuffer f1, f2; f1.Init(N,N); f1.Clear(glm::vec3(0)); f2.Init(N,N); f2.Clear(glm::vec3(0));
         t->material = dim;    R.DrawMeshShaded(*t, hwXf(N,N), nullptr, sp, EShadingModel::Flat, f1);
@@ -167,7 +169,7 @@ int main()
     }
     // T10: gamma applied (output != raw linear for a mid value)
     {
-        Material m2; m2.ka={0,0,0}; m2.ks={0,0,0}; m2.kd={0,0.5f,0};
+        Material m2; m2.ao=0.0f;  m2.baseColor={0,0.5f,0};
         glm::vec3 centroid(0.0f, -5.0f/3.0f, -7.0f);
         // linear diffuse-only g, gamma-corrected should be > linear (gamma brightens mids)
         glm::vec3 exp = expectShade(centroid, {0,0,1}, m2, sp);
@@ -177,6 +179,18 @@ int main()
         glm::vec3 px = fb.color[(N/2)*N+N/2];
         ck("T10", "gamma-corrected output matches expected", veq(px, exp) && px.g > 0.0f);
         delete t;
+    }
+
+    // A metal has no diffuse response, even when it has a base-color texture.
+    {
+        Material metal; metal.baseColor = glm::vec3(1.0f); metal.metallic = 1.0f;
+        metal.microOcclusion = 0.0f; metal.texWidth = metal.texHeight = 1;
+        metal.texChannels = 3; metal.texData = {255, 255, 255};
+        UMesh* tri = bigTri(); tri->material = metal;
+        UFrameBuffer fb; fb.Init(N,N); fb.Clear(glm::vec3(0));
+        R.DrawMeshShaded(*tri, hwXf(N,N), nullptr, sp, EShadingModel::Phong, fb);
+        ck("T11", "textured metal has no diffuse CPU response", veq(fb.color[(N/2)*N+N/2], glm::vec3(0.0f)));
+        delete tri;
     }
 
     std::printf("=== shading: %d passed, %d failed ===\n", g_pass, g_fail);

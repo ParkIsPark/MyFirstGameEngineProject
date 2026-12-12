@@ -317,10 +317,8 @@ void CheckSceneExtractionAndRouting()
     auto* meshComponent = new UMeshComponent();
     meshComponent->mesh = UMesh::GenerateCube({1.0f, 1.0f, 1.0f});
     meshComponent->hasMaterialOverride = true;
-    meshComponent->materialOverride.kd = {0.2f, 0.4f, 0.6f};
-    meshComponent->materialOverride.ks = {0.1f, 0.3f, 0.5f};
-    meshComponent->materialOverride.shininess = 23.0f;
-    meshComponent->materialOverride.km = {0.25f, 0.5f, 0.75f};
+    meshComponent->materialOverride.baseColor = {0.2f, 0.4f, 0.6f};
+    meshComponent->materialOverride.roughness = 0.3f;
     meshComponent->materialOverride.blendMode = EMaterialBlendMode::Translucent;
     meshComponent->materialOverride.opacity = 0.2f;
     meshComponent->materialOverride.refraction = 1.33f;
@@ -417,9 +415,9 @@ void CheckSceneExtractionAndRouting()
     assert(instance.materialOverride.has_value());
     assert(instance.materialOverride->source == &meshComponent->materialOverride);
     assert(instance.materialOverride->albedo == glm::vec3(0.2f, 0.4f, 0.6f));
-    assert(instance.materialOverride->specularColor == glm::vec3(0.1f, 0.3f, 0.5f));
-    assert(Near(instance.materialOverride->shininess, 23.0f));
-    assert(Near(instance.materialOverride->mirrorFactor, 0.75f));
+    assert(instance.materialOverride->specularColor == glm::vec3(0.04f));
+    assert(Near(instance.materialOverride->shininess, 2.0f / (0.3f * 0.3f) - 2.0f));
+    assert(Near(instance.materialOverride->mirrorFactor, 0.0196f));
     assert(instance.materialOverride->blendMode == EMaterialBlendMode::Translucent);
     assert(Near(instance.materialOverride->opacity, 0.2f));
     assert(Near(instance.materialOverride->refraction, 1.33f));
@@ -563,13 +561,13 @@ UMesh* MakeTwoMaterialMesh()
     };
     mesh->indices = {0, 1, 2, 3, 4, 5};
     Material red;
-    red.kd = {1.0f, 0.0f, 0.0f};
+    red.baseColor = {1.0f, 0.0f, 0.0f};
     red.texData = {255, 0, 0};
     red.texWidth = 1;
     red.texHeight = 1;
     red.texChannels = 3;
     Material green;
-    green.kd = {0.0f, 1.0f, 0.0f};
+    green.baseColor = {0.0f, 1.0f, 0.0f};
     mesh->materials = {red, green};
     mesh->triMaterial = {0, 1};
     mesh->FinalizeGeometry();
@@ -631,7 +629,7 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
     assert(foundRed && foundGreen);
 
     component->hasMaterialOverride = true;
-    component->materialOverride.kd = {0.0f, 0.0f, 1.0f};
+    component->materialOverride.baseColor = {0.0f, 0.0f, 1.0f};
     assert(renderer.Render(world, world.GetCamera(), target, features, quality, backend));
     const FRenderMeshInstance& overridden = observed->scene.meshes.front();
     assert(overridden.materialOverride.has_value());
@@ -656,14 +654,14 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
     assert(foundCovered);
 
     Material shared;
-    shared.kd = {0.75f, 0.25f, 0.5f};
+    shared.baseColor = {0.75f, 0.25f, 0.5f};
     component->sharedMaterial = &shared;
     assert(renderer.Render(world, world.GetCamera(), target, features, quality, backend));
     const FRenderMeshInstance& sharedOverride = observed->scene.meshes.front();
     assert(sharedOverride.materialOverrideKind ==
            ERenderMaterialOverrideKind::SharedMaterial);
     assert(sharedOverride.materialOverride->source == &shared);
-    assert(sharedOverride.materialOverride->albedo == shared.kd);
+    assert(sharedOverride.materialOverride->albedo == shared.baseColor);
 
     delete component->mesh;
     component->mesh = nullptr;

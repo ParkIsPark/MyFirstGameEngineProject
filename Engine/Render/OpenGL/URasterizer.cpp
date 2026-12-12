@@ -1,3 +1,4 @@
+#include "MaterialShading.h"
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "URasterizer.h"
 #include "FTransform.h"
@@ -83,7 +84,7 @@ void URasterizer::DrawMesh(const UMesh& mesh, const FTransform& xf,
 void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
                                   UGBuffer& gb) const
 {
-    DrawMeshGBuffer(mesh, xf, mesh.material.kd, gb);
+    DrawMeshGBuffer(mesh, xf, ToPhong(mesh.material).kd, gb);
 }
 
 namespace
@@ -196,7 +197,7 @@ void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
             if (textured)
             {
                 const glm::vec2 uv = (al * A.uv * iw0 + be * B.uv * iw1 + ga * C.uv * iw2) / pw;
-                alb = currentMaterial->SampleDiffuse(uv * uvScale);
+                alb = currentAlbedo * currentMaterial->SampleDiffuse(uv * uvScale);
             }
             gb.TestAndSet(x, y, z, wp, wn, alb);
         }
@@ -206,7 +207,7 @@ void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
     {
         if (countStats) ++stats.trianglesIn;
         currentMaterial = mat ? mat : &mesh.materialForTri(tri);
-        currentAlbedo = mat ? albedo : currentMaterial->kd;
+        currentAlbedo = mat ? albedo : ToPhong(*currentMaterial).kd;
         textured = !currentMaterial->texData.empty();
         const Vertex& a = mesh.vertices[mesh.indices[3 * tri + 0]];
         const Vertex& b = mesh.vertices[mesh.indices[3 * tri + 1]];
@@ -267,8 +268,9 @@ namespace
     glm::vec3 shadeLinear(const glm::vec3& P, const glm::vec3& N,
                           const Material& m, const FShadeParams& sp, const glm::vec3& kd)
     {
+        const auto phong = ToPhong(m);
         const glm::vec3 v = glm::normalize(sp.eye - P);
-        const float     p = glm::max(m.shininess, 1.0f);
+        const float     p = glm::max(phong.shininess, 1.0f);
 
         // Per-light Blinn-Phong diffuse + specular (no ambient -- added once below).
         // kd is the (possibly textured) diffuse color; ka/ks/shininess come from m.
@@ -280,7 +282,7 @@ namespace
             const glm::vec3 h   = glm::normalize(l + v);
             const float ndl = glm::max(0.0f, glm::dot(N, l));
             const float ndh = glm::max(0.0f, glm::dot(N, h));
-            return kd * lcol * ndl + m.ks * lcol * std::pow(ndh, p);
+            return kd * lcol * ndl + phong.ks * phong.microOcclusion * lcol * std::pow(ndh, p);
         };
 
         // Ambient: environment gradient (matches the GPU matte ambient) or the
@@ -291,7 +293,7 @@ namespace
             const float k = std::pow(glm::clamp(N.y * 0.5f + 0.5f, 0.0f, 1.0f), glm::max(sp.skyExp, 0.01f));
             amb = kd * glm::mix(sp.skyHorizon, sp.skyZenith, k) * 0.5f * sp.ambientMul;
         }
-        else amb = m.ka * sp.ambient;
+        else amb = phong.ka * sp.ambient;
 
         glm::vec3 col = amb + contrib(sp.lightPos, sp.lightColor);
         for (size_t i = 0; i < sp.extraLightPos.size(); ++i)
@@ -355,11 +357,11 @@ void URasterizer::DrawMeshShaded(const UMesh& mesh, const FTransform& xf, const 
                 {
                     const glm::vec3 wp = (al * A.wp * iw0 + be * B.wp * iw1 + ga * C.wp * iw2) / pw;
                     const glm::vec3 wn = glm::normalize((al * A.wn * iw0 + be * B.wn * iw1 + ga * C.wn * iw2) / pw);
-                    glm::vec3 kd = curMat->kd;
+                    glm::vec3 kd = ToPhong(*curMat).kd;
                     if (!curMat->texData.empty())
                     {
                         const glm::vec2 uv = (al * A.uv * iw0 + be * B.uv * iw1 + ga * C.uv * iw2) / pw;
-                        kd = curMat->SampleDiffuse(uv * uvScale);
+                        kd = ToPhong(*curMat).kd * curMat->SampleDiffuse(uv * uvScale);
                     }
                     lin = shadeLinear(wp, wn, *curMat, sp, kd);
                 }
@@ -387,7 +389,7 @@ void URasterizer::DrawMeshShaded(const UMesh& mesh, const FTransform& xf, const 
         if (model == EShadingModel::Gouraud)
             for (int i = 0; i < 3; ++i)
                 v[i].col = shadeLinear(v[i].wp, glm::normalize(v[i].wn), M, sp,
-                                       textured ? M.SampleDiffuse(v[i].uv * uvScale) : M.kd);
+                                       textured ? ToPhong(M).kd * M.SampleDiffuse(v[i].uv * uvScale) : ToPhong(M).kd);
 
         const bool flat = (model == EShadingModel::Flat);
         glm::vec3 flatCol(0.0f);
@@ -397,7 +399,7 @@ void URasterizer::DrawMeshShaded(const UMesh& mesh, const FTransform& xf, const 
             glm::vec3 fn = glm::normalize(glm::cross(v[1].wp - v[0].wp, v[2].wp - v[0].wp));
             if (glm::dot(fn, v[0].wn + v[1].wn + v[2].wn) < 0.0f) fn = -fn; // outward
             const glm::vec2 cuv = (v[0].uv + v[1].uv + v[2].uv) / 3.0f;
-            flatCol = shadeLinear(cen, fn, M, sp, textured ? M.SampleDiffuse(cuv * uvScale) : M.kd);
+            flatCol = shadeLinear(cen, fn, M, sp, textured ? ToPhong(M).kd * M.SampleDiffuse(cuv * uvScale) : ToPhong(M).kd);
         }
 
         if (frustumCull && frustumReject(v[0].clip, v[1].clip, v[2].clip)) continue;

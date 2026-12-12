@@ -17,7 +17,7 @@ int main()
 {
     UMesh* sharedMesh = UMesh::Resolve("Cube");
     assert(sharedMesh);
-    const glm::vec3 sharedColor = sharedMesh->material.kd;
+    const glm::vec3 sharedColor = sharedMesh->material.baseColor;
 
     UWorld world;
     auto* actor = new AActor();
@@ -28,7 +28,7 @@ int main()
     world.Spawn(actor);
 
     FEditorMaterialDraft edited = MakeEditorMaterialDraft(component->GetMaterial());
-    edited.kd = {0.2f, 0.4f, 0.8f};
+    edited.baseColor = {0.2f, 0.4f, 0.8f};
     edited.blendMode = EMaterialBlendMode::Translucent;
     edited.opacity = -2.0f;
     const std::uint64_t priorRevision = component->materialOverride.RuntimeRevision();
@@ -38,15 +38,15 @@ int main()
     {
         ++undoSnapshots;
         assert(!component->hasMaterialOverride);
-        assert(sharedMesh->material.kd == sharedColor);
+        assert(sharedMesh->material.baseColor == sharedColor);
         undoState = FWorldSerializer::Save(world);
     });
 
     assert(undoSnapshots == 1 && component->hasMaterialOverride);
-    assert(component->materialOverride.kd == edited.kd);
+    assert(component->materialOverride.baseColor == edited.baseColor);
     assert(component->materialOverride.opacity == 0.0f);
     assert(component->materialOverride.RuntimeRevision() > priorRevision);
-    assert(sharedMesh->material.kd == sharedColor);
+    assert(sharedMesh->material.baseColor == sharedColor);
     const std::string redoState = FWorldSerializer::Save(world);
 
     // The same serialized snapshots used by Editor undo/redo must restore the
@@ -59,14 +59,14 @@ int main()
         ? redone->GetScene().Actors.front()->mesh : nullptr;
     assert(undoneComponent && !undoneComponent->hasMaterialOverride);
     assert(redoneComponent && redoneComponent->hasMaterialOverride);
-    assert(redoneComponent->materialOverride.kd == edited.kd);
+    assert(redoneComponent->materialOverride.baseColor == edited.baseColor);
     assert(redoneComponent->materialOverride.blendMode == EMaterialBlendMode::Translucent);
     assert(redoneComponent->materialOverride.opacity == 0.0f);
-    assert(sharedMesh->material.kd == sharedColor);
+    assert(sharedMesh->material.baseColor == sharedColor);
 
     // A failed pre-change snapshot leaves both the override flag and value intact.
     FEditorMaterialDraft rejected = MakeEditorMaterialDraft(component->materialOverride);
-    rejected.kd = {1.0f, 0.0f, 0.0f};
+    rejected.baseColor = {1.0f, 0.0f, 0.0f};
     bool threw = false;
     try
     {
@@ -77,8 +77,8 @@ int main()
     }
     catch (const std::runtime_error&) { threw = true; }
     assert(threw && component->hasMaterialOverride);
-    assert(component->materialOverride.kd == edited.kd);
-    assert(sharedMesh->material.kd == sharedColor);
+    assert(component->materialOverride.baseColor == edited.baseColor);
+    assert(sharedMesh->material.baseColor == sharedColor);
 
     // The production UI creates a payload-free draft every frame. Merely drawing
     // the inspector and committing a scalar field retain the resident texture.
@@ -97,14 +97,14 @@ int main()
     assert(resident.texData.capacity() == payloadCapacity);
     assert(resident.texData.front() == 123u && resident.texData.back() == 123u);
 
-    noChange.shininess = 91.0f;
+    noChange.roughness = 0.91f;
     const std::uint64_t residentRevision = resident.RuntimeRevision();
     CommitEditorMaterialEdit(resident, noChange, false, [&]
     {
-        assert(resident.shininess != 91.0f);
+        assert(resident.roughness != 0.91f);
         assert(resident.texData.data() == payloadAddress);
     });
-    assert(resident.shininess == 91.0f);
+    assert(resident.roughness == 0.91f);
     assert(resident.RuntimeRevision() > residentRevision);
     assert(resident.texData.data() == payloadAddress);
     assert(resident.texData.capacity() == payloadCapacity);

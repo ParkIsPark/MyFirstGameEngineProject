@@ -1,3 +1,4 @@
+#include "MaterialShading.h"
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -428,9 +429,9 @@ void UMeshRayTracer::UploadMesh(const UMesh& mesh, const glm::mat4& model)
 {
     const glm::vec3 lp = lightPos_.empty()   ? glm::vec3(6, 8, 2) : lightPos_[0];
     const glm::vec3 lc = lightColor_.empty() ? glm::vec3(1)       : lightColor_[0];
-    const glm::vec3 km = mesh.material.km;
+    const glm::vec3 km = ToPhong(mesh.material).km;
     const float kmS = glm::max(km.x, glm::max(km.y, km.z));
-    UploadWorld({ &mesh }, { model }, { mesh.material.kd }, lp, lc, { kmS }, { &mesh.material });
+    UploadWorld({ &mesh }, { model }, { ToPhong(mesh.material).kd }, lp, lc, { kmS }, { &mesh.material });
     mat_ = mesh.material;                      // restore ks/shininess for the demo path
 }
 
@@ -500,7 +501,7 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
                                  const std::vector<glm::vec2>& uvTilings)
 {
     SetLight(lightPos, lightColor);
-    mat_.ks = glm::vec3(0.35f); mat_.shininess = 32.0f;
+    mat_ = Material(); mat_.roughness = 0.2425356f;
 
     // Signature of the cached (expensive) part: which meshes + which textures. When
     // unchanged, only the cheap per-instance buffer is rebuilt below -- so moving an
@@ -657,7 +658,8 @@ void UMeshRayTracer::RenderFrame(const ACamera& cam, int width, int height) cons
         glUniform3fv(glGetUniformLocation(prog_, "uLightPosArr"),   nL, glm::value_ptr(lightPos_[0]));
         glUniform3fv(glGetUniformLocation(prog_, "uLightColorArr"), nL, glm::value_ptr(lightColor_[0]));
     }
-    glUniform3fv(glGetUniformLocation(prog_, "uKs"), 1, glm::value_ptr(mat_.ks));
+    const glm::vec3 specular = ToPhong(mat_).ks * mat_.microOcclusion;
+    glUniform3fv(glGetUniformLocation(prog_, "uKs"), 1, glm::value_ptr(specular));
     glUniform1f (glGetUniformLocation(prog_, "uShininess"), shininess_);
     glUniform1f (glGetUniformLocation(prog_, "uReflMul"), reflMul_);
     glUniform1i (glGetUniformLocation(prog_, "uShadowSamples"), shadowSamples_);

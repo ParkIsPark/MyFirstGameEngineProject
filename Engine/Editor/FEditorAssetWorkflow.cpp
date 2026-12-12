@@ -176,11 +176,14 @@ namespace
                                   bool reloadTexture)
     {
         FlushRenderingCommands();
-        target.ka = edited.ka;
-        target.kd = edited.kd;
-        target.ks = edited.ks;
-        target.shininess = edited.shininess;
-        target.km = edited.km;
+        target.baseColor = edited.baseColor;
+        target.metallic = edited.metallic;
+        target.roughness = edited.roughness;
+        target.ao = edited.ao;
+        target.microOcclusion = edited.microOcclusion;
+        target.normalTexPath = edited.normalTexPath;
+        target.ormTexPath = edited.ormTexPath;
+        target.emissiveTexPath = edited.emissiveTexPath;
         target.emissive = edited.emissive;
         target.diffuseTexPath = edited.diffuseTexPath;
         target.wrapMode = edited.wrapMode;
@@ -201,11 +204,14 @@ namespace
 FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source)
 {
     FEditorMaterialDraft draft;
-    draft.ka = source.ka;
-    draft.kd = source.kd;
-    draft.ks = source.ks;
-    draft.shininess = source.shininess;
-    draft.km = source.km;
+    draft.baseColor = source.baseColor;
+    draft.metallic = source.metallic;
+    draft.roughness = source.roughness;
+    draft.ao = source.ao;
+    draft.microOcclusion = source.microOcclusion;
+    draft.normalTexPath = source.normalTexPath;
+    draft.ormTexPath = source.ormTexPath;
+    draft.emissiveTexPath = source.emissiveTexPath;
     draft.emissive = source.emissive;
     draft.diffuseTexPath = source.diffuseTexPath;
     draft.wrapMode = source.wrapMode;

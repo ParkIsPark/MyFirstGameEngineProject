@@ -438,4 +438,7 @@
   <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
   <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLReconstructionState.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude></ItemGroup>
   <ItemGroup><ClCompile Include="Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile></ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Engine\Mesh\MaterialShading.h"><Filter>Engine\Mesh</Filter></ClInclude>
+  </ItemGroup>
 </Project>

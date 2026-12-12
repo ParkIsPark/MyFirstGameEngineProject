@@ -1,5 +1,6 @@
 #include "UMaterial.h"
 #include "Material.h"
+#include "MaterialShading.h"
 #include "../Render/RenderingThread.h"
 #include "FArchive.h"
 #include "stb_image.h"          // declarations only; impl lives in USkyHDRI.cpp
@@ -33,15 +34,16 @@ namespace
         if (!f) return;
         const std::string dir = dirOf(path);
         std::string line; bool seen = false;
+        glm::vec3 kd(1.0f), ks(0.0f), ka(0.2f); float ns = 0.0f;
         while (std::getline(f, line))
         {
             std::istringstream ss(line);
             std::string tok; ss >> tok;
             if (tok == "newmtl") { if (seen) break; seen = true; }
-            else if (tok == "Kd") { ss >> m.kd.x >> m.kd.y >> m.kd.z; }
-            else if (tok == "Ks") { ss >> m.ks.x >> m.ks.y >> m.ks.z; }
-            else if (tok == "Ka") { ss >> m.ka.x >> m.ka.y >> m.ka.z; }
-            else if (tok == "Ns") { ss >> m.shininess; }
+            else if (tok == "Kd") { ss >> kd.x >> kd.y >> kd.z; }
+            else if (tok == "Ks") { ss >> ks.x >> ks.y >> ks.z; }
+            else if (tok == "Ka") { ss >> ka.x >> ka.y >> ka.z; }
+            else if (tok == "Ns") { ss >> ns; }
             else if (tok == "map_Kd")
             {
                 std::string name; std::getline(ss, name);
@@ -49,6 +51,7 @@ namespace
                 if (a != std::string::npos) m.diffuseTexPath = dir + name.substr(a);
             }
         }
+        FromPhong(m, kd, ks, ns);
     }
 }
 

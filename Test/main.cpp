@@ -1,3 +1,4 @@
+#include "MaterialShading.h"
 #include <sstream>
 #include <iostream>
 // Build: Engine.sln Debug|Win32 /m:1 /nr:false with _CL_=/FS.
@@ -217,10 +218,10 @@ protected:
     {
         // --- sphere (caster), world radius 2 at (0,0,-7) ---
         gSphere_ = UMesh::GenerateSphere(2.0f, 32, 16);
-        gSphere_->material.ka        = glm::vec3(0.20f, 0.22f, 0.28f);
-        gSphere_->material.kd        = glm::vec3(0.55f, 0.60f, 0.85f);
-        gSphere_->material.ks        = glm::vec3(0.55f);
-        gSphere_->material.shininess = 48.0f;
+
+        gSphere_->material.baseColor        = glm::vec3(0.55f, 0.60f, 0.85f);
+
+        gSphere_->material.roughness = 0.20000000f;
         sphereModel_ = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -7));
 
         // --- back wall (receiver), facing +z at z=-12 ---
@@ -231,7 +232,7 @@ protected:
             {{ W, W, Z},{0,0,1},{1,1}}, {{-W, W, Z},{0,0,1},{0,1}},
         };
         gWall_->indices = { 0,1,2, 0,2,3 };
-        gWall_->material.kd = glm::vec3(0.75f, 0.75f, 0.78f);
+        gWall_->material.baseColor = glm::vec3(0.75f, 0.75f, 0.78f);
         wallModel_ = glm::mat4(1.0f);
 
         gpu_.Init();
@@ -249,10 +250,10 @@ protected:
         gCube_ = UObjImporter::Load("demo_cube.obj");
         if (gCube_)
         {
-            gCube_->material.ka        = glm::vec3(0.18f, 0.16f, 0.12f);
-            gCube_->material.kd        = glm::vec3(0.85f, 0.55f, 0.30f); // warm orange
-            gCube_->material.ks        = glm::vec3(0.4f);
-            gCube_->material.shininess = 32.0f;
+
+            gCube_->material.baseColor        = glm::vec3(0.85f, 0.55f, 0.30f); // warm orange
+
+            gCube_->material.roughness = 0.24253563f;
             gpuCube_.Init();
         }
 
@@ -262,10 +263,10 @@ protected:
         {
             gFbx_ = fbx[0];                       // first mesh (box = single mesh)
             for (size_t i = 1; i < fbx.size(); ++i) delete fbx[i];
-            gFbx_->material.ka        = glm::vec3(0.16f, 0.18f, 0.16f);
-            gFbx_->material.kd        = glm::vec3(0.45f, 0.80f, 0.55f); // green
-            gFbx_->material.ks        = glm::vec3(0.45f);
-            gFbx_->material.shininess = 40.0f;
+
+            gFbx_->material.baseColor        = glm::vec3(0.45f, 0.80f, 0.55f); // green
+
+            gFbx_->material.roughness = 0.21821789f;
             gpuFbx_.Init();
         }
     }
@@ -321,9 +322,9 @@ protected:
             xf.viewport = FTransform::MakeViewport(Width(), Height());
 
             xf.model = sphereModel_;
-            R.DrawMeshGBuffer(*gSphere_, xf, gSphere_->material.kd, gb);
+            R.DrawMeshGBuffer(*gSphere_, xf, gSphere_->material.baseColor, gb);
             xf.model = wallModel_;
-            R.DrawMeshGBuffer(*gWall_, xf, gWall_->material.kd, gb);
+            R.DrawMeshGBuffer(*gWall_, xf, gWall_->material.baseColor, gb);
 
             // GPU shadow + Blinn-Phong shading
             hybrid_.UploadGBuffer(gb);
@@ -374,10 +375,10 @@ protected:
     void OnStartup() override
     {
         sphere_ = UMesh::GenerateSphere(2.0f, 32, 16);
-        mat_.ka = glm::vec3(0.0f, 1.0f, 0.0f);
-        mat_.kd = glm::vec3(0.0f, 0.5f, 0.0f);
-        mat_.ks = glm::vec3(0.8f, 0.8f, 0.8f);
-        mat_.shininess = 64.0f;
+
+        mat_.baseColor = glm::vec3(0.0f, 0.5f, 0.0f);
+
+        mat_.roughness = 0.17407766f;
         model_ = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -7.0f));
     }
     void Render() override
@@ -512,14 +513,14 @@ public:
         scene.camera.top = 0.1f;
 
         Material farMaterial;
-        farMaterial.kd = glm::vec3(0.1f, 0.2f, 0.9f);
+        farMaterial.baseColor = glm::vec3(0.1f, 0.2f, 0.9f);
         Material frontMaterial;
-        frontMaterial.kd = glm::vec3(0.9f, 0.2f, 0.1f);
-        frontMaterial.ks = glm::vec3(0.6f, 0.5f, 0.4f);
-        frontMaterial.shininess = 48.0f;
-        frontMaterial.km = glm::vec3(0.25f);
+        frontMaterial.baseColor = glm::vec3(0.9f, 0.2f, 0.1f);
+
+        frontMaterial.roughness = 0.20000000f;
+
         Material sideMaterial;
-        sideMaterial.kd = glm::vec3(0.1f, 0.8f, 0.2f);
+        sideMaterial.baseColor = glm::vec3(0.1f, 0.8f, 0.2f);
 
         auto instance = [&](const glm::vec3& position, const Material& material,
                             std::uint32_t objectIdentity, std::uint32_t materialIdentity)
@@ -530,11 +531,11 @@ public:
             result.normalTransform = glm::mat3(1.0f);
             FResolvedRenderMaterial resolved;
             resolved.source = &material;
-            resolved.albedo = material.kd;
-            resolved.specularColor = material.ks;
-            resolved.shininess = material.shininess;
-            resolved.mirrorFactor = std::max(material.km.x,
-                std::max(material.km.y, material.km.z));
+            resolved.albedo = ToPhong(material).kd;
+            resolved.specularColor = ToPhong(material).ks;
+            resolved.shininess = ToPhong(material).shininess;
+            resolved.mirrorFactor = std::max(ToPhong(material).km.x,
+                std::max(ToPhong(material).km.y, ToPhong(material).km.z));
             result.materialOverride = resolved;
             result.materialOverrideIdentity = materialIdentity;
             result.uvTiling = glm::vec2(1.0f);
@@ -734,8 +735,8 @@ public:
               std::fabs(albedo[center * 4] - 0.9f) < 0.002f &&
               std::fabs(albedo[center * 4 + 1] - 0.2f) < 0.002f &&
               std::fabs(albedo[center * 4 + 3] - 48.0f) < 0.02f &&
-              std::fabs(specular[center * 4] - 0.6f) < 0.002f &&
-              std::fabs(specular[center * 4 + 3] - 0.25f) < 0.002f &&
+              std::fabs(specular[center * 4] - ToPhong(frontMaterial).ks.x) < 0.002f &&
+              std::fabs(specular[center * 4 + 3] - ToPhong(frontMaterial).km.x) < 0.002f &&
               std::fabs(shadingNormals[center * 4 + 3] - 2.0f) < 0.002f);
 
         bool foundSideCube = false;
@@ -1014,9 +1015,9 @@ static int RunRasterLightingLegacyBaseline()
         scene, 64, 64, flags, nullptr);
 
     Material checker;
-    checker.kd = glm::vec3(1.0f);
-    checker.ka = glm::vec3(0.2f);
-    checker.ks = glm::vec3(0.0f);
+    checker.baseColor = glm::vec3(1.0f);
+
+
     checker.texWidth = 2;
     checker.texHeight = 2;
     checker.texChannels = 3;
@@ -1027,7 +1028,7 @@ static int RunRasterLightingLegacyBaseline()
     };
     FResolvedRenderMaterial checkerResolved;
     checkerResolved.source = &checker;
-    checkerResolved.albedo = checker.kd;
+    checkerResolved.albedo = checker.baseColor;
     FRenderScene checkerScene = scene;
     checkerScene.meshes.front().materialOverride = checkerResolved;
     checkerScene.meshes.front().uvTiling = glm::vec2(2.0f);
@@ -1122,9 +1123,9 @@ public:
 
         std::unique_ptr<UMesh> sphere(UMesh::GenerateSphere(0.9f, 12, 8));
         Material material;
-        material.kd = glm::vec3(0.25f, 0.4f, 0.85f);
-        material.ks = glm::vec3(0.7f);
-        material.shininess = 40.0f;
+        material.baseColor = glm::vec3(0.25f, 0.4f, 0.85f);
+        material.metallic = 0.5f;
+        material.roughness = 0.21821789f;
         material.emissive = glm::vec3(0.01f, 0.005f, 0.02f);
 
         FRenderScene scene;
@@ -1145,10 +1146,10 @@ public:
         instance.normalTransform = glm::mat3(1.0f);
         FResolvedRenderMaterial resolved;
         resolved.source = &material;
-        resolved.albedo = material.kd;
-        resolved.specularColor = material.ks;
+        resolved.albedo = ToPhong(material).kd;
+        resolved.specularColor = ToPhong(material).ks;
         resolved.emissive = material.emissive;
-        resolved.shininess = material.shininess;
+        resolved.shininess = ToPhong(material).shininess;
         instance.materialOverride = resolved;
         instance.materialOverrideIdentity = 7;
         instance.objectIdentity = 9;
@@ -1599,7 +1600,7 @@ public:
               depthFrame.second[depthCenter] == depthFrame.second[depthCenter + 1] &&
               depthFrame.second[depthCenter] == depthFrame.second[depthCenter + 2]);
 
-        material.kd = glm::vec3(1.0f);
+        material.baseColor = glm::vec3(1.0f);
         material.texWidth = 2;
         material.texHeight = 2;
         material.texChannels = 3;
@@ -1820,7 +1821,7 @@ public:
         material.diffuseTexPath.clear();
         material.uvTiling = glm::vec2(1.0f);
         scene.meshes.front().uvTiling = glm::vec2(1.0f);
-        material.kd = glm::vec3(0.25f, 0.4f, 0.85f);
+        material.baseColor = glm::vec3(0.25f, 0.4f, 0.85f);
         material.texture = 0;
         material.MarkRuntimeDirty();
         const auto externalFallbackReference = renderFrame(scene, quality);
@@ -2000,9 +2001,9 @@ public:
 
         std::unique_ptr<UMesh> slottedCube(UMesh::GenerateCube(glm::vec3(0.8f)));
         Material redSlot;
-        redSlot.kd = glm::vec3(0.9f, 0.05f, 0.05f);
+        redSlot.baseColor = glm::vec3(0.9f, 0.05f, 0.05f);
         Material greenSlot;
-        greenSlot.kd = glm::vec3(0.05f, 0.9f, 0.05f);
+        greenSlot.baseColor = glm::vec3(0.05f, 0.9f, 0.05f);
         slottedCube->materials = {redSlot, greenSlot};
         slottedCube->triMaterial.resize(12);
         for (std::size_t triangle = 0; triangle < slottedCube->triMaterial.size(); ++triangle)
@@ -2020,7 +2021,7 @@ public:
         {
             FResolvedRenderMaterial slotMaterial;
             slotMaterial.source = &slottedCube->materials[slot];
-            slotMaterial.albedo = slottedCube->materials[slot].kd;
+            slotMaterial.albedo = slottedCube->materials[slot].baseColor;
             slotted.materialSlots.push_back(slotMaterial);
             slotted.materialSlotIdentities.push_back(static_cast<std::uint32_t>(201 + slot));
         }
@@ -2051,9 +2052,9 @@ public:
               slottedFrame.first && foundRedSlot && foundGreenSlot);
         FResolvedRenderMaterial blueOverride;
         Material blueMaterial;
-        blueMaterial.kd = glm::vec3(0.05f, 0.1f, 0.9f);
+        blueMaterial.baseColor = glm::vec3(0.05f, 0.1f, 0.9f);
         blueOverride.source = &blueMaterial;
-        blueOverride.albedo = blueMaterial.kd;
+        blueOverride.albedo = blueMaterial.baseColor;
         slottedScene.meshes.front().materialOverride = blueOverride;
         slottedScene.meshes.front().materialOverrideIdentity = 303;
         const auto overrideFrame = renderFrame(slottedScene, quality);
@@ -2181,9 +2182,9 @@ public:
                 parityModes[mode] = renderFrame(modeScene, quality);
             }
             const float inverseSquareModeProbe[3][4] = {
-                {0.234276f, 0.234276f, 0.247161f, 0.223053f},
-                {0.242685f, 0.226984f, 0.253887f, 0.239289f},
-                {0.242402f, 0.227267f, 0.250799f, 0.219965f},
+                {0.425168f, 0.425168f, 0.416689f, 0.330339f},
+                {0.429656f, 0.418158f, 0.420327f, 0.327251f},
+                {0.429656f, 0.418442f, 0.417522f, 0.327534f},
             };
             const int parityProbes[4][2] = {
                 {32, 32}, {22, 31}, {42, 31}, {32, 45},
@@ -2198,7 +2199,7 @@ public:
                     modeProbesWithinTolerance = modeProbesWithinTolerance &&
                         std::fabs(measured - inverseSquareModeProbe[mode][probe]) < 0.08f;
                 }
-            check("hardware Flat/Gouraud/Phong probes match inverse-square baseline",
+            check("hardware Flat/Gouraud/Phong probes match PBR material baseline",
                   parityModes[0].first && parityModes[1].first &&
                   parityModes[2].first && modeProbesWithinTolerance);
 
@@ -2244,8 +2245,8 @@ public:
                   std::fabs(hardwareSecondLightDelta - measuredLegacySecondLightDelta) < 0.25f);
 
             Material parityChecker;
-            parityChecker.kd = glm::vec3(1.0f);
-            parityChecker.ka = glm::vec3(0.2f);
+            parityChecker.baseColor = glm::vec3(1.0f);
+            parityChecker.ao = 0.2f;
             parityChecker.texWidth = 2;
             parityChecker.texHeight = 2;
             parityChecker.texChannels = 3;
@@ -2256,8 +2257,8 @@ public:
             };
             FResolvedRenderMaterial parityCheckerResolved;
             parityCheckerResolved.source = &parityChecker;
-            parityCheckerResolved.albedo = parityChecker.kd;
-            parityCheckerResolved.ambient = parityChecker.ka;
+            parityCheckerResolved.albedo = parityChecker.baseColor;
+            parityCheckerResolved.ambient = ToPhong(parityChecker).ka;
             FRenderScene checkerParityScene = parityScene;
             checkerParityScene.meshes.front().materialOverride = parityCheckerResolved;
             checkerParityScene.meshes.front().uvTiling = glm::vec2(2.0f);
@@ -2596,25 +2597,26 @@ public:
         std::unique_ptr<UMesh> cube(UMesh::GenerateCube(glm::vec3(0.8f)));
         std::unique_ptr<UMesh> plane(UMesh::GeneratePlane(glm::vec2(8.0f)));
         Material cubeMaterial;
-        cubeMaterial.kd = glm::vec3(0.75f, 0.18f, 0.1f);
-        cubeMaterial.ks = glm::vec3(0.8f);
-        cubeMaterial.km = glm::vec3(0.8f);
-        cubeMaterial.shininess = 48.0f;
+        cubeMaterial.baseColor = glm::vec3(0.75f, 0.18f, 0.1f);
+
+
+        cubeMaterial.roughness = 0.20000000f;
         cubeMaterial.emissive = glm::vec3(0.10f, 0.15f, 0.05f);
         Material planeMaterial;
-        planeMaterial.kd = glm::vec3(0.25f, 0.55f, 0.25f);
+        planeMaterial.baseColor = glm::vec3(0.25f, 0.55f, 0.25f);
+        planeMaterial.roughness = 1.0f;
 
         auto resolved = [](Material& material)
         {
             FResolvedRenderMaterial result;
             result.source = &material;
-            result.ambient = material.ka;
-            result.albedo = material.kd;
-            result.specularColor = material.ks;
+            result.ambient = ToPhong(material).ka;
+            result.albedo = ToPhong(material).kd;
+            result.specularColor = ToPhong(material).ks;
             result.emissive = material.emissive;
-            result.shininess = material.shininess;
-            result.mirrorFactor = std::max(material.km.x,
-                std::max(material.km.y, material.km.z));
+            result.shininess = ToPhong(material).shininess;
+            result.mirrorFactor = std::max(ToPhong(material).km.x,
+                std::max(ToPhong(material).km.y, ToPhong(material).km.z));
             result.blendMode = material.blendMode;
             result.opacity = material.opacity;
             result.refraction = material.refraction;
@@ -2703,9 +2705,9 @@ public:
         std::unique_ptr<UMesh> materialMesh(
             UMesh::GenerateCube(glm::vec3(0.5f)));
         Material materialSlot0;
-        materialSlot0.kd = glm::vec3(0.9f, 0.05f, 0.05f);
+        materialSlot0.baseColor = glm::vec3(0.9f, 0.05f, 0.05f);
         Material materialSlot1;
-        materialSlot1.kd = glm::vec3(0.05f, 0.9f, 0.05f);
+        materialSlot1.baseColor = glm::vec3(0.05f, 0.9f, 0.05f);
         materialSlot1.texWidth = materialSlot1.texHeight = 2;
         materialSlot1.texChannels = 3;
         materialSlot1.diffuseTexPath = "memory://ray-secondary-checker";
@@ -3442,11 +3444,11 @@ public:
                   nearImages(giThirtyTwoByFour, computeThirtyTwoByFour));
 
         Material secondaryPlain;
-        secondaryPlain.kd = glm::vec3(0.9f, 0.05f, 0.05f);
-        secondaryPlain.ka = glm::vec3(1.0f);
+        secondaryPlain.baseColor = glm::vec3(0.9f, 0.05f, 0.05f);
+
         Material secondaryTextured;
-        secondaryTextured.kd = glm::vec3(1.0f);
-        secondaryTextured.ka = glm::vec3(1.0f);
+        secondaryTextured.baseColor = glm::vec3(1.0f);
+
         secondaryTextured.texWidth = secondaryTextured.texHeight = 2;
         secondaryTextured.texChannels = 3;
         secondaryTextured.diffuseTexPath = "memory://secondary-hit-blue";
@@ -3606,8 +3608,8 @@ public:
         controlledSurface.indices = {0u, 1u, 2u};
         controlledSurface.FinalizeGeometry();
         Material controlledMaterial;
-        controlledMaterial.kd = glm::vec3(0.5f, 0.25f, 0.75f);
-        controlledMaterial.ka = glm::vec3(1.0f);
+        controlledMaterial.baseColor = glm::vec3(0.5f, 0.25f, 0.75f);
+
         controlledMaterial.texWidth = 3;
         controlledMaterial.texHeight = 2;
         controlledMaterial.texChannels = 3;
@@ -3623,7 +3625,7 @@ public:
         controlledInstance.materialOverrideIdentity = 902u;
         controlledInstance.objectIdentity = 901u;
         Material largerAtlasMaterial;
-        largerAtlasMaterial.kd = glm::vec3(1.0f);
+        largerAtlasMaterial.baseColor = glm::vec3(1.0f);
         largerAtlasMaterial.texWidth = 7;
         largerAtlasMaterial.texHeight = 5;
         largerAtlasMaterial.texChannels = 3;
@@ -3806,7 +3808,7 @@ public:
             glBindTexture(GL_TEXTURE_2D, 0);
         }
         const glm::vec3 expectedSecondary(
-            0.030380249f, 0.039031982f, 0.026977539f);
+            0.030380249f * 0.5f, 0.039031982f * 0.25f, 0.026977539f * 0.75f);
         const glm::vec3 controlledError = glm::abs(
             glm::vec3(controlledPixel) - expectedSecondary);
         check("secondary textured albedo matches raster GL_LINEAR decode and base color",
@@ -5126,8 +5128,8 @@ public:
                         ? encoded / 12.92f
                         : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
                     check("material first/refresh sampled texels ignore hostile row/skip layout",
-                          geometryOkay && std::fabs(centerAlbedo[0] - textured.kd.x * texel) < .002f &&
-                          std::fabs(centerAlbedo[1] - textured.kd.y * texel) < .002f);
+                          geometryOkay && std::fabs(centerAlbedo[0] - textured.baseColor.x * texel) < .002f &&
+                          std::fabs(centerAlbedo[1] - textured.baseColor.y * texel) < .002f);
                     hostile.Set();
                     auto uploadSceneColor = TestHDRTarget(uploadLightingDevice, width, uploadGBuffer.Height());
                     const bool litOkay = uploadSceneColor && TestRenderLighting(uploadLighting, uploadLightingDevice,
@@ -5685,7 +5687,7 @@ public:
         };
 
         std::unique_ptr<UMesh> cube(UMesh::GenerateCube(glm::vec3(0.8f)));
-        cube->material.kd = glm::vec3(0.75f, 0.2f, 0.1f);
+        cube->material.baseColor = glm::vec3(0.75f, 0.2f, 0.1f);
         cube->material.texData = {255, 64, 32};
         cube->material.texWidth = 1;
         cube->material.texHeight = 1;
@@ -6332,7 +6334,7 @@ public:
             const bool first=render(); auto before=renderer.Stats().drawCommandRebuilds;
             const bool still=render(); const auto stationary=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
             actor->SetActorLocation({.1f,0,-5}); const bool moved=render(); const auto transformed=renderer.Stats().drawCommandRebuilds-before; before=renderer.Stats().drawCommandRebuilds;
-            component->hasMaterialOverride=true; component->materialOverride.kd={.3f,.5f,.7f}; component->MarkRenderStateDirty();
+            component->hasMaterialOverride=true; component->materialOverride.baseColor={.3f,.5f,.7f}; component->MarkRenderStateDirty();
             const bool changed=render(); const auto material=renderer.Stats().drawCommandRebuilds-before;
             check(first && still && moved && changed && stationary==0 && transformed==0 && material==1,
                 "persistent scene command rebuilds are 0 for still and moved, 1 for material change");
@@ -6348,9 +6350,9 @@ public:
             UWorld world; world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
             auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
             component->hasMaterialOverride = true;
-            component->materialOverride.kd = glm::vec3(0.65f, 0.08f, 0.12f);
-            component->materialOverride.ka = glm::vec3(0.3f);
-            component->materialOverride.km = glm::vec3(0.625f);
+            component->materialOverride.baseColor = glm::vec3(0.65f, 0.08f, 0.12f);
+
+
             actor->SetActorLocation({0,0,-5}); world.Spawn(actor);
             auto* light=new ALight(new PointLightComponent(glm::vec3(1),glm::vec3(10)));
             light->SetActorLocation({-2,2,-3}); world.Spawn(light);
@@ -6606,7 +6608,7 @@ struct FEditorDeletionTestAccess {
         cube->SetActorRotation({0.0f, 12.0f, 0.0f});
         cube->SetActorScale({1.3f, 1.2f, 1.3f});
         cube->mesh->hasMaterialOverride = true;
-        cube->mesh->materialOverride.kd = {0.34f, 0.13f, 0.05f};
+        cube->mesh->materialOverride.baseColor = {0.34f, 0.13f, 0.05f};
         cube->mesh->materialOverride.emissive = {0.08f, 0.035f, 0.018f};
         cube->mesh->MarkRenderStateDirty();
         editor.selected_ = -1;
@@ -6629,7 +6631,7 @@ struct FEditorDeletionTestAccess {
         cube->mesh->meshRef = "Cube 0.5 0.5 0.5";
         cube->mesh->mesh = UMesh::Resolve(cube->mesh->meshRef);
         FlushRenderingCommands();
-        cube->mesh->mesh->material.kd = {0.7f, 0.7f, 0.7f};
+        cube->mesh->mesh->material.baseColor = {0.7f, 0.7f, 0.7f};
         cube->mesh->mesh->material.MarkRuntimeDirty();
         cube->mesh->hasMaterialOverride = false;
         cube->mesh->MarkRenderStateDirty();
@@ -6739,7 +6741,7 @@ static FRenderThreadTestRun RunRenderThreadTest(bool threaded, const std::filesy
         if (frame == 126) {
             FlushRenderingCommands();
             UMeshComponent* cube = FEditorDeletionTestAccess::Cube(editor);
-            cube->mesh->material.kd = {0.3f, 0.7f, 0.4f};
+            cube->mesh->material.baseColor = {0.3f, 0.7f, 0.4f};
             cube->mesh->material.MarkRuntimeDirty();
         }
         if (frame == 216) {

@@ -1,5 +1,6 @@
 #include "UObjImporter.h"
 #include "UMesh.h"
+#include "MaterialShading.h"
 
 #include <fstream>
 #include <sstream>
@@ -84,19 +85,23 @@ namespace
         if (!f.is_open()) return;
 
         std::string line, cur;
+        glm::vec3 kd(1.0f), ks(0.0f); float ns = 0.0f;
+        auto finish = [&]() { if (!cur.empty()) FromPhong(out[cur], kd, ks, ns); };
         while (std::getline(f, line))
         {
             if (line.empty() || line[0] == '#') continue;
             std::istringstream iss(line);
             std::string tag; iss >> tag;
 
-            if (tag == "newmtl") { iss >> cur; out[cur] = Material(); }
+            if (tag == "newmtl") { finish(); iss >> cur; out[cur] = Material(); kd = glm::vec3(1.0f); ks = glm::vec3(0.0f); ns = 0.0f; }
             else if (cur.empty()) continue;
-            else if (tag == "Ka") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; out[cur].ka = c; }
-            else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; out[cur].kd = c; }
-            else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; out[cur].ks = c; }
-            else if (tag == "Ns") { float s = 0.0f; iss >> s; out[cur].shininess = s; }
+            else if (tag == "Ka") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; (void)c; }
+            else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }
+            else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; ks = c; }
+            else if (tag == "Ns") { float s = 0.0f; iss >> s; ns = s; }
+            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); if (!name.empty()) out[cur].diffuseTexPath = dirOf(path) + name; }
         }
+        finish();
     }
 
     void ComputeMissingNormals(UMesh& m, const std::vector<bool>& normalProvided)
