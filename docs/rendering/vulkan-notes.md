@@ -106,13 +106,16 @@ Shadow projection stays at ID 4. RayEffects IDs 0 and 1 load on first RT use.
 A missing ray variant only affects its own shading mode. The backend reports
 the mode and permutation in backendReason. Vulkan bakes an irradiance cubemap
 and a roughness-indexed GGX cubemap when PBR first uses an HDRI or gradient.
-It reuses a BRDF integration LUT across changes to the environment. The maps
-are available with RT off and are sampled by both raster shading and ray hits.
+The bake samples the HDRI mip chain at a LOD derived from each sample's
+solid angle. An unchanged sky reuses its cubemaps across world changes.
+The BRDF integration LUT survives sky changes. Raster shading and ray hits
+use the same maps, and raster IBL is available with RT off.
 Reflection Strength blends split-sum IBL specular with the traced mirror
 reflection at a factor of `strength * (1 - roughness)^2`. Both terms include
-micro occlusion. Diffuse GI replaces diffuse
-irradiance when its output is available. A failed ray frame keeps IBL and
-raster shadows.
+micro occlusion. Ambient Strength multiplies both PBR IBL terms. Available
+diffuse GI replaces diffuse irradiance. A failed ray frame keeps IBL and
+raster shadows. A failed IBL bake uses the directional sky approximation
+and publishes its reason in `iblFallbackReason`.
 
 Run `Test/RunPBRComparison.ps1` to compare the gradient and HDRI Vulkan sphere
 grids with `.superpowers/baseline-p3/grid/` on both GPUs and thread modes. The upper row

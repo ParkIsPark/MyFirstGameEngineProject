@@ -34,21 +34,34 @@ std::unique_ptr<FRHITexture> CreateIBLTexture(FRHIDevice& device, unsigned size,
 }
 }
 
-void FEnvironmentIBL::SetSource(std::uint64_t worldId, const FRHITexture* hdri,
-                                const FRenderEnvironment& environment)
+bool FEnvironmentIBL::SetSource(const FRHITexture* hdri, const FRenderEnvironment& environment)
 {
     const auto sourceId = hdri ? hdri->ResourceId() : 0;
     const float exponent = (std::max)(environment.exponent, 0.01f);
-    if (worldId == worldId_ && sourceId == sourceId_ &&
-        (hdri || (horizon_ == environment.horizon && zenith_ == environment.zenith && exponent_ == exponent))) return;
+    if (sourceId == sourceId_ &&
+        (hdri || (horizon_ == environment.horizon && zenith_ == environment.zenith && exponent_ == exponent))) return false;
 
-    irradiance_.reset();
-    prefiltered_.reset();
-    worldId_ = worldId;
+    ReleaseCubemaps();
     sourceId_ = sourceId;
     horizon_ = environment.horizon;
     zenith_ = environment.zenith;
     exponent_ = exponent;
+    return true;
+}
+
+void FEnvironmentIBL::ReleaseCubemaps()
+{
+    releases_ += unsigned(bool(irradiance_)) + unsigned(bool(prefiltered_));
+    irradiance_.reset();
+    prefiltered_.reset();
+}
+
+void FEnvironmentIBL::Reset()
+{
+    ReleaseCubemaps();
+    releases_ += unsigned(bool(brdfLUT_));
+    brdfLUT_.reset();
+    sourceId_ = 0;
 }
 
 bool FEnvironmentIBL::Prepare(FRHIDevice& device, FRHICommandList& commands,
@@ -56,6 +69,10 @@ bool FEnvironmentIBL::Prepare(FRHIDevice& device, FRHICommandList& commands,
 {
     diagnostic.clear();
     if (prefiltered_) return true;
+    if (hdri && !hdri->Desc().generateMipmaps && (hdri->Desc().width > 1 || hdri->Desc().height > 1)) {
+        diagnostic = "HDRI source mip chain unavailable";
+        return false;
+    }
 
     static const bool registered = [] {
         RegisterLazyComputeShader("EnvironmentIBL");
@@ -78,19 +95,29 @@ bool FEnvironmentIBL::Prepare(FRHIDevice& device, FRHICommandList& commands,
         if (!integrate) return false;
         auto lut = CreateIBLTexture(device, LookupSize, false, false);
         if (!lut) { diagnostic = "BRDF LUT allocation failed"; return false; }
+        ++allocations_;
         if (!commands.SetComputeShader(*integrate) || !commands.SetStorageImage("oLUT", *lut) ||
-            !commands.Dispatch(Groups(LookupSize), Groups(LookupSize), 1))
+            !commands.Dispatch(Groups(LookupSize), Groups(LookupSize), 1)) {
+            ++releases_;
             return check("BRDF LUT dispatch failed");
+        }
         commands.Transition(*lut, ERHIAccess::ShaderWrite, ERHIAccess::ShaderRead);
-        if (!commands.CheckError("BRDF LUT transition", diagnostic)) return false;
+        if (!commands.CheckError("BRDF LUT transition", diagnostic)) { ++releases_; return false; }
         brdfLUT_ = std::move(lut);
     }
 
     auto irradiance = CreateIBLTexture(device, IrradianceSize, true, false);
     auto prefiltered = CreateIBLTexture(device, PrefilteredSize, true, true);
-    if (!irradiance || !prefiltered) { diagnostic = "IBL cubemap allocation failed"; return false; }
-    if (!commands.SetComputeShader(*bake)) return check("IBL compute shader binding failed");
-    if (hdri) commands.SetTexture(static_cast<unsigned>(bake->TextureUnit("uSky")), *hdri);
+    const auto cubeAllocations = unsigned(bool(irradiance)) + unsigned(bool(prefiltered));
+    allocations_ += cubeAllocations;
+    const auto failCubes = [&](const char* context) {
+        releases_ += cubeAllocations;
+        return check(context);
+    };
+    if (!irradiance || !prefiltered) return failCubes("IBL cubemap allocation failed");
+    if (!commands.SetComputeShader(*bake)) return failCubes("IBL compute shader binding failed");
+    if (hdri) commands.SetTextureMinFilter(static_cast<unsigned>(bake->TextureUnit("uSky")), *hdri,
+                                          ERHITextureFilter::LinearMipmapLinear);
     commands.SetUniform(bake->UniformLocation("uHasHDRI"), int(hdri != nullptr));
     commands.SetUniform(bake->UniformLocation("uHorizon"), horizon_);
     commands.SetUniform(bake->UniformLocation("uZenith"), zenith_);
@@ -101,18 +128,18 @@ bool FEnvironmentIBL::Prepare(FRHIDevice& device, FRHICommandList& commands,
     commands.SetUniform(roughnessLocation, 0.0f);
     if (!commands.SetStorageImage("oCube", *irradiance) ||
         !commands.Dispatch(Groups(IrradianceSize), Groups(IrradianceSize), 6))
-        return check("IBL irradiance dispatch failed");
+        return failCubes("IBL irradiance dispatch failed");
 
     commands.SetUniform(diffuseLocation, 0);
     for (unsigned mip = 0; mip < PrefilteredMipCount; ++mip) {
         const auto count = Groups(PrefilteredSize >> mip);
         commands.SetUniform(roughnessLocation, float(mip) / float(PrefilteredMipCount - 1));
         if (!commands.SetStorageImage("oCube", *prefiltered, mip) || !commands.Dispatch(count, count, 6))
-            return check("IBL specular prefilter dispatch failed");
+            return failCubes("IBL specular prefilter dispatch failed");
     }
     commands.Transition(*irradiance, ERHIAccess::ShaderWrite, ERHIAccess::ShaderRead);
     commands.Transition(*prefiltered, ERHIAccess::ShaderWrite, ERHIAccess::ShaderRead);
-    if (!commands.CheckError("IBL cubemap transitions", diagnostic)) return false;
+    if (!commands.CheckError("IBL cubemap transitions", diagnostic)) return failCubes("IBL cubemap transitions failed");
     irradiance_ = std::move(irradiance);
     prefiltered_ = std::move(prefiltered);
     return true;

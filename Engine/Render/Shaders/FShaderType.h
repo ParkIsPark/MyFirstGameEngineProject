@@ -84,6 +84,7 @@ struct FLightingShader {
         FRHITexture* uGIRadiance{};
         int uShadowMaskMode{};
         float uRayReflectionStrength{};
+        int uHasIBL{};
         FRHITexture* uIrradiance{};
         FRHITexture* uPrefilteredEnvironment{};
         FRHITexture* uBRDFLUT{};

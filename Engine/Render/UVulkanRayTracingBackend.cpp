@@ -225,6 +225,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     set("uPrimaryOpticsBase", static_cast<int>(packed.materialTexels.size()));
     set("uPrimaryMaterialCount", static_cast<int>(packed.primaryOpticsTexels.size() / 2));
     set("uHasSky", int(in.environmentResource != nullptr));
+    set("uHasIBL", int(in.ibl.prefiltered != nullptr));
     set("uInstanceCount", packed.instanceCount);
     set("uEye", in.scene->camera.eye); set("uEnvironmentTint", in.scene->environment.tint);
     set("uSkyHorizon", in.scene->environment.horizon); set("uSkyZenith", in.scene->environment.zenith);

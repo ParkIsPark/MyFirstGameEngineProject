@@ -128,6 +128,7 @@ std::vector<FShaderParameterField> TShaderPermutationDomain<FLightingShader>::Fi
         fields.push_back({"uRayReflectionStrength",offsetof(FLightingShader::FParameters,uRayReflectionStrength),EShaderParameterType::Float});
     if ((id & Pbr) && (id & Indirect)) {
         using P = FLightingShader::FParameters;
+        fields.push_back({"uHasIBL", offsetof(P, uHasIBL), EShaderParameterType::Int});
         fields.push_back({"uIrradiance", offsetof(P, uIrradiance), EShaderParameterType::Texture});
         fields.push_back({"uPrefilteredEnvironment", offsetof(P, uPrefilteredEnvironment), EShaderParameterType::Texture});
         fields.push_back({"uBRDFLUT", offsetof(P, uBRDFLUT), EShaderParameterType::Texture});

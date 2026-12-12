@@ -93,6 +93,7 @@ struct FWorldRendererStats
     std::uint64_t rayMemoryBarriers = 0;
     ERayBackendKind activeRayBackend = ERayBackendKind::None;
     std::string backendReason;
+    std::string iblFallbackReason;
     // Current live ownership, refreshed by Stats(); target is independently
     // owned by the caller and exposes FRenderTarget::OwnedAttachmentCount().
     std::size_t residentGeometryResources = 0;
@@ -180,6 +181,7 @@ public:
 
     void SetDevice(FRHIDevice& device);
     void InjectNextRayReconstructionFailureForTesting();
+    void InjectNextIBLBakeFailureForTesting();
     FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }
     void Init();
     void Shutdown() noexcept;

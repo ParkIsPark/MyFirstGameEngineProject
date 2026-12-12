@@ -36,6 +36,7 @@ public:
     static std::uint64_t ContiguousCompletedPrefix(std::uint64_t completed, std::uint64_t submitted, const std::vector<std::uint64_t>& incomplete);
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
+    bool ReadbackTextureMip(FRHITexture&, std::uint32_t mip, FRHIReadbackCallback);
     bool RequestBackbufferReadback(FRHIReadbackCallback) override;
     void PumpReadbacks() override;
     void FlushReadbacks() override;
@@ -89,6 +90,7 @@ public:
     void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) override;
     void SetInstanceInput(FRHIBuffer&, const FRHIVertexLayout&, std::uint32_t) override;
     void SetTexture(unsigned, const FRHITexture&) override;
+    void SetTextureMinFilter(unsigned, const FRHITexture&, ERHITextureFilter) override;
     void SetUniform(int, int) override;
     void SetUniform(int, unsigned) override;
     void SetUniform(int, float) override;

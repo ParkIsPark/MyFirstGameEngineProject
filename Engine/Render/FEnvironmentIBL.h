@@ -19,13 +19,19 @@ struct FEnvironmentIBLTextures
 class FEnvironmentIBL
 {
 public:
-    void SetSource(std::uint64_t worldId, const FRHITexture* hdri, const FRenderEnvironment& environment);
+    bool SetSource(const FRHITexture* hdri, const FRenderEnvironment& environment);
     bool Prepare(FRHIDevice&, FRHICommandList&, const FRHITexture* hdri, std::string& diagnostic);
     FEnvironmentIBLTextures Textures() const;
+    void Reset();
+    std::uint64_t Allocations() const { return allocations_; }
+    std::uint64_t Releases() const { return releases_; }
 
 private:
-    std::uint64_t worldId_ = 0;
+    void ReleaseCubemaps();
+
     std::uint64_t sourceId_ = 0;
+    std::uint64_t allocations_ = 0;
+    std::uint64_t releases_ = 0;
     glm::vec3 horizon_{};
     glm::vec3 zenith_{};
     float exponent_ = 0.0f;

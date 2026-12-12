@@ -6,6 +6,9 @@
 #endif
 layout(std140) uniform RayUniforms {
     int uDoShadows,uDoGI,uDoReflections,uDoTranslucency,uHasSky;
+#if SHADING_PBR
+    int uHasIBL;
+#endif
     ivec2 uOutputSize;
     int uInstanceCount,uGISamples,uGIBounces,uShadowSamples,uPrimaryOpticsBase,uPrimaryMaterialCount,uFrameIndex;
     float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent,uAmbientStrength;
@@ -90,8 +93,14 @@ float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);retur
 vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive)
 {
 #if SHADING_PBR
-    vec3 radiance = emissive + uEnvironmentTint *
-        (iblDiffuse(surface, normal) * (0.5 * uAmbientStrength) + iblSpecular(surface, normal, view));
+    vec3 ambient;
+    if (uHasIBL != 0) {
+        ambient = uEnvironmentTint * (iblDiffuse(surface, normal) + iblSpecular(surface, normal, view));
+    } else {
+        ambient = surface.ka * sky(normal) + sky(reflect(-view, normal)) *
+            unfilteredSkySpecularWeight(surface, dot(normal, view));
+    }
+    vec3 radiance = emissive + ambient * uAmbientStrength;
 #else
     vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
 #endif

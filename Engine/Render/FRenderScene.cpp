@@ -185,7 +185,6 @@ void AppendMesh(FRenderScene& result, FRenderMeshInstance instance, const glm::m
 FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel)
 {
     FRenderScene result;
-    result.worldId = world.RenderWorldId();
     result.showGrid = viewOptions && viewOptions->showGrid;
     result.camera.eye = camera.eye;
     result.camera.right = camera.u;

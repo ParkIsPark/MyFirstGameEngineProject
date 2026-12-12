@@ -49,7 +49,6 @@ public:
 
     void SetRenderScene(FScene* scene);
     FScene* GetRenderScene() const { return renderScene_; }
-    std::uint64_t RenderWorldId() const { return renderWorldId_; }
     UScene&        GetScene()   { return scene_; }
     const UScene&  GetScene() const { return scene_; }
     ACamera&       GetCamera()  { return camera_; }
@@ -96,7 +95,6 @@ private:
     bool ticking_ = false;
     bool pendingEndPlay_ = false;
     bool paused_ = false;
-    const std::uint64_t renderWorldId_;
     FScene* renderScene_ = nullptr;
     UScene        scene_;
     ACamera       camera_;

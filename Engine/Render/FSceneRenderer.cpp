@@ -464,7 +464,7 @@ private:
     bool RunDepthPrePass(FPassContext& frame) {
         const auto& request = frame.request;
         meshCache_.BeginFrame();
-        if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic, frame.commands) ||
+        if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic, true) ||
             !gbuffer_.Resize(request.internalWidth, request.internalHeight, frame.generation) ||
             !rasterizer_.RenderDepthPrePass(request.scene, meshCache_, gbuffer_, frame.generation, *CurrentDevice(), *frame.commands, &frame.diagnostic)) {
             meshCache_.ReleaseUnused(); LogFailure(frame.diagnostic); return false;
@@ -662,6 +662,11 @@ void FSceneRenderer::InjectNextRayReconstructionFailureForTesting()
     rayEffectsReconstruction_->InjectNextFailureForTesting();
 }
 
+void FSceneRenderer::InjectNextIBLBakeFailureForTesting()
+{
+    rasterLightingPass_->InjectNextIBLBakeFailureForTesting();
+}
+
 void FSceneRenderer::Init()
 {
     if (IsRenderingThreadRunning() && !IsInRenderingThread()) {
@@ -719,16 +724,18 @@ void FSceneRenderer::PublishStats()
         stats_.instancesDrawn = hardwareRasterizer_->InstancesDrawn();
         stats_.instanceBufferUploads = hardwareRasterizer_->InstanceBufferUploads();
         const auto framebufferStats=renderDevice_ ? renderDevice_->FramebufferStats() : FRHIFramebufferStats{};
+        const auto lightingStats = rasterLightingPass_->Stats();
         stats_.primaryResourceAllocations = framebufferAllocationsBeforeDevice_ + framebufferStats.allocations + hardwareRasterizer_->ResourceAllocations() +
-            hardwareGBuffer_->ResourceAllocations() + graphPool_->AllocationCount() + rasterLightingPass_->Stats().resourceAllocations;
+            hardwareGBuffer_->ResourceAllocations() + graphPool_->AllocationCount() + lightingStats.resourceAllocations;
         stats_.shadowDrawCalls = hardwareRasterizer_->ShadowDrawCalls();
         stats_.primaryReleasedResources = framebufferReleasesBeforeDevice_ + framebufferStats.releases + hardwareRasterizer_->ReleasedResources() +
-            hardwareGBuffer_->ReleasedResources() + graphPool_->ReleaseCount() + rasterLightingPass_->Stats().releasedResources;
+            hardwareGBuffer_->ReleasedResources() + graphPool_->ReleaseCount() + lightingStats.releasedResources;
         stats_.primaryResourceIdentity = hardwareRasterizer_->ResourceIdentity() ^
             hardwareGBuffer_->ResourceIdentity();
         stats_.materialTextureUploads = hardwareRasterizer_->MaterialTextureUploads();
         stats_.gbufferResourceRevision = hardwareGBuffer_->ResourceRevision();
-        stats_.environmentTextureUploads = rasterLightingPass_->Stats().environmentTextureUploads;
+        stats_.environmentTextureUploads = lightingStats.environmentTextureUploads;
+        stats_.iblFallbackReason = rasterLightingPass_->IBLFallbackReason();
         stats_.presentationResourceAllocations = hybridPresentationPass_->ResourceAllocations();
         stats_.presentationReleasedResources = hybridPresentationPass_->ReleasedResources();
         stats_.presentationResourceRevision = hybridPresentationPass_->ResourceRevision();

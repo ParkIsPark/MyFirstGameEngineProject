@@ -27,6 +27,9 @@ layout(std140) uniform FSParams {
     int uShadowMaskMode;
 #if SHADING_PBR
     float uRayReflectionStrength;
+#if LIGHT_STAGE_INDIRECT
+    int uHasIBL;
+#endif
 #endif
 };
 layout(location=0) in vec2 vUV;
@@ -152,7 +155,9 @@ void main()
 #if GI_ON
     vec3 indirect = texture(uGIRadiance, uv).rgb;
 #elif SHADING_PBR
-    vec3 indirect = iblDiffuse(material, normalize(normal)) * uEnvironmentTint * (0.5 * uAmbientStrength);
+    vec3 N = normalize(normal);
+    vec3 diffuse = uHasIBL != 0 ? iblDiffuse(material, N) : skyColor(N) * material.ka;
+    vec3 indirect = diffuse * uEnvironmentTint * uAmbientStrength;
 #else
     vec3 indirect = ambientAt(normal, material.ka);
 #endif
@@ -162,7 +167,9 @@ void main()
     if (reflectionBlend < 1.0) {
         vec3 N = normalize(normal);
         vec3 V = normalize(uEye - positionCoverage.xyz);
-        indirect += iblSpecular(material, N, V) * uEnvironmentTint * (1.0 - reflectionBlend);
+        vec3 specular = uHasIBL != 0 ? iblSpecular(material, N, V) :
+            skyColor(reflect(-V, N)) * unfilteredSkySpecularWeight(material, dot(N, V));
+        indirect += specular * uEnvironmentTint * uAmbientStrength * (1.0 - reflectionBlend);
     }
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);

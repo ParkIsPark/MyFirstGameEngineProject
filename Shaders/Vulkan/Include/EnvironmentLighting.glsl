@@ -5,6 +5,11 @@ uniform samplerCube uIrradiance;
 uniform samplerCube uPrefilteredEnvironment;
 uniform sampler2D uBRDFLUT;
 
+vec3 unfilteredSkySpecularWeight(PbrMaterial material, float NoV)
+{
+    return pbrReflectionBlend(material, 1.0) * pbrMirrorWeight(material, NoV);
+}
+
 vec3 iblDiffuse(PbrMaterial material, vec3 N)
 {
     return textureLod(uIrradiance, N, 0.0).rgb * material.ka;

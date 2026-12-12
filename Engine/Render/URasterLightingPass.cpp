@@ -129,7 +129,13 @@ bool URasterLightingPass::LoadEnvironmentTexture(
     desc.addressU = ERHITextureAddress::Repeat;
     desc.addressV = ERHITextureAddress::ClampToEdge;
     desc.initialData = pixels;
+    // Keep the raw sky sampling at LOD 0. The IBL compute binding enables trilinear sampling.
+    desc.generateMipmaps = dynamic_cast<FVulkanDevice*>(device_) != nullptr;
     auto candidate = device_->CreateTexture(desc);
+    if (!candidate && desc.generateMipmaps) {
+        desc.generateMipmaps = false;
+        candidate = device_->CreateTexture(desc);
+    }
     stbi_image_free(pixels);
     stats_.resourceAllocations += candidate ? 1u : 0u;
     const bool injectedFailure = failNextEnvironmentTextureUploadForTesting_;
@@ -154,7 +160,7 @@ bool URasterLightingPass::LoadEnvironmentTexture(
 
 bool URasterLightingPass::PrepareEnvironment(
     const FRenderScene& scene, std::uint64_t contextGeneration,
-    std::string* diagnostic, FRHICommandList* commands)
+    std::string* diagnostic, bool prepareIBL)
 {
     if (!device_ || !device_->IsContextActive() || contextGeneration_ != contextGeneration) {
         if (diagnostic) *diagnostic = "Raster lighting is not initialized for this context";
@@ -162,16 +168,34 @@ bool URasterLightingPass::PrepareEnvironment(
     }
     if (!LoadEnvironmentTexture(scene.environment.skyPath, contextGeneration, diagnostic)) return false;
     if (dynamic_cast<FVulkanDevice*>(device_)) {
-        ibl_.SetSource(scene.worldId, environmentTexture_.get(), scene.environment);
-        if (commands && scene.shadingModel == ERenderShadingModel::Pbr) {
-            std::string error;
-            if (!ibl_.Prepare(*device_, *commands, environmentTexture_.get(), error)) {
-                if (diagnostic) *diagnostic = error;
-                return false;
+        if (ibl_.SetSource(environmentTexture_.get(), scene.environment)) iblFallbackReason_.clear();
+        if (prepareIBL && scene.shadingModel == ERenderShadingModel::Pbr &&
+            !ibl_.Textures().prefiltered && iblFallbackReason_.empty()) {
+            // Isolate recoverable bake command errors from the frame's graphics commands.
+            if (failNextIBLBakeForTesting_) {
+                failNextIBLBakeForTesting_ = false;
+                iblFallbackReason_ = "Injected IBL bake failure";
+            } else if (auto commands = device_->CreateCommandList()) {
+                if (!ibl_.Prepare(*device_, *commands, environmentTexture_.get(), iblFallbackReason_) &&
+                    iblFallbackReason_.empty())
+                    iblFallbackReason_ = "IBL precompute failed";
+            } else {
+                iblFallbackReason_ = "IBL command list unavailable";
             }
+            if (!iblFallbackReason_.empty())
+                std::fprintf(stderr, "[Renderer] IBL using the unfiltered sky: %s\n", iblFallbackReason_.c_str());
         }
     }
+    if (diagnostic) diagnostic->clear();
     return true;
+}
+
+FRasterLightingPassStats URasterLightingPass::Stats() const
+{
+    auto stats = stats_;
+    stats.resourceAllocations += ibl_.Allocations();
+    stats.releasedResources += ibl_.Releases();
+    return stats;
 }
 
 bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality& quality,
@@ -186,7 +210,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
         if (diagnostic) *diagnostic = "Raster lighting stage rejected invalid inputs/context";
         return false;
     }
-    if (!PrepareEnvironment(scene, contextGeneration_, diagnostic, &commands)) return false;
+    if (!PrepareEnvironment(scene, contextGeneration_, diagnostic, true)) return false;
 
     auto* map=device.GlobalShaderMap();
     std::string error;
@@ -224,6 +248,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormal || !params.uBaseColorRoughness || !params.uMaterialProperties || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
     params.uSky=environmentTexture_.get();
     const auto ibl = ibl_.Textures();
+    params.uHasIBL = ibl.prefiltered ? 1 : 0;
     params.uIrradiance = ibl.irradiance;
     params.uPrefilteredEnvironment = ibl.prefiltered;
     params.uBRDFLUT = ibl.brdfLUT;
@@ -346,7 +371,8 @@ void URasterLightingPass::ForgetCurrentResources() noexcept
 {
     initialized_ = false;
     environmentTexture_.reset();
-    ibl_ = {};
+    ibl_.Reset();
+    iblFallbackReason_.clear();
     device_ = nullptr;
     contextGeneration_ = 0;
     environmentPath_.clear();

@@ -9,14 +9,11 @@
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
-#include <atomic>
 #include <cassert>
 #include <stdexcept>
 
 namespace
 {
-    std::atomic<std::uint64_t> nextRenderWorldId{1};
-
     struct DispatchScope
     {
         bool& active;
@@ -25,7 +22,7 @@ namespace
     };
 }
 
-UWorld::UWorld() : renderWorldId_(nextRenderWorldId.fetch_add(1, std::memory_order_relaxed)) {}
+UWorld::UWorld() = default;
 
 UWorld::~UWorld() {
     EndPlay();

@@ -21,6 +21,9 @@ public:
     virtual void SetVertexInput(const FRHIBuffer&, const FRHIVertexLayout&, const FRHIBuffer*) = 0;
     virtual void SetInstanceInput(FRHIBuffer&, const FRHIVertexLayout&, std::uint32_t firstInstanceByteOffset) = 0;
     virtual void SetTexture(unsigned, const FRHITexture&) = 0;
+    virtual void SetTextureMinFilter(unsigned unit, const FRHITexture& texture, ERHITextureFilter) {
+        SetTexture(unit, texture);
+    }
     virtual void SetUniform(int, int) = 0;
     virtual void SetUniform(int, unsigned) = 0;
     virtual void SetUniform(int, float) = 0;

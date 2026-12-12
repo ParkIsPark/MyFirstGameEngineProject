@@ -44,7 +44,7 @@ public:
     bool PrepareEnvironment(const FRenderScene& scene,
                             std::uint64_t contextGeneration,
                             std::string* diagnostic = nullptr,
-                            FRHICommandList* commands = nullptr);
+                            bool prepareIBL = false);
     bool Render(const FRenderScene& scene, const FRenderQuality& quality,
                 const UHardwareGBuffer& gbuffer, FRHITexture& target,
                 FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
@@ -61,7 +61,9 @@ public:
     FRHITexture* EnvironmentResource() const { return environmentTexture_.get(); }
     FEnvironmentIBLTextures IBLTextures() const { return ibl_.Textures(); }
     std::uint64_t EnvironmentRevision() const { return environmentRevision_; }
-    const FRasterLightingPassStats& Stats() const { return stats_; }
+    FRasterLightingPassStats Stats() const;
+    const std::string& IBLFallbackReason() const { return iblFallbackReason_; }
+    void InjectNextIBLBakeFailureForTesting() { failNextIBLBakeForTesting_ = true; }
     void InjectNextEnvironmentTextureUploadFailureForTesting() {
         failNextEnvironmentTextureUploadForTesting_ = true;
     }
@@ -76,6 +78,7 @@ private:
     bool initialized_ = false;
     std::unique_ptr<FRHITexture> environmentTexture_;
     FEnvironmentIBL ibl_;
+    std::string iblFallbackReason_;
     FRHIDevice* device_ = nullptr;
     std::uint64_t contextGeneration_ = 0;
     std::string environmentPath_;
@@ -85,4 +88,5 @@ private:
     FRasterLightingPassStats stats_;
     std::unordered_set<std::uint64_t> overflowWarnings_;
     bool failNextEnvironmentTextureUploadForTesting_ = false;
+    bool failNextIBLBakeForTesting_ = false;
 };

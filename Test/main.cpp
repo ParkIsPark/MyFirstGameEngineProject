@@ -7710,6 +7710,79 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
     std::printf("[PBR GI] PASS zero GI replaces diffuse irradiance\n");
 }
 
+template<class Render, class Read>
+static void CheckPbrFurnace(FSceneRenderer& renderer, FSceneRenderFrame& frame, Render render, Read read)
+{
+    auto& scene = frame.scene;
+    auto& primary = *scene.meshes[0].materialOverride;
+    auto& reflected = *scene.meshes[1].materialOverride;
+    primary = reflected = {};
+    primary.baseColor = reflected.baseColor = glm::vec3(1.f);
+    primary.roughness = reflected.roughness = 1.f;
+    scene.environment.horizon = scene.environment.zenith = glm::vec3(1.f);
+    frame.features.rayTracing = frame.features.rayTracedGI = false;
+    frame.features.rayTracedReflections = true;
+    frame.quality.reflStrength = 1.f;
+    const auto check = [&](glm::vec3 linear, int tolerance, const char* label) {
+        const auto rgba = read();
+        const auto mapped = ACESFitted(linear);
+        for (int c = 0; c < 3; ++c) {
+            const float encoded = mapped[c] <= 0.0031308f ? 12.92f * mapped[c] :
+                1.055f * std::pow(mapped[c], 1.f / 2.4f) - .055f;
+            const int expected = int(std::lround(255.f * encoded));
+            const int actual = rgba[4 * (120 * 320 + 160) + c];
+            if (std::abs(actual - expected) > tolerance)
+                throw std::runtime_error(std::string(label) + " expected " + std::to_string(expected) +
+                                         " got " + std::to_string(actual));
+        }
+    };
+    // Unit diffuse plus the small r=1 dielectric Fresnel term at normal incidence.
+    for (float strength : {1.f, .25f, 0.f}) {
+        frame.quality.ambientStrength = strength;
+        render();
+        check(glm::vec3(1.02f * strength), 2, "PBR white furnace raster");
+
+        // A white, smooth mirror in front of the camera sees the rough white cube.
+        primary.metallic = 1.f;
+        primary.roughness = 0.f;
+        frame.features.rayTracing = true;
+        render();
+        check(glm::vec3(1.02f * strength), 2, "PBR white furnace ray hit");
+        frame.features.rayTracing = false;
+        primary.metallic = 0.f;
+        primary.roughness = 1.f;
+    }
+    std::printf("[PBR furnace] PASS white dielectric raster and ray hit at ambient strengths 1, .25 and 0\n");
+
+    frame.quality.ambientStrength = 1.f;
+    scene.environment.horizon = scene.environment.zenith = glm::vec3(.25f, .5f, .75f);
+    renderer.InjectNextIBLBakeFailureForTesting();
+    render();
+    check(scene.environment.horizon, 1, "PBR unfiltered sky fallback");
+    const auto failed = renderer.Stats();
+    if (failed.iblFallbackReason != "Injected IBL bake failure")
+        throw std::runtime_error("PBR IBL bake fallback diagnostic missing");
+    render();
+    check(scene.environment.horizon, 1, "PBR persistent unfiltered sky fallback");
+    if (renderer.Stats().primaryResourceAllocations != failed.primaryResourceAllocations)
+        throw std::runtime_error("PBR IBL fallback retried allocations for the same sky");
+
+    primary.metallic = 1.f;
+    primary.roughness = 0.f;
+    frame.features.rayTracing = true;
+    render();
+    check(scene.environment.horizon, 1, "PBR unfiltered sky fallback at ray hit");
+    const auto beforeRecovery = renderer.Stats();
+    scene.environment.zenith *= 2.f;
+    render();
+    const auto recovered = renderer.Stats();
+    if (!recovered.iblFallbackReason.empty())
+        throw std::runtime_error("PBR IBL failed to retry for a changed sky");
+    if (recovered.primaryResourceAllocations != beforeRecovery.primaryResourceAllocations + 2)
+        throw std::runtime_error("PBR IBL cubemaps missing in the lighting allocation count");
+    std::printf("[PBR IBL fallback] PASS raster and ray hit, diagnostic, recovery and resource counters\n");
+}
+
 static bool WriteGridHDRI(const std::filesystem::path& path)
 {
     constexpr int width = 512, height = 256;
@@ -7954,6 +8027,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("PBR unavailable backend did not restore raster output");
                     frame.backendSelection = selection;
                     CheckPbrReflectionBlend(frame, *cube, render, read);
+                    CheckPbrFurnace(renderer, frame, render, read);
                     std::printf("[PBR fallback] PASS raster, retry, reconstruction with reflections, unavailable backend\n");
                 }
                 success = true;

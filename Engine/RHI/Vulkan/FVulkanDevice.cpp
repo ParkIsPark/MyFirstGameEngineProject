@@ -181,7 +181,12 @@ struct FVulkanDevice::FState {
 
 struct FVulkanCommandList::FBindings {
     struct FBlock { uint32_t set, binding; std::vector<uint8_t> bytes; };
-    struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; bool cube = false, array = false; };
+    struct FTexture {
+        uint32_t set, binding;
+        const FVulkanTexture* texture = nullptr;
+        bool cube = false, array = false;
+        ERHITextureFilter minFilter = ERHITextureFilter::Nearest;
+    };
     struct FStorageBuffer { std::string name; uint32_t binding; FVulkanBuffer* buffer=nullptr; };
     struct FStorageImage {
         std::string name;
@@ -299,6 +304,9 @@ bool FVulkanDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
     auto& s=*state_; ++s.readbackStats.requests; s.backbufferReadbacks.push_back(std::move(callback)); return true;
 }
 bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
+    return ReadbackTextureMip(texture, 0, std::move(callback));
+}
+bool FVulkanDevice::ReadbackTextureMip(FRHITexture& texture, std::uint32_t mip, FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());
     auto& s=*state_; ++s.readbackStats.requests;
     FState::FReadback item; item.callback=std::move(callback);
@@ -315,9 +323,12 @@ bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     auto* image=dynamic_cast<FVulkanTexture*>(&texture);
     if(!s.device || !image || !image->IsValidFor(s.bufferOwner) || image->layout==VK_IMAGE_LAYOUT_UNDEFINED)
         return fail("Vulkan readback requires an initialized texture");
+    if (mip >= image->mipLevels) return fail("Vulkan readback mip out of range");
+    item.result.width = (std::max)(1, desc.width >> mip);
+    item.result.height = (std::max)(1, desc.height >> mip);
     const size_t stride=desc.format==ERHIPixelFormat::R8 ? 1 : desc.format==ERHIPixelFormat::RGBA32F ? 16 :
         desc.format==ERHIPixelFormat::RGB16F || desc.format==ERHIPixelFormat::RGBA16F || desc.format==ERHIPixelFormat::RG32UI ? 8 : 4;
-    item.size=static_cast<size_t>(desc.width)*desc.height*item.result.layers*stride;
+    item.size=static_cast<size_t>(item.result.width)*item.result.height*item.result.layers*stride;
     if(!CreateNativeBuffer(*s.bufferOwner,item.size,VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,item.staging))
         return fail("Vulkan readback staging allocation failed");
@@ -339,11 +350,11 @@ bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     }
     const VkImageAspectFlags aspect=desc.format==ERHIPixelFormat::Depth24 ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     const auto previous=image->layout;
-    TransitionImage(command,image->handles_.image,aspect,0,image->mipLevels,previous,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.result.layers);
-    VkBufferImageCopy copy{}; copy.imageSubresource={aspect,0,0,item.result.layers};
-    copy.imageExtent={static_cast<uint32_t>(desc.width),static_cast<uint32_t>(desc.height),1};
+    TransitionImage(command,image->handles_.image,aspect,mip,1,previous,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.result.layers);
+    VkBufferImageCopy copy{}; copy.imageSubresource={aspect,mip,0,item.result.layers};
+    copy.imageExtent={item.result.width,item.result.height,1};
     vkCmdCopyImageToBuffer(command,image->handles_.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.staging.buffer,1,&copy);
-    TransitionImage(command,image->handles_.image,aspect,0,image->mipLevels,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,previous,item.result.layers);
+    TransitionImage(command,image->handles_.image,aspect,mip,1,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,previous,item.result.layers);
     if(s.begun) {
         if(active && !active->ResumeAfterTransfer()) {
             item.result.error="cannot resume active pass after readback";
@@ -406,6 +417,13 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
     const bool depth = desc.format == ERHIPixelFormat::Depth24;
     uint32_t levels = 1;
     if (desc.generateMipmaps) for (int size = (std::max)(desc.width, desc.height); size > 1; size >>= 1) ++levels;
+    if (desc.initialData && levels > 1) {
+        VkFormatProperties properties{};
+        vkGetPhysicalDeviceFormatProperties(s.physical, format, &properties);
+        constexpr VkFormatFeatureFlags required = VK_FORMAT_FEATURE_BLIT_SRC_BIT |
+            VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        if ((properties.optimalTilingFeatures & required) != required) return nullptr;
+    }
     VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (desc.shaderResource) usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
     if (desc.renderTarget) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -1472,9 +1490,13 @@ void FVulkanCommandList::SetInstanceInput(FRHIBuffer& buffer, const FRHIVertexLa
     vkCmdBindVertexBuffers(device_.state_->slots[device_.state_->slot].command, 1, 1, &handle, &start);
 }
 void FVulkanCommandList::SetTexture(unsigned unit, const FRHITexture& texture) {
+    SetTextureMinFilter(unit, texture, texture.Desc().minFilter);
+}
+void FVulkanCommandList::SetTextureMinFilter(unsigned unit, const FRHITexture& texture, ERHITextureFilter minFilter) {
     const auto* native = dynamic_cast<const FVulkanTexture*>(&texture);
     if (!native || !native->IsValidFor(device_.state_->bufferOwner) || unit >= bindings_->textures.size()) { error_ = "invalid Vulkan texture"; return; }
     bindings_->textures[unit].texture = native;
+    bindings_->textures[unit].minFilter = minFilter;
 }
 void FVulkanCommandList::SetUniformBytes(int location, const void* bytes, size_t size) {
     if (location < 0) return;
@@ -1755,15 +1777,17 @@ bool FVulkanCommandList::PushCompute() {
     }
     for (const auto& b:bindings_->textures) {
         const auto* texture=b.texture ? b.texture : dynamic_cast<FVulkanTexture*>((b.cube ? s.whiteCube : b.array ? s.whiteArray : s.whiteTexture).get());
-        const auto& desc=texture->Desc(); const bool nearest=desc.format==ERHIPixelFormat::RG32UI || desc.minFilter==ERHITextureFilter::Nearest;
-        std::ostringstream key; key<<"compute:"<<(desc.format==ERHIPixelFormat::RG32UI)<<':'<<nearest<<':'<<static_cast<int>(desc.magFilter)<<':'<<static_cast<int>(desc.minFilter)<<':'<<static_cast<int>(desc.addressU)<<':'<<static_cast<int>(desc.addressV)<<':'<<texture->anisotropy;
+        const auto& desc=texture->Desc();
+        const auto minFilter = b.texture ? b.minFilter : desc.minFilter;
+        const bool nearest=desc.format==ERHIPixelFormat::RG32UI || minFilter==ERHITextureFilter::Nearest;
+        std::ostringstream key; key<<"compute:"<<(desc.format==ERHIPixelFormat::RG32UI)<<':'<<nearest<<':'<<static_cast<int>(desc.magFilter)<<':'<<static_cast<int>(minFilter)<<':'<<static_cast<int>(desc.addressU)<<':'<<static_cast<int>(desc.addressV)<<':'<<texture->anisotropy;
         auto found=s.samplers.find(key.str()); VkSampler sampler=found==s.samplers.end() ? VK_NULL_HANDLE : found->second;
         if (!sampler) {
             VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; info.minFilter=nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
             info.magFilter=(nearest || desc.magFilter==ERHITextureFilter::Nearest) ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
             const bool integer=desc.format==ERHIPixelFormat::RG32UI;
-            info.mipmapMode=!integer && desc.minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-            info.minLod=0; info.maxLod=desc.minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_LOD_CLAMP_NONE : 0;
+            info.mipmapMode=!integer && minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+            info.minLod=0; info.maxLod=minFilter==ERHITextureFilter::LinearMipmapLinear ? VK_LOD_CLAMP_NONE : 0;
             info.anisotropyEnable=!integer && texture->anisotropy>1.0f; info.maxAnisotropy=integer ? 1.0f : texture->anisotropy;
             info.addressModeU=desc.addressU==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
             info.addressModeV=desc.addressV==ERHITextureAddress::Repeat ? VK_SAMPLER_ADDRESS_MODE_REPEAT : VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE; info.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
