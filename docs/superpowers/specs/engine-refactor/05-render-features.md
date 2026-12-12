@@ -32,7 +32,7 @@
 ### 포스트프로세스 볼륨 (결정, 2026-12-03)
 
 - **1단계**: `FPostProcessSettings`(노출, 블룸 세기, 톤매핑 등)를 월드 기본값으로 둔다. PostProcess 패스([06-render-graph.md](06-render-graph.md) R6a의 PostProcess/Composite)가 이 값을 읽는다.
-- **2단계**: `APostProcessVolume` 액터와 그 안의 설정 컴포넌트(`FPostProcessSettings`를 들고 있음)를 만들어 에디터 Details에서 값을 편집한다.
+- **2단계**: 언리얼과 같게 둘 다 만든다. ① `APostProcessVolume` 액터가 `FPostProcessSettings Settings`를 직접 들고(언리얼 `PostProcessVolume.h:22`) ② 아무 액터에나 붙이는 `UPostProcessComponent`(`Settings`·`Priority`·`BlendRadius`·`BlendWeight`·`bUnbound`, 부모 셰이프를 범위로 씀, 언리얼 `Components/PostProcessComponent.h:23`). 둘 다 같은 볼륨 인터페이스(`IInterface_PostProcessVolume`식)로 월드에 등록된다. 에디터 Details에서 값을 편집한다. (2026-12-12 언리얼 기준으로 수정: 예전 문구는 "볼륨 액터 안의 설정 컴포넌트")
   - 카메라가 볼륨 안에 있으면 볼륨 우선순위(priority)와 blend radius·blend weight로 설정을 섞는다. 밖이면 월드 기본값을 쓴다(언리얼 Unbound 볼륨 역할).
   - 항목마다 "덮어쓰기" 플래그를 두어 켠 항목만 섞는다(언리얼 `bOverride_*`와 같은 방식, 제 판단).
 - **렌더 스레드로 넘기는 법**: 섞인 최종 설정은 뷰 단위 값(`FSceneView`의 후처리 설정 복사본)으로 렌더 스레드에 넘긴다. 렌더러는 게임 스레드의 볼륨 액터·컴포넌트를 직접 참조하지 않는다(R7.5 (1) 규칙과 같음).

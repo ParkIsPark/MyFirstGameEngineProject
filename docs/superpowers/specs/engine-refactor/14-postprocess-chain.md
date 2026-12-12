@@ -117,7 +117,7 @@ SceneColorHDR
 | P4 | Bloom(분리형 가우시안 공유) | 밝은 광원 주변 번짐, `BloomIntensity=0`이면 패스 미등록 |
 | P5 | AutoExposure(히스토그램 컴퓨트 + 히스토리) | 어두운 방 ↔ 밝은 밖 이동 시 노출이 Speed대로 따라감, GL은 Manual |
 | P6 | FXAA | 사선 엣지 계단 감소 비교 |
-| P7 | `APostProcessVolume`(05 2단계) | 볼륨 경계에서 blend radius만큼 값·필터 Weight가 부드럽게 바뀜, 겹치면 priority 높은 쪽 |
+| P7 | `APostProcessVolume` + `UPostProcessComponent`(05 2단계), 필터 프리셋은 `Settings`의 블렌더블 배열(언리얼 `WeightedBlendables`, `Scene.h:2579`)로 끼움 | 볼륨 경계에서 blend radius만큼 값·필터 Weight가 부드럽게 바뀜, 겹치면 priority 높은 쪽 |
 
 - 순서 제안: P1·P2는 05 1단계와 함께, P7은 05 2단계와 함께. P3(필터)를 블룸보다 먼저 두는 이유는 C13 숙제 범위(필터 3개 이상)와 바로 이어지기 때문이다.
 - 지켜야 할 계약: RT off 계약은 영향 없음(포스트프로세스는 레이 백엔드를 건드리지 않음). 기본 설정의 화면 불변(P1). Developer Settings는 에디터 전용 유지.
