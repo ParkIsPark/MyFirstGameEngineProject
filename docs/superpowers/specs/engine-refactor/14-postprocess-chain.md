@@ -22,17 +22,18 @@
 
 ```
 SceneColorHDR
-  → [BeforeTonemap 필터들]          (HDR, 사용자 필터 슬롯 1)
-  → Bloom                          (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
-  → AutoExposure                   (히스토그램 → 평균 휘도 → 눈 적응, 히스토리 텍스처)
-  → Tonemap                        (노출 · ACES · 대비 · 채도 · 비네트, 점 연산)
+  → [BeforeTonemap 이웃 필터들]     (HDR, 사용자 필터 슬롯 1, 이웃을 보는 필터만 패스)
+  → Histogram → EyeAdaptation      (화면 전체 휘도 히스토그램 → 노출값 1개, 히스토리)
+  → Bloom 만들기                    (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
+  → Tonemap                        (한 패스: 블룸 더하기 · 노출 · ACES · 대비 · 채도 · 비네트 · 점 연산 필터들)
   → FXAA                           (엣지 검출 + 엣지 방향 블러)
-  → [AfterTonemap 필터들]           (LDR, 사용자 필터 슬롯 2)
+  → [AfterTonemap 이웃 필터들]      (LDR, 사용자 필터 슬롯 2, 이웃을 보는 필터만 패스)
   → Present                        (LDR → 백버퍼, sRGB 인코딩)
 ```
 
 - 패스 하나 = 픽셀마다 커널 하나(C13 p.8). 입력·출력은 RDG 텍스처이고, 출력 텍스처가 다음 패스 입력이 된다(C14-2 FBO 체인, 언리얼에서는 RDG 텍스처가 이 역할).
 - 중간 텍스처는 RDG 임시 텍스처로 만들고 그래프가 수명·재사용(핑퐁)을 맡는다. 패스 사이 레이아웃 전환은 이미 있는 RDG `Compile()` 배리어 경로(GL no-op, Vulkan sync2)를 그대로 쓴다.
+- **패스를 끊는 기준(2026-12-12, 언리얼 구조 확인)**: 자기 픽셀 값만 보는 연산(점 연산)은 Tonemap 패스 하나에 몰아넣고, 다른 픽셀의 *이번 패스 결과*가 필요한 곳에서만 패스를 끊는다. 한 패스 안의 프래그먼트는 동시에 돌아 옆 픽셀의 결과를 읽을 수 없기 때문이다. 끊는 곳: 화면 전체 평균이 필요한 노출(히스토그램), 줄인 텍스처가 필요한 블룸, 톤매핑이 끝난 이웃이 필요한 FXAA, 이웃을 보는 필터, 가우시안의 가로/세로. 언리얼 근거: `PostProcessing.cpp`의 `AddHistogramPass`(1428) → `AddHistogramEyeAdaptationPass`(1473) → `AddGaussianBloomPasses`(1586) → `AddCombineLUTPass`(1111) → `AddTonemapPass`(1651) → `AddFXAAPass`(1670), `AddPostProcessMaterialChain`(963 등). `Shaders/Private/PostProcessTonemap.usf`는 한 패스에서 블룸 텍스처를 더하고(47), 노출값을 읽고(24, `EyeAdaptationCommon.ush`), LUT 컬러 그레이딩·비네트(78)·그레인을 적용한다.
 - 꺼진 효과는 **패스를 등록하지 않는다**(언리얼 `PassSequence.SetEnabled`). 기본 설정이면 Tonemap → Present만 등록되어 지금과 비용이 같다.
 - 패스 등록은 `AddPostProcessPasses(graph, view, sceneColor) → FRDGTextureHandle` 함수 하나로 묶어 디퍼드·포워드 그래프가 같이 부른다(06의 "공통 패스는 같은 함수 공유" 규칙).
 
@@ -70,13 +71,14 @@ SceneColorHDR
 
 - 이웃 읽기는 `vec2 d = 1.0 / textureSize(...)`로 오프셋을 만든다(C13 p.19–21). `textureOffset`은 상수 오프셋만 되므로(C13 p.18) 반경이 바뀌는 가우시안에는 쓰지 않는다.
 - 가우시안은 가로 패스 + 세로 패스 두 번으로 나눈다(N×N 대신 2N 샘플, C13 p.25의 메모리 일관성 질문에 대한 답). 블룸 블러와 같은 셰이더를 쓴다(언리얼 `PostProcessWeightedSampleSum.cpp`).
+- **점 연산 필터(Negative·Grayscale·Threshold·Posterize)는 별도 패스를 만들지 않고 Tonemap 패스 셰이더 안에서 순서대로 적용한다**(퍼뮤테이션 또는 유니폼 분기, BeforeTonemap 자리면 톤매핑 전, AfterTonemap 자리면 톤매핑 뒤). 이웃을 보는 필터(Box·Gaussian·Median·Sharpen·Sobel·Emboss)만 자기 패스를 갖는다.
 - 같은 `Location`의 필터는 배열 순서대로 이어 붙인다. 나중에 머티리얼 그래프가 생기면 이 목록을 "엔진 내장 블렌더블"로 남기고 사용자 머티리얼을 같은 자리에 끼운다.
 
 ## 패스별 메모
 
-1. **Bloom**: `BloomThreshold` 이상만 남기는 추출(점 연산) → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더함 → SceneColor에 `BloomIntensity`로 더함. FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
+1. **Bloom**: `BloomThreshold` 이상만 남기는 추출 → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더해 블룸 텍스처를 만든다. SceneColor에 `BloomIntensity`로 **더하는 일은 Tonemap 패스가 한다**(언리얼과 같음, 패스 하나 절약). FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
 2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
-3. **Tonemap**: 지금 `PresentationFragment`의 노출·ACES를 옮기고, `UPostProcessFilter`의 대비·채도·비네트 식을 GPU로 옮긴다(감마는 sRGB 인코딩이 맡으므로 넣지 않음). 출력은 LDR 선형. `uDepthView` 진단 모드는 Tonemap을 건너뛰는 분기로 유지.
+3. **Tonemap**: 한 패스에서 블룸 더하기 → 노출(EyeAdaptation 결과 또는 Manual) → BeforeTonemap 점 연산 필터 → ACES → 대비·채도·비네트 → AfterTonemap 점 연산 필터. 지금 `PresentationFragment`의 노출·ACES와 `UPostProcessFilter`의 대비·채도·비네트 식을 옮긴다(감마는 sRGB 인코딩이 맡음). 대비·채도를 언리얼처럼 LUT로 먼저 구울지는 P2에서 코드 읽고 정한다. 출력은 LDR 선형. `uDepthView` 진단 모드는 Tonemap을 건너뛰는 분기로 유지.
 4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
 5. **Present**: LDR → `linearToSRGB` → 백버퍼/뷰포트 타깃. 지금 `Present`에서 노출·톤매핑을 뺀 형태.
 
