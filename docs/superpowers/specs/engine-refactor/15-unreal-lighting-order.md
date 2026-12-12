@@ -68,7 +68,7 @@ AddPostProcessingPasses                     // 계획 9, 지금 Present 자리
 - `RayEffects`는 쓰임새별로 나뉜다: RT 그림자는 `RenderLights` 안 `ShadowMask`, GI는 `RenderDiffuseIndirect` 안, 반사는 `RenderReflections` 안. 레이 백엔드·`FRaySceneCache`·시간 누적(`URayEffectsReconstruction`)은 재사용하고 호출 위치만 옮긴다. 장면 업로드(BVH 등)는 첫 레이 패스 앞에서 프레임당 한 번.
 - 반사의 `optical.a` 곱(지금 Composite 42줄)은 고정 블렌드로: 셰이더가 `vec4(optical.rgb, optical.a)`를 내고 블렌드 `src=One, dst=SrcAlpha`. 언리얼 반사 합성 식과 다르면 언리얼을 따른다.
 - 라이트가 여러 개면 라이트마다 `ShadowMask` + `LightPass`(언리얼과 같음). 지금 그림자는 첫 PointLight 하나뿐이므로(8묶음 판단) 그 라이트만 마스크가 있고 나머지는 마스크 없이 가산.
-- 에디터 그리드를 PostProcessing 안으로 옮기는 줄은 언리얼 구조(EPass의 `EditorPrimitive`·`SelectionOutline`, `PostProcessing.cpp:514` 목록)를 따른 것이다. 지금 위치(조명 뒤·Present 앞)와 결과가 같은지 L1에서 확인한다.
+- 에디터 그리드를 PostProcessing 안으로 옮기는 것은 사용자 확정(2026-12-12 "ㅇㅇ 맞음")이다. 언리얼 구조(EPass의 `EditorPrimitive`·`SelectionOutline`, `PostProcessing.cpp:514` 목록)를 따른 것이다. 지금 위치(조명 뒤·Present 앞)와 결과가 같은지 L1에서 확인한다.
 - 포워드 그래프(Flat·Gouraud)는 `RenderShadowDepthMaps → ForwardBasePass → RenderTranslucency → AddPostProcessingPasses`로, 조명 단계 함수가 없다(정점 단계에서 색이 정해짐, RT 못 켬).
 
 ## 지켜야 할 계약
