@@ -1,4 +1,4 @@
-// Focused contract coverage for the shared HDR composition/presentation path.
+// Focused contract coverage for the shared HDR presentation path.
 #include "FRenderMath.h"
 #include "FRenderQuality.h"
 #include "Shaders/HybridPresentationShaders.h"
@@ -69,12 +69,7 @@ void CheckACESMonotonicity()
 
 void CheckSingleDisplayConversion()
 {
-    const std::string composite = HybridPresentationShaders::CompositeFragment;
     const std::string presentation = HybridPresentationShaders::PresentationFragment;
-    assert(composite.find("linearToSRGB") == std::string::npos);
-    assert(composite.find("pow(") == std::string::npos);
-    assert(composite.find("max(") == std::string::npos);
-    assert(composite.find("clamp(") == std::string::npos);
     assert(CountOccurrences(presentation, "vec3 linearToSRGB(") == 1);
     assert(CountOccurrences(presentation, "linearToSRGB(mapped)") == 1);
     assert(CountOccurrences(presentation, "max(") == 1);

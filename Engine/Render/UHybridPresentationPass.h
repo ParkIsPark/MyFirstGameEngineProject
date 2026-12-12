@@ -1,6 +1,5 @@
 #pragma once
 
-#include "FRenderOutputs.h"
 #include "RHIResources.h"
 
 #include <cstdint>
@@ -9,9 +8,7 @@
 
 struct FRenderQuality;
 class FRenderTarget;
-class UHardwareGBuffer;
 class FRHIDevice;
-class FRHICommandList;
 class FRHITexture;
 
 struct FInternalRenderSize
@@ -35,29 +32,9 @@ public:
               std::string* diagnostic = nullptr);
     bool Resize(int internalWidth, int internalHeight,
                 std::uint64_t contextGeneration, std::string* diagnostic = nullptr);
-    bool CompositeHDR(const UHardwareGBuffer& gbuffer,
-                      const FRasterLightingOutput& raster,
-                      const FRayEffectOutputs& rayEffects,
-                      const FRenderQuality& quality,
-                      FRenderOutputView& hdrOutput,
-                      std::string* diagnostic = nullptr);
-    bool CompositeHDR(const UHardwareGBuffer& gbuffer,
-                      const FRasterLightingOutput& raster,
-                      const FRayEffectOutputs& rayEffects,
-                      const FRenderQuality& quality,
-                      FRenderOutputView& hdrOutput,
-                      FRHIDevice& device, FRHICommandList& commands,
-                      std::string* diagnostic = nullptr,
-                      FRHITexture* ambientResource = nullptr, FRHITexture* directResource = nullptr);
-    bool Present(const FRenderOutputView& hdrInput,
-                 FRenderTarget& outputTarget,
-                 const FRenderQuality& quality,
+    bool Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
+                 const FRenderQuality& quality, int expectedWidth, int expectedHeight,
                  std::string* diagnostic = nullptr);
-    bool Present(const FRenderOutputView& hdrInput,
-                 FRenderTarget& outputTarget,
-                 const FRenderQuality& quality,
-                 int expectedWidth, int expectedHeight,
-                 std::string* diagnostic = nullptr, FRHITexture* inputResource = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return device_ != nullptr; }

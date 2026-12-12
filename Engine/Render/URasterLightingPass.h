@@ -1,6 +1,5 @@
 #pragma once
 
-#include "FRenderOutputs.h"
 #include "RHIResources.h"
 
 #include <cstddef>
@@ -11,16 +10,15 @@
 
 struct FRenderQuality;
 struct FRenderScene;
-class FRenderTarget;
+struct FRayEffectOutputs;
 class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
 struct FPointShadowParameters;
-enum class ERasterLightingStage { Combined, Indirect, Direct, ShadowProjection = 4 };
+enum class ERasterLightingStage { Indirect = 1, Direct, ShadowProjection = 4 };
 
 struct FRasterLightingPassStats
 {
-    std::uint64_t outputAllocations = 0;
     std::uint64_t resourceAllocations = 0;
     std::uint64_t releasedResources = 0;
     std::uint64_t lightingPasses = 0;
@@ -42,43 +40,23 @@ public:
 
     bool Init(std::uint64_t contextGeneration, FRHIDevice& device,
               std::string* diagnostic = nullptr);
-    bool Resize(int width, int height, std::uint64_t contextGeneration,
-                std::string* diagnostic = nullptr);
-    void ReleaseOutputs();
     bool PrepareEnvironment(const FRenderScene& scene,
                             std::uint64_t contextGeneration,
                             std::string* diagnostic = nullptr);
     bool Render(const FRenderScene& scene, const FRenderQuality& quality,
-                const UHardwareGBuffer& gbuffer,
-                std::uint64_t contextGeneration,
-                FRasterLightingOutput& output,
-                std::string* diagnostic = nullptr);
-    bool Render(const FRenderScene& scene, const FRenderQuality& quality,
-                const UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
-                FRasterLightingOutput& output, FRHIDevice& device,
-                FRHICommandList& commands, std::string* diagnostic = nullptr,
-                const FPointShadowParameters* shadow = nullptr,
-                ERasterLightingStage stage = ERasterLightingStage::Combined, FRHITexture* target = nullptr,
-                FRHITexture* shadowMask = nullptr);
+                const UHardwareGBuffer& gbuffer, FRHITexture& target,
+                FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
+                std::string* diagnostic = nullptr, const FPointShadowParameters* shadow = nullptr,
+                FRHITexture* shadowMask = nullptr, FRHITexture* giRadiance = nullptr);
+    bool RenderReflections(const UHardwareGBuffer& gbuffer, FRHITexture& target,
+                           const FRayEffectOutputs& effects, FRHIDevice& device,
+                           FRHICommandList& commands, std::string* diagnostic = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return initialized_; }
-    FRHITexture* EnvironmentAmbientResource() const { return environmentAmbientTexture_.get(); }
-    FRHITexture* DirectResource() const { return directTexture_.get(); }
-    unsigned EnvironmentAmbientTexture() const { return environmentAmbientTexture_ ? environmentAmbientTexture_->NativeHandle() : 0; }
-    unsigned DirectTexture() const { return directTexture_ ? directTexture_->NativeHandle() : 0; }
     unsigned EnvironmentTexture() const { return environmentTexture_ ? environmentTexture_->NativeHandle() : 0; }
     FRHITexture* EnvironmentResource() const { return environmentTexture_.get(); }
-    int Width() const { return width_; }
-    int Height() const { return height_; }
-    std::uint64_t ContextGeneration() const { return contextGeneration_; }
-    std::uint64_t ResourceRevision() const { return resourceRevision_; }
     std::uint64_t EnvironmentRevision() const { return environmentRevision_; }
-    std::uint64_t ResourceIdentity() const;
-    std::size_t OwnedTextureCount() const {
-        return (environmentAmbientTexture_ ? 1u : 0u) +
-               (directTexture_ ? 1u : 0u);
-    }
     const FRasterLightingPassStats& Stats() const { return stats_; }
     void InjectNextEnvironmentTextureUploadFailureForTesting() {
         failNextEnvironmentTextureUploadForTesting_ = true;
@@ -92,14 +70,9 @@ private:
     void ForgetCurrentResources() noexcept;
 
     bool initialized_ = false;
-    std::unique_ptr<FRHITexture> environmentAmbientTexture_;
-    std::unique_ptr<FRHITexture> directTexture_;
     std::unique_ptr<FRHITexture> environmentTexture_;
     FRHIDevice* device_ = nullptr;
-    int width_ = 0;
-    int height_ = 0;
     std::uint64_t contextGeneration_ = 0;
-    std::uint64_t resourceRevision_ = 0;
     std::string environmentPath_;
     std::uint64_t environmentStamp_ = 0;
     std::uint64_t environmentRevision_ = 0;

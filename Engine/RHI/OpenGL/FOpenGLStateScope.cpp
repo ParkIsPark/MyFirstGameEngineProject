@@ -232,11 +232,13 @@ void FOpenGLStateScope::SetBlendMode(ERHIBlendMode mode, unsigned drawBufferCoun
         state.blendStates[i] = CaptureBlendState(state.indexedBlend, i);
     if (count > state.savedBlendCount) state.savedBlendCount = count;
 
-    const FOpenGLBlendState sourceAlpha = mode == ERHIBlendMode::Additive
-        ? FOpenGLBlendState{GL_ONE, GL_ONE, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD}
-        : FOpenGLBlendState{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
+    FOpenGLBlendState blend{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
+    if (mode == ERHIBlendMode::Additive)
+        blend = {GL_ONE, GL_ONE, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD};
+    if (mode == ERHIBlendMode::Optical)
+        blend = {GL_ONE, GL_SRC_ALPHA, GL_ZERO, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD};
     for (unsigned i = 0; i < count; ++i)
-        ApplyBlendState(state.indexedBlend, i, sourceAlpha);
+        ApplyBlendState(state.indexedBlend, i, blend);
 }
 
 #endif // ENGINE_WITH_GL

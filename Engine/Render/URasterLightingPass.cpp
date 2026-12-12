@@ -3,9 +3,6 @@
 
 #include "FRenderQuality.h"
 #include "FRenderScene.h"
-#include "FRenderTarget.h"
-#include "Shaders/RasterLightingShaders.h"
-#include "Shaders/SharedLightingShaderSource.h"
 #include "UHardwareGBuffer.h"
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
@@ -78,7 +75,7 @@ bool URasterLightingPass::Init(std::uint64_t contextGeneration,
         return false;
     }
     std::string error; auto* map=device.GlobalShaderMap();
-    if (!map || !map->Init(device,error) || !TShaderRef<FLightingShader>(*map)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader unavailable" : error; return false; }
+    if (!map || !map->Init(device,error) || !TShaderRef<FLightingShader>(*map, static_cast<std::uint32_t>(ERasterLightingStage::Indirect))) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader unavailable" : error; return false; }
     pointLightLimit_ = std::min(ShaderPointLightCapacity, std::max(1, (uniformComponents - 64) / 6));
     stats_.pointLightLimit = static_cast<std::size_t>(pointLightLimit_);
     contextGeneration_ = contextGeneration;
@@ -86,56 +83,6 @@ bool URasterLightingPass::Init(std::uint64_t contextGeneration,
     initialized_ = true;
     if (diagnostic) diagnostic->clear();
     return true;
-}
-
-bool URasterLightingPass::Resize(int width, int height,
-                                 std::uint64_t contextGeneration,
-                                 std::string* diagnostic)
-{
-    if (width <= 0 || height <= 0 || !device_ || !device_->IsContextActive() ||
-        contextGeneration != contextGeneration_ || device_->ContextGeneration() != contextGeneration)
-    {
-        if (diagnostic) *diagnostic = "Raster lighting rejected invalid output size/context";
-        return false;
-    }
-    if (environmentAmbientTexture_ && directTexture_ && width_ == width && height_ == height)
-        return true;
-    int attachments=0, drawBuffers=0, maxTextureSize=0;
-    device_->RenderTargetLimits(attachments, drawBuffers, maxTextureSize);
-    if (width > maxTextureSize || height > maxTextureSize || attachments < 2 || drawBuffers < 2) {
-        if (diagnostic) *diagnostic = "Raster lighting output exceeds device limits";
-        return false;
-    }
-    FRHITextureDesc desc;
-    desc.width=width; desc.height=height; desc.format=ERHIPixelFormat::RGBA16F; desc.renderTarget=true;
-    auto ambient=device_->CreateTexture(desc);
-    auto direct=device_->CreateTexture(desc);
-    stats_.resourceAllocations += (ambient ? 1u : 0u) + (direct ? 1u : 0u);
-    if (!ambient || !direct) {
-        stats_.releasedResources += (ambient ? 1u : 0u) + (direct ? 1u : 0u);
-        if (diagnostic) *diagnostic = "Raster lighting output allocation failed";
-        return false;
-    }
-    stats_.releasedResources += (environmentAmbientTexture_ ? 1u : 0u) + (directTexture_ ? 1u : 0u);
-    environmentAmbientTexture_=std::move(ambient);
-    directTexture_=std::move(direct);
-    width_ = width;
-    height_ = height;
-    ++resourceRevision_;
-    ++stats_.outputAllocations;
-    if (diagnostic) diagnostic->clear();
-    return true;
-}
-
-void URasterLightingPass::ReleaseOutputs()
-{
-    const auto released = (environmentAmbientTexture_ ? 1u : 0u) + (directTexture_ ? 1u : 0u);
-    if (!released) return;
-    environmentAmbientTexture_.reset();
-    directTexture_.reset();
-    stats_.releasedResources += released;
-    width_ = height_ = 0;
-    ++resourceRevision_;
 }
 
 bool URasterLightingPass::LoadEnvironmentTexture(
@@ -215,68 +162,39 @@ bool URasterLightingPass::PrepareEnvironment(
                                   contextGeneration, diagnostic);
 }
 
-bool URasterLightingPass::Render(const FRenderScene& scene,
-                                 const FRenderQuality& quality,
-                                 const UHardwareGBuffer& gbuffer,
-                                 std::uint64_t contextGeneration,
-                                 FRasterLightingOutput& output,
-                                 std::string* diagnostic)
+bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality& quality,
+                                 const UHardwareGBuffer& gbuffer, FRHITexture& target,
+                                 FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
+                                 std::string* diagnostic, const FPointShadowParameters* shadow,
+                                 FRHITexture* shadowMask, FRHITexture* giRadiance)
 {
-    if (!device_ || !device_->IsContextActive() || contextGeneration_ != contextGeneration) {
-        output = {};
-        if (diagnostic) *diagnostic = "Raster lighting is not initialized for this context";
+    if (device_ != &device || device.ContextGeneration() != contextGeneration_ ||
+        !gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration_ ||
+        target.Desc().width != gbuffer.Width() || target.Desc().height != gbuffer.Height()) {
+        if (diagnostic) *diagnostic = "Raster lighting stage rejected invalid inputs/context";
         return false;
     }
-    auto commands=device_->CreateCommandList();
-    if (!commands) { output = {}; if (diagnostic) *diagnostic = "Raster lighting command list unavailable"; return false; }
-    const bool ok=Render(scene, quality, gbuffer, contextGeneration, output, *device_, *commands, diagnostic);
-    if (ok) { // Legacy GL callers and ray tests consume native texture names.
-        output.environmentAmbientTarget.identity=EnvironmentAmbientTexture();
-        output.directTarget.identity=DirectTexture();
-        output.emissiveTarget.identity=gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive)->NativeHandle();
-    }
-    return ok;
-}
-
-bool URasterLightingPass::Render(const FRenderScene& scene,
-                                 const FRenderQuality& quality,
-                                 const UHardwareGBuffer& gbuffer,
-                                 std::uint64_t contextGeneration,
-                                 FRasterLightingOutput& output,
-                                 FRHIDevice& device,
-                                 FRHICommandList& commands,
-                                 std::string* diagnostic,
-                                 const FPointShadowParameters* shadow,
-                                 ERasterLightingStage stage, FRHITexture* target,
-                                 FRHITexture* shadowMask)
-{
-    output = {};
-    if (device_ != &device || device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
-        gbuffer.ContextGeneration() != contextGeneration) return false;
-    if (stage == ERasterLightingStage::Combined) {
-        if (!Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
-    } else if (!target || target->Desc().width != gbuffer.Width() || target->Desc().height != gbuffer.Height()) {
-        if (diagnostic) *diagnostic = "Raster lighting stage rejected invalid output size";
-        return false;
-    }
-    if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
+    if (!PrepareEnvironment(scene, contextGeneration_, diagnostic)) return false;
 
     auto* map=device.GlobalShaderMap();
     std::string error;
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader map unavailable" : error; return false; }
-    const auto permutation = static_cast<std::uint32_t>(stage);
+    const bool useGI = stage == ERasterLightingStage::Indirect && giRadiance &&
+        giRadiance->Desc().width == gbuffer.Width() && giRadiance->Desc().height == gbuffer.Height();
+    const auto permutation = useGI ? TShaderPermutationDomain<FLightingShader>::IndirectWithGI
+                                   : static_cast<std::uint32_t>(stage);
     const auto* shader=map->Find(FLightingShader::StaticType(),permutation,&error);
     if (!shader || !shader->pipeline) {
         if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader or target unavailable" : error; return false;
     }
     FRHIRenderPassDesc pass; pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
-    if (stage == ERasterLightingStage::Combined)
-        pass.colors={{environmentAmbientTexture_.get(),ERHILoadOp::DontCare},{directTexture_.get(),ERHILoadOp::DontCare}};
-    else pass.colors={{target,stage == ERasterLightingStage::Direct ? ERHILoadOp::Load : ERHILoadOp::DontCare}};
+    const bool additive = stage == ERasterLightingStage::Direct;
+    pass.colors = {{&target, additive ? ERHILoadOp::Load : ERHILoadOp::DontCare}};
     commands.BeginRenderPass(pass); commands.SetPipeline(*shader->pipeline);
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
     params.uShadowMask=shadowMask;
+    params.uGIRadiance = useGI ? giRadiance : nullptr;
     // Only an executed cube pass sets a per-light index. Ray visibility covers the sum.
     params.uShadowMaskMode=shadowMask ? (params.shadow.uShadowLightIndex >= 0 ? 1 : 2) : 0;
     params.uPositionCoverage=gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
@@ -323,11 +241,63 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     commands.EndRenderPass();
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }
     ++stats_.lightingPasses;
-    if (stage == ERasterLightingStage::Combined) {
-        output.valid=true;
-        output.environmentAmbientTarget={0,width_,height_,true};
-        output.directTarget={0,width_,height_,true};
-        output.emissiveTarget={0,width_,height_,true};
+    if (diagnostic) diagnostic->clear();
+    return true;
+}
+
+bool URasterLightingPass::RenderReflections(const UHardwareGBuffer& gbuffer, FRHITexture& target,
+                                            const FRayEffectOutputs& effects, FRHIDevice& device,
+                                            FRHICommandList& commands, std::string* diagnostic)
+{
+    if (diagnostic) diagnostic->clear();
+    const auto& desc = target.Desc();
+    auto* optical = effects.opticalContributionResource;
+    std::unique_ptr<FRHITexture> external;
+    if (optical) {
+        if (optical->Desc().width != desc.width || optical->Desc().height != desc.height)
+            return true;
+    } else {
+        // The legacy GL ray backends expose borrowed texture names.
+        const auto& view = effects.opticalContributionTarget;
+        if (!view || !view->valid || !view->identity ||
+            view->width != desc.width || view->height != desc.height)
+            return true;
+        FRHITextureDesc opticalDesc;
+        opticalDesc.width = desc.width;
+        opticalDesc.height = desc.height;
+        opticalDesc.format = ERHIPixelFormat::RGBA16F;
+        external = device.RegisterExternalTexture(opticalDesc, view->identity);
+        if (!external) return true;
+        optical = external.get();
+    }
+
+    auto* map = device.GlobalShaderMap();
+    if (!map) {
+        if (diagnostic) *diagnostic = "Reflection shader map unavailable";
+        return false;
+    }
+    TShaderRef<FReflectionShader> shader(*map);
+    if (!shader) {
+        if (diagnostic) *diagnostic = "Reflection shader unavailable";
+        return false;
+    }
+    FReflectionShader::FParameters params;
+    params.uPositionCoverage = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
+    params.uEmissive = gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive);
+    params.uOpticalContribution = optical;
+    FRHIRenderPassDesc pass;
+    pass.width = target.Desc().width;
+    pass.height = target.Desc().height;
+    pass.colors = {{&target, ERHILoadOp::Load, ERHIStoreOp::Store}};
+    commands.BeginRenderPass(pass);
+    commands.SetPipeline(shader.Pipeline());
+    commands.SetParameters(shader.Pipeline(), &params, shader.Layout());
+    commands.Draw(3);
+    commands.EndRenderPass();
+    std::string error;
+    if (!commands.CheckError("Reflection pass", error)) {
+        if (diagnostic) *diagnostic = error;
+        return false;
     }
     if (diagnostic) diagnostic->clear();
     return true;
@@ -350,27 +320,14 @@ void URasterLightingPass::Shutdown() noexcept
 void URasterLightingPass::DeleteCurrentResources() noexcept
 {
     if (environmentTexture_) { environmentTexture_.reset(); ++stats_.releasedResources; }
-    if (environmentAmbientTexture_) { environmentAmbientTexture_.reset(); ++stats_.releasedResources; }
-    if (directTexture_) { directTexture_.reset(); ++stats_.releasedResources; }
     ForgetCurrentResources();
-}
-
-std::uint64_t URasterLightingPass::ResourceIdentity() const
-{
-    std::uint64_t value = 1469598103934665603ull;
-    for (const FRHITexture* texture : {environmentAmbientTexture_.get(), directTexture_.get(), environmentTexture_.get()})
-        value = (value ^ (texture ? texture->ResourceId() : 0)) * 1099511628211ull;
-    return value;
 }
 
 void URasterLightingPass::ForgetCurrentResources() noexcept
 {
     initialized_ = false;
-    environmentAmbientTexture_.reset();
-    directTexture_.reset();
     environmentTexture_.reset();
     device_ = nullptr;
-    width_ = height_ = 0;
     contextGeneration_ = 0;
     environmentPath_.clear();
     environmentStamp_ = 0;

@@ -55,15 +55,6 @@ struct FRenderOutputView
     bool valid = false;
 };
 
-struct FRasterLightingOutput
-{
-    bool valid = false;
-    FRenderOutputView environmentAmbientTarget;
-    FRenderOutputView directTarget;
-    // Borrowed from the G-buffer so optical local weighting never attenuates emission.
-    FRenderOutputView emissiveTarget;
-};
-
 struct FRayEffectOutputs
 {
     // Contribution-weighted RGB visibility for the sum of direct lights.
@@ -73,17 +64,4 @@ struct FRayEffectOutputs
     FRHITexture* shadowMaskResource = nullptr;
     FRHITexture* globalIlluminationResource = nullptr;
     FRHITexture* opticalContributionResource = nullptr;
-};
-
-struct FCompositeInput
-{
-    FRasterLightingOutput rasterLighting;
-    FRayEffectOutputs rayEffects;
-};
-
-struct FCompositeOutput
-{
-    bool valid = false;
-    FRenderOutputView finalColorTarget;
-    glm::vec3 finalColor = glm::vec3(0.0f);
 };

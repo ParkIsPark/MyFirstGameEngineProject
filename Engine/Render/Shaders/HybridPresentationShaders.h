@@ -12,38 +12,6 @@ void main()
 }
 )GLSL";
 
-inline constexpr const char* CompositeFragment = R"GLSL(#version 330 core
-in vec2 vUV;
-layout(location = 0) out vec4 oHDR;
-uniform sampler2D uPositionCoverage;
-uniform sampler2D uEnvironmentAmbient;
-uniform sampler2D uSelectedDirect;
-#if GI_ON
-uniform sampler2D uGIRadiance;
-#endif
-uniform sampler2D uOpticalContribution;
-uniform sampler2D uEmissive;
-uniform bool uHasOpticalContribution;
-void main()
-{
-    vec3 environmentAmbient = texture(uEnvironmentAmbient, vUV).rgb;
-    if (texture(uPositionCoverage, vUV).a <= 0.5)
-    {
-        oHDR = vec4(environmentAmbient, 1.0);
-        return;
-    }
-    vec3 direct = texture(uSelectedDirect, vUV).rgb;
-    vec3 emissive = texture(uEmissive, vUV).rgb;
-    vec4 optical = uHasOpticalContribution
-        ? texture(uOpticalContribution, vUV) : vec4(0.0, 0.0, 0.0, 1.0);
-#if GI_ON
-    oHDR = vec4(emissive + optical.a * (direct + texture(uGIRadiance, vUV).rgb) + optical.rgb, 1.0);
-#else
-    oHDR = vec4(emissive + optical.a * (environmentAmbient + direct) + optical.rgb, 1.0);
-#endif
-}
-)GLSL";
-
 inline constexpr const char* PresentationFragment = R"GLSL(#version 330 core
 in vec2 vUV;
 layout(location = 0) out vec4 oColor;

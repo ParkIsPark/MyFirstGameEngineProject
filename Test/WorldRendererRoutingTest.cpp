@@ -60,10 +60,6 @@ static_assert(!THasWorldMember<FWorldRenderRequest>::value,
 static_assert(!THasCameraMember<FWorldRenderRequest>::value,
               "common render requests must not expose the live camera");
 
-static_assert(std::is_same_v<decltype(FRasterLightingOutput{}.emissiveTarget),
-                             FRenderOutputView>,
-              "composite input must preserve emissive independently of local optical weight");
-
 bool Near(float lhs, float rhs)
 {
     return std::fabs(lhs - rhs) < 0.0001f;
@@ -404,8 +400,9 @@ void CheckSceneExtractionAndRouting()
     assert(observed->plan == std::vector<ERenderPass>({
         ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
-        ERenderPass::RasterLighting,
-        ERenderPass::Composite,
+        ERenderPass::DiffuseIndirect,
+        ERenderPass::Lights,
+        ERenderPass::Present,
     }));
 
     assert(Near(observed->scene.camera.eye.x, 11.0f));
@@ -484,8 +481,9 @@ void CheckDefaultLightAndTargetValidation()
     assert(observed->plan == std::vector<ERenderPass>({
         ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
-        ERenderPass::RasterLighting,
-        ERenderPass::Composite,
+        ERenderPass::DiffuseIndirect,
+        ERenderPass::Lights,
+        ERenderPass::Present,
     }));
 
     FRenderTarget wrongGeneration = FRenderTarget::DefaultFramebuffer(10, 10, 8);
@@ -540,7 +538,7 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
                            unavailableCompute));
     assert(observed->calls == 1);
     assert(observed->features.rayTracing); // authored request is preserved; plan is session-effective
-    assert(observed->plan.size() == 4);
+    assert(observed->plan.size() == 5);
 
     FBackendSelection compatible;
     compatible.selected = ERayBackendKind::OpenGLCompatible;
@@ -548,8 +546,8 @@ void CheckRuntimeBackendChangesUseCurrentWorldRequest()
                            compatible));
     assert(observed->calls == 2);
     assert(observed->features.rayTracing);
-    assert(observed->plan.size() == 5);
-    assert(observed->plan[3] == ERenderPass::RayTracedEffects);
+    assert(observed->plan.size() == 7);
+    assert(observed->plan[2] == ERenderPass::RayTracedEffects);
 }
 
 UMesh* MakeTwoMaterialMesh()

@@ -8,9 +8,11 @@ enum class ERenderPass
 {
     DepthPrePass,
     HardwareGBuffer,
-    RasterLighting,
     RayTracedEffects,
-    Composite,
+    DiffuseIndirect,
+    Lights,
+    Reflections,
+    Present,
 };
 
 std::vector<ERenderPass> BuildRenderPipelinePlan(const FRenderFeatures& features);

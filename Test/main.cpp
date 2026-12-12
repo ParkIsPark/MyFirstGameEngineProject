@@ -102,18 +102,59 @@ static unsigned TestMaterialTexture(const UHardwareRasterizer& rasterizer, const
     auto* texture=rasterizer.MaterialTextureForTesting(material); return texture ? texture->NativeHandle() : 0;
 }
 // GL-only test bridge: production G-buffer exposes RHI attachments, not FBO names.
-static GLuint TestLightingFramebuffer(const URasterLightingPass& lighting) {
-    static GLuint name=0;
-    if (!name) glGenFramebuffers(1,&name);
-    GLint oldDraw=0, oldRead=0;
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&oldDraw); glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&oldRead);
-    glBindFramebuffer(GL_FRAMEBUFFER,name);
-    auto* ambient=lighting.EnvironmentAmbientResource(); auto* direct=lighting.DirectResource();
-    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ambient ? ambient->NativeHandle() : 0,0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,direct ? direct->NativeHandle() : 0,0);
-    const GLenum attachments[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1}; glDrawBuffers(2,attachments);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,oldDraw); glBindFramebuffer(GL_READ_FRAMEBUFFER,oldRead);
-    return name;
+static std::unique_ptr<FRHITexture> TestHDRTarget(FRHIDevice& device, int width, int height)
+{
+    FRHITextureDesc desc;
+    desc.width = width;
+    desc.height = height;
+    desc.format = ERHIPixelFormat::RGBA16F;
+    desc.renderTarget = true;
+    return device.CreateTexture(desc);
+}
+
+static glm::vec4 TestReadHDRPixel(const FRHITexture& texture, int x, int y)
+{
+    GLint previous = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous);
+    GLuint framebuffer = 0;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, texture.NativeHandle(), 0);
+    glReadBuffer(GL_COLOR_ATTACHMENT0);
+    glm::vec4 pixel(0.0f);
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_FLOAT, &pixel[0]);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, previous);
+    glDeleteFramebuffers(1, &framebuffer);
+    return pixel;
+}
+
+static bool TestRenderLighting(URasterLightingPass& lighting, FRHIDevice& device,
+                               const FRenderScene& scene, const FRenderQuality& quality,
+                               const UHardwareGBuffer& gbuffer, FRHITexture& target,
+                               std::string& diagnostic, const FRayEffectOutputs& effects = {})
+{
+    const auto wrap = [&](const std::optional<FRenderOutputView>& view) -> std::unique_ptr<FRHITexture> {
+        if (!view || !view->valid || !view->identity ||
+            view->width != target.Desc().width || view->height != target.Desc().height)
+            return {};
+        FRHITextureDesc desc;
+        desc.width = view->width;
+        desc.height = view->height;
+        desc.format = ERHIPixelFormat::RGBA16F;
+        return device.RegisterExternalTexture(desc, view->identity);
+    };
+    auto gi = wrap(effects.globalIlluminationTarget);
+    auto mask = wrap(effects.shadowMaskTarget);
+    auto commands = device.CreateCommandList();
+    return commands &&
+        lighting.Render(scene, quality, gbuffer, target, device, *commands,
+                        ERasterLightingStage::Indirect, &diagnostic, nullptr, nullptr,
+                        effects.globalIlluminationResource ? effects.globalIlluminationResource : gi.get()) &&
+        lighting.Render(scene, quality, gbuffer, target, device, *commands,
+                        ERasterLightingStage::Direct, &diagnostic, nullptr,
+                        effects.shadowMaskResource ? effects.shadowMaskResource : mask.get()) &&
+        lighting.RenderReflections(gbuffer, target, effects, device, *commands, &diagnostic);
 }
 static GLuint TestGBufferFramebuffer(const UHardwareGBuffer& buffer) {
     static GLuint name=0;
@@ -1126,8 +1167,6 @@ public:
               lighting.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Init(ContextGeneration(), lightingDevice, &diagnostic) &&
               presentation.Resize(64, 64, ContextGeneration(), &diagnostic));
-        check("lighting output allocation",
-              lighting.Resize(64, 64, ContextGeneration(), &diagnostic));
         check("lighting G-buffer allocation",
               gbuffer.Resize(64, 64, ContextGeneration()));
         cache.BeginFrame();
@@ -1138,11 +1177,11 @@ public:
                   scene, quality, cache, gbuffer, ContextGeneration(),
                   &diagnostic));
         cache.ReleaseUnused();
-        FRasterLightingOutput lit;
-        check("Phong G-buffer shades into HDR output",
-              lighting.Render(scene, quality, gbuffer, ContextGeneration(), lit, &diagnostic) &&
-              lit.valid && lit.environmentAmbientTarget.valid &&
-              lit.directTarget.valid);
+        auto renderLighting = [&](const FRenderScene& frameScene, const FRenderQuality& frameQuality) {
+            return presentation.HDRResource() && TestRenderLighting(lighting, lightingDevice,
+                frameScene, frameQuality, gbuffer, *presentation.HDRResource(), diagnostic);
+        };
+        check("Phong G-buffer shades into SceneColorHDR", renderLighting(scene, quality));
 
         glDrawBuffer(GL_NONE);
         glViewport(3, 4, 17, 19);
@@ -1197,17 +1236,8 @@ public:
         const bool restoredHostileGeometry = rasterizer.RenderGeometry(
             scene, quality, cache, gbuffer, ContextGeneration(), &diagnostic);
 
-        FRasterLightingOutput hostileLit;
-        const bool hostileLightingOK = restoredHostileGeometry && lighting.Render(
-            scene, quality, gbuffer, ContextGeneration(), hostileLit, &diagnostic);
-        float hostileLightingPixel[4] = {};
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
-        glReadBuffer(GL_COLOR_ATTACHMENT0);
-        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, hostileLightingPixel);
-        float hostileDirectPixel[4] = {};
-        glReadBuffer(GL_COLOR_ATTACHMENT1);
-        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, hostileDirectPixel);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        const bool hostileLightingOK = restoredHostileGeometry && renderLighting(scene, quality);
+        const auto hostileLightingPixel = TestReadHDRPixel(*presentation.HDRResource(), 32, 32);
 
         GLint restoredLightingDrawBuffer = 0;
         GLint restoredLightingViewport[4] = {};
@@ -1257,7 +1287,6 @@ public:
             glIsEnabledi(GL_BLEND, 0) && glIsEnabledi(GL_BLEND, 1);
         check("lighting pass survives hostile state and restores it exactly",
               hostileLightingOK && hostileLightingPixel[3] > 0.5f &&
-              hostileDirectPixel[3] > 0.5f &&
               hostileLightingPixel[0] + hostileLightingPixel[1] +
                   hostileLightingPixel[2] > 0.01f && hostileStateRestored);
 
@@ -1276,29 +1305,26 @@ public:
         glGetIntegerv(GL_CURRENT_PROGRAM, &beforePresentationProgram);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &beforePresentationVAO);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &beforePresentationActiveTexture);
-        FRenderOutputView hostileHDR;
-        const bool hostileCompositeOK = presentation.CompositeHDR(
-            gbuffer, hostileLit, FRayEffectOutputs{}, quality,
-            hostileHDR, &diagnostic) &&
-            presentation.Present(hostileHDR, target, quality, &diagnostic);
+        const bool hostilePresentationOK =
+            presentation.Present(*presentation.HDRResource(), target, quality, 64, 64, &diagnostic);
         std::vector<unsigned char> pixels(64u * 64u * 3u);
         glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
-        GLint restoredCompositeDrawBuffer = 0;
+        GLint restoredPresentDrawBuffer = 0;
         GLint restoredPresentationFramebuffer = 0;
         GLint restoredPresentationReadFramebuffer = 0;
         GLint restoredPresentationViewport[4] = {};
         GLint restoredPresentationProgram = 0;
         GLint restoredPresentationVAO = 0;
         GLint restoredPresentationActiveTexture = 0;
-        glGetIntegerv(GL_DRAW_BUFFER0, &restoredCompositeDrawBuffer);
+        glGetIntegerv(GL_DRAW_BUFFER0, &restoredPresentDrawBuffer);
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &restoredPresentationFramebuffer);
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &restoredPresentationReadFramebuffer);
         glGetIntegerv(GL_VIEWPORT, restoredPresentationViewport);
         glGetIntegerv(GL_CURRENT_PROGRAM, &restoredPresentationProgram);
         glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &restoredPresentationVAO);
         glGetIntegerv(GL_ACTIVE_TEXTURE, &restoredPresentationActiveTexture);
-        check("HDR composite and presentation restore caller GL state",
-              hostileCompositeOK && restoredCompositeDrawBuffer == GL_NONE &&
+        check("HDR presentation restores caller GL state",
+              hostilePresentationOK && restoredPresentDrawBuffer == GL_NONE &&
               restoredPresentationFramebuffer == beforePresentationFramebuffer &&
               restoredPresentationReadFramebuffer == beforePresentationReadFramebuffer &&
               std::equal(std::begin(restoredPresentationViewport),
@@ -1353,26 +1379,16 @@ public:
                 frameScene, frameQuality, cache, gbuffer,
                 ContextGeneration(), &diagnostic);
             cache.ReleaseUnused();
-            FRasterLightingOutput frameLighting;
-            const bool lightingOK = geometryOK && lighting.Render(
-                frameScene, frameQuality, gbuffer, ContextGeneration(),
-                frameLighting, &diagnostic);
-            FRenderOutputView frameHDR;
+            const bool lightingOK = geometryOK && renderLighting(frameScene, frameQuality);
             const bool bound = target.Begin();
-            const bool compositeOK = bound && lightingOK &&
-                (frameQuality.depthView
-                    ? presentation.Present(frameLighting.environmentAmbientTarget,
-                                           target, frameQuality, &diagnostic)
-                    : (presentation.CompositeHDR(gbuffer, frameLighting,
-                          FRayEffectOutputs{}, frameQuality, frameHDR, &diagnostic) &&
-                       presentation.Present(frameHDR, target, frameQuality,
-                                            &diagnostic)));
-            if (compositeOK)
+            const bool presentOK = bound && lightingOK &&
+                presentation.Present(*presentation.HDRResource(), target, frameQuality, 64, 64, &diagnostic);
+            if (presentOK)
                 glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, result.data());
             if (bound) target.End();
-            if (!compositeOK && !diagnostic.empty())
+            if (!presentOK && !diagnostic.empty())
                 std::fprintf(stderr, "%s\n", diagnostic.c_str());
-            return std::make_pair(compositeOK, result);
+            return std::make_pair(presentOK, result);
         };
 
         auto imageDifference = [](const std::vector<unsigned char>& a,
@@ -1411,32 +1427,23 @@ public:
                 probeScene, probeQuality, cache, gbuffer,
                 ContextGeneration(), &diagnostic);
             cache.ReleaseUnused();
-            FRasterLightingOutput split;
-            probe.valid = geometryOK && lighting.Render(
-                probeScene, probeQuality, gbuffer, ContextGeneration(), split, &diagnostic) &&
-                split.valid && split.environmentAmbientTarget.valid &&
-                split.directTarget.valid;
+            auto commands = lightingDevice.CreateCommandList();
+            auto& hdr = *presentation.HDRResource();
+            probe.valid = geometryOK && commands &&
+                lighting.Render(probeScene, probeQuality, gbuffer, hdr, lightingDevice, *commands,
+                                ERasterLightingStage::Indirect, &diagnostic);
             if (probe.valid)
             {
-                float pixel[4] = {};
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
-                glReadBuffer(GL_COLOR_ATTACHMENT0);
-                glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
-                probe.environmentAmbient = glm::vec3(pixel[0], pixel[1], pixel[2]);
-                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
-                probe.cornerEnvironmentAmbient = glm::vec4(
-                    pixel[0], pixel[1], pixel[2], pixel[3]);
-                glReadBuffer(GL_COLOR_ATTACHMENT1);
-                glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
-                probe.unshadowedDirect = glm::vec3(pixel[0], pixel[1], pixel[2]);
-                glReadPixels(0, 0, 1, 1, GL_RGBA, GL_FLOAT, pixel);
-                probe.cornerUnshadowedDirect = glm::vec4(
-                    pixel[0], pixel[1], pixel[2], pixel[3]);
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
-                glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Emissive)));
-                glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, pixel);
-                probe.emissive = glm::vec3(pixel[0], pixel[1], pixel[2]);
-                glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+                const auto indirectCenter = TestReadHDRPixel(hdr, 32, 32);
+                probe.cornerEnvironmentAmbient = TestReadHDRPixel(hdr, 0, 0);
+                const auto emissive = TestReadHDRPixel(
+                    *gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive), 32, 32);
+                probe.emissive = glm::vec3(emissive);
+                probe.environmentAmbient = glm::vec3(indirectCenter) - probe.emissive;
+                probe.valid = lighting.Render(probeScene, probeQuality, gbuffer, hdr,
+                    lightingDevice, *commands, ERasterLightingStage::Direct, &diagnostic);
+                probe.unshadowedDirect = glm::vec3(TestReadHDRPixel(hdr, 32, 32) - indirectCenter);
+                probe.cornerUnshadowedDirect = TestReadHDRPixel(hdr, 0, 0) - probe.cornerEnvironmentAmbient;
             }
             return probe;
         };
@@ -1495,19 +1502,10 @@ public:
               ambientEmissive.environmentAmbient.r < 0.2f &&
               ambientEmissive.emissive.r > 0.19f &&
               glm::length(ambientEmissive.unshadowedDirect) < 0.001f);
-        check("uncovered raster MRT keeps sky/ambient, neutral direct RGB, and direct alpha one",
+        check("light pass preserves background sky RGB and alpha",
               ambientEmissive.cornerEnvironmentAmbient.r > 0.0f &&
-              glm::length(glm::vec3(ambientEmissive.cornerUnshadowedDirect)) < 0.001f &&
-              std::fabs(ambientEmissive.cornerUnshadowedDirect.a - 1.0f) < 0.001f);
-        std::printf("visual-probe uncovered-mrt ambient=(%.6f,%.6f,%.6f,%.6f) direct=(%.6f,%.6f,%.6f,%.6f)\n",
-            ambientEmissive.cornerEnvironmentAmbient.r,
-            ambientEmissive.cornerEnvironmentAmbient.g,
-            ambientEmissive.cornerEnvironmentAmbient.b,
-            ambientEmissive.cornerEnvironmentAmbient.a,
-            ambientEmissive.cornerUnshadowedDirect.r,
-            ambientEmissive.cornerUnshadowedDirect.g,
-            ambientEmissive.cornerUnshadowedDirect.b,
-            ambientEmissive.cornerUnshadowedDirect.a);
+              std::fabs(ambientEmissive.cornerEnvironmentAmbient.a - 1.0f) < 0.001f &&
+              glm::length(ambientEmissive.cornerUnshadowedDirect) < 0.001f);
 
         FRenderScene hdrScene = distanceScene;
         hdrScene.meshes.front().materialOverride->emissive = glm::vec3(2.0f);
@@ -1909,13 +1907,10 @@ public:
         gouraudHDRIScene.meshes.front().shadingModel = ERenderShadingModel::Gouraud;
         const auto gouraudHDRIFrame = renderFrame(gouraudHDRIScene, quality);
         float gouraudPrecomputed[4] = {};
-        float gouraudLit[4] = {};
+        const auto gouraudLit = TestReadHDRPixel(*presentation.HDRResource(), 32, 32);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PrecomputedLighting)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudPrecomputed);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestLightingFramebuffer(lighting));
-        glReadBuffer(GL_COLOR_ATTACHMENT0);
-        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudLit);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         FRenderScene phongHDRIScene = ambientOnlyScene;
         phongHDRIScene.meshes.front().shadingModel = ERenderShadingModel::Phong;
@@ -1963,11 +1958,6 @@ public:
         std::remove(replacementHDR);
         scene.environment.skyPath.clear();
 
-        const std::uint64_t lightingRevision = lighting.ResourceRevision();
-        const unsigned environmentAmbientBeforeFailedResize =
-            lighting.EnvironmentAmbientTexture();
-        const unsigned unshadowedDirectBeforeFailedResize =
-            lighting.DirectTexture();
         GLint maximumTextureSize = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
         {
@@ -1993,48 +1983,6 @@ public:
                   rejected && oversizedRenderer.Stats().primaryResourceAllocations == allocationsBefore);
             oversizedRenderer.Shutdown();
         }
-        check("failed lighting resize preserves both committed HDR targets",
-              !lighting.Resize(maximumTextureSize + 1, 48, ContextGeneration(),
-                               &diagnostic) &&
-              lighting.EnvironmentAmbientTexture() ==
-                  environmentAmbientBeforeFailedResize &&
-              lighting.DirectTexture() ==
-                  unshadowedDirectBeforeFailedResize &&
-              lighting.Width() == 64 && lighting.Height() == 64 &&
-              lighting.ResourceRevision() == lightingRevision &&
-              lighting.OwnedTextureCount() == 2u);
-        check("lighting output resizes 64 to 80x48",
-              lighting.Resize(80, 48, ContextGeneration(), &diagnostic) &&
-              lighting.Width() == 80 && lighting.Height() == 48 &&
-              lighting.OwnedTextureCount() == 2u);
-        check("lighting output resizes back and idempotently reuses",
-              lighting.Resize(64, 64, ContextGeneration(), &diagnostic) &&
-              lighting.ResourceRevision() == lightingRevision + 2u &&
-              lighting.Resize(64, 64, ContextGeneration(), &diagnostic) &&
-              lighting.ResourceRevision() == lightingRevision + 2u);
-        const auto releasesBeforeStages = lighting.Stats().releasedResources;
-        lighting.ReleaseOutputs();
-        check("RT-off releases both combined lighting outputs",
-              lighting.OwnedTextureCount() == 0 && lighting.Width() == 0 && lighting.Height() == 0 &&
-              lighting.Stats().releasedResources == releasesBeforeStages + 2);
-        auto stageCommands = lightingDevice.CreateCommandList();
-        FRasterLightingOutput stageOutput;
-        const bool indirectOK = stageCommands && lighting.Render(scene, quality, gbuffer, ContextGeneration(), stageOutput,
-            lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Indirect, presentation.HDRResource());
-        check("indirect stage allocates no combined outputs and reports none valid",
-              indirectOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
-              !stageOutput.environmentAmbientTarget.valid && !stageOutput.directTarget.valid && !stageOutput.emissiveTarget.valid);
-        const bool directOK = stageCommands && lighting.Render(scene, quality, gbuffer, ContextGeneration(), stageOutput,
-            lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Direct, presentation.HDRResource());
-        check("direct stage allocates no combined outputs and reports none valid",
-              directOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
-              !stageOutput.environmentAmbientTarget.valid && !stageOutput.directTarget.valid && !stageOutput.emissiveTarget.valid);
-        stageCommands.reset();
-        FRasterLightingOutput restoredCombined;
-        check("RT-on combined lighting recreates both outputs",
-              lighting.Render(scene, quality, gbuffer, ContextGeneration(), restoredCombined, &diagnostic) &&
-              lighting.OwnedTextureCount() == 2 && restoredCombined.valid &&
-              restoredCombined.environmentAmbientTarget.valid && restoredCombined.directTarget.valid && restoredCombined.emissiveTarget.valid);
         const std::uint64_t presentationRevision = presentation.ResourceRevision();
         const unsigned committedHDR = presentation.HDRTexture();
         check("failed HDR resize preserves the committed target",
@@ -2418,7 +2366,7 @@ public:
             check("normal renderer keeps CPU work at zero and schedules one ray backend call",
                   normalStats.hardwareGBufferPasses == 3u &&
                   normalStats.rasterLightingPasses == 3u &&
-                  normalStats.compositePasses == 3u &&
+                  normalStats.presentPasses == 3u &&
                   normalStats.rayResourceAllocations > 0u &&
                   normalStats.rayBackendCalls == 1u &&
                   normalStats.cpuFramebufferGenerations == 0u &&
@@ -2652,6 +2600,7 @@ public:
         cubeMaterial.ks = glm::vec3(0.8f);
         cubeMaterial.km = glm::vec3(0.8f);
         cubeMaterial.shininess = 48.0f;
+        cubeMaterial.emissive = glm::vec3(0.10f, 0.15f, 0.05f);
         Material planeMaterial;
         planeMaterial.kd = glm::vec3(0.25f, 0.55f, 0.25f);
 
@@ -2879,10 +2828,7 @@ public:
         const bool geometry = prepared && rasterizer.RenderGeometry(
             scene, quality, meshCache, gbuffer, ContextGeneration(), &diagnostic);
         meshCache.ReleaseUnused();
-        FRasterLightingOutput lit;
-        const bool litOK = geometry && lighting.Render(scene, quality, gbuffer,
-            ContextGeneration(), lit, &diagnostic);
-        check("ray-effects scene has hardware primary visibility", litOK);
+        check("ray-effects scene has hardware primary visibility", geometry);
         std::vector<float> primaryCoverageBefore(64u * 64u * 4u);
         std::vector<float> primaryDepthBefore(64u * 64u);
         std::vector<std::uint32_t> primaryIdentityBefore(64u * 64u * 4u);
@@ -2901,30 +2847,33 @@ public:
 
         FRenderTarget target = FRenderTarget::DefaultFramebuffer(
             64, 64, ContextGeneration());
-        auto composite = [&](const FRayEffectOutputs& effects)
+        auto renderLighting = [&](const FRenderScene& frameScene, const FRayEffectOutputs& effects) {
+            return presentation.HDRResource() && TestRenderLighting(lighting, lightingDevice,
+                frameScene, quality, gbuffer, *presentation.HDRResource(), diagnostic, effects);
+        };
+        auto captureLighting = [&](const FRayEffectOutputs& effects)
         {
             std::vector<unsigned char> pixels(64u * 64u * 3u);
-            FRenderOutputView output;
+            const bool lit = renderLighting(scene, effects);
             const bool bound = target.Begin();
-            const bool okay = bound && presentation.CompositeHDR(
-                gbuffer, lit, effects, quality, output, &diagnostic) &&
-                presentation.Present(output, target, quality, &diagnostic);
+            const bool okay = bound && lit &&
+                presentation.Present(*presentation.HDRResource(), target, quality, 64, 64, &diagnostic);
             if (!okay && !diagnostic.empty())
-                std::fprintf(stderr, "ray composite: %s\n", diagnostic.c_str());
+                std::fprintf(stderr, "ray lighting: %s\n", diagnostic.c_str());
             if (okay) glReadPixels(0, 0, 64, 64, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
             if (bound) target.End();
             return std::make_pair(okay, pixels);
         };
-        const auto rasterOnlyA = composite({});
-        const auto rasterOnlyB = composite({});
+        const auto rasterOnlyA = captureLighting({});
+        const auto rasterOnlyB = captureLighting({});
         check("RT off preserves raster-only bytes", rasterOnlyA.first &&
               rasterOnlyB.first && rasterOnlyA.second == rasterOnlyB.second &&
               rays.Stats().resourceAllocations == 0 && rays.Stats().renderCalls == 0);
         FRayEffectOutputs unusedShadowMask;
         unusedShadowMask.shadowMaskTarget =
             FRenderOutputView{999999u, 1, 1, true};
-        const auto invalidShadowFallback = composite(unusedShadowMask);
-        check("Composite ignores a shadow mask and preserves the lighting pass direct bytes",
+        const auto invalidShadowFallback = captureLighting(unusedShadowMask);
+        check("an invalid shadow mask preserves raster-only lighting",
               invalidShadowFallback.first &&
               invalidShadowFallback.second == rasterOnlyA.second);
 
@@ -2942,75 +2891,51 @@ public:
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             return texture;
         };
+        const glm::vec3 giRadiance(0.08f, 0.04f, 0.12f);
+        const glm::vec3 opticalRGB(0.03f, 0.06f, 0.09f);
         const GLuint controlledTextures[] = {
-            constantHDRTexture(glm::vec4(0.20f, 0.30f, 0.40f, 1.0f)),
-            constantHDRTexture(glm::vec4(0.60f, 0.40f, 0.20f, 1.0f)),
-            constantHDRTexture(glm::vec4(0.10f, 0.15f, 0.05f, 1.0f)),
-            constantHDRTexture(glm::vec4(0.08f, 0.04f, 0.12f, 1.0f)),
-            constantHDRTexture(glm::vec4(0.03f, 0.06f, 0.09f, 0.5f)),
+            constantHDRTexture(glm::vec4(giRadiance, 1.0f)),
+            constantHDRTexture(glm::vec4(opticalRGB, 0.5f)),
             constantHDRTexture(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f)),
         };
-        FRasterLightingOutput controlledRaster;
-        {
-            FOpenGLDevice permutationDevice(ContextGeneration());
-            std::string permutationDiagnostic;
-            auto* map = permutationDevice.GlobalShaderMap();
-            const bool ready = map && map->Init(permutationDevice, permutationDiagnostic);
-            TShaderRef<FCompositeShader> off(*map, 0), on(*map, 1), invalid(*map, 2);
-            check("composite GI permutations compile with per-variant reflection",
-                  ready && off && on && !invalid &&
-                  off.Pipeline().NativeHandle() != on.Pipeline().NativeHandle() &&
-                  off.Pipeline().UniformLocation("uGIRadiance") < 0 &&
-                  on.Pipeline().UniformLocation("uGIRadiance") >= 0 &&
-                  !FCompositeShader::StaticType().shouldCompilePermutation(2));
-        }
-        controlledRaster.valid = true;
-        controlledRaster.environmentAmbientTarget = {controlledTextures[0], 64, 64, true};
-        controlledRaster.directTarget = {controlledTextures[1], 64, 64, true};
-        controlledRaster.emissiveTarget = {controlledTextures[2], 64, 64, true};
         FRayEffectOutputs controlledEffects;
-        controlledEffects.globalIlluminationTarget = FRenderOutputView{
-            controlledTextures[3], 64, 64, true};
-        controlledEffects.opticalContributionTarget = FRenderOutputView{
-            controlledTextures[4], 64, 64, true};
-        auto compositeLinearCenter = [&](const FRayEffectOutputs& effects)
+        controlledEffects.globalIlluminationTarget = FRenderOutputView{controlledTextures[0], 64, 64, true};
+        controlledEffects.opticalContributionTarget = FRenderOutputView{controlledTextures[1], 64, 64, true};
+        auto linearCenter = [&](const FRayEffectOutputs& effects)
         {
-            FRenderOutputView output;
-            std::vector<float> pixels(64u * 64u * 4u, 0.0f);
-            const bool okay = presentation.CompositeHDR(gbuffer, controlledRaster,
-                effects, quality, output, &diagnostic);
-            if (okay)
-            {
-                glBindTexture(GL_TEXTURE_2D, presentation.HDRTexture());
-                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, pixels.data());
-                glBindTexture(GL_TEXTURE_2D, 0);
-            }
-            const std::size_t center = (32u * 64u + 32u) * 4u;
-            return std::make_pair(okay, glm::vec3(
-                pixels[center], pixels[center + 1u], pixels[center + 2u]));
+            const bool okay = renderLighting(scene, effects);
+            return std::make_pair(okay, TestReadHDRPixel(*presentation.HDRResource(), 32, 32));
         };
-        const auto directVisible = compositeLinearCenter(controlledEffects);
-        controlledRaster.directTarget = FRenderOutputView{
-            controlledTextures[5], 64, 64, true};
-        const auto directFullyShadowed = compositeLinearCenter(controlledEffects);
-        const glm::vec3 ambient(0.20f, 0.30f, 0.40f);
-        const glm::vec3 direct(0.60f, 0.40f, 0.20f);
-        const glm::vec3 emissive(0.10f, 0.15f, 0.05f);
-        const glm::vec3 invariantGI(0.08f, 0.04f, 0.12f);
-        const glm::vec3 opticalRGB(0.03f, 0.06f, 0.09f);
-        const glm::vec3 expectedInvariant = emissive + 0.5f * invariantGI + opticalRGB;
-        check("GI permutation excludes ambient and shadow changes only direct RGB",
+        const auto directVisible = linearCenter(controlledEffects);
+        controlledEffects.shadowMaskTarget = FRenderOutputView{controlledTextures[2], 64, 64, true};
+        const auto directFullyShadowed = linearCenter(controlledEffects);
+        const auto emissive = glm::vec3(TestReadHDRPixel(
+            *gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive), 32, 32));
+        const auto nearRGB = [](glm::vec3 a, glm::vec3 b) { return glm::length(a - b) < 0.002f; };
+        check("GI replaces ambient, while optics weight the lighting and preserve emissive and alpha",
+              directFullyShadowed.first && glm::length(emissive) > 0.1f &&
+              nearRGB(glm::vec3(directFullyShadowed.second), emissive + 0.5f * giRadiance + opticalRGB) &&
+              directFullyShadowed.second.a == 1.0f);
+        check("ray visibility changes only direct lighting",
               directVisible.first && directFullyShadowed.first &&
-              glm::all(glm::lessThan(glm::abs(directFullyShadowed.second -
-                  expectedInvariant), glm::vec3(0.002f))) &&
-              glm::all(glm::lessThan(glm::abs((directVisible.second -
-                  directFullyShadowed.second) - 0.5f * direct), glm::vec3(0.002f))));
-        controlledEffects.globalIlluminationTarget = FRenderOutputView{999999u, 1, 1, true};
-        const auto invalidGI = compositeLinearCenter(controlledEffects);
-        const glm::vec3 expectedNoGI = emissive + 0.5f * ambient + opticalRGB;
-        check("invalid GI target selects ambient permutation", invalidGI.first &&
-              glm::all(glm::lessThan(glm::abs(invalidGI.second - expectedNoGI), glm::vec3(0.002f))));
-        glDeleteTextures(6, controlledTextures);
+              glm::length(glm::vec3(directVisible.second - directFullyShadowed.second)) > 0.001f);
+        FRHITextureDesc invalidGI;
+        invalidGI.width = invalidGI.height = 1;
+        invalidGI.format = ERHIPixelFormat::RGBA16F;
+        auto wrongSize = lightingDevice.CreateTexture(invalidGI);
+        controlledEffects.globalIlluminationTarget.reset();
+        const auto noGI = linearCenter(controlledEffects);
+        controlledEffects.globalIlluminationResource = wrongSize.get();
+        const auto failedGI = linearCenter(controlledEffects);
+        check("invalid GI falls back to the same environment ambient",
+              wrongSize && failedGI.first && noGI.first && failedGI.second == noGI.second);
+        controlledEffects.opticalContributionTarget = FRenderOutputView{controlledTextures[1], 1, 1, true};
+        const auto invalidOptics = linearCenter(controlledEffects);
+        controlledEffects.opticalContributionTarget.reset();
+        const auto noOptics = linearCenter(controlledEffects);
+        check("invalid optics leave the HDR destination unchanged",
+              invalidOptics.first && noOptics.first && invalidOptics.second == noOptics.second);
+        glDeleteTextures(3, controlledTextures);
 
         auto execute = [&](bool shadows, bool gi, bool reflections,
                            FRayEffectOutputs& outputs)
@@ -3194,10 +3119,8 @@ public:
         const bool matteGeometry = rasterizer.RenderGeometry(scene, quality, meshCache,
             gbuffer, ContextGeneration(), &diagnostic);
         meshCache.ReleaseUnused();
-        const bool matteLit = matteGeometry && lighting.Render(scene, quality, gbuffer,
-            ContextGeneration(), lit, &diagnostic);
         FRayEffectOutputs matteReflection;
-        const bool matteReflectionOK = matteLit &&
+        const bool matteReflectionOK = matteGeometry &&
             execute(false, false, true, matteReflection);
         std::fill(reflectionPixels.begin(), reflectionPixels.end(), 0.0f);
         if (matteReflectionOK && matteReflection.opticalContributionTarget)
@@ -3220,17 +3143,15 @@ public:
         const bool restoredGeometry = rasterizer.RenderGeometry(scene, quality, meshCache,
             gbuffer, ContextGeneration(), &diagnostic);
         meshCache.ReleaseUnused();
-        const bool restoredLit = restoredGeometry && lighting.Render(scene, quality, gbuffer,
-            ContextGeneration(), lit, &diagnostic);
 
         FRayEffectOutputs all;
-        const bool allOK = restoredLit && execute(true, true, true, all);
+        const bool allOK = restoredGeometry && execute(true, true, true, all);
         const GLenum rayRestoreError = glGetError();
-        const auto combined = composite(all);
+        const auto combined = captureLighting(all);
         check("all effects share one backend draw", allOK && rayRestoreError == GL_NO_ERROR &&
               all.shadowMaskTarget && all.globalIlluminationTarget &&
               all.opticalContributionTarget && rays.OwnedOutputTextureCount() == 3u);
-        check("all effect targets composite", combined.first);
+        check("all effect targets contribute to SceneColorHDR", combined.first);
 
         // The optional Compute path consumes the exact same immutable
         // hardware-primary inputs and packed scene. Float16 outputs can differ
@@ -3324,7 +3245,7 @@ public:
                 true, true, true, computeAll);
             // Exercise the production texture-fetch barrier before any
             // test-only CPU texture-transfer barrier is issued.
-            const auto computeComposite = composite(computeAll);
+            const auto computeLighting = captureLighting(computeAll);
             const std::vector<float> gl43AllShadow = readComputeTarget(
                 computeAll.shadowMaskTarget, GL_RGBA, 4);
             const std::vector<float> gl43AllGI = readComputeTarget(
@@ -3360,14 +3281,14 @@ public:
                   computeRays.Stats().rayDispatches == 4u &&
                   computeRays.Stats().memoryBarriers == 4u &&
                   glGetError() == GL_NO_ERROR);
-            bool compositeNear = computeComposite.second.size() == combined.second.size();
-            for (std::size_t i = 0; compositeNear &&
-                 i < computeComposite.second.size(); ++i)
-                compositeNear = std::abs(int(computeComposite.second[i]) -
+            bool lightingNear = computeLighting.second.size() == combined.second.size();
+            for (std::size_t i = 0; lightingNear &&
+                 i < computeLighting.second.size(); ++i)
+                lightingNear = std::abs(int(computeLighting.second[i]) -
                                          int(combined.second[i])) <= 8;
             check("GL43 outputs are sampled by the compositor",
-                  computeComposite.first && compositeNear &&
-                  computeComposite.second != rasterOnlyA.second);
+                  computeLighting.first && lightingNear &&
+                  computeLighting.second != rasterOnlyA.second);
             computeRays.Shutdown();
         }
         check("primary G-buffer identity remains unchanged",
@@ -3782,15 +3703,15 @@ public:
                 auto mask=lightingDevice.CreateTexture(desc);
                 auto commands=lightingDevice.CreateCommandList();
                 FPointShadowParameters shadowParams; shadowParams.uShadowLightIndex=lightIndex;
-                FRasterLightingOutput output;
-                if (!ready || !mask || !commands || !pass.Render(lights,controlledQuality,controlledGBuffer,
-                        ContextGeneration(),output,lightingDevice,*commands,&diagnostic,&shadowParams,
-                        ERasterLightingStage::Combined,nullptr,mask.get())) return false;
+                auto hdr = TestHDRTarget(lightingDevice, 1, 1);
+                if (!ready || !mask || !commands || !hdr ||
+                    !pass.Render(lights, controlledQuality, controlledGBuffer, *hdr, lightingDevice,
+                        *commands, ERasterLightingStage::Indirect, &diagnostic) ||
+                    !pass.Render(lights, controlledQuality, controlledGBuffer, *hdr, lightingDevice,
+                        *commands, ERasterLightingStage::Direct, &diagnostic, &shadowParams, mask.get()))
+                    return false;
                 commands.reset();
-                glm::vec4 pixel;
-                glBindTexture(GL_TEXTURE_2D,pass.DirectTexture());
-                glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_FLOAT,&pixel[0]);
-                glBindTexture(GL_TEXTURE_2D,0);
+                const auto pixel = TestReadHDRPixel(*hdr, 0, 0);
                 return glm::length(glm::vec3(pixel)-expected)<0.002f;
             };
             const unsigned char rasterMask=51;
@@ -5174,8 +5095,9 @@ public:
                           geometryOkay && std::fabs(centerAlbedo[0] - textured.kd.x * texel) < .002f &&
                           std::fabs(centerAlbedo[1] - textured.kd.y * texel) < .002f);
                     hostile.Set();
-                    FRasterLightingOutput uploadLit;
-                    const bool litOkay = uploadLighting.Render(uploadScene, quality, uploadGBuffer, ContextGeneration(), uploadLit, &diagnostic);
+                    auto uploadSceneColor = TestHDRTarget(uploadLightingDevice, width, uploadGBuffer.Height());
+                    const bool litOkay = uploadSceneColor && TestRenderLighting(uploadLighting, uploadLightingDevice,
+                        uploadScene, quality, uploadGBuffer, *uploadSceneColor, diagnostic);
                     check("lighting allocation/resize preserves caller unit 12 and unpack state", litOkay && hostile.Preserved() && hostile.NoError());
                     FRayEffectInputs uploadInputs = retryInputs;
                     uploadInputs.scene = &uploadScene; uploadInputs.gbuffer = &uploadGBuffer;
@@ -5205,8 +5127,8 @@ public:
                 hostile.Set();
                 GLint maxSize = 0; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
                 const bool invalidGB = !uploadGBuffer.Resize(maxSize + 1, 64, ContextGeneration());
-                const bool invalidLighting = !uploadLighting.Resize(maxSize + 1, 64, ContextGeneration(), &diagnostic);
-                check("G-buffer/lighting rejected resize preserves hostile state", invalidGB && invalidLighting && hostile.Preserved() && hostile.NoError());
+                const bool invalidSceneColor = !TestHDRTarget(uploadLightingDevice, maxSize + 1, 64);
+                check("G-buffer/SceneColor rejected allocation preserves hostile state", invalidGB && invalidSceneColor && hostile.Preserved() && hostile.NoError());
                 bindSeparate();
                 const bool invalidTarget = !nested.Resize(maxSize + 1, 64, ContextGeneration());
                 check("target failed GL allocation restores unpack and separate READ/DRAW",
@@ -6263,10 +6185,7 @@ public:
                         converged.geometryUploads == warm.geometryUploads &&
                         converged.geometryReuploads == warm.geometryReuploads &&
                         converged.gbufferResourceRevision == warm.gbufferResourceRevision &&
-                        converged.rasterOutputAllocations == warm.rasterOutputAllocations &&
                         converged.environmentTextureUploads == warm.environmentTextureUploads &&
-                        converged.rasterResourceRevision == warm.rasterResourceRevision &&
-                        converged.rasterResourceIdentity == warm.rasterResourceIdentity &&
                         converged.presentationResourceAllocations == warm.presentationResourceAllocations &&
                         converged.presentationReleasedResources == warm.presentationReleasedResources &&
                         converged.presentationResourceRevision == warm.presentationResourceRevision &&
@@ -6299,8 +6218,7 @@ public:
                         const auto stable = render();
                         check(stable.geometryUploads == 1 && stable.geometryReuploads == 1 &&
                             stable.residentGeometryResources == 1 && stable.liveGBufferTextures == 9 &&
-                            stable.liveGBufferFramebuffers == 1 && stable.liveRasterOutputTextures == 2 &&
-                            stable.liveRasterFramebuffers == 1 && stable.liveMaterialTextures == 1 &&
+                            stable.liveGBufferFramebuffers == 1 && stable.liveMaterialTextures == 1 &&
                             stable.liveHybridHDRTextures == 1 && stable.liveHybridFramebuffers == 1 &&
                             stable.liveEnvironmentTextures == 1 &&
                             stable.liveRayOutputTextures == 3 && stable.liveRayBLAS == 1 &&
@@ -6327,8 +6245,6 @@ public:
             selection = SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             const auto beforeOff = renderer.Stats();
             const auto off = render();
-            check(off.liveRasterOutputTextures == 0 && off.liveRasterFramebuffers == 0,
-                "RT-off frame retains no combined lighting outputs");
             check(off.rayFactoryCalls == beforeOff.rayFactoryCalls &&
                 off.rayResourceAllocations == beforeOff.rayResourceAllocations &&
                 off.rayReleasedResources == beforeOff.rayReleasedResources &&
@@ -6351,8 +6267,7 @@ public:
                     closed.reconstructionReleasedResources,
                 "renderer releases every reconstruction allocation");
             check(closed.residentGeometryResources == 0 && closed.liveGBufferTextures == 0 &&
-                closed.liveGBufferFramebuffers == 0 && closed.liveRasterOutputTextures == 0 &&
-                closed.liveRasterFramebuffers == 0 && closed.liveMaterialTextures == 0 &&
+                closed.liveGBufferFramebuffers == 0 && closed.liveMaterialTextures == 0 &&
                 closed.liveHybridHDRTextures == 0 && closed.liveHybridFramebuffers == 0 &&
                 closed.liveEnvironmentTextures == 0 && closed.liveRayOutputTextures == 0 &&
                 closed.liveRayBLAS == 0 && closed.liveReconstructionTextures == 0 &&
@@ -6410,7 +6325,11 @@ public:
             check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
                 first.instanceBufferUploads==3,
                 "point shadow cube draws six faces without changing BasePass or upload counts");
-            features.rayTracing=true; features.rayTracedShadows=true; features.rayTracedGI=false; features.rayTracedReflections=false;
+            const auto rasterPixel = TestReadHDRPixel(*target.ColorResource(), 32, 32);
+            features.rayTracing = true;
+            features.rayTracedShadows = true;
+            features.rayTracedGI = true;
+            features.rayTracedReflections = true;
             const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto healthy=renderer.Stats();
             const bool compute=backend.selected==ERayBackendKind::OpenGLCompute;
@@ -6431,8 +6350,9 @@ public:
             check(*failing.result && failedFrame.rayBackendCalls==healthy.rayBackendCalls+1 &&
                 failedFrame.backendReason.find("has no vertices")!=std::string::npos &&
                 failedFrame.shadowDrawCalls==healthy.shadowDrawCalls+6 && failedFrame.geometryUploads==healthy.geometryUploads &&
-                failedFrame.compositePasses==healthy.compositePasses+1,
-                "ray render failure draws six fallback faces and presents in the same frame");
+                failedFrame.presentPasses==healthy.presentPasses+1 &&
+                TestReadHDRPixel(*target.ColorResource(), 32, 32) == rasterPixel,
+                "ray render failure restores raster shadows and ambient in the same frame");
             const bool retry=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto recovered=renderer.Stats();
             check(retry && recovered.shadowDrawCalls==failedFrame.shadowDrawCalls &&
@@ -6508,7 +6428,7 @@ public:
         const auto stats = RendererStats();
         const auto outsideUI = ViewportCallsOutsideUI(), insideUI = ViewportCallsInsideUI();
         OnShutdown();
-        const bool ok = outsideUI > 0 && insideUI == 0 && stats.hardwareDrawCalls > 0 && stats.compositePasses > 0 &&
+        const bool ok = outsideUI > 0 && insideUI == 0 && stats.hardwareDrawCalls > 0 && stats.presentPasses > 0 &&
             stats.outputWidth > 0 && stats.outputHeight > 0 &&
             stats.internalWidth == stats.outputWidth * ssaa &&
             stats.internalHeight == stats.outputHeight * ssaa &&
@@ -6517,7 +6437,7 @@ public:
         std::printf("[%s] production Editor Render -> FEditorViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
-            stats.compositePasses);
+            stats.presentPasses);
         std::printf("[Editor viewport calls] outside UI=%llu inside UI=%llu\n", outsideUI, insideUI);
         return ok ? 0 : 1;
     }
@@ -6545,7 +6465,7 @@ public:
         OnShutdown();
         DetachRenderScene();
         delete world_; world_ = nullptr;
-        const bool ok = stats.hardwareDrawCalls == 3 && stats.compositePasses == 3 &&
+        const bool ok = stats.hardwareDrawCalls == 3 && stats.presentPasses == 3 &&
             stats.outputWidth == Width() && stats.outputHeight == Height() &&
             stats.internalWidth == Width() * ssaa &&
             stats.internalHeight == Height() * ssaa &&
@@ -6554,7 +6474,7 @@ public:
         std::printf("[%s] production Game Render -> FGameViewportClient -> FSceneRenderer RT=%d SSAA=%d output=%dx%d internal=%dx%d frames=%llu\n",
             ok ? "PASS" : "FAIL", int(rayTracing), ssaa, stats.outputWidth,
             stats.outputHeight, stats.internalWidth, stats.internalHeight,
-            stats.compositePasses);
+            stats.presentPasses);
         return ok ? 0 : 1;
     }
 };
@@ -6908,7 +6828,6 @@ static int RunRenderThreadSelfTest()
         on.shutdownStats.liveRayOutputTextures == 0 && on.shutdownStats.liveRayBLAS == 0 &&
         on.shutdownStats.liveGBufferTextures == 0 && on.shutdownStats.liveGBufferFramebuffers == 0 &&
         on.shutdownStats.liveMaterialTextures == 0 && on.shutdownStats.liveEnvironmentTextures == 0 &&
-        on.shutdownStats.liveRasterOutputTextures == 0 && on.shutdownStats.liveRasterFramebuffers == 0 &&
         on.shutdownStats.liveHybridHDRTextures == 0 && on.shutdownStats.liveHybridFramebuffers == 0 &&
         on.shutdownStats.liveReconstructionTextures == 0 && on.shutdownStats.liveReconstructionFramebuffers == 0;
     const bool edits = off.materialApplied && on.materialApplied && off.geometryApplied && on.geometryApplied &&
@@ -8014,7 +7933,7 @@ static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, 
         const bool deferred = model == ERenderShadingModel::Phong;
         const std::string name = deferred ? "grid-phong" : "grid-flat";
         const auto rasterPasses = editor.RendererStats().rasterLightingPasses;
-        const auto presentations = editor.RendererStats().compositePasses;
+        const auto presentations = editor.RendererStats().presentPasses;
 
         FEditorDeletionTestAccess::ConfigureGridComparison(editor, model, false);
         loop.Tick();
@@ -8024,7 +7943,7 @@ static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, 
         int onWidth = 0, onHeight = 0;
         const auto on = capture(name + "-on", onWidth, onHeight);
         if ((editor.RendererStats().rasterLightingPasses > rasterPasses) != deferred ||
-            editor.RendererStats().compositePasses < presentations + 2)
+            editor.RendererStats().presentPasses < presentations + 2)
             throw std::runtime_error(name + " did not present via the expected renderer");
 
         int x = 0, y = 0, w = 0, h = 0;

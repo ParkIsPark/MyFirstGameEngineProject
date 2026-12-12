@@ -85,31 +85,33 @@ struct FLightingShader {
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         FRHITexture* uShadowMask{};
+        FRHITexture* uGIRadiance{};
         int uShadowMaskMode{};
         FPointShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
 template<> struct TShaderPermutationDomain<FLightingShader> {
-    static std::vector<const char*> Dimensions() { return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT", "LIGHT_STAGE_SHADOW_PROJECTION"}; }
-    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 3 || id == 4; }
-    static std::vector<FShaderParameterField> Fields(std::uint32_t) { return FLightingShader::Fields(); }
+    static constexpr std::uint32_t IndirectWithGI = 9;
+    static std::vector<const char*> Dimensions() {
+        return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT", "LIGHT_STAGE_SHADOW_PROJECTION", "GI_ON"};
+    }
+    static bool ShouldCompilePermutation(std::uint32_t id) {
+        return id == 1 || id == 2 || id == 4 || id == IndirectWithGI;
+    }
+    static std::vector<FShaderParameterField> Fields(std::uint32_t id);
     static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {
-        if (id != 0) desc.colorFormats = {id == 4 ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA16F};
+        if (id == 4) desc.colorFormats = {ERHIPixelFormat::R8};
         if (id == 2) desc.blendMode = ERHIBlendMode::Additive;
     }
 };
-struct FCompositeShader {
+struct FReflectionShader {
     struct FParameters {
         FRHITexture* uPositionCoverage{};
-        FRHITexture* uEnvironmentAmbient{};
-        FRHITexture* uSelectedDirect{};
-        FRHITexture* uGIRadiance{};
-        FRHITexture* uOpticalContribution{};
         FRHITexture* uEmissive{};
-        int uHasOpticalContribution{};
+        FRHITexture* uOpticalContribution{};
     };
-    DECLARE_GLOBAL_SHADER(FCompositeShader)
+    DECLARE_GLOBAL_SHADER(FReflectionShader)
 };
 struct FPresentShader {
     struct FParameters {
@@ -118,12 +120,6 @@ struct FPresentShader {
         int uDepthView{};
     };
     DECLARE_GLOBAL_SHADER(FPresentShader)
-};
-template<> struct TShaderPermutationDomain<FCompositeShader> {
-    static std::vector<const char*> Dimensions() { return {"GI_ON"}; }
-    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 2; }
-    static std::vector<FShaderParameterField> Fields(std::uint32_t id);
-    static void Configure(std::uint32_t, FRHIGraphicsPipelineDesc&) {}
 };
 struct FForwardShader {
     struct FParameters {

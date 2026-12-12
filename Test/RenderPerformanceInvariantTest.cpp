@@ -135,7 +135,8 @@ static void CheckFinalRendererSourceInvariants()
     const std::string rhiStateCpp = ReadSource("Engine/RHI/OpenGL/FOpenGLStateScope.cpp");
     const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
     const std::string rhiRestore = FunctionBody(rhiStateCpp, "void RestoreState(");
-    const std::string presentationDraw = FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,\n                                      FRenderTarget& outputTarget,\n                                      const FRenderQuality& quality,\n                                      int expectedWidth");
+    const std::string presentationDraw = FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(");
+    const std::string reflectionDraw = FunctionBody(lightingCpp, "bool URasterLightingPass::RenderReflections(");
     const std::string rhiCommandHeader = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.h");
     const std::string gl33Draw = FunctionBody(gl33Cpp,
         "bool UGL33RayTracingBackend::RenderEffects(");
@@ -155,7 +156,7 @@ static void CheckFinalRendererSourceInvariants()
         rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
         rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
         lightingCpp.find("commands.SetPipeline(*shader->pipeline)") != std::string::npos &&
-        presentationCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
+        reflectionDraw.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("commands->SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
         rhiCommandHeader.find("FOpenGLStateScope state_") != std::string::npos &&
@@ -184,12 +185,10 @@ static void CheckFinalRendererSourceInvariants()
         CountText(gl33Cpp, "BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Cpp, "BuildRayEffectsComputeShader()") == 1,
         "each production shader initialization calls its one intended shared-lighting builder");
-    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(const FRenderScene& scene,\n                                 const FRenderQuality& quality,\n                                 const UHardwareGBuffer& gbuffer,\n                                 std::uint64_t contextGeneration,\n                                 FRasterLightingOutput& output,\n                                 FRHIDevice& device,");
-    const auto compositeRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::CompositeHDR(\n    const UHardwareGBuffer& gbuffer,\n    const FRasterLightingOutput& raster,\n    const FRayEffectOutputs& rayEffects,\n    const FRenderQuality& quality,\n    FRenderOutputView& hdrOutput,\n    FRHIDevice& device");
-    const auto presentRender=FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(");
+    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(");
     Require(lightingRender.find("GetOrCreatePipeline")==std::string::npos && lightingRender.find("UniformLocation")==std::string::npos &&
-        compositeRender.find("GetOrCreatePipeline")==std::string::npos && compositeRender.find("UniformLocation")==std::string::npos &&
-        presentRender.find("glGetUniformLocation")==std::string::npos,
+        reflectionDraw.find("GetOrCreatePipeline")==std::string::npos && reflectionDraw.find("UniformLocation")==std::string::npos &&
+        presentationDraw.find("glGetUniformLocation")==std::string::npos,
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
@@ -199,7 +198,7 @@ static void CheckFinalRendererSourceInvariants()
         std::find(registered.begin(),registered.end(),&FDepthShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FBaseShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FLightingShader::StaticType()) != registered.end() &&
-        std::find(registered.begin(),registered.end(),&FCompositeShader::StaticType()) != registered.end() &&
+        std::find(registered.begin(),registered.end(),&FReflectionShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FForwardShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FForwardBackgroundShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FEditorGridShader::StaticType()) != registered.end(),

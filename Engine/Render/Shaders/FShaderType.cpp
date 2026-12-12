@@ -19,7 +19,7 @@ void EnsureBuiltinShaderTypes() {
     (void)FPointShadowShader::StaticType();
     (void)FBaseShader::StaticType();
     (void)FLightingShader::StaticType();
-    (void)FCompositeShader::StaticType();
+    (void)FReflectionShader::StaticType();
     (void)FPresentShader::StaticType();
     (void)FForwardShader::StaticType();
     (void)FForwardBackgroundShader::StaticType();
@@ -49,8 +49,17 @@ std::vector<FShaderParameterField> FPointShadowShader::Fields() { using P=FParam
 IMPLEMENT_GLOBAL_SHADER(FPointShadowShader, PointShadow, Vertex)
 FRHIGraphicsPipelineDesc FDepthShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="HardwareDepth"; d.vertexSource=HardwareRasterShaders::Vertex; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthWrite=true; d.depthCompare=ERHIDepthCompare::Less; d.cullMode=ERHICullMode::Back; d.colorWriteMask.fill(0); return d; }
 FRHIGraphicsPipelineDesc FBaseShader::Description() { static const std::string g=SharedLightingShaderSource::BuildHardwareGeometryShader(); FRHIGraphicsPipelineDesc d; d.shaderName="HardwareRaster"; d.vertexSource=HardwareRasterShaders::Vertex; d.geometrySource=g.c_str(); d.fragmentSource=HardwareRasterShaders::Fragment; d.vertexLayout=MeshLayout(); d.instanceLayout=MeshInstanceLayout(); d.colorFormats={ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RGBA32F,ERHIPixelFormat::RG32UI,ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; d.depthTest=true; d.depthCompare=ERHIDepthCompare::Equal; d.cullMode=ERHICullMode::Back; return d; }
-FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.shaderName="RasterLighting"; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F,ERHIPixelFormat::RGBA16F}; return d; }
-FRHIGraphicsPipelineDesc FCompositeShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Composite"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::CompositeFragment; d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FLightingShader::Description() { static const std::string f=SharedLightingShaderSource::BuildRasterLightingFragmentShader(); FRHIGraphicsPipelineDesc d; d.shaderName="RasterLighting"; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=f.c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
+FRHIGraphicsPipelineDesc FReflectionShader::Description() {
+    FRHIGraphicsPipelineDesc desc;
+    desc.shaderName = "Reflection";
+    desc.vertexSource = RasterLightingShaders::FullscreenVertex;
+    desc.fragmentSource = RasterLightingShaders::ReflectionFragment;
+    desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    desc.blendMode = ERHIBlendMode::Optical;
+    desc.colorWriteMask[0] = 0x7; // RGB only; preserve destination alpha.
+    return desc;
+}
 FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment; d.colorFormats={ERHIPixelFormat::RGBA8}; return d; }
 std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameters; return {
     {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
@@ -103,27 +112,26 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},
     {"uPointLightSources",offsetof(P,uPointLightSources),EShaderParameterType::Vec3Array,16},
     {"uShadowMask",offsetof(P,uShadowMask),EShaderParameterType::Texture},
+    {"uGIRadiance",offsetof(P,uGIRadiance),EShaderParameterType::Texture},
     {"uShadowMaskMode",offsetof(P,uShadowMaskMode),EShaderParameterType::Int},
 }; AppendShadowFields(fields,offsetof(P,shadow)); return fields; }
 IMPLEMENT_GLOBAL_SHADER(FLightingShader, RasterLightingShaders, Graphics)
-std::vector<FShaderParameterField> FCompositeShader::Fields() { using P=FParameters; return {
-    {"uPositionCoverage",offsetof(P,uPositionCoverage),EShaderParameterType::Texture},
-    {"uEnvironmentAmbient",offsetof(P,uEnvironmentAmbient),EShaderParameterType::Texture},
-    {"uSelectedDirect",offsetof(P,uSelectedDirect),EShaderParameterType::Texture},
-    {"uGIRadiance",offsetof(P,uGIRadiance),EShaderParameterType::Texture},
-    {"uOpticalContribution",offsetof(P,uOpticalContribution),EShaderParameterType::Texture},
-    {"uEmissive",offsetof(P,uEmissive),EShaderParameterType::Texture},
-    {"uHasOpticalContribution",offsetof(P,uHasOpticalContribution),EShaderParameterType::Int},
-}; }
-IMPLEMENT_GLOBAL_SHADER(FCompositeShader, HybridPresentationShaders, Graphics)
-
-std::vector<FShaderParameterField> TShaderPermutationDomain<FCompositeShader>::Fields(std::uint32_t id) {
- auto fields = FCompositeShader::Fields();
- if ((id & 1u) == 0) fields.erase(std::remove_if(fields.begin(), fields.end(), [](const FShaderParameterField& field) {
-  return std::strcmp(field.name, "uGIRadiance") == 0;
- }), fields.end());
- return fields;
+std::vector<FShaderParameterField> TShaderPermutationDomain<FLightingShader>::Fields(std::uint32_t id) {
+    auto fields = FLightingShader::Fields();
+    if (id != IndirectWithGI) {
+        fields.erase(std::remove_if(fields.begin(), fields.end(), [](const FShaderParameterField& field) {
+            return std::strcmp(field.name, "uGIRadiance") == 0;
+        }), fields.end());
+    }
+    return fields;
 }
+
+std::vector<FShaderParameterField> FReflectionShader::Fields() { using P=FParameters; return {
+    {"uPositionCoverage",offsetof(P,uPositionCoverage),EShaderParameterType::Texture},
+    {"uEmissive",offsetof(P,uEmissive),EShaderParameterType::Texture},
+    {"uOpticalContribution",offsetof(P,uOpticalContribution),EShaderParameterType::Texture},
+}; }
+IMPLEMENT_GLOBAL_SHADER(FReflectionShader, RasterLightingShaders, Graphics)
 
 namespace {
 const char* ForwardSkyFunctions = R"GLSL(

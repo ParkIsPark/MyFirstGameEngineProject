@@ -85,7 +85,7 @@ struct FRHIVertexAttribute
     bool integer = false;
 };
 struct FRHIVertexLayout { std::vector<FRHIVertexAttribute> attributes; std::size_t stride = 0; };
-enum class ERHIBlendMode { None, AlphaBlend, Additive };
+enum class ERHIBlendMode { None, AlphaBlend, Additive, Optical };
 struct FRHIGraphicsPipelineDesc
 {
     std::uint32_t permutationId = 0;

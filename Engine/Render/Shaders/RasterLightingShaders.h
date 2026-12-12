@@ -14,13 +14,9 @@ void main()
 
 inline constexpr const char* LightingBeforePointLight = R"GLSL(#version 330 core
 in vec2 vUV;
-#if LIGHT_STAGE_INDIRECT || LIGHT_STAGE_DIRECT || LIGHT_STAGE_SHADOW_PROJECTION
 layout(location = 0) out vec4 oSceneColor;
-vec4 oEnvironmentAmbient;
-vec4 oDirect;
-#else
-layout(location = 0) out vec4 oEnvironmentAmbient;
-layout(location = 1) out vec4 oDirect;
+#if GI_ON
+uniform sampler2D uGIRadiance;
 #endif
 uniform sampler2D uPositionCoverage;
 uniform sampler2D uGeometricNormal;
@@ -100,64 +96,86 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
     }
     return uShadowMaskMode == SHADOW_RAY ? direct * mask : direct;
 }
-void rasterLighting()
+void main()
 {
-    float depth = texture(uDepth, vUV).r;
-    vec4 positionCoverage = texture(uPositionCoverage, vUV);
+    vec2 uv = vUV;
+    vec4 positionCoverage = texture(uPositionCoverage, uv);
+#if LIGHT_STAGE_SHADOW_PROJECTION
+    vec3 normal = texture(uShadingNormalModel, uv).xyz;
+    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
+    oSceneColor = vec4(vec3(visibility), 1.0);
+#elif LIGHT_STAGE_INDIRECT
     if (uDepthView)
     {
+        float depth = texture(uDepth, uv).r;
         float value = positionCoverage.a > 0.5 ? clamp(1.0 - depth, 0.0, 1.0) : 0.0;
-        oEnvironmentAmbient = vec4(vec3(value), 1.0);
-        oDirect = vec4(0.0, 0.0, 0.0, 1.0);
+        oSceneColor = vec4(vec3(value), 1.0);
         return;
     }
     if (positionCoverage.a <= 0.5)
     {
-        oEnvironmentAmbient = vec4(skyColor(viewRay(vUV)), 1.0);
-        oDirect = vec4(0.0, 0.0, 0.0, 1.0);
+        oSceneColor = vec4(skyColor(viewRay(vUV)), 1.0);
         return;
     }
-    vec4 normalModel = texture(uShadingNormalModel, vUV);
-    vec4 geometricNormal = texture(uGeometricNormal, vUV);
-    vec4 precomputedLighting = texture(uPrecomputedLighting, vUV);
-    vec4 emissiveData = texture(uEmissive, vUV);
+    vec4 emissiveData = texture(uEmissive, uv);
+#if GI_ON
+    vec3 indirect = texture(uGIRadiance, uv).rgb;
+#else
+    vec4 normalModel = texture(uShadingNormalModel, uv);
+    vec4 geometricNormal = texture(uGeometricNormal, uv);
     vec3 ambientCoefficient = vec3(geometricNormal.a,
-                                   precomputedLighting.a,
-                                   emissiveData.a);
+                                  texture(uPrecomputedLighting, uv).a,
+                                  emissiveData.a);
     int model = int(normalModel.w + 0.5);
-    vec3 ambientNormal = model == 0 ? geometricNormal.xyz : normalModel.xyz;
-    oEnvironmentAmbient = vec4(
-        ambientAt(ambientNormal, ambientCoefficient), 1.0);
-    vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, vUV).rgb;
+    vec3 normal = model == 0 ? geometricNormal.xyz : normalModel.xyz;
+    vec3 indirect = ambientAt(normal, ambientCoefficient);
+#endif
+    oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);
+#elif LIGHT_STAGE_DIRECT
+    if (uDepthView || positionCoverage.a <= 0.5)
+    {
+        oSceneColor = vec4(0.0);
+        return;
+    }
+    vec4 normalModel = texture(uShadingNormalModel, uv);
+    int model = int(normalModel.w + 0.5);
+    vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, uv).rgb;
     if (model == 0 || model == 1)
     {
-        oDirect = vec4(uShadowMaskMode == SHADOW_RAY ? precomputedLighting.rgb * mask : precomputedLighting.rgb, 1.0);
+        vec3 direct = texture(uPrecomputedLighting, uv).rgb;
+        oSceneColor = vec4(uShadowMaskMode == SHADOW_RAY ? direct * mask : direct, 0.0);
         return;
     }
-    vec4 albedoShininess = texture(uAlbedoShininess, vUV);
-    vec4 specularMirror = texture(uSpecularMirror, vUV);
-    oDirect = vec4(phongDirectAt(
+    vec4 albedoShininess = texture(uAlbedoShininess, uv);
+    vec4 specularMirror = texture(uSpecularMirror, uv);
+    oSceneColor = vec4(phongDirectAt(
         positionCoverage.xyz, normalModel.xyz, albedoShininess.rgb,
-        specularMirror.rgb, albedoShininess.a, mask), 1.0);
+        specularMirror.rgb, albedoShininess.a, mask), 0.0);
+#endif
 }
+)GLSL";
+
+inline constexpr const char* ReflectionFragment = R"GLSL(#version 330 core
+in vec2 vUV;
+uniform sampler2D uPositionCoverage;
+uniform sampler2D uEmissive;
+uniform sampler2D uOpticalContribution;
+layout(location = 0) out vec4 oSceneColor;
 
 void main()
 {
-#if LIGHT_STAGE_SHADOW_PROJECTION
     vec2 uv = vUV;
-    vec4 positionCoverage = texture(uPositionCoverage, uv);
-    vec3 normal = texture(uShadingNormalModel, uv).xyz;
-    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
-    oSceneColor = vec4(vec3(visibility), 1.0);
-#else
-    rasterLighting();
-#if LIGHT_STAGE_INDIRECT
-    vec3 emissive = texture(uPositionCoverage, vUV).a > 0.5 ? texture(uEmissive, vUV).rgb : vec3(0.0);
-    oSceneColor = vec4(emissive + oEnvironmentAmbient.rgb, 1.0);
-#elif LIGHT_STAGE_DIRECT
-    oSceneColor = vec4(oDirect.rgb, 0.0);
-#endif
-#endif
+    if (texture(uPositionCoverage, uv).a <= 0.5)
+    {
+        oSceneColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    vec4 optical = texture(uOpticalContribution, uv);
+    vec3 emissive = texture(uEmissive, uv).rgb;
+    // The destination already contains emissive. Restore the share removed by
+    // the optical destination factor so only indirect and direct light fade.
+    oSceneColor = vec4(optical.rgb + (1.0 - optical.a) * emissive, optical.a);
 }
 )GLSL";
 

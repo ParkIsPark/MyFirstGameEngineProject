@@ -3,7 +3,6 @@
 
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
-#include "UHardwareGBuffer.h"
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
 #include "FGlobalShaderMap.h"
@@ -11,18 +10,6 @@
 
 #include <algorithm>
 #include <limits>
-
-namespace
-{
-bool MatchesSize(const FRenderOutputView& view, int width, int height)
-{
-    return view.valid && view.identity != 0 && view.width == width && view.height == height;
-}
-bool MatchesSize(const FRHITexture* texture, int width, int height)
-{
-    return texture && texture->Desc().width == width && texture->Desc().height == height;
-}
-} // namespace
 
 FInternalRenderSize ResolveInternalRenderSize(
     int outputWidth, int outputHeight, int ssaa, int maxTextureSize)
@@ -53,8 +40,7 @@ bool UHybridPresentationPass::Init(std::uint64_t contextGeneration,
     if (IsReady() && device_ == &device && contextGeneration_ == contextGeneration) return true;
     if (IsReady()) Shutdown();
     std::string error; auto* map=device.GlobalShaderMap();
-    if (!map || !map->Init(device,error) || !TShaderRef<FCompositeShader>(*map,0) ||
-        !TShaderRef<FCompositeShader>(*map,1) || !TShaderRef<FPresentShader>(*map)) {
+    if (!map || !map->Init(device,error) || !TShaderRef<FPresentShader>(*map)) {
         if (diagnostic) *diagnostic=error.empty() ? "Presentation shader unavailable" : error;
         return false;
     }
@@ -91,113 +77,20 @@ bool UHybridPresentationPass::Resize(int internalWidth, int internalHeight,
     return true;
 }
 
-bool UHybridPresentationPass::CompositeHDR(
-    const UHardwareGBuffer& gbuffer,
-    const FRasterLightingOutput& raster,
-    const FRayEffectOutputs& rayEffects,
-    const FRenderQuality& quality,
-    FRenderOutputView& hdrOutput,
-    std::string* diagnostic)
-{
-    if (!device_ || !device_->IsContextActive()) {
-        hdrOutput = {}; if (diagnostic) *diagnostic = "Hybrid HDR composite rejected invalid context"; return false;
-    }
-    auto commands=device_->CreateCommandList();
-    if (!commands) { hdrOutput = {}; if (diagnostic) *diagnostic="Hybrid HDR command list unavailable"; return false; }
-    const bool ok=CompositeHDR(gbuffer,raster,rayEffects,quality,hdrOutput,*device_,*commands,diagnostic);
-    if (ok) hdrOutput.identity=HDRTexture(); // Legacy GL callers consume a native texture name.
-    return ok;
-}
-
-bool UHybridPresentationPass::CompositeHDR(
-    const UHardwareGBuffer& gbuffer,
-    const FRasterLightingOutput& raster,
-    const FRayEffectOutputs& rayEffects,
-    const FRenderQuality& quality,
-    FRenderOutputView& hdrOutput,
-    FRHIDevice& device, FRHICommandList& commands,
-    std::string* diagnostic, FRHITexture* ambientResource, FRHITexture* directResource)
-{
-    hdrOutput = {};
-    if (!IsReady() || !hdrTexture_ || device_ != &device || !gbuffer.IsComplete() ||
-        device.ContextGeneration() != contextGeneration_ ||
-        gbuffer.ContextGeneration() != contextGeneration_ ||
-        gbuffer.Width() != width_ || gbuffer.Height() != height_ || !raster.valid ||
-        !(ambientResource ? MatchesSize(ambientResource,width_,height_) : MatchesSize(raster.environmentAmbientTarget,width_,height_)) ||
-        !(directResource ? MatchesSize(directResource,width_,height_) : MatchesSize(raster.directTarget,width_,height_)) ||
-        !((ambientResource || directResource) ? MatchesSize(gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive),width_,height_) : MatchesSize(raster.emissiveTarget,width_,height_)))
-    {
-        if (diagnostic) *diagnostic = "Hybrid HDR composite rejected invalid inputs/context";
-        return false;
-    }
-    auto validEffect = [&](FRHITexture* resource, const std::optional<FRenderOutputView>& view) {
-        return resource ? MatchesSize(resource,width_,height_) : view.has_value() && MatchesSize(*view, width_, height_);
-    };
-    const bool hasGI = validEffect(rayEffects.globalIlluminationResource,rayEffects.globalIlluminationTarget);
-    const bool hasOptical = validEffect(rayEffects.opticalContributionResource,rayEffects.opticalContributionTarget);
-    auto* map=device.GlobalShaderMap();
-    std::string error;
-    if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Composite shader map unavailable" : error; return false; }
-    TShaderRef<FCompositeShader> shader(*map, hasGI ? 1u : 0u);
-    if (!shader) { if (diagnostic) *diagnostic="Composite shader unavailable"; return false; }
-    FRHITexture* position = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
-    if (!position) { if (diagnostic) *diagnostic="Hybrid HDR composite missing position texture"; return false; }
-    const FRHITextureDesc textureDesc;
-    auto ambient = ambientResource ? nullptr : device.RegisterExternalTexture(textureDesc,raster.environmentAmbientTarget.identity);
-    auto direct = directResource ? nullptr : device.RegisterExternalTexture(textureDesc,raster.directTarget.identity);
-    auto gi = hasGI && !rayEffects.globalIlluminationResource ? device.RegisterExternalTexture(textureDesc,rayEffects.globalIlluminationTarget->identity) : nullptr;
-    auto optical = hasOptical && !rayEffects.opticalContributionResource ? device.RegisterExternalTexture(textureDesc,rayEffects.opticalContributionTarget->identity) : nullptr;
-    auto emissive = (ambientResource || directResource) ? nullptr : device.RegisterExternalTexture(textureDesc,raster.emissiveTarget.identity);
-    if ((!ambientResource && !ambient) || (!directResource && !direct) ||
-        (hasGI && !rayEffects.globalIlluminationResource && !gi) || (hasOptical && !rayEffects.opticalContributionResource && !optical) || (!(ambientResource || directResource) && !emissive)) {
-        if (diagnostic) *diagnostic="Hybrid HDR external texture registration failed"; return false;
-    }
-    FCompositeShader::FParameters params;
-    params.uPositionCoverage=position; params.uEnvironmentAmbient=ambientResource ? ambientResource : ambient.get();
-    params.uSelectedDirect=directResource ? directResource : direct.get();
-    params.uGIRadiance=hasGI && rayEffects.globalIlluminationResource ? rayEffects.globalIlluminationResource : gi.get();
-    params.uOpticalContribution=hasOptical && rayEffects.opticalContributionResource ? rayEffects.opticalContributionResource : optical.get(); params.uEmissive=(ambientResource || directResource) ? gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive) : emissive.get();
-    params.uHasOpticalContribution=hasOptical ? 1 : 0;
-    FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
-    pass.colors={{hdrTexture_.get(),ERHILoadOp::DontCare}};
-    commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
-    commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
-    commands.Draw(3);
-    commands.EndRenderPass();
-    if (!commands.CheckError("Hybrid HDR composite",error)) { if (diagnostic) *diagnostic=error; return false; }
-    (void)quality;
-    hdrOutput={0,width_,height_,true};
-    if (diagnostic) diagnostic->clear();
-    return true;
-}
-
-bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
-                                      FRenderTarget& outputTarget,
-                                      const FRenderQuality& quality,
-                                      std::string* diagnostic)
-{
-    return Present(hdrInput, outputTarget, quality, width_, height_, diagnostic);
-}
-
-bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
-                                      FRenderTarget& outputTarget,
-                                      const FRenderQuality& quality,
-                                      int expectedWidth, int expectedHeight,
-                                      std::string* diagnostic, FRHITexture* inputResource)
+bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
+                                      const FRenderQuality& quality, int expectedWidth,
+                                      int expectedHeight, std::string* diagnostic)
 {
     if (!IsReady() || contextGeneration_ != outputTarget.ContextGeneration() ||
         !outputTarget.IsValidForContext(contextGeneration_) ||
-        !(inputResource ? MatchesSize(inputResource,expectedWidth,expectedHeight) : MatchesSize(hdrInput,expectedWidth,expectedHeight)))
+        hdrInput.Desc().width != expectedWidth || hdrInput.Desc().height != expectedHeight)
     {
         if (diagnostic) *diagnostic = "Hybrid presentation rejected invalid input/target/context";
         return false;
     }
-    FRHITextureDesc desc; desc.width=expectedWidth; desc.height=expectedHeight;
-    auto external = inputResource ? std::unique_ptr<FRHITexture>() : device_->RegisterExternalTexture(desc,hdrInput.identity);
-    auto* input=inputResource ? inputResource : external.get();
     auto commands=device_->CreateCommandList();
     auto* map=device_->GlobalShaderMap();
-    if (!input || !commands || !map) { if (diagnostic) *diagnostic="Hybrid presentation resources unavailable"; return false; }
+    if (!commands || !map) { if (diagnostic) *diagnostic="Hybrid presentation resources unavailable"; return false; }
     TShaderRef<FPresentShader> shader(*map);
     if (!shader) { if (diagnostic) *diagnostic="Presentation shader unavailable"; return false; }
     FRHIRenderPassDesc pass; pass.width=outputTarget.Width(); pass.height=outputTarget.Height();
@@ -217,7 +110,7 @@ bool UHybridPresentationPass::Present(const FRenderOutputView& hdrInput,
     commands->BeginRenderPass(pass);
     if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
     else commands->SetPipeline(*pipeline);
-    FPresentShader::FParameters params; params.uHDRInput=input; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
+    FPresentShader::FParameters params; params.uHDRInput=&hdrInput; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
     commands->SetParameters(*pipeline,&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
     if (!commands->CheckError("Hybrid presentation",error)) { if (diagnostic) *diagnostic=error; return false; }
     if (diagnostic) diagnostic->clear(); return true;

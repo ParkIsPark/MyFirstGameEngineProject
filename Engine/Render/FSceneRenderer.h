@@ -58,17 +58,14 @@ struct FWorldRendererStats
     std::uint64_t primaryResourceIdentity = 0;
     std::uint64_t materialTextureUploads = 0;
     std::uint64_t gbufferResourceRevision = 0;
-    std::uint64_t rasterOutputAllocations = 0;
     std::uint64_t environmentTextureUploads = 0;
-    std::uint64_t rasterResourceRevision = 0;
-    std::uint64_t rasterResourceIdentity = 0;
     std::uint64_t presentationResourceAllocations = 0;
     std::uint64_t presentationReleasedResources = 0;
     std::uint64_t presentationResourceRevision = 0;
     std::uint64_t presentationResourceIdentity = 0;
     std::uint64_t hardwareGBufferPasses = 0;
     std::uint64_t rasterLightingPasses = 0;
-    std::uint64_t compositePasses = 0;
+    std::uint64_t presentPasses = 0;
     int outputWidth = 0;
     int outputHeight = 0;
     int internalWidth = 0;
@@ -104,8 +101,6 @@ struct FWorldRendererStats
     std::size_t liveGBufferFramebuffers = 0;
     std::size_t liveMaterialTextures = 0;
     std::size_t liveEnvironmentTextures = 0;
-    std::size_t liveRasterOutputTextures = 0;
-    std::size_t liveRasterFramebuffers = 0;
     std::size_t liveHybridHDRTextures = 0;
     std::size_t liveHybridFramebuffers = 0;
     std::size_t liveRayOutputTextures = 0;
@@ -132,7 +127,7 @@ inline std::string DescribeRayTracingStatus(const FRenderFeatures& requested,
 
 // Narrow dispatch seam: tests observe one immutable scene extraction and one
 // execution request without OpenGL. Production construction selects the
-// hardware G-buffer, raster-lighting, and composite executor.
+// hardware G-buffer, lighting, and presentation executor.
 class FRHIDevice;
 class IWorldRenderExecutor
 {

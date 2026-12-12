@@ -22,8 +22,9 @@ void CheckRasterOnlyPlans()
     const std::initializer_list<ERenderPass> rasterOnly = {
         ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
-        ERenderPass::RasterLighting,
-        ERenderPass::Composite,
+        ERenderPass::DiffuseIndirect,
+        ERenderPass::Lights,
+        ERenderPass::Present,
     };
 
     RequirePlan(FRenderFeatures{}, rasterOnly);
@@ -54,9 +55,10 @@ void CheckEachRayEffectSchedulesOnePass()
     const std::initializer_list<ERenderPass> withRayEffects = {
         ERenderPass::DepthPrePass,
         ERenderPass::HardwareGBuffer,
-        ERenderPass::RasterLighting,
         ERenderPass::RayTracedEffects,
-        ERenderPass::Composite,
+        ERenderPass::DiffuseIndirect,
+        ERenderPass::Lights,
+        ERenderPass::Present,
     };
 
     FRenderFeatures shadowsOnly;
@@ -72,19 +74,29 @@ void CheckEachRayEffectSchedulesOnePass()
     giOnly.rayTracedGI = true;
     RequirePlan(giOnly, withRayEffects);
 
+    const std::initializer_list<ERenderPass> withOpticalEffects = {
+        ERenderPass::DepthPrePass,
+        ERenderPass::HardwareGBuffer,
+        ERenderPass::RayTracedEffects,
+        ERenderPass::DiffuseIndirect,
+        ERenderPass::Lights,
+        ERenderPass::Reflections,
+        ERenderPass::Present,
+    };
+
     FRenderFeatures reflectionsOnly = shadowsOnly;
     reflectionsOnly.rayTracedShadows = false;
     reflectionsOnly.rayTracedReflections = true;
-    RequirePlan(reflectionsOnly, withRayEffects);
+    RequirePlan(reflectionsOnly, withOpticalEffects);
 
     FRenderFeatures translucencyOnly = shadowsOnly;
     translucencyOnly.rayTracedShadows = false;
     translucencyOnly.rayTracedTranslucency = true;
-    RequirePlan(translucencyOnly, withRayEffects);
+    RequirePlan(translucencyOnly, withOpticalEffects);
 
     FRenderFeatures allEffects;
     allEffects.rayTracing = true;
-    RequirePlan(allEffects, withRayEffects);
+    RequirePlan(allEffects, withOpticalEffects);
 }
 
 void CheckPlansAreFreshAndDeterministic()
@@ -97,7 +109,7 @@ void CheckPlansAreFreshAndDeterministic()
     first.clear();
 
     assert(BuildRenderPipelinePlan(features) == second);
-    assert(second.size() == 5);
+    assert(second.size() == 7);
 }
 } // namespace
 

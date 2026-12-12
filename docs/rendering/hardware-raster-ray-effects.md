@@ -12,14 +12,16 @@ UHardwareRasterizer::RenderDepthPrePass -> RenderBasePass
      shading normal/model, albedo/shininess, specular/mirror,
      exact object/material identity, precomputed direct + ambient.g,
      emissive + ambient.b, depth)
-URasterLightingPass::Render
-  -> RGBA16F environmentAmbientTarget + RGBA16F unshadowedDirectTarget
-FRayEffectsScheduler::Execute (only when requested)
-  -> raw shadowedDirectTarget + GI target + optical target
-URayEffectsReconstruction::Reconstruct
-  -> temporal shadow/GI history, 2-pass bilateral shadow, 3-pass A-trous GI
-UHybridPresentationPass::CompositeHDR
-  -> RGBA16F linear HDR
+FRayEffectsScheduler::Execute and URayEffectsReconstruction::Reconstruct (optional)
+  -> one backend execution, followed by reconstruction of shadow visibility and GI
+ShadowDepth (when the first eligible light needs a raster shadow)
+RenderDiffuseIndirect
+  -> emissive + reconstructed GI or environment ambient into SceneColorHDR
+RenderLights
+  -> ShadowProjection when the raster shadow is needed, then additive LightPass into SceneColorHDR
+RenderReflections (when optical output is valid)
+  -> apply optical weighting and radiance to SceneColorHDR while preserving emissive
+EditorGrid (when requested)
 UHybridPresentationPass::Present
   -> linear SSAA resolve -> exposure -> ACES fitted -> linearToSRGB once
 ```
@@ -95,12 +97,12 @@ frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
         -> UGPUMeshCache::BeginFrame -> PrepareEnvironment -> UHardwareGBuffer::Resize
         -> DepthPrePass: UHardwareRasterizer::RenderDepthPrePass
         -> HardwareGBuffer: RenderBasePass -> UGPUMeshCache::Acquire -> indexed draws -> ReleaseUnused
-        -> RasterLighting: URasterLightingPass::Render
         -> close command list before the direct-GL ray backend
-        -> optional RayTracedEffects: FRayEffectsScheduler::Execute
+        -> optional RayEffects: FRayEffectsScheduler::Execute
            -> factory -> Vulkan or the capability-selected OpenGL ray backend
            -> URayEffectsReconstruction::Reconstruct
-        -> Composite: new command list -> UHybridPresentationPass::CompositeHDR
+        -> ShadowDepth -> RenderDiffuseIndirect -> ShadowProjection -> LightPass
+        -> optional RenderReflections -> optional EditorGrid
         -> close command list -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
   -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
@@ -123,7 +125,7 @@ frame -> world Tick -> GameEngine::Render -> FGameViewportClient::Draw
   -> camera/frustum + backbufferTarget_.Resize
   -> RayTracingBackendSelection() from the active RHI
   -> FSceneRenderer::Render -> same extraction/planner/cache/G-buffer/
-     raster lighting/optional scheduler/backend/composite chain above
+     lighting stages, optional ray backend and presentation chain above
   -> default framebuffer -> swap
 exit -> world EndPlay -> GameEngine::OnShutdown -> subsystem shutdown
 ```
@@ -194,14 +196,14 @@ With `r.RenderThread=1`, `gameThreadMs`, `renderThreadMs`, and `overlapMs` descr
 | Counter group | Meaning |
 |---|---|
 | `hardwareDrawCalls`, `geometryUploads`, `geometryReuploads` | Lifetime indexed geometry submissions, initial vertex/index uploads and revision reuploads. One upload represents the vertex/index pair. |
-| `hardwareGBufferPasses`, `rasterLightingPasses`, `compositePasses` | Successful completed passes. |
+| `hardwareGBufferPasses`, `rasterLightingPasses`, `presentPasses` | Successful completed passes. |
 | `rayFactoryCalls`, `rayBackendInitializations`, `rayBackendCalls` | Lifetime creation, initialization attempts and render attempts. |
 | `rayDraws`, `rayDispatches`, `rayMemoryBarriers` | Fragment draws versus Compute dispatches and their visibility barriers; Compute does not also increment rayDraws. |
 | `rayResourceAllocations`, `rayReleasedResources` | Actual nonzero GL object names created and deleted, including temporary shaders, failed Init, rolled-back candidates, replacements and shutdown. Not GPU bytes or calls returning no name. Context abandonment is not deletion. |
 | `rayBufferUploadCalls`, `rayTextureUploadCalls` | Actual submitted `glBufferData` and `glTexImage2D/3D` calls, including calls whose transaction later fails. Texture storage allocation with null pixels is included. |
 | `raySceneUploadAttempts`, `rayBLASUploadAttempts`, `rayInstanceUploadAttempts`, `rayMaterialUploadAttempts`, `rayOutputAllocationAttempts` | Started candidate transactions/categories, including failed/retried work. Validation may reject an attempt before any GL upload call; use the call counters for actual submitted GL operations. |
 | `raySceneUploads`, `rayBLASUploads`, `rayInstanceUploads`, `rayMaterialUploads`, `rayOutputAllocations` | Successfully committed transactions only. They intentionally do not count rejected candidates and must not be used as actual-work counters. Output allocations count committed resize/reconfiguration transactions, not current textures. |
-| `residentGeometryResources`, `liveGBuffer*`, `liveMaterialTextures`, `liveEnvironmentTextures`, `liveRaster*`, `liveRayOutputTextures`, `liveRayBLAS` | Current live ownership; returns to zero at owner shutdown. Cumulative totals do not reset. |
+| `residentGeometryResources`, `liveGBuffer*`, `liveMaterialTextures`, `liveEnvironmentTextures`, `liveRayOutputTextures`, `liveRayBLAS` | Current live ownership; returns to zero at owner shutdown. Cumulative totals do not reset. |
 | target `OwnedAttachmentCount()` | Caller-owned target objects: texture viewport owns FBO/color/depth (3); default framebuffer owns none (0). |
 | `cpuFramebufferGenerations`, `cpuReadbacks`, `cpuFramebufferUploads` | Zero in every normal hardware frame. |
 | `activeRayBackend`, `backendReason` | Effective backend and selected/fallback/disable/failure explanation. |

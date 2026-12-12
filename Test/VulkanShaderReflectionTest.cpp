@@ -54,17 +54,19 @@ int main() {
     assert(std::any_of(shader.reflection.bindings.begin(), shader.reflection.bindings.end(),
         [](const auto& binding) { return binding.name == "VSParams" && binding.set == 0; }));
     checkFields("HardwareRaster", FBaseShader::Fields());
-    for (std::uint32_t permutation : {0u, 1u, 2u, 4u}) {
+    for (std::uint32_t permutation : {1u, 2u, 4u, TShaderPermutationDomain<FLightingShader>::IndirectWithGI}) {
         assert(TShaderPermutationDomain<FLightingShader>::ShouldCompilePermutation(permutation));
         checkFields("RasterLighting", TShaderPermutationDomain<FLightingShader>::Fields(permutation), permutation);
         auto desc=FLightingShader::Description();
         TShaderPermutationDomain<FLightingShader>::Configure(permutation, desc);
-        assert(desc.colorFormats.size() == (permutation == 0 ? 2u : 1u));
+        assert(desc.colorFormats.size() == 1);
         assert(desc.colorFormats[0] == (permutation == 4 ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA16F));
         assert(desc.blendMode == (permutation == 2 ? ERHIBlendMode::Additive : ERHIBlendMode::None));
     }
-    checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(0));
-    checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(1), 1);
+    checkFields("Reflection", FReflectionShader::Fields());
+    const auto reflection = FReflectionShader::Description();
+    assert(reflection.blendMode == ERHIBlendMode::Optical && reflection.colorWriteMask[0] == 0x7);
+    assert(!TShaderPermutationDomain<FLightingShader>::ShouldCompilePermutation(0));
     checkFields("Present", FPresentShader::Fields());
     checkFields("HardwareForward", FForwardShader::Fields());
     checkFields("ForwardBackground", FForwardBackgroundShader::Fields());
