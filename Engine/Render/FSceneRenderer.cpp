@@ -399,23 +399,52 @@ private:
     }
     void AddPostProcessingPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
                                  FRDGTextureHandle output) {
-        // Ordered enabled passes; the last pass writes the output and encodes sRGB.
-        enum class EPass { Tonemap };
-        static const std::array<EPass, 1> sequence{EPass::Tonemap};
-        for (const auto pass : sequence) {
-            if (pass != EPass::Tonemap) continue;
-            FRDGPassParameters present;
-            present.accesses.push_back({hdr, ERDGAccess::Read});
-            present.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
-            graph.AddPass("PostProcess.Tonemap", &present, ERDGPassFlags::NoCommandList, [this, &frame, &graph, hdr]() {
-                const auto& request = frame.request;
-                if (!presentation_.Present(*graph.GetTexture(hdr), request.target, request.quality,
-                                           request.internalWidth, request.internalHeight, &frame.diagnostic, &request.scene.postProcessSettings)) {
-                    LogFailure(frame.diagnostic);
-                    throw std::runtime_error("Present failed");
-                }
-                ++stats_.presentPasses;
+        using FPostProcessDraw = bool (*)(UHybridPresentationPass&, FPassContext&, FRHITexture&, FRenderTarget&, bool);
+        struct FPostProcessPass { const char* name; FPostProcessDraw draw; };
+        std::array<FPostProcessPass, 16> sequence{};
+        size_t count = 0;
+        const auto append = [&](const char* name, FPostProcessDraw draw) {
+            if (count == sequence.size()) throw std::runtime_error("Post-process sequence capacity exceeded");
+            sequence[count++] = {name, draw};
+        };
+        append("PostProcess.Tonemap", [](UHybridPresentationPass& renderer, FPassContext& f,
+                                          FRHITexture& source, FRenderTarget& target, bool last) {
+            return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
+                                    &f.diagnostic, &f.request.scene.postProcessSettings, false, last);
+        });
+        if (frame.request.scene.testPostProcessCopy)
+            append("PostProcess.TestCopy", [](UHybridPresentationPass& renderer, FPassContext& f,
+                                               FRHITexture& source, FRenderTarget& target, bool last) {
+                return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
+                                        &f.diagnostic, &f.request.scene.postProcessSettings, true, last);
             });
+        FRDGTextureHandle input = hdr;
+        for (size_t index = 0; index < count; ++index) {
+            const FPostProcessPass pass = sequence[index];
+            const bool last = index + 1 == count;
+            FRDGTextureHandle destination = output;
+            if (!last) {
+                FRHITextureDesc desc;
+                desc.width = frame.request.target.Width(); desc.height = frame.request.target.Height();
+                desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
+                desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
+                destination = graph.CreateTexture(desc, "PostProcess.Linear");
+            }
+            FRDGPassParameters parameters;
+            parameters.accesses.push_back({input, ERDGAccess::Read});
+            parameters.accesses.push_back({destination, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
+            graph.AddPass(pass.name, &parameters, ERDGPassFlags::NoCommandList,
+                [this, &frame, &graph, input, destination, last, pass]() {
+                    auto* source = graph.GetTexture(input);
+                    auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(destination), frame.generation);
+                    auto& target = last ? frame.request.target : intermediate;
+                    if (!pass.draw(presentation_, frame, *source, target, last)) {
+                        LogFailure(frame.diagnostic);
+                        throw std::runtime_error("Post-processing pass failed");
+                    }
+                    ++stats_.presentPasses;
+                });
+            input = destination;
         }
     }
     bool BuildDeferredGraph(FPassContext& frame) {

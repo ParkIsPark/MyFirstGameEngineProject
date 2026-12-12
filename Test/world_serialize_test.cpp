@@ -70,7 +70,7 @@ int main()
     {
         UWorld input;
         auto& pp = input.PostProcessSettings;
-        pp.ExposureBiasEV = 1.25f; pp.bHasExposureBiasEV = true;
+        pp.SetExposureBiasEV(1.25f);
         pp.Contrast = 1.3f; pp.Saturation = 0.3f; pp.VignetteIntensity = 0.6f;
         pp.bOverride_Contrast = true; pp.bOverride_Filters = true;
         FPostProcessFilterSettings filter; filter.Type = EPostProcessFilter::GaussianBlur;
@@ -78,14 +78,14 @@ int main()
         pp.Filters.push_back(filter);
         UWorld* roundtrip = FWorldSerializer::Load(FWorldSerializer::Save(input));
         const auto& loaded = roundtrip->PostProcessSettings;
-        ck("postprocess", "partial overrides and filter round trip", loaded.bHasExposureBiasEV &&
-           loaded.ExposureBiasEV == 1.25f && loaded.Contrast == 1.3f && loaded.Saturation == 0.3f &&
+        ck("postprocess", "partial overrides and filter round trip", loaded.HasExposureBiasEV() && loaded.bOverride_ExposureBiasEV &&
+           loaded.GetExposureBiasEV() == 1.25f && loaded.Contrast == 1.3f && loaded.Saturation == 0.3f &&
            loaded.VignetteIntensity == 0.6f && loaded.bOverride_Contrast && !loaded.bOverride_Saturation &&
            loaded.bOverride_Filters && loaded.Filters.size() == 1 && loaded.Filters[0].Type == filter.Type &&
            loaded.Filters[0].Location == filter.Location && loaded.Filters[0].Weight == filter.Weight && loaded.Filters[0].Params == 3);
         delete roundtrip;
         UWorld* legacy = FWorldSerializer::Load("WorldFormat = 3\n[World]\n");
-        ck("postprocess", "missing section uses defaults", !legacy->PostProcessSettings.bHasExposureBiasEV &&
+        ck("postprocess", "missing section uses defaults", !legacy->PostProcessSettings.HasExposureBiasEV() &&
            legacy->PostProcessSettings.Contrast == 1.0f && legacy->PostProcessSettings.Saturation == 1.0f &&
            legacy->PostProcessSettings.VignetteRadius == 0.75f && legacy->PostProcessSettings.Filters.empty());
         delete legacy;

@@ -8451,7 +8451,7 @@ static int RunVulkanRayCounters(int argc, char** argv) {
 }
 
 static int RunRHIFinalCompare(int argc, char** argv) {
-    std::string sceneName, output, deviceName; bool threaded=true;
+    std::string sceneName, output, deviceName; bool threaded=true, testPostProcessCopy=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--scene=",0)==0) sceneName=arg.substr(8);
@@ -8459,6 +8459,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         else if (arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if (arg=="--thread=0") threaded=false;
         else if (arg=="--thread=1") threaded=true;
+        else if (arg=="--test-postprocess-copy") testPostProcessCopy=true;
         else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
     }
     const std::vector<std::string> scenes={"1","2","3","4a","4at","4b","4bt","4c","5","5d","6","6b","7","7d","7b","8","depth"};
@@ -8496,7 +8497,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             resolved.roughness = sceneName == "6" ? .12f : .22f;
         }
         if (sceneName == "5d") resolved.ao = 0.0f;
-        FRenderScene scene; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
+        FRenderScene scene; scene.testPostProcessCopy=testPostProcessCopy; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
         if (sceneName=="4a" || sceneName=="4at") scene.shadingModel=ERenderShadingModel::Flat;
         else if (sceneName=="4b" || sceneName=="4bt") scene.shadingModel=ERenderShadingModel::Gouraud;
         const int count=sceneName=="2" ? 100 : sceneName=="3" ? 2 : sceneName=="8" ? 1000 : 1;

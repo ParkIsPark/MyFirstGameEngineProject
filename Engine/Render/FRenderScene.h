@@ -131,6 +131,7 @@ struct FRenderScene
 {
     FRenderCamera camera;
     FPostProcessSettings postProcessSettings;
+    bool testPostProcessCopy = false; // Comparison-test hook; normal extraction leaves this off.
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::vector<FRenderMeshInstance> meshes;
     // Raster-only visibility; meshes retains the complete ray input.

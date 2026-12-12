@@ -126,7 +126,7 @@ struct FPresentShader {
     struct FParameters {
         FRHITexture* uHDRInput{};
         float uExposureEV{};
-        int uDepthView{};
+        int uDepthView{}, uCopyOnly{}, uEncodeOutput{1};
         float uContrast{1.0f}, uSaturation{1.0f}, uVignetteIntensity{}, uVignetteRadius{0.75f};
     };
     DECLARE_GLOBAL_SHADER(FPresentShader)

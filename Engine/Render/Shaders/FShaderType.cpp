@@ -78,6 +78,8 @@ std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameter
     {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
     {"uExposureEV",offsetof(P,uExposureEV),EShaderParameterType::Float},
     {"uDepthView",offsetof(P,uDepthView),EShaderParameterType::Int},
+    {"uCopyOnly",offsetof(P,uCopyOnly),EShaderParameterType::Int},
+    {"uEncodeOutput",offsetof(P,uEncodeOutput),EShaderParameterType::Int},
     {"uContrast",offsetof(P,uContrast),EShaderParameterType::Float},
     {"uSaturation",offsetof(P,uSaturation),EShaderParameterType::Float},
     {"uVignetteIntensity",offsetof(P,uVignetteIntensity),EShaderParameterType::Float},

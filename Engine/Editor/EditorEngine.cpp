@@ -976,10 +976,10 @@ void EditorEngine::DrawRenderSettings()
             changed |= ImGui::SliderFloat("Ambient Strength", &rs.ambientStrength, 0.0f, 3.0f);
             if (editorWorld_) {
                 auto& pp = editorWorld_->PostProcessSettings;
-                float exposure = pp.bHasExposureBiasEV ? pp.ExposureBiasEV : rs.exposureEV;
+                float exposure = pp.HasExposureBiasEV() ? pp.GetExposureBiasEV() : rs.exposureEV;
                 if (ImGui::SliderFloat("Exposure EV", &exposure, -16.0f, 16.0f)) {
                     if (!playing_) PushUndo();
-                    pp.ExposureBiasEV = exposure; pp.bHasExposureBiasEV = true;
+                    pp.SetExposureBiasEV(exposure);
                 }
             }
             changed |= ImGui::SliderFloat("Anisotropy", &rs.anisotropy, 1.0f, 16.0f, "%.0fx");

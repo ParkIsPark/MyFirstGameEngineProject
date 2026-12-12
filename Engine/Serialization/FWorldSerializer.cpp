@@ -76,9 +76,10 @@ namespace
         int method = static_cast<int>(pp.ExposureMethod);
         a.Field("ExposureMethod", method);
         if (a.IsLoading()) pp.ExposureMethod = method == 1 ? EExposureMethod::AutoHistogram : EExposureMethod::Manual;
-        if (a.IsLoading() || pp.bHasExposureBiasEV) {
-            a.Field("ExposureBiasEV", pp.ExposureBiasEV);
-            if (a.IsLoading() && a.HasField("ExposureBiasEV")) pp.bHasExposureBiasEV = true;
+        if ((!a.IsLoading() && pp.HasExposureBiasEV()) || (a.IsLoading() && a.HasField("ExposureBiasEV"))) {
+            float exposure = pp.GetExposureBiasEV();
+            a.Field("ExposureBiasEV", exposure);
+            if (a.IsLoading()) pp.SetExposureBiasEV(exposure);
         }
 #define PP_FIELD(name) a.Field(#name, pp.name); a.Field("bOverride_" #name, pp.bOverride_##name)
         a.Field("bOverride_ExposureMethod", pp.bOverride_ExposureMethod);

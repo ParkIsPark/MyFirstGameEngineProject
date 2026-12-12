@@ -11,7 +11,7 @@ struct FPostProcessFilterSettings {
 };
 struct FPostProcessSettings {
     EExposureMethod ExposureMethod = EExposureMethod::Manual;
-    float ExposureBiasEV = 0.0f, AutoExposureMinEV = -4.0f, AutoExposureMaxEV = 16.0f;
+    float AutoExposureMinEV = -4.0f, AutoExposureMaxEV = 16.0f;
     float SpeedUp = 3.0f, SpeedDown = 1.0f;
     float BloomIntensity = 0.0f, BloomThreshold = 1.0f, BloomSize = 1.0f;
     float Contrast = 1.0f, Saturation = 1.0f, VignetteIntensity = 0.0f, VignetteRadius = 0.75f;
@@ -24,8 +24,13 @@ struct FPostProcessSettings {
     bool bOverride_Contrast = false, bOverride_Saturation = false;
     bool bOverride_VignetteIntensity = false, bOverride_VignetteRadius = false;
     bool bOverride_bFXAA = false, bOverride_Filters = false;
+    void SetExposureBiasEV(float value) { exposureBiasEV_ = value; hasExposureBiasEV_ = true; bOverride_ExposureBiasEV = true; }
+    float GetExposureBiasEV() const { return exposureBiasEV_; }
+    bool HasExposureBiasEV() const { return hasExposureBiasEV_; }
+private:
     // An absent world value inherits the legacy project profile exposure.
-    bool bHasExposureBiasEV = false;
+    float exposureBiasEV_ = 0.0f;
+    bool hasExposureBiasEV_ = false;
 };
 
 // ---------------------------------------------------------------------------

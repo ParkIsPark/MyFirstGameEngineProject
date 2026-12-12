@@ -2,6 +2,8 @@
 layout(std140) uniform FSParams {
     float uExposureEV;
     int uDepthView;
+    int uCopyOnly;
+    int uEncodeOutput;
     float uContrast;
     float uSaturation;
     float uVignetteIntensity;
@@ -28,24 +30,34 @@ vec3 acesFitted(vec3 x)
     const float e = 0.14;
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
+// UE ACESCommon.ush matrices, including D65/D60 chromatic adaptation.
+vec3 srgbLinearToAP1(vec3 c) { return vec3(
+                dot(c, vec3(0.6130974024, 0.3395231461, 0.0473794514)),
+                dot(c, vec3(0.0701937225, 0.9163538791, 0.0134523986)),
+                dot(c, vec3(0.0206155929, 0.1095697729, 0.8698146341))); }
+vec3 ap1ToSrgbLinear(vec3 c) { return vec3(
+                dot(c, vec3(1.7050509926, -0.6217921205, -0.0832588722)),
+                dot(c, vec3(-0.1302564175, 1.1408047365, -0.0105483190)),
+                dot(c, vec3(-0.0240033568, -0.1289689761, 1.1529723328))); }
 void main()
 {
     vec3 linearColor = texture(uHDRInput, vec2(vUV.x, 1.0-vUV.y)).rgb;
-    vec3 mapped = (uDepthView != 0) ? linearColor
+    vec3 mapped = (uDepthView != 0 || uCopyOnly != 0) ? linearColor
         : acesFitted(linearColor * exp2(uExposureEV));
-    if (uDepthView == 0) {
+    if (uDepthView == 0 && uCopyOnly == 0) {
         // The spec puts grading after ACES. Preserve the original path exactly at defaults.
-        if (uSaturation != 1.0) {
-            float luma = dot(mapped, vec3(0.2722287, 0.6740818, 0.0536895));
-            mapped = max(vec3(0.0), mix(vec3(luma), mapped, uSaturation));
+        if (uSaturation != 1.0 || uContrast != 1.0) {
+            vec3 ap1 = srgbLinearToAP1(mapped);
+            float luma = dot(ap1, vec3(0.2722287168, 0.6740817658, 0.0536895174));
+            ap1 = max(vec3(0.0), mix(vec3(luma), ap1, uSaturation));
+            ap1 = pow(ap1 / 0.18, vec3(uContrast)) * 0.18;
+            mapped = ap1ToSrgbLinear(ap1);
         }
-        if (uContrast != 1.0)
-            mapped = pow(max(mapped, vec3(0.0)) / 0.18, vec3(uContrast)) * 0.18;
         if (uVignetteIntensity > 0.0 && uVignetteRadius < 1.0) {
             float dist = length(vUV - vec2(0.5)) * 1.4142;
             float fade = clamp((dist - uVignetteRadius) / (1.0 - uVignetteRadius), 0.0, 1.0);
             mapped *= 1.0 - uVignetteIntensity * fade * fade;
         }
     }
-    oColor = vec4(linearToSRGB(mapped), 1.0);
+    oColor = vec4((uEncodeOutput != 0) ? linearToSRGB(mapped) : mapped, 1.0);
 }
