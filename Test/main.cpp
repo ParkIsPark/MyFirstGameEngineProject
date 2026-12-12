@@ -2012,6 +2012,29 @@ public:
               lighting.ResourceRevision() == lightingRevision + 2u &&
               lighting.Resize(64, 64, ContextGeneration(), &diagnostic) &&
               lighting.ResourceRevision() == lightingRevision + 2u);
+        const auto releasesBeforeStages = lighting.Stats().releasedResources;
+        lighting.ReleaseOutputs();
+        check("RT-off releases both combined lighting outputs",
+              lighting.OwnedTextureCount() == 0 && lighting.Width() == 0 && lighting.Height() == 0 &&
+              lighting.Stats().releasedResources == releasesBeforeStages + 2);
+        auto stageCommands = lightingDevice.CreateCommandList();
+        FRasterLightingOutput stageOutput;
+        const bool indirectOK = stageCommands && lighting.Render(scene, quality, gbuffer, ContextGeneration(), stageOutput,
+            lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Indirect, presentation.HDRResource());
+        check("indirect stage allocates no combined outputs and reports none valid",
+              indirectOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
+              !stageOutput.environmentAmbientTarget.valid && !stageOutput.unshadowedDirectTarget.valid && !stageOutput.emissiveTarget.valid);
+        const bool directOK = stageCommands && lighting.Render(scene, quality, gbuffer, ContextGeneration(), stageOutput,
+            lightingDevice, *stageCommands, &diagnostic, nullptr, ERasterLightingStage::Direct, presentation.HDRResource());
+        check("direct stage allocates no combined outputs and reports none valid",
+              directOK && lighting.OwnedTextureCount() == 0 && !stageOutput.valid &&
+              !stageOutput.environmentAmbientTarget.valid && !stageOutput.unshadowedDirectTarget.valid && !stageOutput.emissiveTarget.valid);
+        stageCommands.reset();
+        FRasterLightingOutput restoredCombined;
+        check("RT-on combined lighting recreates both outputs",
+              lighting.Render(scene, quality, gbuffer, ContextGeneration(), restoredCombined, &diagnostic) &&
+              lighting.OwnedTextureCount() == 2 && restoredCombined.valid &&
+              restoredCombined.environmentAmbientTarget.valid && restoredCombined.unshadowedDirectTarget.valid && restoredCombined.emissiveTarget.valid);
         const std::uint64_t presentationRevision = presentation.ResourceRevision();
         const unsigned committedHDR = presentation.HDRTexture();
         check("failed HDR resize preserves the committed target",
@@ -6307,6 +6330,8 @@ public:
             selection = SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             const auto beforeOff = renderer.Stats();
             const auto off = render();
+            check(off.liveRasterOutputTextures == 0 && off.liveRasterFramebuffers == 0,
+                "RT-off frame retains no combined lighting outputs");
             check(off.rayFactoryCalls == beforeOff.rayFactoryCalls &&
                 off.rayResourceAllocations == beforeOff.rayResourceAllocations &&
                 off.rayReleasedResources == beforeOff.rayReleasedResources &&

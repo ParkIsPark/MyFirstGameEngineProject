@@ -44,6 +44,7 @@ public:
               std::string* diagnostic = nullptr);
     bool Resize(int width, int height, std::uint64_t contextGeneration,
                 std::string* diagnostic = nullptr);
+    void ReleaseOutputs();
     bool PrepareEnvironment(const FRenderScene& scene,
                             std::uint64_t contextGeneration,
                             std::string* diagnostic = nullptr);

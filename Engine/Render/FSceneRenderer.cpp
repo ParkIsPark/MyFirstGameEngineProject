@@ -158,6 +158,8 @@ public:
             try { Init(); } catch (const std::exception& e) { LogFailure(e.what()); return false; }
         }
         FPassContext frame{request, generation};
+        if (std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)==request.passPlan.end())
+            lighting_.ReleaseOutputs();
         if (UseDeferredGraph(request)) return BuildDeferredPhongGraph(frame);
         return BuildForwardGraph(frame);
     }
@@ -341,8 +343,9 @@ private:
     bool BuildDeferredPhongGraph(FPassContext& frame) {
         const auto& request=frame.request;
         try {
+            const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
             if (!presentation_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic) ||
-                !lighting_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic)) { LogFailure(frame.diagnostic); return false; }
+                (hasRayEffects && !lighting_.Resize(request.internalWidth,request.internalHeight,frame.generation,&frame.diagnostic))) { LogFailure(frame.diagnostic); return false; }
             FRDGBuilder graph(*CurrentDevice(),pool_,frame.generation);
             FRHITextureDesc defaultDesc; defaultDesc.width=request.target.Width(); defaultDesc.height=request.target.Height();
             auto defaultTarget=CurrentDevice()->BackbufferTexture() ? std::unique_ptr<FRHITexture>() : CurrentDevice()->RegisterExternalTexture(defaultDesc,0);
@@ -351,7 +354,6 @@ private:
             auto output=graph.RegisterExternalTexture(target,"Viewport",ERHIAccess::Undefined,
                 request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
             auto shadow=AddShadowDepthPass(graph,frame);
-            const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
             const bool rayShadows=hasRayEffects && request.backendSelection.IsAvailable() &&
                 request.features.rayTracedShadows && !rayEffects_.IsFailureLatched(request.backendSelection,frame.generation);
             if (rayShadows) shadow={};

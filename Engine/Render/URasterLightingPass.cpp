@@ -127,6 +127,17 @@ bool URasterLightingPass::Resize(int width, int height,
     return true;
 }
 
+void URasterLightingPass::ReleaseOutputs()
+{
+    const auto released = (environmentAmbientTexture_ ? 1u : 0u) + (unshadowedDirectTexture_ ? 1u : 0u);
+    if (!released) return;
+    environmentAmbientTexture_.reset();
+    unshadowedDirectTexture_.reset();
+    stats_.releasedResources += released;
+    width_ = height_ = 0;
+    ++resourceRevision_;
+}
+
 bool URasterLightingPass::LoadEnvironmentTexture(
     const std::string& path, std::uint64_t contextGeneration,
     std::string* diagnostic)
@@ -240,8 +251,13 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
 {
     output = {};
     if (device_ != &device || device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
-        gbuffer.ContextGeneration() != contextGeneration ||
-        !Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
+        gbuffer.ContextGeneration() != contextGeneration) return false;
+    if (stage == ERasterLightingStage::Combined) {
+        if (!Resize(gbuffer.Width(), gbuffer.Height(), contextGeneration, diagnostic)) return false;
+    } else if (!sceneColor || sceneColor->Desc().width != gbuffer.Width() || sceneColor->Desc().height != gbuffer.Height()) {
+        if (diagnostic) *diagnostic = "Raster lighting stage rejected invalid scene color size";
+        return false;
+    }
     if (!PrepareEnvironment(scene, contextGeneration, diagnostic)) return false;
 
     auto* map=device.GlobalShaderMap();
@@ -253,7 +269,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     if (!shader || !shader->pipeline || (stage != ERasterLightingStage::Combined && !sceneColor)) {
         if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader or target unavailable" : error; return false;
     }
-    FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
+    FRHIRenderPassDesc pass; pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
     if (stage == ERasterLightingStage::Combined)
         pass.colors={{environmentAmbientTexture_.get(),ERHILoadOp::DontCare},{unshadowedDirectTexture_.get(),ERHILoadOp::DontCare}};
     else pass.colors={{sceneColor,stage == ERasterLightingStage::Direct ? ERHILoadOp::Load : ERHILoadOp::DontCare}};
@@ -304,10 +320,12 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     commands.EndRenderPass();
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }
     ++stats_.lightingPasses;
-    output.valid=true;
-    output.environmentAmbientTarget={0,width_,height_,true};
-    output.unshadowedDirectTarget={0,width_,height_,true};
-    output.emissiveTarget={0,width_,height_,true};
+    if (stage == ERasterLightingStage::Combined) {
+        output.valid=true;
+        output.environmentAmbientTarget={0,width_,height_,true};
+        output.unshadowedDirectTarget={0,width_,height_,true};
+        output.emissiveTarget={0,width_,height_,true};
+    }
     if (diagnostic) diagnostic->clear();
     return true;
 }
