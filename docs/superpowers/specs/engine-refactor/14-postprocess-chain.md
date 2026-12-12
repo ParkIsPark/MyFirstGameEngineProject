@@ -6,6 +6,9 @@
 
 이 계획은 [05-render-features.md](05-render-features.md)의 "포스트프로세스 볼륨" 결정(2026-12-03, 볼륨이 설정값을 섞어 뷰 단위로 넘김)에 **그 값을 실제로 쓰는 GPU 패스 체인**을 더한다. 볼륨 쪽 결정은 그대로 두고 여기서 참조한다.
 
+
+**세부 설계 원칙(사용자 지시, 2026-12-12 "세부적인 내용은 언리얼을 참고하라하고")**: 이 문서에 적지 않은 세부(패스 순서·입출력 크기·셰이더 식·설정 항목 이름과 기본값·볼륨 blend 방식·히스토그램 구간·FXAA 품질 값 등)는 아래 "언리얼 참고 위치"의 코드를 읽고 그대로 따른다. 이 문서의 값과 언리얼이 다르면 언리얼을 따르고, 이 문서를 그에 맞게 고친다. 축소(머티리얼 그래프 대신 내장 필터, 모바일·DOF·TSR 제외)만 우리 판단이다.
+
 ## 지금 상태
 
 - 디퍼드 그래프 끝: `Composite`(HDR `SceneColorHDR`에 합성) → `Present`(`Engine/Render/FSceneRenderer.cpp` `AddPresentPass`). 포워드 그래프는 `Present`만.
@@ -83,6 +86,26 @@ SceneColorHDR
 - 이미지 커널은 **풀스크린 프래그먼트 패스**로 만든다(C13 구조, Vulkan dynamic rendering + GL Deprecated 경로 둘 다 동작). 히스토그램만 컴퓨트이고, 컴퓨트 표면이 Vulkan에만 있으므로(V6) GL에서는 AutoExposure를 등록하지 않고 Manual로 취급한다(진단 경고 1회).
 - 셰이더는 `Shaders/Vulkan/PostProcess*.glsl`, GL은 `HybridPresentationShaders.h` 옆에 같은 이름의 문자열. 퍼뮤테이션은 필터 Type별 셰이더 하나(분기 대신), 파라미터는 푸시 상수.
 - 패스 이름은 그래프 덤프에 `PostProcess.Bloom.Down2` 식으로 남겨, 언리얼 `VisualizePostProcessStack`처럼 어떤 패스가 켜졌는지 볼 수 있게 한다.
+
+## 언리얼 참고 위치 (UE 5.9 소스, `C:\Users\kk409\Documents\Unreal_SourceCode\UnrealEngine`, UE5.sln 안에서 읽기, 빌드 금지)
+
+| 우리 항목 | 언리얼 코드 | 셰이더 |
+|---|---|---|
+| 패스 순서·켜고 끄기 (`AddPostProcessPasses`) | `Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp` (`enum class EPass` 514, `PassSequence`) | |
+| 풀스크린 패스 도우미 | `Engine/Source/Runtime/Renderer/Public/ScreenPass.h` (`AddDrawScreenPass`, `FScreenPassTexture`) | |
+| `FPostProcessSettings` 항목·`bOverride_*` | `Engine/Source/Runtime/Engine/Classes/Engine/Scene.h` 715 (`bOverride_BloomIntensity` 824 등) | |
+| 볼륨 액터 | `Engine/Source/Runtime/Engine/Classes/Engine/PostProcessVolume.h` 22 | |
+| 볼륨 찾기·우선순위·blend radius | `Engine/Source/Runtime/Engine/Private/World.cpp` 10713 `DoPostProcessVolume` | |
+| 설정 섞기 | `Engine/Source/Runtime/Engine/Private/SceneView.cpp` 1676 `OverridePostProcessSettings`, 2087 `StartFinalPostprocessSettings` | |
+| Bloom 추출·다운샘플 | `PostProcess/PostProcessBloomSetup.cpp`, `PostProcess/PostProcessDownsample.cpp` | `Shaders/Private/PostProcessBloom.usf`, `PostProcessDownsample.usf` |
+| 분리형 가우시안(블룸·필터 공용) | `PostProcess/PostProcessWeightedSampleSum.cpp` | `Shaders/Private/FilterPixelShader.usf` |
+| 히스토그램·눈 적응 | `PostProcess/PostProcessHistogram.cpp`, `PostProcess/PostProcessEyeAdaptation.cpp` | `PostProcessHistogram.usf`, `PostProcessHistogramReduce.usf`, `PostProcessEyeAdaptation.usf` |
+| 톤매핑(대비·채도·비네트 포함) | `PostProcess/PostProcessTonemap.cpp`, `PostProcess/PostProcessCombineLUTs.cpp` | `PostProcessTonemap.usf`, `PostProcessCombineLUTs.usf` |
+| FXAA | `PostProcess/PostProcessAA.cpp` | `FXAAShader.usf`, `Fxaa3_11.ush` |
+| 사용자 필터 자리(Blendable Location) | `PostProcess/PostProcessMaterial.cpp` | `PostProcessMaterialShaders.usf` |
+
+- 언리얼 톤매퍼는 대비·채도·화이트밸런스 등을 3D LUT(`CombineLUTs`)로 먼저 굽고 Tonemap에서 LUT를 샘플한다. 우리도 P2에서 이 구조를 따를지(LUT 굽기 패스 추가) 셰이더 안에서 직접 계산할지는 P2 시작 때 언리얼 코드를 읽고 정한다(원칙상 기본은 언리얼 구조).
+- 우리 필터 목록의 커널 식(C13·C14)은 언리얼에 1:1 대응이 없으므로 이 문서 표가 기준이다. 넣는 자리와 섞는 방식만 `PostProcessMaterial.cpp`의 Blendable Location·weight를 따른다.
 
 ## 단계 (각 단계 따로 빌드·확인)
 
