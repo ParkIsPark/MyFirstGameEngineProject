@@ -162,15 +162,15 @@ uniform float uAmbientStrength;
 )GLSL"; f+=ForwardSkyFunctions;
   f+=R"GLSL(
 void main() {
- vec3 albedo=fsIn.albedoShininess.rgb;
- if (uHasDiffuseTexture) { vec2 tiled=fsIn.uv*vec2(fsIn.specularTilingX.a,fsIn.emissiveTilingY.a); vec2 addressed=uRepeatDiffuseTexture ? fract(tiled) : clamp(tiled,0.0,1.0); albedo*=texture(uDiffuseTexture,addressed).rgb; }
+ vec3 baseColorTexel=vec3(1.0);
+ if (uHasDiffuseTexture) { vec2 tiled=fsIn.uv*vec2(fsIn.specularTilingX.a,fsIn.emissiveTilingY.a); vec2 addressed=uRepeatDiffuseTexture ? fract(tiled) : clamp(tiled,0.0,1.0); baseColorTexel=texture(uDiffuseTexture,addressed).rgb; }
  vec3 geometric=normalize(fsIn.geometricNormal);
  vec3 shading=normalize(fsIn.shadingNormal);
  if (uShadingModel==0) shading=geometric;
  vec3 diffuseIrradiance=uShadingModel==0 ? fsIn.faceDiffuseIrradiance : fsIn.vertexDiffuseIrradiance;
  vec3 specularRadiance=uShadingModel==0 ? fsIn.faceSpecular : fsIn.vertexSpecular;
- vec3 direct=albedo*diffuseIrradiance+specularRadiance;
- vec3 ambient=fsIn.ambientMirror.rgb*forwardSky(normalize(uShadingModel==0 ? geometric : shading))*uEnvironmentTint*(0.5*uAmbientStrength);
+ vec3 direct=(fsIn.albedoShininess.rgb*baseColorTexel)*diffuseIrradiance+specularRadiance;
+ vec3 ambient=(fsIn.ambientMirror.rgb*baseColorTexel)*forwardSky(normalize(shading))*uEnvironmentTint*(0.5*uAmbientStrength);
  vec3 emissive=fsIn.emissiveTilingY.rgb;
  oHDR=vec4(emissive+(ambient+direct+vec3(0.0)),1.0);
 }

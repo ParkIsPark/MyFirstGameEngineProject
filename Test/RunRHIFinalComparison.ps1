@@ -73,13 +73,14 @@ function Test-ValidationNegative([string]$device) {
 try {
     $env:VK_ADD_LAYER_PATH=(Resolve-Path -LiteralPath 'Tools/VulkanLayers32/bin').Path
     $env:VK_LAYER_PATH=$env:VK_ADD_LAYER_PATH
-    $allScenes=@('1','2','3','4a','4b','4c','5','5d','6','6b','7','7d','7b','8','depth')
+    $allScenes=@('1','2','3','4a','4at','4b','4bt','4c','5','5d','6','6b','7','7d','7b','8','depth')
     $scenes=if($Scene.Count) { $Scene } else { $allScenes }
     foreach($scene in $scenes) { if($scene -notin $allScenes) { throw "unknown scene: $scene" } }
     # These modes share their lighting formulas: diffuse-only, Flat/Gouraud
     # forward, no direct light, and depth. 5d isolates texture sampling with
-    # AO and specular disabled. 7d retains HDR sky and diffuse across RHIs.
-    $crossBackend=@('1','2','3','4a','4b','5d','6b','7d','depth')
+    # AO and specular disabled. 4at/4bt cover ambient-only checker textures in
+    # both forward modes. 7d retains HDR sky and diffuse across RHIs.
+    $crossBackend=@('1','2','3','4a','4at','4b','4bt','5d','6b','7d','depth')
     $threads=if($Thread -eq -1) { @(0,1) } else { @($Thread) }
     $devices=if($Device.Count) { $Device } else { @('NVIDIA','AMD') }
     $negativeDone=$false; $validationDone=$false; $failures=@()

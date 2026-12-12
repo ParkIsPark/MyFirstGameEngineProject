@@ -119,6 +119,11 @@ Script = Content/Scripts/Referenced.lua
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $generatorScript -Parent $generatedParent -Name 'GeneratedLua'
     Assert-True ($LASTEXITCODE -eq 0) 'project generation succeeds beneath a path containing spaces'
     $generated = Join-Path $generatedParent 'GeneratedLua'
+    $world = Get-Content -LiteralPath (Join-Path $generated 'Content\DefaultWorld.world') -Raw
+    Assert-True ($world -match '(?m)^baseColor = 0\.5 0\.6 0\.9\r?$' -and
+                 $world -match '(?m)^roughness = 0\.242535625\r?$' -and
+                 $world -notmatch '(?m)^(kd|ks|ka|shininess|km|diffuseTex)\s*=') `
+        'generated starter world uses PBR material keys'
     $templateExample = Join-Path $repoRoot 'Template\Content\Scripts\ExampleActor.lua'
     $generatedExample = Join-Path $generated 'Content\Scripts\ExampleActor.lua'
     Assert-True ((Test-Path -LiteralPath $generatedExample) -and

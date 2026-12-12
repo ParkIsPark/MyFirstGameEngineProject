@@ -33,6 +33,15 @@ static void WriteV1(const std::filesystem::path& path, const UMesh& mesh) {
     assert(out);
 }
 int main() {
+    const Material defaults;
+    for (const char* name : {"Cube.mesh", "Plane.mesh", "Sphere.mesh"}) {
+        const auto asset = std::filesystem::path("Engine/Content/BasicShapes") / name;
+        std::ifstream header(asset, std::ios::binary);
+        std::uint32_t version = 0;
+        assert(header.seekg(4) && header.read(reinterpret_cast<char*>(&version), sizeof(version)) && version == 3);
+        std::unique_ptr<UMesh> shape(UMesh::LoadBinary(asset.string().c_str()));
+        assert(shape && shape->material.baseColor == defaults.baseColor && shape->material.roughness == defaults.roughness);
+    }
     const auto root=std::filesystem::temp_directory_path()/"mesh-section-test";
     std::filesystem::create_directories(root);
     const auto v1=root/"v1.mesh", v2=root/"v2.mesh", broken=root/"broken.mesh";

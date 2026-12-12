@@ -16,10 +16,18 @@ void main()
     else if (field == 1) oValue = vec4(phong.ks, phong.microOcclusion);
     else if (field == 2) oValue = vec4(phong.ka, 0.0);
     else if (field == 3) oValue = vec4(phong.km, 0.0);
-    else {
+    else if (field == 4 || field == 5) {
         vec3 N = vec3(0.0, 0.0, 1.0);
+        float NoH = field == 4 ? 1.0 : 0.995;
+        vec3 L = vec3(sqrt(1.0 - NoH * NoH), 0.0, NoH);
         vec3 diffuse, specular;
-        PhongBxDF(phong, N, N, N, vec3(1.0), true, diffuse, specular);
+        PhongBxDF(phong, N, L, L, vec3(1.0), true, diffuse, specular);
         oValue = vec4(specular, 0.0);
+    } else {
+        float blinn = D_Blinn(1.0, 0.0);
+        float ggx = D_GGX(1.0, 0.0);
+        oValue = vec4(blinn / D_Blinn(1.0, 0.045), ggx / D_GGX(1.0, 0.045),
+                      G_CookTorrance(0.0, 1.0, 1.0, 0.0),
+                      G_CookTorrance(1.0, 0.0, 1.0, 1.0) + G_CookTorrance(1.0, 1.0, 0.0, 1.0));
     }
 }

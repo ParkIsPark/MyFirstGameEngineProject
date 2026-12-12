@@ -450,25 +450,49 @@ static int RunFbxGates()
 static int RunMeshRevisionGates()
 {
     const char* path = "mesh_revision_assimp.tmp.obj";
+    const char* materialPath = "mesh_revision_assimp.tmp.mtl";
     {
         std::ofstream obj(path);
-        obj << "v 0 0 0\n"
+        obj << "mtllib " << materialPath << "\n"
+               "usemtl Fixture\n"
+               "v 0 0 0\n"
                "v 1 0 0\n"
                "v 0 1 0\n"
                "f 1 2 3\n";
     }
+    const auto loadMaterial = [&](const char* pbrKeys) {
+        {
+            std::ofstream mtl(materialPath);
+            mtl << "newmtl Fixture\nKd 0.15 0.20 0.3\nKs 0.95 0.7 0.6\nNs 100\nKe 0.05 0.1 0.2\n" << pbrKeys;
+        }
+        return UFbxImporter::Load(path);
+    };
 
     UMesh baseline;
-    std::vector<UMesh*> meshes = UFbxImporter::Load(path);
+    std::vector<UMesh*> meshes = loadMaterial("");
     const bool passed = meshes.size() == 1 &&
                         meshes[0]->triangleCount() == 1 &&
                         meshes[0]->GeometryRevision() == baseline.GeometryRevision() + 1;
 
     for (UMesh* mesh : meshes) delete mesh;
+    meshes = loadMaterial("Pr 0.35\n");
+    const Material defaults;
+    const bool importedPbr = meshes.size() == 1 && meshes[0]->material.baseColor == defaults.baseColor &&
+        meshes[0]->material.metallic == defaults.metallic &&
+        std::abs(meshes[0]->material.roughness - 0.35f) < 0.001f &&
+        meshes[0]->material.emissive == glm::vec3(0.05f, 0.1f, 0.2f);
+    if (!importedPbr && meshes.size() == 1) {
+        const auto& m = meshes.front()->material;
+        std::printf("Assimp PBR material base=(%.3f,%.3f,%.3f) metallic=%.3f roughness=%.3f emissive=(%.3f,%.3f,%.3f)\n",
+                    m.baseColor.r, m.baseColor.g, m.baseColor.b, m.metallic, m.roughness, m.emissive.r, m.emissive.g, m.emissive.b);
+    }
+    for (UMesh* mesh : meshes) delete mesh;
     std::remove(path);
+    std::remove(materialPath);
     std::printf("[%s] Assimp conversion finalizes geometry exactly once\n",
                 passed ? "PASS" : "FAIL");
-    return passed ? 0 : 1;
+    std::printf("[%s] Partial Assimp PBR keys keep missing fields at their PBR defaults\n", importedPbr ? "PASS" : "FAIL");
+    return passed && importedPbr ? 0 : 1;
 }
 
 class FHardwareRasterSelfTestApp final : public Engine
@@ -7800,9 +7824,9 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         else if (arg=="--thread=1") threaded=true;
         else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
     }
-    const std::vector<std::string> scenes={"1","2","3","4a","4b","4c","5","5d","6","6b","7","7d","7b","8","depth"};
+    const std::vector<std::string> scenes={"1","2","3","4a","4at","4b","4bt","4c","5","5d","6","6b","7","7d","7b","8","depth"};
     if (output.empty() || std::find(scenes.begin(),scenes.end(),sceneName)==scenes.end()) {
-        std::fprintf(stderr,"final comparison requires scene 1..8 (4a/4b/4c, 6b, 7b) or depth and output-dir\n"); return 2;
+        std::fprintf(stderr,"final comparison requires a known scene and output-dir\n"); return 2;
     }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
@@ -7820,7 +7844,9 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         Material material=cube->material;
-        if (sceneName=="5" || sceneName=="5d") {
+        const bool forwardAmbientOnly = sceneName=="4at" || sceneName=="4bt";
+        const bool textured = forwardAmbientOnly || sceneName=="5" || sceneName=="5d";
+        if (textured) {
             material.texWidth=material.texHeight=8; material.texChannels=3; material.texData.resize(8*8*3);
             for(int y=0;y<8;++y) for(int x=0;x<8;++x) for(int c=0;c<3;++c)
                 material.texData[(y*8+x)*3+c]=((x+y)&1) ? 230 : 25;
@@ -7834,8 +7860,8 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         }
         if (sceneName == "5d") resolved.ao = 0.0f;
         FRenderScene scene; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
-        if (sceneName=="4a") scene.shadingModel=ERenderShadingModel::Flat;
-        else if (sceneName=="4b") scene.shadingModel=ERenderShadingModel::Gouraud;
+        if (sceneName=="4a" || sceneName=="4at") scene.shadingModel=ERenderShadingModel::Flat;
+        else if (sceneName=="4b" || sceneName=="4bt") scene.shadingModel=ERenderShadingModel::Gouraud;
         const int count=sceneName=="2" ? 100 : sceneName=="3" ? 2 : sceneName=="8" ? 1000 : 1;
         for (int i=0;i<count;++i) {
             FRenderMeshInstance instance; instance.mesh=cube.get(); instance.hasBounds=true;
@@ -7850,7 +7876,8 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             instance.materialOverride=resolved; if(sceneName=="3" && i==1) instance.materialOverride->twoSided=true;
             instance.materialOverrideIdentity=sceneName=="1" || sceneName=="2" || sceneName=="3" ? static_cast<std::uint32_t>(i+1) : 1;
             instance.objectIdentity=static_cast<std::uint32_t>(i+1);
-            instance.shadingModel=scene.shadingModel; if(sceneName=="5" || sceneName=="5d") instance.uvTiling=glm::vec2(4.f);
+            instance.shadingModel=scene.shadingModel;
+            if(textured) instance.uvTiling=glm::vec2(4.f);
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
         }
         if (sceneName == "6") {
@@ -7863,7 +7890,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             receiver.objectIdentity = 2; receiver.shadingModel = scene.shadingModel;
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(receiver));
         }
-        if(sceneName!="6b") {
+        if(sceneName!="6b" && !forwardAmbientOnly) {
             const bool hdrScene = sceneName=="7" || sceneName=="7d";
             const glm::vec3 key = hdrScene ? glm::vec3(-.25f,.30f,-3.4f) : glm::vec3(-2,3,-3);
             scene.pointLights.push_back({key,glm::vec3(hdrScene ? 2.0f : 30.0f)});
@@ -7908,6 +7935,17 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         });
         FlushRenderingCommands();
         if(success && pixels.size()==320u*240u*4u) {
+            if (forwardAmbientOnly) {
+                int darkest = 255, brightest = 0;
+                for (int y = 100; y < 140; ++y)
+                    for (int x = 140; x < 180; ++x) {
+                        const int red = pixels[(y * 320 + x) * 4];
+                        darkest = std::min(darkest, red);
+                        brightest = std::max(brightest, red);
+                    }
+                if (brightest - darkest < 15) throw std::runtime_error("forward ambient did not show the checker texture");
+                std::printf("[RHI final scene] textured forward ambient red range %d..%d\n", darkest, brightest);
+            }
             const auto root=std::filesystem::u8path(output); std::ofstream file(root/"final.bin",std::ios::binary);
             file.write(reinterpret_cast<const char*>(pixels.data()),static_cast<std::streamsize>(pixels.size()));
             success=bool(file) && stbi_write_png((root/"final.png").string().c_str(),320,240,4,pixels.data(),320*4)!=0;

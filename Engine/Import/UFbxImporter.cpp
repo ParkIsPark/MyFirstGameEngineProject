@@ -3,6 +3,7 @@
 #include "MaterialShading.h"
 #include "UObjImporter.h"
 
+#include <algorithm>
 #include <iostream>
 #include <utility>
 #include <glm/glm.hpp>
@@ -17,16 +18,33 @@ namespace
 {
     void ConvertMaterial(const aiMaterial* am, Material& out)
     {
-        aiColor3D c;
-        glm::vec3 kd(1.0f), ks(0.0f); float shin = 0.0f;
-        if (am->Get(AI_MATKEY_COLOR_DIFFUSE, c) == AI_SUCCESS) kd = glm::vec3(c.r, c.g, c.b);
-        if (am->Get(AI_MATKEY_COLOR_SPECULAR, c) == AI_SUCCESS) ks = glm::vec3(c.r, c.g, c.b);
-        am->Get(AI_MATKEY_SHININESS, shin);
-        FromPhong(out, kd, ks, shin);
         aiColor4D base;
-        if (am->Get(AI_MATKEY_BASE_COLOR, base) == AI_SUCCESS) out.baseColor = glm::vec3(base.r, base.g, base.b);
-        am->Get(AI_MATKEY_METALLIC_FACTOR, out.metallic);
-        am->Get(AI_MATKEY_ROUGHNESS_FACTOR, out.roughness);
+        ai_real metallic = out.metallic;
+        ai_real roughness = out.roughness;
+        const bool hasBaseColor = am->Get(AI_MATKEY_BASE_COLOR, base) == AI_SUCCESS;
+        const bool hasMetallic = am->Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS;
+        const bool hasRoughness = am->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness) == AI_SUCCESS;
+        if (hasBaseColor || hasMetallic || hasRoughness) {
+            // One workflow per material. Missing PBR values keep the engine defaults.
+            if (hasBaseColor) out.baseColor = glm::clamp(glm::vec3(base.r, base.g, base.b), 0.0f, 1.0f);
+            if (hasMetallic) out.metallic = glm::clamp(static_cast<float>(metallic), 0.0f, 1.0f);
+            if (hasRoughness) out.roughness = glm::clamp(static_cast<float>(roughness), 0.0f, 1.0f);
+        } else {
+            aiColor3D c;
+            glm::vec3 kd(1.0f), ks(0.0f);
+            ai_real shininess = 0.0f;
+            if (am->Get(AI_MATKEY_COLOR_DIFFUSE, c) == AI_SUCCESS) kd = glm::vec3(c.r, c.g, c.b);
+            if (am->Get(AI_MATKEY_COLOR_SPECULAR, c) == AI_SUCCESS) ks = glm::vec3(c.r, c.g, c.b);
+            am->Get(AI_MATKEY_SHININESS, shininess);
+            FromPhong(out, kd, ks, static_cast<float>(shininess));
+        }
+        aiColor3D emissive;
+        if (am->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS) {
+            ai_real intensity = 1.0f;
+            am->Get(AI_MATKEY_EMISSIVE_INTENSITY, intensity);
+            out.emissive = glm::max(glm::vec3(emissive.r, emissive.g, emissive.b), 0.0f) *
+                std::max(static_cast<float>(intensity), 0.0f);
+        }
         // map_Kd texture path resolution / stb_image upload is a later concern.
     }
 

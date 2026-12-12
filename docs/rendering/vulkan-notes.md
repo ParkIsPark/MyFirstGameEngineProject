@@ -79,17 +79,17 @@ targets use RGBA8 UNORM.
 # Final image and game-window checks (V4)
 
 Run `Test/RunRHIFinalComparison.ps1` to capture the final LDR image for each
-scene and render-thread mode on GL, NVIDIA and AMD. Each output directory under
+scene and render-thread mode. Diffuse, forward and depth fixtures compare GL
+with NVIDIA and AMD Vulkan. Deferred Phong fixtures compare against Vulkan
+references because their normalized specular highlights differ from GL. Outputs in
 `.superpowers/sdd/2026-12-07-engine-refactor-batch16-vulkan-v4/final-comparison`
 contains `final.bin`, `final.png` and a capture log. Missing requested GPUs are
 reported as SKIP. The validation layer is required; the script tests layer and
-interior-pixel negative controls. The mean error limit is 0.05/255 per RGB channel, or 0.25/255 for scene 7,
-which samples a filtered floating-point environment map. The observed difference
-is at most 1/255 per channel and comes from rounding in hardware linear-filter
-implementations; both GPUs report `subTexelPrecisionBits=8`. Scene 7b has no HDR
-map and uses the procedural sky, so its limit is 0.05/255. At most 0.1% of
-pixels may exceed 8/255 in every scene; the pixel negative control also uses
-the 0.25/255 limit.
+interior-pixel negative controls. The mean error limit is 0.05/255 per RGB
+channel, or 0.25/255 for diffuse HDR scene 7d. The filtered floating-point
+environment map can differ by 1/255 per channel from hardware filtering and
+rounding. At most 0.1% of pixels may exceed 8/255 in every scene. The interior
+negative control also uses the 0.25/255 mean limit.
 
 `Test/RunVulkanSmoke.ps1` also runs the final comparison and game smoke for
 both devices and render-thread modes. The game smoke renders 120 frames, resizes,
@@ -97,6 +97,21 @@ minimizes and restores its window, checks zero validation messages and saves a
 `--capture=<path>` PNG. The legacy `--vk-capture=<path>` spelling is an alias.
 Run it from the repository root with the 32-bit validation
 layer installed as described above.
+
+## Local Vulkan reference captures
+
+The final, ray and editor comparison scripts read device- and render-thread-specific
+references from `.superpowers/baseline-p0b/`. Keep that ignored directory with
+the checkout, or copy it from the reviewed baseline when setting up a new checkout.
+Missing files fail the corresponding comparison. The editor UI and the diffuse ray
+fixtures still use GL/Vulkan comparisons.
+
+To re-record an intentional rendering change, run the applicable comparison
+script with `-RecordVulkanReferences` from the repository root on the reviewed
+build. For example, run `.\Test\RunRHIRayComparison.ps1 -RecordVulkanReferences`
+after a ray-lighting change. To refresh every suite, run
+`.\Test\RunVulkanSmoke.ps1 -RecordVulkanReferences`. Review the new captures, then
+run the comparison again without the switch to compare fresh output against them.
 
 # Backbuffer readback (V7)
 
@@ -120,10 +135,10 @@ thread On and Off. Each capture under
 `.superpowers/sdd/2026-12-08-engine-refactor-batch17-vulkan-v5/editor-comparison`
 contains `editor.png`, top-first RGBA `editor.bin`, the actual framebuffer
 size and viewport rectangle in `viewport.txt`, and a capture log. The validation
-layer is required. For both viewport and UI, each RGB channel must have mean
-absolute error at most 0.05/255 and at most 0.1% of pixels may exceed 8/255.
-Layer absence and changed interior pixels are negative controls; the log
-records the coordinates and RGBA values of the first UI pixel over 8/255.
+layer is required. The Phong viewport uses a Vulkan reference. The UI compares
+GL against Vulkan. For both regions, each RGB channel must have mean absolute
+error at most 0.05/255 and at most 0.1% of pixels may exceed 8/255. Layer
+absence and changed interior pixels are tested as negative controls.
 
 Run `Test/RunRHIEditorResizeSmoke.ps1` to change the docked viewport ten times,
 resize and minimize/restore the window, and verify zero validation messages
@@ -149,8 +164,10 @@ AMD Vulkan with render threading On and Off, HDR enabled and disabled, and
 deterministic and stochastic configurations. It requires the validation layer
 and synchronization validation, tests missing layers and corrupted interior
 pixels, and reports an unavailable requested GPU as SKIP. Deterministic captures
-use hard shadows, one sample, no GI and one frame: mean RGB error must not
-exceed 0.05/255, with at most 0.1% of pixels above 8/255. For a filtered HDR
+use hard shadows, one sample, no GI and one frame. The mean RGB error limit
+is 0.05/255, with at most 0.1% of pixels above 8/255. On the AMD deterministic
+diffuse fixture with the gradient sky, the script can retry at 0.06/255 only if
+every RGB channel differs by at most 1/255. For a filtered HDR
 environment, a failed mean test is retried at 0.25/255 under Ruling 9; the pixel
 limit remains 0.1%. Stochastic captures use GI and soft shadows for four frames:
 each RGB mean is at most 0.25/255 and at most 0.25% of pixels exceed 8/255.

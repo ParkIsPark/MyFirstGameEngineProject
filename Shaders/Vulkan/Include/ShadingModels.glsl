@@ -17,7 +17,7 @@ PhongMaterial pbrToPhong(vec3 baseColor, float metallic, float roughness,
 {
     float metal = clamp(metallic, 0.0, 1.0);
     float authoredRoughness = clamp(roughness, 0.0, 1.0);
-    float rough = max(authoredRoughness, 0.045);
+    float rough = max(authoredRoughness, BRDF_MIN_ROUGHNESS);
     vec3 kd = baseColor * (1.0 - metal);
     vec3 f0 = mix(vec3(0.04), baseColor, metal);
     float smoothness = 1.0 - authoredRoughness;
