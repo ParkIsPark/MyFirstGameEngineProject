@@ -11,10 +11,10 @@ FRHIVertexLayout MeshInstanceLayout()
     for (unsigned i = 0; i < 3; ++i)
         result.attributes.push_back({7 + i, 3, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, normal) + i * sizeof(glm::vec3), 1, false});
     result.attributes.push_back({10, 2, ERHIAttributeType::UnsignedInt, false, offsetof(FMeshInstanceData, identities), 1, true});
-    result.attributes.push_back({11, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, albedoShininess), 1, false});
-    result.attributes.push_back({12, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, ambientMirror), 1, false});
-    result.attributes.push_back({13, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, specularTilingX), 1, false});
-    result.attributes.push_back({14, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, emissiveTilingY), 1, false});
+    result.attributes.push_back({11, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, baseColorRoughness), 1, false});
+    result.attributes.push_back({12, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, metallicMicroOcclusionAOOpacity), 1, false});
+    result.attributes.push_back({13, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, emissiveTilingX), 1, false});
+    result.attributes.push_back({14, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, tilingY), 1, false});
     return result;
 }
 

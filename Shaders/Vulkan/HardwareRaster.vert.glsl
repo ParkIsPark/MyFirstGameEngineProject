@@ -6,23 +6,22 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in mat4 aModel;
 layout(location = 7) in mat3 aNormalTransform;
 layout(location = 10) in uvec2 aIdentities;
-layout(location = 11) in vec4 aAlbedoShininess;
-layout(location = 12) in vec4 aAmbientMirror;
-layout(location = 13) in vec4 aSpecularTilingX;
-layout(location = 14) in vec4 aEmissiveTilingY;
-layout(std140) uniform VSParams { mat4 uViewProjection; int uShadingModel; };
-layout(location = 0) out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY; } vsOut;
+layout(location = 11) in vec4 aBaseColorRoughness;
+layout(location = 12) in vec4 aMetallicMicroOcclusionAOOpacity;
+layout(location = 13) in vec4 aEmissiveTilingX;
+layout(location = 14) in vec4 aTilingY;
+layout(std140) uniform VSParams { mat4 uViewProjection; };
+layout(location = 0) out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } vsOut;
 void main()
 {
     vec4 world = aModel * vec4(aPosition, 1.0);
     vsOut.worldPosition = world.xyz;
-    vec3 worldNormal = aNormalTransform * aNormal;
-    vsOut.shadingNormal = uShadingModel == 2 ? normalize(worldNormal) : worldNormal;
+    vsOut.shadingNormal = aNormalTransform * aNormal;
     vsOut.uv = aUV;
     vsOut.identities = aIdentities;
-    vsOut.albedoShininess = aAlbedoShininess;
-    vsOut.ambientMirror = aAmbientMirror;
-    vsOut.specularTilingX = aSpecularTilingX;
-    vsOut.emissiveTilingY = aEmissiveTilingY;
+    vsOut.baseColorRoughness = aBaseColorRoughness;
+    vsOut.metallicMicroOcclusionAOOpacity = aMetallicMicroOcclusionAOOpacity;
+    vsOut.emissiveTilingX = aEmissiveTilingX;
+    vsOut.tilingY = aTilingY;
     gl_Position = uViewProjection * world;
 }

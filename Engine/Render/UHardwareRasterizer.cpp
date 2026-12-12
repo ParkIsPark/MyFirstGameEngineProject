@@ -84,7 +84,7 @@ struct FDrawList {
     std::vector<FMeshInstanceData> instances;
     std::vector<FDrawBatch> batches;
 };
-FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent)
+FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent, bool vulkan)
 {
     FDrawList list;
     for (const auto& instance : scene.meshes) {
@@ -114,10 +114,25 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         const auto& item = list.items[i]; const auto& material = *item.material;
         glm::vec2 tiling = item.instance->uvTiling;
         if (material.source) tiling *= material.source->uvTiling;
-        list.instances.push_back({item.instance->modelTransform, item.instance->normalTransform,
-            {item.instance->objectIdentity, item.materialIdentity},
-            {material.albedo, material.shininess}, {material.ambient, material.mirrorFactor},
-            {material.specularColor, tiling.x}, {material.emissive, tiling.y}});
+        FMeshInstanceData data{};
+        data.model = item.instance->modelTransform;
+        data.normal = item.instance->normalTransform;
+        data.identities = {item.instance->objectIdentity, item.materialIdentity};
+        if (pass == EMeshDrawPass::Base) {
+            if (vulkan) {
+                data.baseColorRoughness = {material.baseColor, material.roughness};
+                data.metallicMicroOcclusionAOOpacity = {material.metallic, material.microOcclusion, material.ao, material.opacity};
+                data.emissiveTilingX = {material.emissive, tiling.x};
+                data.tilingY = {tiling.y, 0.0f, 0.0f, 0.0f};
+            } else {
+                const auto phong = material.Phong();
+                data.baseColorRoughness = {phong.kd, phong.shininess};
+                data.metallicMicroOcclusionAOOpacity = {phong.ka, PhongMirrorFactor(phong)};
+                data.emissiveTilingX = {phong.ks * phong.microOcclusion, tiling.x};
+                data.tilingY = {material.emissive, tiling.y};
+            }
+        }
+        list.instances.push_back(data);
         if (i && !item.command.translucent && !list.items[i - 1].command.translucent && key(item) == key(list.items[i - 1]))
             ++list.batches.back().count;
         else list.batches.push_back({i, 1});
@@ -398,7 +413,7 @@ void BindMesh(FRHICommandList& commands, const FMeshRenderData& data)
 FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
 {
     FRHIRenderPassDesc pass; pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
-    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,2},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
+    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,0},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
     for(unsigned i=0;i<8;++i) {
         FRHIColorAttachment color; color.texture=gbuffer.TextureResource(static_cast<EHardwareGBufferSemantic>(i));
         color.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
@@ -479,7 +494,7 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
     FDepthShader::FParameters params; params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FDepthShader> shader(*device.GlobalShaderMap());
     try {
-        const auto list = MakeDrawList(scene, EMeshDrawPass::Depth, includeTranslucent);
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Depth, includeTranslucent, false);
         if (!UploadInstances(device, depthInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Depth instance upload failed");
         const auto layout = MeshInstanceLayout();
         for (const auto& batch : list.batches) {
@@ -524,29 +539,29 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     else commands.SetPipeline(*opaquePipeline_);
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
-    FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; params.uEye=scene.camera.eye;
+    FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; forwardParams.uEye=scene.camera.eye;
     if (shadow) forwardParams.shadow=*shadow;
     forwardParams.uSky=sky; forwardParams.uHasSky=sky ? 1 : 0;
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
     forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
     forwardParams.uAmbientStrength=quality.ambientStrength;
     const int lights=std::min<int>(pointLightLimit_,static_cast<int>(scene.pointLights.size()));
-    params.uPointLightCount=lights;
+    forwardParams.uPointLightCount=lights;
     for(int i=0;i<lights;++i) {
-        params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
-        params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
+        forwardParams.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
+        forwardParams.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
     params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
     try {
-        const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true);
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true, dynamic_cast<FVulkanDevice*>(&device) != nullptr);
         if (!UploadInstances(device, baseInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
         const auto layout = MeshInstanceLayout();
         for (const auto& batch : list.batches) {
             const auto& item = list.items[batch.first];
             const auto& instance = *item.instance; const auto& material = *item.material;
-            params.uShadingModel = static_cast<int>(instance.shadingModel);
+            forwardParams.uShadingModel = static_cast<int>(instance.shadingModel);
             const auto& resource = cache.Acquire(*instance.mesh, generation);
             if (!resource.indexCount || !instance.mesh->RenderData() || !instance.mesh->RenderData()->vertexBuffer || !instance.mesh->RenderData()->indexBuffer) continue;
             BindMesh(commands, *instance.mesh->RenderData());
@@ -596,7 +611,7 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     const glm::vec3 up[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
     cache.SetDevice(&device);
     try {
-        const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true);
+        const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true, vulkan);
         if (!UploadInstances(device, shadowInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
         const auto layout = MeshInstanceLayout();
         for (unsigned face=0;face<6;++face) {

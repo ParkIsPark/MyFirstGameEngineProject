@@ -8,6 +8,8 @@ $glslc = if ($env:VULKAN_SDK -and (Test-Path (Join-Path $env:VULKAN_SDK 'Bin/gls
 if (-not $glslc) { Write-Warning 'glslc unavailable; Vulkan SPIR-V not built (OpenGL build continues).'; exit 0 }
 $manifestPath = Join-Path $root 'Shaders/Vulkan/manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+$includeDirectory = Join-Path $root 'Shaders/Vulkan/Include'
+$shaderIncludes = @(Get-ChildItem -LiteralPath $includeDirectory -Recurse -File -Filter '*.glsl' | ForEach-Object FullName)
 $work = Join-Path $OutputDirectory '.build'
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 $tool = Join-Path $work 'RemapVulkanBindings.exe'
@@ -42,14 +44,14 @@ foreach ($shader in $manifest.shaders) {
         $rebuild = $rebuildTool
         foreach ($output in $outputs) {
             if (-not (Test-Path -LiteralPath $output)) { $rebuild = $true; continue }
-            foreach ($input in ($sources + @($manifestPath, $PSCommandPath, $glslc, $tool))) { if ((Get-Item -LiteralPath $input).LastWriteTimeUtc -gt (Get-Item -LiteralPath $output).LastWriteTimeUtc) { $rebuild = $true } }
+            foreach ($input in ($sources + $shaderIncludes + @($manifestPath, $PSCommandPath, $glslc, $tool))) { if ((Get-Item -LiteralPath $input).LastWriteTimeUtc -gt (Get-Item -LiteralPath $output).LastWriteTimeUtc) { $rebuild = $true } }
         }
         if (-not $rebuild) { Write-Host "Vulkan $($shader.name) p$($permutation.id): up to date"; continue }
         $temporary = @($stages | ForEach-Object { "$work/$($shader.name).p$($permutation.id).$_.spv" })
         for ($i = 0; $i -lt $stages.Count; ++$i) {
             $stage = $stages[$i]
             $defines = @($permutation.defines | ForEach-Object { '-D' + $_ })
-            & $glslc "-fshader-stage=$stage" --target-env=vulkan1.3 -fauto-bind-uniforms -fauto-map-locations @defines $sources[$i] -o $temporary[$i]
+            & $glslc "-fshader-stage=$stage" "-I$includeDirectory" --target-env=vulkan1.3 -fauto-bind-uniforms -fauto-map-locations @defines $sources[$i] -o $temporary[$i]
             if ($LASTEXITCODE -ne 0) { throw "glslc failed: $($shader.name) p$($permutation.id) $stage" }
         }
         & $tool @temporary

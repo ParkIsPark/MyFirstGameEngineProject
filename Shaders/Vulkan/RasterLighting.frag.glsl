@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "ShadingModels.glsl"
 layout(std140) uniform FSParams {
     int uHasSky;
     int uDepthView;
@@ -28,11 +30,9 @@ uniform sampler2D uGIRadiance;
 #endif
 uniform sampler2D uPositionCoverage;
 uniform sampler2D uGeometricNormal;
-uniform sampler2D uShadingNormalModel;
-uniform sampler2D uAlbedoShininess;
-uniform sampler2D uSpecularMirror;
-uniform usampler2D uIdentity;
-uniform sampler2D uPrecomputedLighting;
+uniform sampler2D uShadingNormal;
+uniform sampler2D uBaseColorRoughness;
+uniform sampler2D uMaterialProperties;
 uniform sampler2D uEmissive;
 uniform sampler2D uDepth;
 uniform sampler2D uSky;
@@ -40,44 +40,16 @@ uniform sampler2D uShadowMask;
 const int SHADOW_RASTER = 1;
 const int SHADOW_RAY = 2;
 
-
-
-
-
-
-
-
-
-
-
-
-
-const int MAX_POINT_LIGHTS = 16;
-
-
-
-
-void evaluatePointLight(vec3 position, vec3 normal, vec3 viewDirection,
-                        vec3 albedo, vec3 specularColor, float shininess,
-                        vec3 lightPosition, vec3 lightSource,
-                        out vec3 diffuse, out vec3 specular)
+PhongMaterial readPhongMaterial(vec2 uv)
 {
-    vec3 toLight = lightPosition - position;
-    float rawDistanceSquared = dot(toLight, toLight);
-    float distanceSquared = max(rawDistanceSquared, 0.01);
-    vec3 L = rawDistanceSquared > 1.0e-12
-        ? toLight * inversesqrt(rawDistanceSquared) : vec3(0.0, 1.0, 0.0);
-    vec3 H = normalize(L + viewDirection);
-    vec3 incident = lightSource / distanceSquared;
-    float NdotL = max(dot(normal, L), 0.0);
-    diffuse = albedo * incident * NdotL;
-    specular = NdotL > 0.0 ? specularColor * incident *
-        pow(max(dot(normal, H), 0.0), max(shininess, 1.0)) : vec3(0.0);
+    vec4 baseColorRoughness = texture(uBaseColorRoughness, uv);
+    float metallic = texture(uMaterialProperties, uv).r;
+    float ao = texture(uGeometricNormal, uv).a;
+    float microOcclusion = texture(uShadingNormal, uv).a;
+    return pbrToPhong(baseColorRoughness.rgb, metallic, baseColorRoughness.a, ao, microOcclusion);
 }
 
 uniform samplerCube uShadowCube;
-
-
 
 float pointShadow(vec3 position, vec3 normal) {
     vec3 d=position-uShadowLightPosition;
@@ -130,8 +102,7 @@ vec3 ambientAt(vec3 normal, vec3 ambientCoefficient)
     return ambientCoefficient * skyColor(N) * uEnvironmentTint *
            (0.5 * uAmbientStrength);
 }
-vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
-                   vec3 specularColor, float shininess, vec3 mask)
+vec3 phongDirectAt(vec3 position, vec3 normal, PhongMaterial material, vec3 mask)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(uEye - position);
@@ -140,8 +111,8 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
     {
         vec3 diffuse;
         vec3 specular;
-        evaluatePointLight(position, N, V, albedo, specularColor, shininess,
-                           uPointLightPositions[i], uPointLightSources[i],
+        evaluatePhongPointLight(position, N, V, material,
+                                uPointLightPositions[i], uPointLightSources[i], true,
                            diffuse, specular);
         float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
         direct += (diffuse + specular) * visibility;
@@ -153,7 +124,7 @@ void main()
     vec2 uv = vec2(vUV.x, 1.0-vUV.y);
     vec4 positionCoverage = texture(uPositionCoverage, uv);
 #if LIGHT_STAGE_SHADOW_PROJECTION
-    vec3 normal = texture(uShadingNormalModel, uv).xyz;
+    vec3 normal = texture(uShadingNormal, uv).xyz;
     float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
     oSceneColor = vec4(vec3(visibility), 1.0);
 #elif LIGHT_STAGE_INDIRECT
@@ -173,14 +144,7 @@ void main()
 #if GI_ON
     vec3 indirect = texture(uGIRadiance, uv).rgb;
 #else
-    vec4 normalModel = texture(uShadingNormalModel, uv);
-    vec4 geometricNormal = texture(uGeometricNormal, uv);
-    vec3 ambientCoefficient = vec3(geometricNormal.a,
-                                  texture(uPrecomputedLighting, uv).a,
-                                  emissiveData.a);
-    int model = int(normalModel.w + 0.5);
-    vec3 normal = model == 0 ? geometricNormal.xyz : normalModel.xyz;
-    vec3 indirect = ambientAt(normal, ambientCoefficient);
+    vec3 indirect = ambientAt(texture(uShadingNormal, uv).xyz, readPhongMaterial(uv).ka);
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);
 #elif LIGHT_STAGE_DIRECT
@@ -189,19 +153,8 @@ void main()
         oSceneColor = vec4(0.0);
         return;
     }
-    vec4 normalModel = texture(uShadingNormalModel, uv);
-    int model = int(normalModel.w + 0.5);
     vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, uv).rgb;
-    if (model == 0 || model == 1)
-    {
-        vec3 direct = texture(uPrecomputedLighting, uv).rgb;
-        oSceneColor = vec4(uShadowMaskMode == SHADOW_RAY ? direct * mask : direct, 0.0);
-        return;
-    }
-    vec4 albedoShininess = texture(uAlbedoShininess, uv);
-    vec4 specularMirror = texture(uSpecularMirror, uv);
-    oSceneColor = vec4(phongDirectAt(
-        positionCoverage.xyz, normalModel.xyz, albedoShininess.rgb,
-        specularMirror.rgb, albedoShininess.a, mask), 0.0);
+    oSceneColor = vec4(phongDirectAt(positionCoverage.xyz, texture(uShadingNormal, uv).xyz,
+                                   readPhongMaterial(uv), mask), 0.0);
 #endif
 }

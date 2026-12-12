@@ -8,7 +8,6 @@
 #include "ALight.h"
 #include "EnvironmentLightComponent.h"
 #include "Material.h"
-#include "MaterialShading.h"
 #include "PointLightComponent.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
@@ -31,17 +30,18 @@ ERenderShadingModel ResolveShadingModel(int value)
     return ERenderShadingModel::Phong;
 }
 
-FResolvedRenderMaterial ResolveMaterial(const Material& material)
+} // namespace
+
+FResolvedRenderMaterial ResolveRenderMaterial(const Material& material)
 {
     FResolvedRenderMaterial result;
-    const auto phong = ToPhong(material);
     result.source = &material;
-    result.ambient = phong.ka;
-    result.albedo = phong.kd;
-    result.specularColor = phong.ks * phong.microOcclusion;
+    result.baseColor = material.baseColor;
+    result.metallic = material.metallic;
+    result.roughness = material.roughness;
+    result.ao = material.ao;
+    result.microOcclusion = material.microOcclusion;
     result.emissive = material.emissive;
-    result.shininess = phong.shininess;
-    result.mirrorFactor = std::max(phong.km.x, std::max(phong.km.y, phong.km.z));
     Material optics;
     optics.blendMode = material.blendMode;
     optics.opacity = material.opacity;
@@ -61,7 +61,6 @@ FResolvedRenderMaterial ResolveMaterial(const Material& material)
     result.diffuseTexturePath = material.diffuseTexPath;
     return result;
 }
-} // namespace
 
 namespace
 {
@@ -127,11 +126,11 @@ FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
     instance.sectionCount = static_cast<std::uint32_t>(component.mesh->Sections().size());
     UpdateBounds(instance);
     if (const Material* material = component.EffectiveOverride()) {
-        instance.materialOverride = ResolveMaterial(*material);
+        instance.materialOverride = ResolveRenderMaterial(*material);
         instance.materialOverrideKind = component.sharedMaterial ? ERenderMaterialOverrideKind::SharedMaterial : ERenderMaterialOverrideKind::ComponentOverride;
     }
-    if (component.mesh->materials.empty()) instance.materialSlots.push_back(ResolveMaterial(component.mesh->material));
-    else for (const Material& material : component.mesh->materials) instance.materialSlots.push_back(ResolveMaterial(material));
+    if (component.mesh->materials.empty()) instance.materialSlots.push_back(ResolveRenderMaterial(component.mesh->material));
+    else for (const Material& material : component.mesh->materials) instance.materialSlots.push_back(ResolveRenderMaterial(material));
     instance.triangleMaterialSlots = &component.mesh->triMaterial;
     instance.triangleMaterialSlotCount = component.mesh->triMaterial.size();
     instance.uvTiling = component.uvTiling;

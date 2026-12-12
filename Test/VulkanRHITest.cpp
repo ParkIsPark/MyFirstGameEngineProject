@@ -12,6 +12,7 @@
 #include "FOpenGLDevice.h"
 #include "FRenderTarget.h"
 #include "FConsoleManager.h"
+#include "../Engine/Mesh/MaterialShading.h"
 #include "imgui.h"
 #include <GL/glew.h>
 #include <glm/gtc/packing.hpp>
@@ -32,6 +33,70 @@ static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std:
     bool called=false,ok=false;
     device.ReadbackTexture(texture,[&](FRHIReadbackResult&& result) {called=true; ok=result.ok; bytes=std::move(result.bytes); error=std::move(result.error);});
     device.FlushReadbacks(); return called && ok;
+}
+
+static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
+{
+    FRHIGraphicsPipelineDesc desc;
+    desc.shaderName = "MaterialShadingProbe";
+    desc.vertexSource = desc.fragmentSource = "";
+    desc.colorFormats = {ERHIPixelFormat::RGBA32F};
+    auto* pipeline = device.GetOrCreatePipeline(desc, error);
+    FRHITextureDesc targetDesc;
+    targetDesc.width = 8;
+    targetDesc.height = 5;
+    targetDesc.format = ERHIPixelFormat::RGBA32F;
+    targetDesc.renderTarget = true;
+    auto target = device.CreateTexture(targetDesc);
+    if (!pipeline || !target || !device.BeginFrame()) return false;
+
+    auto commands = device.CreateCommandList();
+    FRHIRenderPassDesc pass;
+    pass.width = targetDesc.width;
+    pass.height = targetDesc.height;
+    FRHIColorAttachment color;
+    color.texture = target.get();
+    color.load = ERHILoadOp::Clear;
+    pass.colors.push_back(color);
+    commands->BeginRenderPass(pass);
+    commands->SetPipeline(*pipeline);
+    commands->Draw(3);
+    commands->EndRenderPass();
+    if (!commands->CheckError("material shading probe", error)) return false;
+    commands.reset();
+    device.PresentRendered();
+    device.WaitIdle();
+
+    std::vector<std::uint8_t> bytes;
+    if (!ReadAsync(device, *target, bytes, error) || bytes.size() != 8 * 5 * 4 * sizeof(float)) return false;
+    const float roughness[] = {0.045f, 0.3f, 0.5f, 1.0f};
+    for (int column = 0; column < 8; ++column) {
+        Material material;
+        material.baseColor = {0.6f, 0.2f, 0.8f};
+        material.roughness = roughness[column / 2];
+        material.metallic = static_cast<float>(column % 2);
+        material.ao = 0.35f;
+        material.microOcclusion = 0.62f;
+        const auto phong = ToPhong(material);
+        const glm::vec4 expected[] = {{phong.kd, phong.shininess}, {phong.ks, phong.microOcclusion},
+            {phong.ka, 0.0f}, {phong.km, 0.0f}, {phong.ks * phong.microOcclusion * ((phong.shininess + 2.0f) / 8.0f), 0.0f}};
+        for (int row = 0; row < 5; ++row) {
+            float values[4];
+            std::memcpy(values, bytes.data() + (row * 8 + column) * sizeof(values), sizeof(values));
+            for (int channel = 0; channel < 4; ++channel) {
+                const float want = expected[row][channel];
+                if (!(std::abs(values[channel] - want) <= 2e-5f * std::max(1.0f, std::abs(want)))) {
+                    error = "Roughness " + std::to_string(material.roughness) + ", metallic " +
+                        std::to_string(material.metallic) + ", row " + std::to_string(row) + ", channel " +
+                        std::to_string(channel) + ": got " + std::to_string(values[channel]) +
+                        ", expected " + std::to_string(want);
+                    return false;
+                }
+            }
+        }
+    }
+    std::cout << "Material shading GLSL vs C++: PASS (8 PBR inputs, normalized Phong peak)\n";
+    return true;
 }
 static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
     const std::uint8_t rows[]={255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255,
@@ -334,6 +399,7 @@ int main() {
         std::cout << "ImGui Vulkan init/font/render/shutdown: PASS\n";
     }
     if (!CheckCompute(device,error)) return 1;
+    if (!CheckMaterialShading(device,error)) { std::cerr << "Material shading probe: " << error << '\n'; return 1; }
     for (int i=0;i<3;++i) { const float clear[4]={0,0,0,1}; if (!device.BeginFrame()) return 1; device.ClearAndPresent(clear); }
     UHardwareRasterizer rasterizer;
     if (!rasterizer.Init(device, device.ContextGeneration(), &error)) { std::cerr << "Vulkan raster init: " << error << '\n'; return 1; }
@@ -412,7 +478,11 @@ int main() {
         const Vertex triangle[] = {{{-0.8f,-0.8f,0.5f},{0,0,1},{0,0}}, {{0.8f,-0.8f,0.5f},{0,0,1},{1,0}}, {{0,0.8f,0.5f},{0,0,1},{0.5f,1}}};
         const uint32_t indices[] = {0,1,2};
         FMeshInstanceData instance{}; instance.model = glm::mat4(1); instance.normal = glm::mat3(1);
-        instance.identities = {37, 5}; instance.albedoShininess = {1,1,1,1};
+        instance.identities = {37, 5};
+        instance.baseColorRoughness = {1.0f, 1.0f, 1.0f, 0.3f};
+        instance.metallicMicroOcclusionAOOpacity = {0.75f, 0.4f, 0.67f, 1.0f};
+        instance.emissiveTilingX = {0.5f, 1.5f, 2.0f, 1.0f};
+        instance.tilingY.x = 1.0f;
         auto verticesBuffer = device.CreateBuffer(ERHIBufferUsage::Vertex, triangle, sizeof(triangle));
         auto indicesBuffer = device.CreateBuffer(ERHIBufferUsage::Index, indices, sizeof(indices));
         auto instanceBuffer = device.CreateBuffer(ERHIBufferUsage::Instance, &instance, sizeof(instance));
@@ -425,7 +495,7 @@ int main() {
         auto materialTexture=device.CreateTexture(materialDesc); assert(materialTexture);
         commands->SetVertexInput(*verticesBuffer, desc.vertexLayout, indicesBuffer.get());
         commands->SetInstanceInput(*instanceBuffer, desc.instanceLayout, 0);
-        FBaseShader::FParameters params{}; params.uViewProjection = glm::mat4(1); params.uShadingModel = 2;
+        FBaseShader::FParameters params{}; params.uViewProjection = glm::mat4(1);
         params.uHasDiffuseTexture=1; params.uDiffuseTexture=materialTexture.get();
         commands->SetParameters(*pipeline, &params, layout); commands->DrawIndexedInstanced(3, 0, 1);
         FMeshInstanceData updated[] = {instance, instance}; updated[0].identities.x = 38;
@@ -436,13 +506,20 @@ int main() {
         if (!commands->CheckError("raster", error)) { std::cerr << error << '\n'; return 1; }
         commands.reset(); device.PresentRendered(); device.WaitIdle();
         std::vector<uint8_t> identity; assert(ReadAsync(device,*colors[5],identity,error));
-        bool found = false;
-        for (size_t i = 0; i + 8 <= identity.size(); i += 8) { uint32_t id; std::memcpy(&id, identity.data() + i, sizeof(id)); if (id == 38) found = true; }
-        assert(found);
-        std::vector<uint8_t> albedo; assert(ReadAsync(device,*colors[3],albedo,error));
-        bool sampled=false;
-        for (size_t i=0;i+16<=albedo.size();i+=16) { float red=0; std::memcpy(&red,albedo.data()+i,sizeof(red)); if (std::abs(red-64.0f/255.0f)<0.001f) { sampled=true; break; } }
-        assert(sampled);
+        const size_t center = 16 * 32 + 16;
+        std::uint32_t ids[2];
+        std::memcpy(ids, identity.data() + center * sizeof(ids), sizeof(ids));
+        assert(ids[0] == 38 && ids[1] == 5);
+        const glm::vec4 expected[] = {{0.0f, 0.0f, 1.0f, 0.67f}, {0.0f, 0.0f, 1.0f, 0.4f},
+            {64.0f/255.0f, 128.0f/255.0f, 192.0f/255.0f, 0.3f}, {0.75f, 0.0f, 0.0f, 0.0f}};
+        for (unsigned attachment = 1; attachment <= 4; ++attachment) {
+            std::vector<std::uint8_t> bytes;
+            assert(ReadAsync(device, *colors[attachment], bytes, error));
+            float value[4];
+            std::memcpy(value, bytes.data() + center * sizeof(value), sizeof(value));
+            for (int channel = 0; channel < 4; ++channel)
+                assert(std::abs(value[channel] - expected[attachment-1][channel]) < 0.001f);
+        }
     }
     {
         FRHIMeshUploadAdapter adapter; UGPUMeshCache cache(adapter); cache.SetDevice(&device);

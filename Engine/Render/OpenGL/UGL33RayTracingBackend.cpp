@@ -321,7 +321,7 @@ bool UGL33RayTracingBackend::Init(std::uint64_t contextGeneration,
 
     glUseProgram(program_);
     const char* names[] = {"uPositionCoverage", "uGeometricNormal",
-        "uShadingNormalModel", "uAlbedoShininess", "uSpecularMirror",
+        "uShadingNormal", "uBaseColorRoughness", "uMaterialProperties",
         "uIdentity", "uSky", "uTriangles", "uBLASNodes",
         "uBLASIndices", "uInstances", "uTLASNodes", "uTLASIndices",
         "uMaterials", "uMaterialAtlas"};
@@ -620,9 +620,9 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     const GLuint textures2D[] = {
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormal))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::MaterialProperties))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
         inputs.environmentTexture,
     };

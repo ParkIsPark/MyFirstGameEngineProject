@@ -194,8 +194,14 @@ public:
                                                   : &instance.materialSlots.front());
             meshes.push_back(instance.mesh);
             models.push_back(instance.modelTransform);
-            albedos.push_back(material ? material->albedo : glm::vec3(1.0f));
-            mirrors.push_back(material ? material->mirrorFactor : 0.0f);
+            if (material) {
+                const auto phong = material->Phong();
+                albedos.push_back(phong.kd);
+                mirrors.push_back(PhongMirrorFactor(phong));
+            } else {
+                albedos.emplace_back(1.0f);
+                mirrors.push_back(0.0f);
+            }
             materials.push_back(material ? material->source : nullptr);
             uvTilings.push_back(instance.uvTiling);
         }

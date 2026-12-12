@@ -10,10 +10,13 @@
 enum class EHardwareGBufferSemantic : unsigned
 {
     PositionCoverage = 0,
+    // Vulkan stores AO and micro-occlusion in the normal alpha channels.
+    // GL still carries the three Phong ambient coefficients in 1/2/7 alpha.
     GeometricNormal = 1,
-    ShadingNormalModel = 2,
-    AlbedoShininess = 3,
-    SpecularMirror = 4,
+    ShadingNormal = 2,
+    BaseColorRoughness = 3,
+    // Vulkan uses R for metallic. GL uses RGB for specular and A for mirror.
+    MaterialProperties = 4,
     Identity = 5,
     PrecomputedLighting = 6,
     Emissive = 7,

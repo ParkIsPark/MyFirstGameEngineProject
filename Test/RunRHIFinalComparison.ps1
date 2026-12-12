@@ -1,8 +1,10 @@
 ﻿[CmdletBinding()]
-param([string[]]$Scene = @(), [ValidateSet(-1,0,1)][int]$Thread = -1, [string[]]$Device = @())
+param([string[]]$Scene = @(), [ValidateSet(-1,0,1)][int]$Thread = -1, [string[]]$Device = @(),
+      [switch]$RecordVulkanReferences)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
+. (Join-Path $PSScriptRoot 'RHIVulkanReference.ps1')
 $oldLayer = $env:VK_LAYER_PATH
 $oldAddLayer = $env:VK_ADD_LAYER_PATH
 $evidence = '.superpowers/sdd/2026-12-07-engine-refactor-batch16-vulkan-v4/final-comparison'
@@ -71,19 +73,34 @@ function Test-ValidationNegative([string]$device) {
 try {
     $env:VK_ADD_LAYER_PATH=(Resolve-Path -LiteralPath 'Tools/VulkanLayers32/bin').Path
     $env:VK_LAYER_PATH=$env:VK_ADD_LAYER_PATH
-    $scenes=if($Scene.Count) { $Scene } else { @('1','2','3','4a','4b','4c','5','6','6b','7','7b','8') }
-    foreach($scene in $scenes) { if($scene -notin @('1','2','3','4a','4b','4c','5','6','6b','7','7b','8')) { throw "unknown scene: $scene" } }
+    $allScenes=@('1','2','3','4a','4b','4c','5','5d','6','6b','7','7d','7b','8','depth')
+    $scenes=if($Scene.Count) { $Scene } else { $allScenes }
+    foreach($scene in $scenes) { if($scene -notin $allScenes) { throw "unknown scene: $scene" } }
+    # These modes share their lighting formulas: diffuse-only, Flat/Gouraud
+    # forward, no direct light, and depth. 5d isolates texture sampling with
+    # AO and specular disabled. 7d retains HDR sky and diffuse across RHIs.
+    $crossBackend=@('1','2','3','4a','4b','5d','6b','7d','depth')
     $threads=if($Thread -eq -1) { @(0,1) } else { @($Thread) }
     $devices=if($Device.Count) { $Device } else { @('NVIDIA','AMD') }
     $negativeDone=$false; $validationDone=$false; $failures=@()
     foreach($thread in $threads) { foreach($scene in $scenes) {
-        $meanLimit=if($scene -eq '7') { 0.25 } else { 0.05 }
-        $reference=Join-Path $evidence "gl-s${scene}-t${thread}"
-        if(!(Invoke-Capture 'gl' $scene $thread '' $reference)) { throw 'OpenGL capture skipped' }
+        $glParity=$scene -in $crossBackend
+        $meanLimit=if($glParity -and $scene -eq '7d') { 0.25 } else { 0.05 }
+        if($glParity) {
+            $reference=Join-Path $evidence "gl-s${scene}-t${thread}"
+            if(!(Invoke-Capture 'gl' $scene $thread '' $reference)) { throw 'OpenGL capture skipped' }
+        } else {
+            $reason=if($scene -eq '5') {'normalized Phong highlights and textured ambient'} else {'normalized Phong highlights'}
+            Write-Host "Scene $scene t$thread uses a Vulkan reference for $reason. GL uses legacy Phong."
+        }
         foreach($device in $devices) {
             $candidate=Join-Path $evidence "vk-$device-s${scene}-t${thread}"
             if(!(Invoke-Capture 'vulkan' $scene $thread $device $candidate)) { continue }
             if(!$validationDone) { Test-ValidationNegative $device; $validationDone=$true }
+            if(!$glParity) {
+                $reference=Get-RHIVulkanReference 'final' $candidate @('final.bin','final.png') $RecordVulkanReferences
+                if($RecordVulkanReferences) { continue }
+            }
             if(![FinalComparison]::Compare((Join-Path $reference 'final.bin'),(Join-Path $candidate 'final.bin'),$false,$meanLimit)) { $failures += $candidate }
             if(!$negativeDone) {
                 if([FinalComparison]::Compare((Join-Path $reference 'final.bin'),(Join-Path $candidate 'final.bin'),$true,0.25)) { throw 'interior negative control did not fail at the 0.25/255 limit' }

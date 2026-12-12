@@ -17,8 +17,8 @@ FRenderScene MakeScene(UMesh& mesh, const std::filesystem::path& texture)
     FRenderScene scene;
     scene.camera.eye = {1.0f, 2.0f, 3.0f};
     FResolvedRenderMaterial material;
-    material.albedo = {0.2f, 0.4f, 0.8f};
-    material.shininess = 23.0f;
+    material.baseColor = {0.2f, 0.4f, 0.8f};
+    material.roughness = 0.28f;
     material.runtimeRevision = 17;
     material.diffuseTexturePath = texture.string();
     FRenderMeshInstance instance;
@@ -65,7 +65,7 @@ int main()
     requireChange([](FRenderScene& s) { s.camera.eye.x += 1.0f; });
     requireChange([](FRenderScene& s) { s.camera.fovDegrees += 1.0f; });
     requireChange([](FRenderScene& s) { s.meshes[0].modelTransform[3][1] += 1.0f; });
-    requireChange([](FRenderScene& s) { s.materialsByIdentity[0].albedo.x += 0.1f; });
+    requireChange([](FRenderScene& s) { s.materialsByIdentity[0].baseColor.x += 0.1f; });
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].twoSided = true; });
     requireChange([](FRenderScene& s) { ++s.materialsByIdentity[0].runtimeRevision; });
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].diffuseTexturePath += ".other"; });

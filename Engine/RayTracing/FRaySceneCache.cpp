@@ -135,12 +135,12 @@ void HashMaterial(std::uint64_t& hash, const FResolvedRenderMaterial& material,
                   FRaySceneCacheStats& stats)
 {
     HashBytes(hash, &identity, sizeof(identity));
-    HashBytes(hash, &material.ambient, sizeof(material.ambient));
-    HashBytes(hash, &material.albedo, sizeof(material.albedo));
-    HashBytes(hash, &material.specularColor, sizeof(material.specularColor));
+    HashBytes(hash, &material.baseColor, sizeof(material.baseColor));
+    HashBytes(hash, &material.metallic, sizeof(material.metallic));
+    HashBytes(hash, &material.roughness, sizeof(material.roughness));
+    HashBytes(hash, &material.ao, sizeof(material.ao));
+    HashBytes(hash, &material.microOcclusion, sizeof(material.microOcclusion));
     HashBytes(hash, &material.emissive, sizeof(material.emissive));
-    HashBytes(hash, &material.shininess, sizeof(material.shininess));
-    HashBytes(hash, &material.mirrorFactor, sizeof(material.mirrorFactor));
     HashBytes(hash, &material.blendMode, sizeof(material.blendMode));
     HashBytes(hash, &material.opacity, sizeof(material.opacity));
     HashBytes(hash, &material.refraction, sizeof(material.refraction));
@@ -597,12 +597,17 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                     if (found != textureSources.end())
                         layer = static_cast<int>(found - textureSources.begin());
                 }
-                packed_.materialTexels.emplace_back(material.albedo,
-                    material.mirrorFactor);
-                packed_.materialTexels.emplace_back(material.ambient,
-                    material.shininess);
-                packed_.materialTexels.emplace_back(material.specularColor,
-                    EncodeUInt(MaterialIdentityAt(*instance, slot)));
+                const float identity = EncodeUInt(MaterialIdentityAt(*instance, slot));
+                if (backend_ == ERHIBackend::Vulkan) {
+                    packed_.materialTexels.emplace_back(material.baseColor, material.roughness);
+                    packed_.materialTexels.emplace_back(material.metallic, material.microOcclusion, material.ao, 0.0f);
+                    packed_.materialTexels.emplace_back(0.0f, 0.0f, 0.0f, identity);
+                } else {
+                    const auto phong = material.Phong();
+                    packed_.materialTexels.emplace_back(phong.kd, PhongMirrorFactor(phong));
+                    packed_.materialTexels.emplace_back(phong.ka, phong.shininess);
+                    packed_.materialTexels.emplace_back(phong.ks * phong.microOcclusion, identity);
+                }
                 packed_.materialTexels.emplace_back(material.emissive,
                     static_cast<float>(layer));
                 packed_.materialTexels.emplace_back(instance->uvTiling * sourceTiling,

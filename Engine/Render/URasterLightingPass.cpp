@@ -199,14 +199,12 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     params.uShadowMaskMode=shadowMask ? (params.shadow.uShadowLightIndex >= 0 ? 1 : 2) : 0;
     params.uPositionCoverage=gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
     params.uGeometricNormal=gbuffer.TextureResource(EHardwareGBufferSemantic::GeometricNormal);
-    params.uShadingNormalModel=gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormalModel);
-    params.uAlbedoShininess=gbuffer.TextureResource(EHardwareGBufferSemantic::AlbedoShininess);
-    params.uSpecularMirror=gbuffer.TextureResource(EHardwareGBufferSemantic::SpecularMirror);
-    params.uIdentity=gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
-    params.uPrecomputedLighting=gbuffer.TextureResource(EHardwareGBufferSemantic::PrecomputedLighting);
+    params.uShadingNormal=gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormal);
+    params.uBaseColorRoughness=gbuffer.TextureResource(EHardwareGBufferSemantic::BaseColorRoughness);
+    params.uMaterialProperties=gbuffer.TextureResource(EHardwareGBufferSemantic::MaterialProperties);
     params.uEmissive=gbuffer.TextureResource(EHardwareGBufferSemantic::Emissive);
     params.uDepth=gbuffer.DepthResource();
-    if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormalModel || !params.uAlbedoShininess || !params.uSpecularMirror || !params.uPrecomputedLighting || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
+    if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormal || !params.uBaseColorRoughness || !params.uMaterialProperties || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
     params.uSky=environmentTexture_.get();
     params.uHasSky=environmentTexture_ ? 1 : 0; params.uDepthView=quality.depthView ? 1 : 0;
     params.uEye=scene.camera.eye; params.uCameraRight=scene.camera.right; params.uCameraUp=scene.camera.up; params.uCameraBackward=scene.camera.backward;

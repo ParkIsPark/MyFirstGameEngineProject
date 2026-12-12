@@ -2,6 +2,7 @@
 
 #include "FRenderOutputs.h"
 #include "FMeshDrawCommand.h"
+#include "../Mesh/MaterialShading.h"
 
 #include <glm/glm.hpp>
 
@@ -40,12 +41,12 @@ struct FResolvedRenderMaterial
     // Borrowed for this Render call only. Large CPU texture data remains owned
     // by the source material and is never copied into the per-frame snapshot.
     const Material* source = nullptr;
-    glm::vec3 ambient = glm::vec3(0.2f);
-    glm::vec3 albedo = glm::vec3(1.0f);
-    glm::vec3 specularColor = glm::vec3(0.0f);
+    glm::vec3 baseColor = glm::vec3(0.8f);
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    float ao = 1.0f;
+    float microOcclusion = 1.0f;
     glm::vec3 emissive = glm::vec3(0.0f);
-    float shininess = 0.0f;
-    float mirrorFactor = 0.0f;
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;
     float opacity = 1.0f;
     float refraction = 1.52f;
@@ -55,7 +56,11 @@ struct FResolvedRenderMaterial
     bool twoSided = false;
     std::uint64_t runtimeRevision = 0;
     std::string diffuseTexturePath;
+
+    FPhongMaterial Phong() const { return ToPhong(baseColor, metallic, roughness, ao, microOcclusion); }
 };
+
+FResolvedRenderMaterial ResolveRenderMaterial(const Material& material);
 
 enum class ERenderMaterialOverrideKind
 {

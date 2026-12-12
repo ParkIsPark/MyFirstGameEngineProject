@@ -196,6 +196,11 @@
       ]
     },
     {
+      "name": "MaterialShadingProbe",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "RayAccumulate",
       "stageSources": {
         "vert": "Present"

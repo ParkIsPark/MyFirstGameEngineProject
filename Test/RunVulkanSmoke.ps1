@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([switch]$RecordVulkanReferences)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -50,9 +50,9 @@ if (!$?) { throw 'RHI cube comparison failed' }
 & (Join-Path $PSScriptRoot 'RunRHIGBufferComparison.ps1')
 if (!$?) { throw 'RHI G-buffer comparison failed' }
 
-& (Join-Path $PSScriptRoot 'RunRHIFinalComparison.ps1')
+& (Join-Path $PSScriptRoot 'RunRHIFinalComparison.ps1') -RecordVulkanReferences:$RecordVulkanReferences
 if (!$?) { throw 'RHI final comparison failed' }
-& (Join-Path $PSScriptRoot 'RunRHIRayComparison.ps1')
+& (Join-Path $PSScriptRoot 'RunRHIRayComparison.ps1') -RecordVulkanReferences:$RecordVulkanReferences
 if (!$?) { throw 'RHI ray comparison failed' }
 $rayEvidence='.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/ray-counters'
 New-Item -ItemType Directory -Force -Path $rayEvidence | Out-Null
@@ -97,7 +97,7 @@ try {
     } }
 } finally { Remove-Item -LiteralPath $world -ErrorAction Stop }
 
-& (Join-Path $PSScriptRoot 'RunRHIEditorComparison.ps1')
+& (Join-Path $PSScriptRoot 'RunRHIEditorComparison.ps1') -RecordVulkanReferences:$RecordVulkanReferences
 if (!$?) { throw 'RHI editor comparison failed' }
 & (Join-Path $PSScriptRoot 'RunRHIEditorResizeSmoke.ps1')
 if (!$?) { throw 'RHI editor resize smoke failed' }

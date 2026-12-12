@@ -199,9 +199,9 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     };
     texture("uPositionCoverage", in.gbuffer->TextureResource(EHardwareGBufferSemantic::PositionCoverage));
     texture("uGeometricNormal", in.gbuffer->TextureResource(EHardwareGBufferSemantic::GeometricNormal));
-    texture("uShadingNormalModel", in.gbuffer->TextureResource(EHardwareGBufferSemantic::ShadingNormalModel));
-    texture("uAlbedoShininess", in.gbuffer->TextureResource(EHardwareGBufferSemantic::AlbedoShininess));
-    texture("uSpecularMirror", in.gbuffer->TextureResource(EHardwareGBufferSemantic::SpecularMirror));
+    texture("uShadingNormal", in.gbuffer->TextureResource(EHardwareGBufferSemantic::ShadingNormal));
+    texture("uBaseColorRoughness", in.gbuffer->TextureResource(EHardwareGBufferSemantic::BaseColorRoughness));
+    texture("uMaterialProperties", in.gbuffer->TextureResource(EHardwareGBufferSemantic::MaterialProperties));
     texture("uIdentity", in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
     texture("uSky", in.environmentResource);
     texture("uMaterialAtlas", atlas_.get());

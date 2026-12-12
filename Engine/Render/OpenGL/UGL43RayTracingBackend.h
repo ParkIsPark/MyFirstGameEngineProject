@@ -48,7 +48,7 @@ private:
 
     std::shared_ptr<const IGL43ProcAddressSource> procSource_;
     FGL43ComputeApi api_;
-    FRaySceneCache sceneCache_;
+    FRaySceneCache sceneCache_{ERHIBackend::OpenGL};
     unsigned program_ = 0;
     unsigned shadowMaskTexture_ = 0;
     unsigned giTexture_ = 0;

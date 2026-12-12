@@ -414,10 +414,10 @@ void CheckSceneExtractionAndRouting()
     assert(Near(instance.modelTransform[3].x, 2.0f));
     assert(instance.materialOverride.has_value());
     assert(instance.materialOverride->source == &meshComponent->materialOverride);
-    assert(instance.materialOverride->albedo == glm::vec3(0.2f, 0.4f, 0.6f));
-    assert(instance.materialOverride->specularColor == glm::vec3(0.04f));
-    assert(Near(instance.materialOverride->shininess, 2.0f / (0.3f * 0.3f) - 2.0f));
-    assert(Near(instance.materialOverride->mirrorFactor, 0.0196f));
+    assert(instance.materialOverride->baseColor == glm::vec3(0.2f, 0.4f, 0.6f));
+    assert(instance.materialOverride->metallic == 0.0f);
+    assert(Near(instance.materialOverride->roughness, 0.3f));
+    assert(Near(instance.materialOverride->microOcclusion, 1.0f));
     assert(instance.materialOverride->blendMode == EMaterialBlendMode::Translucent);
     assert(Near(instance.materialOverride->opacity, 0.2f));
     assert(Near(instance.materialOverride->refraction, 1.33f));
@@ -636,12 +636,12 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
     assert(overridden.materialOverrideKind ==
            ERenderMaterialOverrideKind::ComponentOverride);
     assert(overridden.materialOverride->source == &component->materialOverride);
-    assert(overridden.materialOverride->albedo == glm::vec3(0.0f, 0.0f, 1.0f));
+    assert(overridden.materialOverride->baseColor == glm::vec3(0.0f, 0.0f, 1.0f));
     assert(overridden.materialSlots.size() == 2);
 
     gbuffer.Clear();
     rasterizer.DrawMeshGBuffer(*component->mesh, transform,
-                               overridden.materialOverride->albedo,
+                               overridden.materialOverride->baseColor,
                                gbuffer, 0, 0, 63, 63, true,
                                overridden.materialOverride->source);
     bool foundCovered = false;
@@ -661,7 +661,7 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
     assert(sharedOverride.materialOverrideKind ==
            ERenderMaterialOverrideKind::SharedMaterial);
     assert(sharedOverride.materialOverride->source == &shared);
-    assert(sharedOverride.materialOverride->albedo == shared.baseColor);
+    assert(sharedOverride.materialOverride->baseColor == shared.baseColor);
 
     delete component->mesh;
     component->mesh = nullptr;

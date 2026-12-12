@@ -436,7 +436,7 @@ bool UGL43RayTracingBackend::Init(std::uint64_t contextGeneration,
 
     glUseProgram(program_);
     const char* names[] = {"uPositionCoverage", "uGeometricNormal",
-        "uShadingNormalModel", "uAlbedoShininess", "uSpecularMirror",
+        "uShadingNormal", "uBaseColorRoughness", "uMaterialProperties",
         "uIdentity", "uSky", "uMaterialAtlas"};
     for (int unit = 0; unit < UsedTextureUnits; ++unit)
         glUniform1i(glGetUniformLocation(program_, names[unit]), unit);
@@ -694,9 +694,9 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     const GLuint textures2D[] = {
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess))->NativeHandle(),
-        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormal))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness))->NativeHandle(),
+        inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::MaterialProperties))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
         inputs.environmentTexture,
     };

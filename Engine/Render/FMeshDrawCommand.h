@@ -13,10 +13,12 @@ struct FMeshInstanceData {
     glm::mat4 model;
     glm::mat3 normal;
     glm::uvec2 identities;
-    glm::vec4 albedoShininess;
-    glm::vec4 ambientMirror;
-    glm::vec4 specularTilingX;
-    glm::vec4 emissiveTilingY;
+    // Vulkan locations 11 through 14. Deprecated GL uses the same layout with
+    // converted Phong coefficients and its original texture-coordinate slots.
+    glm::vec4 baseColorRoughness;
+    glm::vec4 metallicMicroOcclusionAOOpacity;
+    glm::vec4 emissiveTilingX;
+    glm::vec4 tilingY;
 };
 FRHIVertexLayout MeshInstanceLayout();
 

@@ -18,9 +18,7 @@ enum class ERenderShadingModel
     Phong = 2,
 };
 
-// Backend-neutral description of one logical G-buffer sample. Tasks 7+ may
-// pack these fields into multiple OpenGL textures, but consumers use this
-// common vocabulary rather than knowing attachment formats.
+// Logical material and surface data for one covered G-buffer pixel.
 struct FLogicalGBufferSample
 {
     bool valid = false;
@@ -29,17 +27,18 @@ struct FLogicalGBufferSample
     glm::vec3 worldPosition = glm::vec3(0.0f);
     glm::vec3 geometricNormal = glm::vec3(0.0f, 0.0f, 1.0f);
     glm::vec3 shadingNormal = glm::vec3(0.0f, 0.0f, 1.0f);
-    glm::vec3 resolvedAlbedo = glm::vec3(1.0f);
-    glm::vec3 specularColor = glm::vec3(0.0f);
-    float shininess = 0.0f;
-    float mirrorFactor = 0.0f;
+    glm::vec3 baseColor = glm::vec3(0.8f);
+    float metallic = 0.0f;
+    float roughness = 0.5f;
+    float ao = 1.0f;
+    float microOcclusion = 1.0f;
+    glm::vec3 emissive = glm::vec3(0.0f);
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;
     float opacity = 1.0f;
     float refraction = 1.52f;
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
-    ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::uint32_t objectIdentity = 0;
     std::uint32_t materialIdentity = 0;
 };

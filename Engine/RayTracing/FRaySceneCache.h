@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../RHI/RHIDefinitions.h"
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -34,9 +35,10 @@ struct FPackedRayScene
     std::vector<glm::uvec4> instanceIdentityTexels;
     std::vector<glm::vec4> tlasNodeTexels;
     std::vector<float> tlasInstanceIndices;
-    // Eight texels per deterministic material record: diffuse/mirror,
-    // ambient/shininess, specular/exact identity bits, emissive/atlas layer,
-    // combined UV tiling/wrap metadata, reserved texture metadata, and optics.
+    // Eight texels per deterministic material record. Vulkan starts with
+    // base color/roughness, metallic/micro-occlusion/AO, and exact identity
+    // bits. GL starts with diffuse/mirror, ambient/shininess, and specular/
+    // identity. Both share emissive/atlas layer, UV tiling/wrap, and optics.
     std::vector<glm::vec4> materialTexels;
     // Two texels per dense primary material identity (identity N -> N-1).
     std::vector<glm::vec4> primaryOpticsTexels;
@@ -70,17 +72,19 @@ struct FRaySceneCacheStats
     std::uint64_t materialTextureBytesScanned = 0;
 };
 
-// CPU-side deterministic two-level acceleration packing shared by GL backends.
+// CPU-side deterministic two-level acceleration packing for the ray backends.
 // BLAS entries are keyed by stable mesh asset id + geometry revision; instance
 // transforms and the TLAS are independently repacked when their hash changes.
 class FRaySceneCache
 {
 public:
+    explicit FRaySceneCache(ERHIBackend backend = ERHIBackend::Vulkan) : backend_(backend) {}
     const FPackedRayScene& Prepare(const FRenderScene& scene);
     void Clear();
     const FRaySceneCacheStats& Stats() const { return stats_; }
 
 private:
+    ERHIBackend backend_;
     struct FBLAS
     {
         std::uint64_t revision = 0;

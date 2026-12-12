@@ -38,18 +38,12 @@ struct FPointShadowShader {
 struct FDepthShader {
     struct FParameters {
         glm::mat4 uViewProjection{};
-        int uShadingModel{};
     };
     DECLARE_GLOBAL_SHADER(FDepthShader)
 };
 struct FBaseShader {
     struct FParameters {
         glm::mat4 uViewProjection{};
-        int uShadingModel{};
-        int uPointLightCount{};
-        std::array<glm::vec3,16> uPointLightPositions{};
-        std::array<glm::vec3,16> uPointLightSources{};
-        glm::vec3 uEye{};
         int uHasDiffuseTexture{};
         int uRepeatDiffuseTexture{};
         FRHITexture* uDiffuseTexture{};
@@ -60,11 +54,9 @@ struct FLightingShader {
     struct FParameters {
         FRHITexture* uPositionCoverage{};
         FRHITexture* uGeometricNormal{};
-        FRHITexture* uShadingNormalModel{};
-        FRHITexture* uAlbedoShininess{};
-        FRHITexture* uSpecularMirror{};
-        FRHITexture* uIdentity{};
-        FRHITexture* uPrecomputedLighting{};
+        FRHITexture* uShadingNormal{};
+        FRHITexture* uBaseColorRoughness{};
+        FRHITexture* uMaterialProperties{};
         FRHITexture* uEmissive{};
         FRHITexture* uDepth{};
         FRHITexture* uSky{};
@@ -124,6 +116,11 @@ struct FPresentShader {
 struct FForwardShader {
     struct FParameters {
         FBaseShader::FParameters base;
+        int uShadingModel{};
+        int uPointLightCount{};
+        std::array<glm::vec3,16> uPointLightPositions{};
+        std::array<glm::vec3,16> uPointLightSources{};
+        glm::vec3 uEye{};
         FRHITexture* uSky{};
         int uHasSky{};
         glm::vec3 uEnvironmentTint{}, uSkyHorizon{}, uSkyZenith{};

@@ -529,13 +529,7 @@ public:
             result.mesh = cube.get();
             result.modelTransform = glm::translate(glm::mat4(1.0f), position);
             result.normalTransform = glm::mat3(1.0f);
-            FResolvedRenderMaterial resolved;
-            resolved.source = &material;
-            resolved.albedo = ToPhong(material).kd;
-            resolved.specularColor = ToPhong(material).ks;
-            resolved.shininess = ToPhong(material).shininess;
-            resolved.mirrorFactor = std::max(ToPhong(material).km.x,
-                std::max(ToPhong(material).km.y, ToPhong(material).km.z));
+            FResolvedRenderMaterial resolved = ResolveRenderMaterial(material);
             result.materialOverride = resolved;
             result.materialOverrideIdentity = materialIdentity;
             result.uvTiling = glm::vec2(1.0f);
@@ -704,11 +698,11 @@ public:
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, positions.data());
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, geometricNormals.data());
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormal)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, shadingNormals.data());
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, albedo.data());
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::SpecularMirror)));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::MaterialProperties)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, specular.data());
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, identities.data());
@@ -730,14 +724,16 @@ public:
         check("center depth is in range", depth[center] > 0.0f && depth[center] < 1.0f);
         check("front cube wins overlap depth", identities[center * 2] == 2u &&
               depth[center] < farDepth);
+        const auto frontPhong = ToPhong(frontMaterial);
         check("textureless material fields survive the G-buffer",
               identities[center * 2 + 1] == 22u &&
               std::fabs(albedo[center * 4] - 0.9f) < 0.002f &&
               std::fabs(albedo[center * 4 + 1] - 0.2f) < 0.002f &&
               std::fabs(albedo[center * 4 + 3] - 48.0f) < 0.02f &&
-              std::fabs(specular[center * 4] - ToPhong(frontMaterial).ks.x) < 0.002f &&
-              std::fabs(specular[center * 4 + 3] - ToPhong(frontMaterial).km.x) < 0.002f &&
-              std::fabs(shadingNormals[center * 4 + 3] - 2.0f) < 0.002f);
+              std::fabs(specular[center * 4] - frontPhong.ks.x * frontPhong.microOcclusion) < 0.002f &&
+              std::fabs(specular[center * 4 + 3] - PhongMirrorFactor(frontPhong)) < 0.002f &&
+              std::fabs(geometricNormals[center * 4 + 3] - frontPhong.ka.r) < 0.002f &&
+              std::fabs(shadingNormals[center * 4 + 3] - frontPhong.ka.g) < 0.002f);
 
         bool foundSideCube = false;
         bool sideNormalValid = false;
@@ -1028,7 +1024,7 @@ static int RunRasterLightingLegacyBaseline()
     };
     FResolvedRenderMaterial checkerResolved;
     checkerResolved.source = &checker;
-    checkerResolved.albedo = checker.baseColor;
+    checkerResolved.baseColor = checker.baseColor;
     FRenderScene checkerScene = scene;
     checkerScene.meshes.front().materialOverride = checkerResolved;
     checkerScene.meshes.front().uvTiling = glm::vec2(2.0f);
@@ -1144,12 +1140,7 @@ public:
         instance.mesh = sphere.get();
         instance.modelTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -6));
         instance.normalTransform = glm::mat3(1.0f);
-        FResolvedRenderMaterial resolved;
-        resolved.source = &material;
-        resolved.albedo = ToPhong(material).kd;
-        resolved.specularColor = ToPhong(material).ks;
-        resolved.emissive = material.emissive;
-        resolved.shininess = ToPhong(material).shininess;
+        FResolvedRenderMaterial resolved = ResolveRenderMaterial(material);
         instance.materialOverride = resolved;
         instance.materialOverrideIdentity = 7;
         instance.objectIdentity = 9;
@@ -1173,7 +1164,7 @@ public:
         cache.BeginFrame();
         const bool preparedInitialEnvironment = lighting.PrepareEnvironment(
             scene, ContextGeneration(), &diagnostic);
-        check("Phong geometry includes lighting interpolants",
+        check("Phong geometry supplies deferred surface attributes",
               preparedInitialEnvironment && rasterizer.RenderGeometry(
                   scene, quality, cache, gbuffer, ContextGeneration(),
                   &diagnostic));
@@ -1369,18 +1360,36 @@ public:
         check("procedural environment fills background",
               pixels[corner] + pixels[corner + 1] + pixels[corner + 2] > 20u);
 
+        UHardwareRasterizer forwardRasterizer;
+        UGPUMeshCache forwardCache(adapter);
         auto renderFrame = [&](FRenderScene& frameScene,
                                const FRenderQuality& frameQuality)
         {
             std::vector<unsigned char> result(64u * 64u * 3u);
-            cache.BeginFrame();
             const bool environmentOK = lighting.PrepareEnvironment(
                 frameScene, ContextGeneration(), &diagnostic);
-            const bool geometryOK = environmentOK && rasterizer.RenderGeometry(
-                frameScene, frameQuality, cache, gbuffer,
-                ContextGeneration(), &diagnostic);
-            cache.ReleaseUnused();
-            const bool lightingOK = geometryOK && renderLighting(frameScene, frameQuality);
+            bool lightingOK = false;
+            if (frameScene.shadingModel == ERenderShadingModel::Phong) {
+                cache.BeginFrame();
+                const bool geometryOK = environmentOK && rasterizer.RenderGeometry(
+                    frameScene, frameQuality, cache, gbuffer, ContextGeneration(), &diagnostic);
+                cache.ReleaseUnused();
+                lightingOK = geometryOK && renderLighting(frameScene, frameQuality);
+            } else {
+                auto commands = lightingDevice.CreateCommandList();
+                auto& hdr = *presentation.HDRResource();
+                auto& depth = *gbuffer.DepthResource();
+                auto* sky = lighting.EnvironmentResource();
+                forwardCache.BeginFrame();
+                lightingOK = environmentOK && commands &&
+                    forwardRasterizer.RenderDepthPrePass(frameScene, forwardCache, depth,
+                        ContextGeneration(), lightingDevice, *commands, true, &diagnostic) &&
+                    forwardRasterizer.RenderForwardBackground(frameScene, frameQuality, hdr, depth,
+                        sky, false, lightingDevice, *commands, &diagnostic) &&
+                    forwardRasterizer.RenderForwardBasePass(frameScene, frameQuality, forwardCache,
+                        hdr, depth, sky, ContextGeneration(), lightingDevice, *commands, &diagnostic);
+                forwardCache.ReleaseUnused();
+            }
             const bool bound = target.Begin();
             const bool presentOK = bound && lightingOK &&
                 presentation.Present(*presentation.HDRResource(), target, frameQuality, 64, 64, &diagnostic);
@@ -1454,7 +1463,7 @@ public:
         glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerPositionData);
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormalModel)));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::ShadingNormal)));
         glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, centerNormalData);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         const glm::vec3 centerPosition(centerPositionData[0], centerPositionData[1],
@@ -1464,9 +1473,9 @@ public:
 
         FRenderScene distanceScene = scene;
         distanceScene.meshes.front().shadingModel = ERenderShadingModel::Phong;
-        distanceScene.meshes.front().materialOverride->ambient = glm::vec3(0.0f);
-        distanceScene.meshes.front().materialOverride->albedo = glm::vec3(1.0f);
-        distanceScene.meshes.front().materialOverride->specularColor = glm::vec3(0.0f);
+        distanceScene.meshes.front().materialOverride->ao = 0.0f;
+        distanceScene.meshes.front().materialOverride->baseColor = glm::vec3(1.0f);
+        distanceScene.meshes.front().materialOverride->microOcclusion = 0.0f;
         distanceScene.meshes.front().materialOverride->emissive = glm::vec3(0.0f);
         FRenderQuality directOnlyQuality = quality;
         directOnlyQuality.ambientStrength = 0.0f;
@@ -1493,7 +1502,7 @@ public:
 
         FRenderScene ambientEmissiveScene = distanceScene;
         ambientEmissiveScene.pointLights.clear();
-        ambientEmissiveScene.meshes.front().materialOverride->ambient = glm::vec3(0.4f);
+        ambientEmissiveScene.meshes.front().materialOverride->ao = 0.4f;
         ambientEmissiveScene.meshes.front().materialOverride->emissive = glm::vec3(0.2f);
         FSplitLightingProbe ambientEmissive = renderSplitProbe(
             ambientEmissiveScene, quality);
@@ -1525,9 +1534,9 @@ public:
 
         FRenderScene signedHDRScene = distanceScene;
         signedHDRScene.pointLights.clear();
-        signedHDRScene.meshes.front().materialOverride->ambient = glm::vec3(0.0f);
-        signedHDRScene.meshes.front().materialOverride->albedo = glm::vec3(0.0f);
-        signedHDRScene.meshes.front().materialOverride->specularColor = glm::vec3(0.0f);
+        signedHDRScene.meshes.front().materialOverride->ao = 0.0f;
+        signedHDRScene.meshes.front().materialOverride->baseColor = glm::vec3(0.0f);
+        signedHDRScene.meshes.front().materialOverride->microOcclusion = 0.0f;
         signedHDRScene.meshes.front().materialOverride->emissive =
             glm::vec3(-0.25f, 0.5f, 0.25f);
         FRenderQuality signedHDRQuality = quality;
@@ -1541,11 +1550,11 @@ public:
               hdrPixels[hdrCenter + 1] > 0.45f &&
               hdrPixels[hdrCenter + 2] > 0.2f);
 
-        scene.meshes.front().shadingModel = ERenderShadingModel::Flat;
+        scene.shadingModel = scene.meshes.front().shadingModel = ERenderShadingModel::Flat;
         const auto flat = renderFrame(scene, quality);
-        scene.meshes.front().shadingModel = ERenderShadingModel::Gouraud;
+        scene.shadingModel = scene.meshes.front().shadingModel = ERenderShadingModel::Gouraud;
         const auto gouraud = renderFrame(scene, quality);
-        scene.meshes.front().shadingModel = ERenderShadingModel::Phong;
+        scene.shadingModel = scene.meshes.front().shadingModel = ERenderShadingModel::Phong;
         const auto phong = renderFrame(scene, quality);
         check("Flat/Gouraud/Phong frames all render",
               flat.first && gouraud.first && phong.first);
@@ -1572,11 +1581,11 @@ public:
 
         FRenderScene lowMaterialAmbientScene = scene;
         lowMaterialAmbientScene.pointLights.clear();
-        lowMaterialAmbientScene.meshes.front().materialOverride->ambient = glm::vec3(0.01f);
+        lowMaterialAmbientScene.meshes.front().materialOverride->ao = 0.01f;
         lowMaterialAmbientScene.meshes.front().materialOverride->emissive = glm::vec3(0.0f);
         const auto lowMaterialAmbient = renderFrame(lowMaterialAmbientScene, quality);
         FRenderScene highMaterialAmbientScene = lowMaterialAmbientScene;
-        highMaterialAmbientScene.meshes.front().materialOverride->ambient = glm::vec3(0.8f);
+        highMaterialAmbientScene.meshes.front().materialOverride->ao = 0.8f;
         const auto highMaterialAmbient = renderFrame(highMaterialAmbientScene, quality);
         const int lowAmbientCenter =
             lowMaterialAmbient.second[center] +
@@ -1672,18 +1681,16 @@ public:
         const auto checkerFirst = renderFrame(scene, quality);
         const std::uint64_t textureUploadsAfterFirst = rasterizer.MaterialTextureUploads();
         const auto checkerSecond = renderFrame(scene, quality);
-        const ERenderShadingModel savedTexturedModel =
-            scene.meshes.front().shadingModel;
+        const ERenderShadingModel savedTexturedModel = scene.shadingModel;
         std::array<std::pair<bool, std::vector<unsigned char>>, 3>
             distantTexturedFrames;
         for (int model = 0; model < 3; ++model)
         {
-            scene.meshes.front().shadingModel =
-                static_cast<ERenderShadingModel>(model);
+            scene.shadingModel = scene.meshes.front().shadingModel = static_cast<ERenderShadingModel>(model);
             distantTexturedFrames[static_cast<std::size_t>(model)] =
                 renderFrame(scene, quality);
         }
-        scene.meshes.front().shadingModel = savedTexturedModel;
+        scene.shadingModel = scene.meshes.front().shadingModel = savedTexturedModel;
         check("distant high-frequency texture renders through mip-filtered Flat Gouraud and Phong paths",
               distantTexturedFrames[0].first && distantTexturedFrames[1].first &&
               distantTexturedFrames[2].first &&
@@ -1765,10 +1772,25 @@ public:
                   static_cast<GLint>(hostileGeometrySamplers[0]) &&
               restoredGeometrySamplers[1] ==
                   static_cast<GLint>(hostileGeometrySamplers[1]));
-        const std::uint64_t checkerDifference =
-            imageDifference(checkerFirst.second, phong.second);
-        check("repeated checker UVs produce alternating surface samples",
-              checkerDifference > 500u);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
+        glReadBuffer(GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness));
+        std::vector<float> checkerColors(64u * 64u * 4u);
+        glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, checkerColors.data());
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+        const float untexturedRed = scene.meshes.front().materialOverride->Phong().kd.r;
+        float darkestRed = untexturedRed, brightestRed = 0.0f;
+        for (std::size_t i = 0; i < checkerColors.size(); i += 4) {
+            const float red = checkerColors[i];
+            if (red > 0.0f && red <= untexturedRed + 0.001f) {
+                darkestRed = std::min(darkestRed, red);
+                brightestRed = std::max(brightestRed, red);
+            }
+        }
+        std::printf("visual-probe checker diffuse red range [%.6f, %.6f], untextured %.6f\n",
+            darkestRed, brightestRed, untexturedRed);
+        check("checker texture modulates the deferred diffuse color",
+              checkerFirst.first && darkestRed < 0.8f * untexturedRed &&
+              brightestRed - darkestRed > 0.05f * untexturedRed);
         material.texData[0] = 64;
         material.MarkRuntimeDirty();
         rasterizer.InjectNextMaterialTextureUploadFailureForTesting();
@@ -1905,22 +1927,14 @@ public:
               gradientAmbientFrame.first && hdriAmbientFrame.first &&
               ambientGeometryDelta > 3);
         FRenderScene gouraudHDRIScene = ambientOnlyScene;
-        gouraudHDRIScene.meshes.front().shadingModel = ERenderShadingModel::Gouraud;
+        gouraudHDRIScene.shadingModel = gouraudHDRIScene.meshes.front().shadingModel = ERenderShadingModel::Gouraud;
         const auto gouraudHDRIFrame = renderFrame(gouraudHDRIScene, quality);
-        float gouraudPrecomputed[4] = {};
         const auto gouraudLit = TestReadHDRPixel(*presentation.HDRResource(), 32, 32);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::PrecomputedLighting)));
-        glReadPixels(32, 32, 1, 1, GL_RGBA, GL_FLOAT, gouraudPrecomputed);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
         FRenderScene phongHDRIScene = ambientOnlyScene;
         phongHDRIScene.meshes.front().shadingModel = ERenderShadingModel::Phong;
         const auto phongHDRIFrame = renderFrame(phongHDRIScene, quality);
-        check("Gouraud keeps direct interpolation while fragment lighting supplies ambient",
+        check("Gouraud forward pass supplies environment ambient with zero direct lights",
               gouraudHDRIFrame.first &&
-              std::fabs(gouraudPrecomputed[0]) < 0.002f &&
-              std::fabs(gouraudPrecomputed[1]) < 0.002f &&
-              std::fabs(gouraudPrecomputed[2]) < 0.002f &&
               gouraudLit[0] + gouraudLit[1] + gouraudLit[2] > 0.01f);
         check("ambient-only Gouraud and Phong use the same interpolated shading normal",
               phongHDRIFrame.first &&
@@ -2021,7 +2035,7 @@ public:
         {
             FResolvedRenderMaterial slotMaterial;
             slotMaterial.source = &slottedCube->materials[slot];
-            slotMaterial.albedo = slottedCube->materials[slot].baseColor;
+            slotMaterial.baseColor = slottedCube->materials[slot].baseColor;
             slotted.materialSlots.push_back(slotMaterial);
             slotted.materialSlotIdentities.push_back(static_cast<std::uint32_t>(201 + slot));
         }
@@ -2037,7 +2051,7 @@ public:
         std::vector<float> slotAlbedo(64u * 64u * 4u);
         std::vector<std::uint32_t> slotIdentity(64u * 64u * 2u);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(gbuffer));
-        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
+        glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness)));
         glReadPixels(0, 0, 64, 64, GL_RGBA, GL_FLOAT, slotAlbedo.data());
         glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::Identity)));
         glReadPixels(0, 0, 64, 64, GL_RG_INTEGER, GL_UNSIGNED_INT, slotIdentity.data());
@@ -2054,7 +2068,7 @@ public:
         Material blueMaterial;
         blueMaterial.baseColor = glm::vec3(0.05f, 0.1f, 0.9f);
         blueOverride.source = &blueMaterial;
-        blueOverride.albedo = blueMaterial.baseColor;
+        blueOverride.baseColor = blueMaterial.baseColor;
         slottedScene.meshes.front().materialOverride = blueOverride;
         slottedScene.meshes.front().materialOverrideIdentity = 303;
         const auto overrideFrame = renderFrame(slottedScene, quality);
@@ -2083,7 +2097,7 @@ public:
         };
         FResolvedRenderMaterial cubeMaterial;
         cubeMaterial.source = &sharedCube->material;
-        cubeMaterial.albedo = glm::vec3(0.6f, 0.3f, 0.15f);
+        cubeMaterial.baseColor = glm::vec3(0.6f, 0.3f, 0.15f);
         auto sharedInstance = [&](int i)
         {
             FRenderMeshInstance shared;
@@ -2177,8 +2191,9 @@ public:
             for (int mode = 0; mode < 3; ++mode)
             {
                 FRenderScene modeScene = parityScene;
+                modeScene.shadingModel = static_cast<ERenderShadingModel>(mode);
                 for (FRenderMeshInstance& mesh : modeScene.meshes)
-                    mesh.shadingModel = static_cast<ERenderShadingModel>(mode);
+                    mesh.shadingModel = modeScene.shadingModel;
                 parityModes[mode] = renderFrame(modeScene, quality);
             }
             const float inverseSquareModeProbe[3][4] = {
@@ -2257,8 +2272,8 @@ public:
             };
             FResolvedRenderMaterial parityCheckerResolved;
             parityCheckerResolved.source = &parityChecker;
-            parityCheckerResolved.albedo = parityChecker.baseColor;
-            parityCheckerResolved.ambient = ToPhong(parityChecker).ka;
+            parityCheckerResolved.baseColor = parityChecker.baseColor;
+            parityCheckerResolved.ao = parityChecker.ao;
             FRenderScene checkerParityScene = parityScene;
             checkerParityScene.meshes.front().materialOverride = parityCheckerResolved;
             checkerParityScene.meshes.front().uvTiling = glm::vec2(2.0f);
@@ -2606,26 +2621,7 @@ public:
         planeMaterial.baseColor = glm::vec3(0.25f, 0.55f, 0.25f);
         planeMaterial.roughness = 1.0f;
 
-        auto resolved = [](Material& material)
-        {
-            FResolvedRenderMaterial result;
-            result.source = &material;
-            result.ambient = ToPhong(material).ka;
-            result.albedo = ToPhong(material).kd;
-            result.specularColor = ToPhong(material).ks;
-            result.emissive = material.emissive;
-            result.shininess = ToPhong(material).shininess;
-            result.mirrorFactor = std::max(ToPhong(material).km.x,
-                std::max(ToPhong(material).km.y, ToPhong(material).km.z));
-            result.blendMode = material.blendMode;
-            result.opacity = material.opacity;
-            result.refraction = material.refraction;
-            result.transmittanceColor = material.transmittanceColor;
-            result.transmittanceDistance = material.transmittanceDistance;
-            result.castRayTracedShadows = material.castRayTracedShadows;
-            result.runtimeRevision = material.RuntimeRevision();
-            return result;
-        };
+        const auto resolved = ResolveRenderMaterial;
         FRenderScene scene;
         scene.camera.nearDistance = 0.1f;
         scene.camera.left = scene.camera.bottom = -0.1f;
@@ -2753,7 +2749,7 @@ public:
         const std::uint64_t materialInstanceRevision =
             firstMaterialPack.instanceRevision;
         const std::uint64_t materialRevision = firstMaterialPack.materialRevision;
-        materialScene.meshes.front().materialSlots[1].albedo =
+        materialScene.meshes.front().materialSlots[1].baseColor =
             glm::vec3(0.05f, 0.05f, 0.95f);
         const FPackedRayScene changedMaterialPack =
             materialCache.Prepare(materialScene);
@@ -3116,7 +3112,8 @@ public:
               hdriDifference > 0.01);
         glDeleteTextures(1, &controlledHDRI);
 
-        scene.meshes.front().materialOverride->mirrorFactor = 0.0f;
+        const float reflectiveRoughness = scene.meshes.front().materialOverride->roughness;
+        scene.meshes.front().materialOverride->roughness = 1.0f;
         meshCache.BeginFrame();
         const bool matteGeometry = rasterizer.RenderGeometry(scene, quality, meshCache,
             gbuffer, ContextGeneration(), &diagnostic);
@@ -3140,7 +3137,7 @@ public:
         check("zero-mirror surfaces produce neutral reflection radiance",
               matteReflectionOK && matteReflection.opticalContributionTarget &&
               reflectionEnergy < 0.0001);
-        scene.meshes.front().materialOverride->mirrorFactor = 0.8f;
+        scene.meshes.front().materialOverride->roughness = reflectiveRoughness;
         meshCache.BeginFrame();
         const bool restoredGeometry = rasterizer.RenderGeometry(scene, quality, meshCache,
             gbuffer, ContextGeneration(), &diagnostic);
@@ -3579,7 +3576,7 @@ public:
         {
             const GLfloat positionCoverage[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             const GLfloat geometricNormal[4] = {0.0f, 0.0f, 1.0f, 0.0f};
-            const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, 2.0f};
+            const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, 0.0f};
             const GLfloat primaryAlbedo[4] = {1.0f, 1.0f, 1.0f, 8.0f};
             const GLfloat primarySpecular[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             const GLuint primaryIdentity[4] = {71u, 72u, 0u, 0u};
@@ -3722,73 +3719,6 @@ public:
                   checkMask(ERHIPixelFormat::R8,&rasterMask,0,glm::vec3(1.2f,1,1)));
             check("ray mask attenuates summed direct light per channel",
                   checkMask(ERHIPixelFormat::RGBA16F,rayMask,-1,glm::vec3(0.5f,0.5f,0.75f)));
-        }
-        URasterLightingPass interpolatedLighting;
-        auto interpolatedHDR = TestHDRTarget(lightingDevice, 1, 1);
-        const bool interpolatedLightingReady = interpolatedHDR &&
-            interpolatedLighting.Init(ContextGeneration(), lightingDevice, &diagnostic);
-        bool interpolatedDirectMasked = interpolatedLightingReady;
-        bool interpolatedModelsPreserved = true;
-        for (float model : {0.0f, 1.0f})
-        {
-            if (controlledGBuffer.BindForGeometry())
-            {
-                const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, model};
-                const GLfloat precomputedDirect[4] = {0.25f, 0.6f, 0.4f, 0.0f};
-                glClearBufferfv(GL_COLOR, 2, shadingNormal);
-                glClearBufferfv(GL_COLOR, 6, precomputedDirect);
-                controlledGBuffer.EndGeometry();
-            }
-            FRayEffectOutputs interpolatedShadow;
-            glm::vec4 interpolatedPixel(0.0f);
-            const bool okay = controlledRays.RenderEffects(
-                controlledInputs, interpolatedShadow, &diagnostic);
-            if (okay && interpolatedShadow.shadowMaskTarget)
-            {
-                glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(
-                    interpolatedShadow.shadowMaskTarget->identity));
-                glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT,
-                    &interpolatedPixel[0]);
-            }
-            interpolatedModelsPreserved = interpolatedModelsPreserved && okay &&
-                interpolatedPixel.r < 0.01f &&
-                std::fabs(interpolatedPixel.g - 1.0f) < 0.01f &&
-                std::fabs(interpolatedPixel.b - 1.0f) < 0.01f;
-            if (interpolatedLightingReady && okay && interpolatedShadow.shadowMaskTarget)
-            {
-                FRHITextureDesc maskDesc;
-                maskDesc.width = maskDesc.height = 1;
-                maskDesc.format = ERHIPixelFormat::RGBA16F;
-                auto mask = lightingDevice.RegisterExternalTexture(
-                    maskDesc, interpolatedShadow.shadowMaskTarget->identity);
-                auto commands = lightingDevice.CreateCommandList();
-                const bool lit = mask && commands &&
-                    interpolatedLighting.Render(controlledScene, controlledQuality, controlledGBuffer,
-                        *interpolatedHDR, lightingDevice, *commands, ERasterLightingStage::Indirect, &diagnostic) &&
-                    interpolatedLighting.Render(controlledScene, controlledQuality, controlledGBuffer,
-                        *interpolatedHDR, lightingDevice, *commands, ERasterLightingStage::Direct,
-                        &diagnostic, nullptr, mask.get());
-                commands.reset();
-                const auto pixel = TestReadHDRPixel(*interpolatedHDR, 0, 0);
-                interpolatedDirectMasked = interpolatedDirectMasked && lit &&
-                    glm::length(glm::vec3(pixel) - glm::vec3(0.0f, 0.6f, 0.4f)) < 0.002f;
-            }
-            else
-            {
-                interpolatedDirectMasked = false;
-            }
-        }
-        check("Flat and Gouraud produce the same per-channel visibility as Phong",
-              interpolatedModelsPreserved);
-        check("Flat and Gouraud LightPass multiply precomputed direct RGB by ray visibility",
-              interpolatedDirectMasked);
-        if (controlledGBuffer.BindForGeometry())
-        {
-            const GLfloat phongNormal[4] = {0.0f, 0.0f, 1.0f, 2.0f};
-            const GLfloat black[4] = {};
-            glClearBufferfv(GL_COLOR, 2, phongNormal);
-            glClearBufferfv(GL_COLOR, 6, black);
-            controlledGBuffer.EndGeometry();
         }
         glBindTexture(GL_TEXTURE_2D, 0);
         controlledScene.pointLights.clear();
@@ -4129,7 +4059,7 @@ public:
         {
             const GLfloat positionCoverage[4] = {0.0f, 0.0f, 0.0f, 1.0f};
             const GLfloat geometricNormal[4] = {0.0f, 0.0f, 1.0f, 0.0f};
-            const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, 2.0f};
+            const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, 0.0f};
             const GLuint primaryIdentity[4] = {71u, 72u, 0u, 0u};
             glClearBufferfv(GL_COLOR, 0, positionCoverage);
             glClearBufferfv(GL_COLOR, 1, geometricNormal);
@@ -4541,7 +4471,7 @@ public:
                 GL_READ_ONLY, GL_R32F);
             glActiveTexture(GL_TEXTURE0 + hostileUnit);
         }
-        scene.meshes.front().materialOverride->ambient.x += 0.001f;
+        scene.meshes.front().materialOverride->ao += 0.001f;
         FRayEffectOutputs hostile;
         UGL33RayTracingBackend hostileRays;
         FRayEffectInputs hostileInputs;
@@ -5119,7 +5049,7 @@ public:
                         uploadGBuffer, ContextGeneration(), &diagnostic);
                     check("material first upload/refresh preserves full unpack state", geometryOkay && hostile.Preserved() && hostile.NoError());
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, TestGBufferFramebuffer(uploadGBuffer));
-                    glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::AlbedoShininess)));
+                    glReadBuffer((GL_COLOR_ATTACHMENT0 + static_cast<unsigned>(EHardwareGBufferSemantic::BaseColorRoughness)));
                     float centerAlbedo[4] = {};
                     glReadPixels(width / 2, 32, 1, 1, GL_RGBA, GL_FLOAT, centerAlbedo);
                     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -5329,7 +5259,7 @@ public:
                 computeScaleRays.Stats().blasUploads;
             const std::uint64_t computeMaterialsBeforeMaterial =
                 computeScaleRays.Stats().materialUploads;
-            computeSharedScene.meshes.front().materialOverride->ambient.y += 0.01f;
+            computeSharedScene.meshes.front().materialOverride->ao += 0.01f;
             const bool computeMaterialOK = uploadComputeScaleScene();
             check("GL43 material-only edit uploads material data without BLAS",
                   computeMaterialOK &&
@@ -6767,7 +6697,7 @@ static FRenderThreadTestRun RunRenderThreadTest(bool threaded, const std::filesy
                     if (frame == 126) {
                         for (const auto& material : proxy->Snapshot.materialSlots)
                             if (material.source == &mesh->material && material.runtimeRevision == revision &&
-                                material.albedo == glm::vec3(0.3f, 0.7f, 0.4f))
+                                material.baseColor == glm::vec3(0.3f, 0.7f, 0.4f))
                                 results->materialApplied = true;
                     } else if (proxy->Snapshot.mesh == mesh && proxy->Snapshot.hasBounds &&
                                proxy->Snapshot.boundsMin.x == -0.75f && proxy->Snapshot.boundsMax.x == 0.75f)
@@ -7422,7 +7352,11 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         FRenderScene scene; scene.camera.left = -.65f; scene.camera.rightPlane = .65f;
         scene.camera.bottom = -.4875f; scene.camera.top = .4875f;
-        FResolvedRenderMaterial material; material.source = &cube->material; material.albedo = glm::vec3(.6f, .3f, .15f);
+        FResolvedRenderMaterial material; material.source = &cube->material; material.baseColor = glm::vec3(.6f, .3f, .15f);
+        material.metallic = .35f;
+        material.roughness = .3f;
+        material.ao = .7f;
+        material.microOcclusion = .42f;
         const int count = sceneNumber == 2 ? 100 : sceneNumber == 3 ? 2 : 1;
         for (int i = 0; i < count; ++i) {
             FRenderMeshInstance instance; instance.mesh = cube.get();
@@ -7587,7 +7521,9 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
 }
 
 static int RunRaySceneCapture(int argc, char** argv) {
-    std::string config, output, deviceName, effect; bool threaded=true, hdr=false, hardShadow=false; int frames=1;
+    std::string config, output, deviceName, effect;
+    bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false;
+    int frames=1;
     for(int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if(arg.rfind("--config=",0)==0) config=arg.substr(9);
@@ -7595,6 +7531,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if(arg.rfind("--effect=",0)==0) effect=arg.substr(9);
         else if(arg=="--shadow-softness=0") hardShadow=true;
+        else if(arg=="--diffuse-only") diffuseOnly=true;
         else if(arg=="--thread=0") threaded=false;
         else if(arg=="--thread=1") threaded=true;
         else if(arg=="--hdr=0") hdr=false;
@@ -7633,15 +7570,16 @@ static int RunRaySceneCapture(int argc, char** argv) {
         FRenderScene scene; scene.camera.nearDistance=.1f;
         scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
         auto add=[&](UMesh* mesh,glm::vec3 position,FResolvedRenderMaterial material,unsigned identity) {
+            if (diffuseOnly) material.microOcclusion = 0.0f;
             FRenderMeshInstance instance; instance.mesh=mesh;
             instance.modelTransform=glm::translate(glm::mat4(1),position);
             instance.normalTransform=glm::mat3(1); instance.materialOverride=material;
             instance.materialOverrideIdentity=identity; instance.objectIdentity=identity;
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
         };
-        FResolvedRenderMaterial mirror; mirror.albedo=glm::vec3(.6f,.24f,.12f); mirror.specularColor=glm::vec3(.8f); mirror.shininess=48.f; mirror.mirrorFactor=.9f;
-        FResolvedRenderMaterial glass; glass.albedo=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
-        FResolvedRenderMaterial floor; floor.albedo=glm::vec3(.3f,.5f,.3f);
+        FResolvedRenderMaterial mirror; mirror.baseColor=glm::vec3(.9f,.56f,.32f); mirror.metallic=1.0f; mirror.roughness=.12f;
+        FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
+        FResolvedRenderMaterial floor; floor.baseColor=glm::vec3(.3f,.5f,.3f);
         add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
         add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
         add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
@@ -7855,9 +7793,9 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         else if (arg=="--thread=1") threaded=true;
         else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
     }
-    const std::vector<std::string> scenes={"1","2","3","4a","4b","4c","5","6","6b","7","7b","8"};
+    const std::vector<std::string> scenes={"1","2","3","4a","4b","4c","5","5d","6","6b","7","7d","7b","8","depth"};
     if (output.empty() || std::find(scenes.begin(),scenes.end(),sceneName)==scenes.end()) {
-        std::fprintf(stderr,"final comparison requires scene 1..8 (4a/4b/4c, 6b, 7b) and output-dir\n"); return 2;
+        std::fprintf(stderr,"final comparison requires scene 1..8 (4a/4b/4c, 6b, 7b) or depth and output-dir\n"); return 2;
     }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
@@ -7875,15 +7813,19 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         Material material=cube->material;
-        if (sceneName=="5") {
+        if (sceneName=="5" || sceneName=="5d") {
             material.texWidth=material.texHeight=8; material.texChannels=3; material.texData.resize(8*8*3);
             for(int y=0;y<8;++y) for(int x=0;x<8;++x) for(int c=0;c<3;++c)
                 material.texData[(y*8+x)*3+c]=((x+y)&1) ? 230 : 25;
         }
-        FResolvedRenderMaterial resolved; resolved.source=&material; resolved.albedo=glm::vec3(.6f,.3f,.15f);
-        if (sceneName!="1" && sceneName!="2" && sceneName!="3") {
-            resolved.ambient=glm::vec3(.25f); resolved.specularColor=glm::vec3(.2f); resolved.shininess=24;
+        FResolvedRenderMaterial resolved; resolved.source=&material; resolved.baseColor=glm::vec3(.6f,.3f,.15f);
+        resolved.ao = .35f;
+        if (sceneName == "1" || sceneName == "2" || sceneName == "3" || sceneName == "5d" || sceneName == "7d") {
+            resolved.microOcclusion = 0.0f; // Diffuse-only parity fixtures.
+        } else {
+            resolved.roughness = sceneName == "6" ? .12f : .22f;
         }
+        if (sceneName == "5d") resolved.ao = 0.0f;
         FRenderScene scene; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
         if (sceneName=="4a") scene.shadingModel=ERenderShadingModel::Flat;
         else if (sceneName=="4b") scene.shadingModel=ERenderShadingModel::Gouraud;
@@ -7901,7 +7843,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             instance.materialOverride=resolved; if(sceneName=="3" && i==1) instance.materialOverride->twoSided=true;
             instance.materialOverrideIdentity=sceneName=="1" || sceneName=="2" || sceneName=="3" ? static_cast<std::uint32_t>(i+1) : 1;
             instance.objectIdentity=static_cast<std::uint32_t>(i+1);
-            instance.shadingModel=scene.shadingModel; if(sceneName=="5") instance.uvTiling=glm::vec2(4.f);
+            instance.shadingModel=scene.shadingModel; if(sceneName=="5" || sceneName=="5d") instance.uvTiling=glm::vec2(4.f);
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
         }
         if (sceneName == "6") {
@@ -7915,16 +7857,19 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(receiver));
         }
         if(sceneName!="6b") {
-            scene.pointLights.push_back({glm::vec3(-2,3,-3),glm::vec3(30)});
+            const bool hdrScene = sceneName=="7" || sceneName=="7d";
+            const glm::vec3 key = hdrScene ? glm::vec3(-.25f,.30f,-3.4f) : glm::vec3(-2,3,-3);
+            scene.pointLights.push_back({key,glm::vec3(hdrScene ? 2.0f : 30.0f)});
             if(sceneName=="6") scene.pointLights.push_back({glm::vec3(2,1,-4),glm::vec3(15,8,5)});
         }
-        if(sceneName=="7") {
+        if(sceneName=="7" || sceneName=="7d") {
             const auto hdr=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(hdr,std::ios::binary);
             file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
             const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};
             file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=hdr.string();
         } else if(sceneName=="7b") scene.environment.skyPath=(std::filesystem::u8path(output)/"missing.hdr").string();
         FRenderQuality quality; quality.shadingModel=static_cast<int>(scene.shadingModel); quality.features.rayTracing=false;
+        quality.depthView=sceneName=="depth";
         quality.shadowMapResolution=256;
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
         SubmitRenderingCommand("RHIFinalCompare",[&] {

@@ -12,7 +12,7 @@ constexpr ERHIPixelFormat ColorFormats[] = {
 };
 FRHIRenderPassDesc GeometryPass(const UHardwareGBuffer& buffer, bool clear) {
     FRHIRenderPassDesc pass; pass.width=buffer.Width(); pass.height=buffer.Height();
-    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,2},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
+    const float values[8][4]={{0,0,0,0},{0,0,1,0},{0,0,1,0},{1,1,1,0},{0,0,0,0},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
     for (unsigned i=0;i<8;++i) { FRHIColorAttachment color; color.texture=buffer.ColorTexture(i);
         color.load=clear ? ERHILoadOp::Clear : ERHILoadOp::Load;
         for (unsigned j=0;j<4;++j) color.clear[j]=values[i][j]; pass.colors.push_back(color); }

@@ -45,7 +45,7 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
-    FRaySceneCache sceneCache_;
+    FRaySceneCache sceneCache_{ERHIBackend::OpenGL};
     unsigned program_ = 0;
     unsigned fullscreenVAO_ = 0;
     unsigned framebuffer_ = 0;

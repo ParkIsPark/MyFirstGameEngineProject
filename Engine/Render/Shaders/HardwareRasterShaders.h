@@ -15,14 +15,17 @@ layout(location = 12) in vec4 aAmbientMirror;
 layout(location = 13) in vec4 aSpecularTilingX;
 layout(location = 14) in vec4 aEmissiveTilingY;
 uniform mat4 uViewProjection;
-uniform int uShadingModel;
 out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY; } vsOut;
 void main()
 {
     vec4 world = aModel * vec4(aPosition, 1.0);
     vsOut.worldPosition = world.xyz;
     vec3 worldNormal = aNormalTransform * aNormal;
-    vsOut.shadingNormal = uShadingModel == 2 ? normalize(worldNormal) : worldNormal;
+#ifdef FORWARD_SHADING
+    vsOut.shadingNormal = worldNormal;
+#else
+    vsOut.shadingNormal = normalize(worldNormal);
+#endif
     vsOut.uv = aUV;
     vsOut.identities = aIdentities;
     vsOut.albedoShininess = aAlbedoShininess;
@@ -38,11 +41,6 @@ invariant gl_Position;
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
 in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY; } gsIn[];
-const int MAX_POINT_LIGHTS = 16;
-uniform int uPointLightCount;
-uniform vec3 uPointLightPositions[MAX_POINT_LIGHTS];
-uniform vec3 uPointLightSources[MAX_POINT_LIGHTS];
-uniform vec3 uEye;
 out GS_OUT {
     vec3 worldPosition;
     vec3 shadingNormal;
@@ -58,6 +56,12 @@ out GS_OUT {
     flat vec4 specularTilingX;
     flat vec4 emissiveTilingY;
 } gsOut;
+#ifdef FORWARD_SHADING
+const int MAX_POINT_LIGHTS = 16;
+uniform int uPointLightCount;
+uniform vec3 uPointLightPositions[MAX_POINT_LIGHTS];
+uniform vec3 uPointLightSources[MAX_POINT_LIGHTS];
+uniform vec3 uEye;
 )GLSL";
 
 inline constexpr const char* GeometryAfterPointLight = R"GLSL(
@@ -79,6 +83,7 @@ void directAt(vec3 position, vec3 normal, out vec3 diffuseIrradiance,
         specularRadiance += specular;
     }
 }
+#endif
 void main()
 {
     vec3 edge0 = gsIn[1].worldPosition - gsIn[0].worldPosition;
@@ -86,11 +91,13 @@ void main()
     vec3 geometric = normalize(cross(edge0, edge1));
     vec3 reference = gsIn[0].shadingNormal + gsIn[1].shadingNormal + gsIn[2].shadingNormal;
     if (dot(geometric, reference) < 0.0) geometric = -geometric;
+#ifdef FORWARD_SHADING
     vec3 faceCenter = (gsIn[0].worldPosition + gsIn[1].worldPosition +
                        gsIn[2].worldPosition) / 3.0;
     vec3 faceDiffuseIrradiance;
     vec3 faceSpecular;
     directAt(faceCenter, geometric, faceDiffuseIrradiance, faceSpecular);
+#endif
     for (int vertex = 0; vertex < 3; ++vertex)
     {
         gl_Position = gl_in[vertex].gl_Position;
@@ -103,11 +110,13 @@ void main()
         gsOut.specularTilingX = gsIn[vertex].specularTilingX;
         gsOut.emissiveTilingY = gsIn[vertex].emissiveTilingY;
         gsOut.geometricNormal = geometric;
+#ifdef FORWARD_SHADING
         directAt(gsIn[vertex].worldPosition,
             normalize(gsIn[vertex].shadingNormal),
             gsOut.vertexDiffuseIrradiance, gsOut.vertexSpecular);
         gsOut.faceDiffuseIrradiance = faceDiffuseIrradiance;
         gsOut.faceSpecular = faceSpecular;
+#endif
         EmitVertex();
     }
     EndPrimitive();
@@ -132,13 +141,12 @@ in GS_OUT {
 } fsIn;
 layout(location = 0) out vec4 oPositionCoverage;
 layout(location = 1) out vec4 oGeometricNormal;
-layout(location = 2) out vec4 oShadingNormalModel;
-layout(location = 3) out vec4 oAlbedoShininess;
-layout(location = 4) out vec4 oSpecularMirror;
+layout(location = 2) out vec4 oShadingNormal;
+layout(location = 3) out vec4 oBaseColorRoughness;
+layout(location = 4) out vec4 oMaterialProperties;
 layout(location = 5) out uvec2 oIdentity;
 layout(location = 6) out vec4 oPrecomputedLighting;
 layout(location = 7) out vec4 oEmissive;
-uniform int uShadingModel;
 uniform bool uHasDiffuseTexture;
 uniform bool uRepeatDiffuseTexture;
 uniform sampler2D uDiffuseTexture;
@@ -153,19 +161,13 @@ void main()
     }
     vec3 geometric = normalize(fsIn.geometricNormal);
     vec3 shading = normalize(fsIn.shadingNormal);
-    if (uShadingModel == 0) shading = geometric;
     oPositionCoverage = vec4(fsIn.worldPosition, 1.0);
     oGeometricNormal = vec4(geometric, fsIn.ambientMirror.r);
-    oShadingNormalModel = vec4(shading, float(uShadingModel));
-    oAlbedoShininess = vec4(albedo, fsIn.albedoShininess.a);
-    oSpecularMirror = vec4(fsIn.specularTilingX.rgb, fsIn.ambientMirror.a);
+    oShadingNormal = vec4(shading, fsIn.ambientMirror.g);
+    oBaseColorRoughness = vec4(albedo, fsIn.albedoShininess.a);
+    oMaterialProperties = vec4(fsIn.specularTilingX.rgb, fsIn.ambientMirror.a);
     oIdentity = fsIn.identities;
-    vec3 diffuseIrradiance = uShadingModel == 0
-        ? fsIn.faceDiffuseIrradiance : fsIn.vertexDiffuseIrradiance;
-    vec3 specularRadiance = uShadingModel == 0
-        ? fsIn.faceSpecular : fsIn.vertexSpecular;
-    vec3 precomputed = albedo * diffuseIrradiance + specularRadiance;
-    oPrecomputedLighting = vec4(precomputed, fsIn.ambientMirror.g);
+    oPrecomputedLighting = vec4(0.0);
     oEmissive = vec4(fsIn.emissiveTilingY.rgb, fsIn.ambientMirror.b);
 }
 )GLSL";
