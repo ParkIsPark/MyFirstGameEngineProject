@@ -70,9 +70,9 @@ errors after device creation fail the run. Binary attachments and PNGs are
 written under `task3-evidence` in the batch 15 SDD directory. The same gate is
 included in `Test/RunVulkanSmoke.ps1`.
 
-Game windows render the scene using the Engine-owned Vulkan device. Deferred
-Phong rendering accumulates diffuse indirect light, direct light and optional
-ray reflections in SceneColorHDR before Present. Flat and Gouraud use forward
+Game windows render the scene using the Engine-owned Vulkan device. Phong and
+PBR share a deferred graph that accumulates indirect light, direct light and
+optional ray reflections in SceneColorHDR before Present. Flat and Gouraud use forward
 passes. Present performs sRGB encoding for the UNORM swapchain. Comparison
 targets use RGBA8 UNORM.
 
@@ -97,6 +97,23 @@ minimizes and restores its window, checks zero validation messages and saves a
 `--capture=<path>` PNG. The legacy `--vk-capture=<path>` spelling is an alias.
 Run it from the repository root with the 32-bit validation
 layer installed as described above.
+
+## PBR shading and captures
+
+ShadingModel 3 selects Cook-Torrance. The lighting shader uses bit 4 for
+SHADING_PBR, so indirect, direct and indirect with GI use IDs 17, 18 and 25.
+Shadow projection stays at ID 4. RayEffects IDs 0 and 1 load on first RT use.
+Diffuse GI replaces diffuse ambient. A successful traced reflection replaces
+the sky reflection and uses RGB Schlick weights. A failed ray frame keeps the
+sky reflection, ambient and raster shadows.
+
+Run `Test/RunPBRComparison.ps1` to compare the Vulkan sphere grid with
+`.superpowers/baseline-p1/grid/` on both GPUs and thread modes. The upper row
+is dielectric and the lower row is metal. Roughness increases from 0.1 to 0.5
+to 0.9. The gate checks exact RGBA bytes, including across thread modes on
+each GPU. It also checks same-frame ray and reconstruction failure recovery.
+The PNGs and logs go to `.superpowers/sdd/batch2-plan11/`. To record just
+this suite, use `Test/RunPBRComparison.ps1 -RecordVulkanReferences`.
 
 ## Local Vulkan reference captures
 

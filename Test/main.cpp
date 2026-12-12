@@ -6137,7 +6137,7 @@ public:
                 auto* map=renderer.Device()->GlobalShaderMap();
                 const auto off=renderer.Stats();
                 check(offFrames && map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
-                    !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && off.reconstructionResourceAllocations==0 &&
+                    !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && !map->IsComputeCompiled("RayEffects", 1) && off.reconstructionResourceAllocations==0 &&
                     off.rayFactoryCalls==0 && off.rayDispatches==0,
                     "120 RT-off frames do not compile reconstruction shaders or create ray resources");
             }
@@ -7535,7 +7535,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         SubmitRenderingCommand("CheckRTOffShaders",[&] {
             auto* map=app.VulkanDevice()->GlobalShaderMap();
             reconstructionShadersAbsent=map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
-                !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects");
+                !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && !map->IsComputeCompiled("RayEffects", 1);
         });
         FlushRenderingCommands();
         loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
@@ -7574,8 +7574,9 @@ static int RunRaySceneCapture(int argc, char** argv) {
             frames=static_cast<int>(parsed);
         } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
     }
-    if((config!="deterministic" && config!="stochastic") || output.empty()) {
-        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic and --output-dir\n"); return 2;
+    const bool grid = config == "pbr-off" || config == "pbr-on";
+    if((!grid && config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan = RequestedVulkan();
@@ -7596,25 +7597,45 @@ static int RunRaySceneCapture(int argc, char** argv) {
         if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
-        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,32,16));
+        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,grid ? 96 : 32,grid ? 48 : 16));
         auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(8.f)));
         FRenderScene scene; scene.camera.nearDistance=.1f;
         scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
         auto add=[&](UMesh* mesh,glm::vec3 position,FResolvedRenderMaterial material,unsigned identity) {
             if (diffuseOnly) material.microOcclusion = 0.0f;
-            FRenderMeshInstance instance; instance.mesh=mesh;
+            FRenderMeshInstance instance; instance.mesh=mesh; instance.shadingModel=scene.shadingModel;
             instance.modelTransform=glm::translate(glm::mat4(1),position);
             instance.normalTransform=glm::mat3(1); instance.materialOverride=material;
             instance.materialOverrideIdentity=identity; instance.objectIdentity=identity;
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
         };
-        FResolvedRenderMaterial mirror; mirror.baseColor=glm::vec3(.9f,.56f,.32f); mirror.metallic=1.0f; mirror.roughness=.12f;
-        FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
-        FResolvedRenderMaterial floor; floor.baseColor=glm::vec3(.3f,.5f,.3f);
-        add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
-        add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
-        add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
-        scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
+        if (grid) {
+            scene.shadingModel = ERenderShadingModel::Pbr;
+            scene.camera.left = -.052f; scene.camera.rightPlane = .052f;
+            scene.camera.bottom = -.039f; scene.camera.top = .039f;
+            scene.environment.horizon = glm::vec3(.25f, .28f, .34f);
+            scene.environment.zenith = glm::vec3(.65f, .75f, .9f);
+            constexpr float roughness[] = { .1f, .5f, .9f };
+            for (int row = 0; row < 2; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    FResolvedRenderMaterial material;
+                    material.baseColor = glm::vec3(.86f, .34f, .095f);
+                    material.metallic = float(row);
+                    material.roughness = roughness[col];
+                    add(sphere.get(), glm::vec3((col - 1) * 1.55f, row ? -.77f : .77f, -5.f),
+                        material, 1 + row * 3 + col);
+                }
+            }
+            scene.pointLights = {{glm::vec3(-1.f, 3.f, 1.f), glm::vec3(35.f)}};
+        } else {
+            FResolvedRenderMaterial mirror; mirror.baseColor=glm::vec3(.9f,.56f,.32f); mirror.metallic=1.0f; mirror.roughness=.12f;
+            FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
+            FResolvedRenderMaterial floor; floor.baseColor=glm::vec3(.3f,.5f,.3f);
+            add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
+            add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
+            add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
+            scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
+        }
         if(hdr) {
             const auto path=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(path,std::ios::binary);
             file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
@@ -7622,6 +7643,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
             file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=path.string();
         }
         FRenderQuality quality; quality.features.rayTracing=true;
+        if (grid) {
+            quality.shadingModel = 3;
+            quality.features.rayTracing = config == "pbr-on";
+            quality.features.rayTracedTranslucency = false;
+            quality.shadowMapResolution = 512;
+            quality.shadowSoftness = 0.f;
+        }
         if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
         if(!effect.empty()) {
@@ -7646,23 +7674,84 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 FSceneRenderFrame frame; frame.scene=scene; frame.target=&target; frame.targetWidth=320; frame.targetHeight=240;
                 frame.features=quality.features; frame.quality=quality;
                 frame.backendSelection=selection;
-                if(!frame.backendSelection.IsAvailable()) {error="ray backend unavailable"; return;}
+                if(frame.features.rayTracing && !frame.backendSelection.IsAvailable()) {error="ray backend unavailable"; return;}
                 frame.result=std::make_shared<bool>(false);
-                for(int i=0;i<frames;++i) {
-                    if(app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) {error="Vulkan frame unavailable"; return;}
+                const auto render = [&] {
+                    if(app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) throw std::runtime_error("Vulkan frame unavailable");
                     renderer.RenderFrame_RenderThread(nullptr,frame);
                     if(app.VulkanDevice()) {app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle();}
-                    if(!*frame.result) {error="ray frame rendering failed"; return;}
-                }
+                    if(!*frame.result) throw std::runtime_error("ray frame rendering failed");
+                };
+                const auto read = [&] {
+                    auto result = std::make_shared<FRHIReadbackResult>();
+                    device->ReadbackTexture(*image, [result](FRHIReadbackResult&& value) { *result = std::move(value); });
+                    device->FlushReadbacks();
+                    if (!result->ok) throw std::runtime_error(result->error.empty() ? "ray readback did not complete" : result->error);
+                    return std::move(result->bytes);
+                };
+                for(int i=0;i<frames;++i) render();
                 const auto stats=renderer.Stats();
-                if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {error="ray dispatch or reconstruction missing"; return;}
+                auto* map = device->GlobalShaderMap();
+                if (!frame.features.rayTracing) {
+                    if (stats.rayFactoryCalls || stats.rayDispatches || !map ||
+                        map->IsComputeCompiled("RayEffects", 0) || map->IsComputeCompiled("RayEffects", 1))
+                        throw std::runtime_error("RT-off grid loaded ray shaders");
+                } else if(stats.rayDispatches<static_cast<unsigned>(frames) || (effect!="reflection" && stats.reconstructionPasses==0)) {
+                    throw std::runtime_error("ray dispatch or reconstruction missing");
+                }
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
-                auto readback=std::make_shared<FRHIReadbackResult>();
-                device->ReadbackTexture(*image,[readback](FRHIReadbackResult&& result) { *readback=std::move(result); });
-                device->FlushReadbacks(); success=readback->ok;
-                if(success) pixels=std::move(readback->bytes);
-                else error=readback->error.empty() ? "ray readback did not complete" : readback->error;
+                pixels = read();
+                if (grid && !app.VulkanDevice()) {
+                    frame.scene.shadingModel = ERenderShadingModel::Phong;
+                    for (auto& instance : frame.scene.meshes) instance.shadingModel = frame.scene.shadingModel;
+                    render();
+                    if (read() != pixels) throw std::runtime_error("OpenGL PBR fallback differs from Phong");
+                }
+                if (config == "pbr-on" && app.VulkanDevice()) {
+                    if (!map || !map->IsComputeCompiled("RayEffects", 0) || !map->IsComputeCompiled("RayEffects", 1))
+                        throw std::runtime_error("missing RT shader permutation");
+                    // Compare entire frames with the matching healthy plan-10 path.
+                    frame.features.rayTracing = false;
+                    render();
+                    const auto raster = read();
+                    frame.features.rayTracing = true;
+                    frame.features.rayTracedGI = true;
+                    frame.quality.giSamples = 1;
+                    UMesh empty;
+                    frame.scene.meshes.emplace_back().mesh = &empty; // ray cache only
+                    const auto beforeFailure = renderer.Stats();
+                    render();
+                    const auto failed = renderer.Stats();
+                    if (failed.backendReason.find("has no vertices") == std::string::npos ||
+                        failed.shadowDrawCalls != beforeFailure.shadowDrawCalls + 6 || read() != raster)
+                        throw std::runtime_error("PBR same-frame raster fallback failed");
+                    frame.scene.meshes.pop_back();
+                    render();
+                    const auto retry = renderer.Stats();
+                    if (retry.rayDispatches != failed.rayDispatches + 1 || retry.shadowDrawCalls != failed.shadowDrawCalls ||
+                        retry.reconstructionPasses == failed.reconstructionPasses)
+                        throw std::runtime_error("PBR ray retry failed");
+                    frame.features.rayTracedShadows = frame.features.rayTracedGI = false;
+                    render();
+                    const auto reflection = read();
+                    const auto beforeReconstruction = renderer.Stats();
+                    frame.features.rayTracedShadows = frame.features.rayTracedGI = true;
+                    renderer.InjectNextRayReconstructionFailureForTesting();
+                    render();
+                    const auto recovered = renderer.Stats();
+                    if (recovered.shadowDrawCalls != beforeReconstruction.shadowDrawCalls + 6 ||
+                        recovered.rayDispatches != beforeReconstruction.rayDispatches + 1 ||
+                        recovered.reconstructionPasses != beforeReconstruction.reconstructionPasses ||
+                        reflection == raster || read() != reflection)
+                        throw std::runtime_error("PBR reconstruction fallback lost raster lighting or reflections");
+                    frame.backendSelection = FBackendSelection{};
+                    render();
+                    if (read() != raster || renderer.Stats().rayBackendCalls != recovered.rayBackendCalls)
+                        throw std::runtime_error("PBR unavailable backend did not restore raster output");
+                    std::printf("[PBR fallback] PASS raster, retry, reconstruction with reflections, unavailable backend\n");
+                }
+                success = true;
                 std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
                 renderer.Shutdown();
             } catch(const std::exception& e) {error=e.what(); success=false;}
@@ -7673,6 +7762,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()); ppm<<"P6\n320 240\n255\n";
             for(std::size_t i=0;i<pixels.size();i+=4) ppm.write(reinterpret_cast<const char*>(pixels.data()+i),3);
             success=bool(bin)&&bool(ppm);
+            if (grid) success = success && stbi_write_png((root/"grid.png").string().c_str(),320,240,4,pixels.data(),320*4);
         } else if(success) {success=false; error="invalid readback size";}
         loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();
         if(validation) {success=false; error="Vulkan validation messages";}

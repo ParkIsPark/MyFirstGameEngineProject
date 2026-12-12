@@ -23,11 +23,21 @@ void main()
         vec3 diffuse, specular;
         PhongBxDF(phong, N, L, L, vec3(1.0), true, diffuse, specular);
         oValue = vec4(specular, 0.0);
-    } else {
+    } else if (field == 6) {
         float blinn = D_Blinn(1.0, 0.0);
         float ggx = D_GGX(1.0, 0.0);
         oValue = vec4(blinn / D_Blinn(1.0, 0.045), ggx / D_GGX(1.0, 0.045),
                       G_CookTorrance(0.0, 1.0, 1.0, 0.0),
                       G_CookTorrance(1.0, 0.0, 1.0, 1.0) + G_CookTorrance(1.0, 1.0, 0.0, 1.0));
+    } else {
+        PbrMaterial pbr = makePbrMaterial(vec3(0.6, 0.2, 0.8), float(sampleIndex % 2),
+                                          roughness[sampleIndex / 2], 0.35, 0.62);
+        vec3 N = vec3(0.0, 0.0, 1.0);
+        float NoV = field == 7 ? 1.0 : (field == 8 ? 0.5 : 0.25);
+        vec3 V = vec3(sqrt(1.0 - NoV * NoV), 0.0, NoV);
+        vec3 L = field == 8 ? reflect(-V, N) : V;
+        vec3 diffuse, specular;
+        CookTorranceBxDF(pbr, N, L, V, vec3(2.0), diffuse, specular);
+        oValue = vec4(diffuse + specular, reflectionWeight(pbr, NoV).r);
     }
 }

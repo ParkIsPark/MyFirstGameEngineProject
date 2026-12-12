@@ -43,6 +43,14 @@ int main()
     std::ostringstream output; WriteRenderQuality(output,"Game",profile);
     FIniFile ini; ini.Parse(output.str()); const auto loaded=ReadRenderQuality(ini,"Game",FRenderQuality{});
     assert(loaded.features.rayTracing && !loaded.features.rayTracedGI && loaded.shadingModel==2);
+    profile.shadingModel = 3;
+    FRenderQualityCVars::Write("QualityTest", profile);
+    assert(FRenderQualityCVars::Read("QualityTest").shadingModel == 3);
+    std::ostringstream pbrOutput; WriteRenderQuality(pbrOutput, "Game", profile);
+    FIniFile pbrIni; pbrIni.Parse(pbrOutput.str());
+    assert(ReadRenderQuality(pbrIni, "Game", FRenderQuality{}).shadingModel == 3);
+    const auto pbr = ResolveRenderFeatures(profile.features, 2, 3, {});
+    assert(pbr.shadingModel == 3 && pbr.features.rayTracing);
     FRenderQualityCVars::Register("EditorFocus"); FRenderQualityCVars::Register("GameFocus");
     auto& manager=FConsoleManager::Get(); int sinks=0;
     manager.CallAllConsoleVariableSinks();

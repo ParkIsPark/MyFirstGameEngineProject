@@ -304,6 +304,10 @@ void CheckHiddenActorsAndDepthPlan()
             std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)==observed->plan.end(),
             "Flat shading suppresses ray effects without changing authored features");
     Require(features.rayTracing, "Flat shading preserves authored RT setting");
+    Require(renderer.Render(world,world.GetCamera(),target,features,quality,backend,9,&options,3), "PBR render request");
+    Require(observed->scene.shadingModel == ERenderShadingModel::Pbr && observed->features.rayTracing &&
+            std::find(observed->plan.begin(),observed->plan.end(),ERenderPass::RayTracedEffects)!=observed->plan.end(),
+            "PBR extraction preserves deferred ray effects");
     world.SetRenderScene(nullptr);
 }
 

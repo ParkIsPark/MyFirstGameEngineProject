@@ -44,7 +44,7 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
     auto* pipeline = device.GetOrCreatePipeline(desc, error);
     FRHITextureDesc targetDesc;
     targetDesc.width = 8;
-    targetDesc.height = 7;
+    targetDesc.height = 10;
     targetDesc.format = ERHIPixelFormat::RGBA32F;
     targetDesc.renderTarget = true;
     auto target = device.CreateTexture(targetDesc);
@@ -80,9 +80,20 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
         material.microOcclusion = 0.62f;
         const auto phong = ToPhong(material);
         const glm::vec3 peak = phong.ks * phong.microOcclusion * ((phong.shininess + 2.0f) / 8.0f);
+        // Three closed forms for incident=2. At the peak pi*D=1/r^2.
+        // Mirrored L,V at NoV=.5 have H=N and Schlick factor 1/32.
+        // L=V at NoV=.25 gives H=V, VoH=1 and V-groove G=1/8.
+        const float r2 = material.roughness * material.roughness;
+        const float smooth = 1.f - material.roughness;
+        const auto halfF = phong.ks + (glm::vec3(1.f) - phong.ks) / 32.f;
+        const float grazingF = phong.ks.r + (1.f - phong.ks.r) * (243.f / 1024.f);
+        const float denominator = (15.f + r2) / 16.f;
         const glm::vec4 expected[] = {{phong.kd, phong.shininess}, {phong.ks, phong.microOcclusion},
             {phong.ka, 0.0f}, {phong.km, 0.0f}, {peak, 0.0f},
-            {peak * std::pow(0.995f, phong.shininess), 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f}};
+            {peak * std::pow(0.995f, phong.shininess), 0.0f}, {1.0f, 1.0f, 0.0f, 0.0f},
+            {2.f * phong.kd + phong.ks * (0.31f / r2), phong.ks.r * smooth * smooth},
+            {phong.kd + halfF * (0.62f / r2), halfF.r * smooth * smooth},
+            {0.5f * phong.kd + phong.ks * (0.155f * r2 / (denominator * denominator)), grazingF * smooth * smooth}};
         for (int row = 0; row < targetDesc.height; ++row) {
             float values[4];
             std::memcpy(values, bytes.data() + (row * 8 + column) * sizeof(values), sizeof(values));
@@ -98,7 +109,7 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
             }
         }
     }
-    std::cout << "Material shading GLSL vs C++: PASS (8 PBR inputs, peak and off-peak Phong, BRDF guards)\n";
+    std::cout << "Material shading GLSL vs C++: PASS (8 PBR inputs, peak and off-peak Phong, BRDF guards, 3 Cook-Torrance angles and reflection weights)\n";
     return true;
 }
 static void CheckReadbackOrder(FRHIDevice& device, bool gl) {

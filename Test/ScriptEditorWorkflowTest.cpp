@@ -143,6 +143,8 @@ int main()
               after.find("SSAA = 2")!=std::string::npos && after.find("Keep = yes")!=std::string::npos,
               "viewport shading updates existing key without growing or losing other settings");
         LoadEditorViewportShading(); Check(EditorViewportShading()==0, "viewport shading reloads last selection");
+        SetEditorViewportShading(3);
+        LoadEditorViewportShading(); Check(EditorViewportShading()==3, "PBR viewport shading round-trip");
         fs::remove("Config/EditorSettings.ini"); LoadEditorViewportShading();
         Check(EditorViewportShading()==2, "missing viewport settings resets to Phong");
         fs::current_path(previous);

@@ -97,6 +97,11 @@ int main()
 
     std::string text2 = FWorldSerializer::Save(*w2);
     ck("T8", "save->load->save is identical", text == text2);
+    sc.renderOverrides.shadingModel = 3;
+    UWorld* pbr = FWorldSerializer::Load(FWorldSerializer::Save(*w2));
+    ck("PBR", "world PBR override round-trip", pbr && pbr->GetScene().renderOverrides.shadingModel == 3);
+    delete pbr;
+    sc.renderOverrides.shadingModel = 1;
     ck("shadow", "missing Shadows defaults on and disabled value round-trips", [&] {
         const bool defaultOn=!sc.renderOverrides.shadows.has_value();
         sc.renderOverrides.shadows=false;

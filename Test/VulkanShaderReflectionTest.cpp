@@ -54,15 +54,16 @@ int main() {
     assert(std::any_of(shader.reflection.bindings.begin(), shader.reflection.bindings.end(),
         [](const auto& binding) { return binding.name == "VSParams" && binding.set == 0; }));
     checkFields("HardwareRaster", FBaseShader::Fields());
-    for (std::uint32_t permutation : {1u, 2u, 4u, TShaderPermutationDomain<FLightingShader>::IndirectWithGI}) {
+    for (std::uint32_t permutation : {1u, 2u, 4u, 9u, 17u, 18u, 25u}) {
         assert(TShaderPermutationDomain<FLightingShader>::ShouldCompilePermutation(permutation));
         checkFields("RasterLighting", TShaderPermutationDomain<FLightingShader>::Fields(permutation), permutation);
         auto desc=FLightingShader::Description();
         TShaderPermutationDomain<FLightingShader>::Configure(permutation, desc);
         assert(desc.colorFormats.size() == 1);
         assert(desc.colorFormats[0] == (permutation == 4 ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA16F));
-        assert(desc.blendMode == (permutation == 2 ? ERHIBlendMode::Additive : ERHIBlendMode::None));
+        assert(desc.blendMode == ((permutation == 2 || permutation == 18) ? ERHIBlendMode::Additive : ERHIBlendMode::None));
     }
+    assert(!TShaderPermutationDomain<FLightingShader>::ShouldCompilePermutation(20)); // shared shadow projection
     checkFields("Reflection", FReflectionShader::Fields());
     const auto reflection = FReflectionShader::Description();
     assert(reflection.blendMode == ERHIBlendMode::Optical && reflection.colorWriteMask[0] == 0x7);
