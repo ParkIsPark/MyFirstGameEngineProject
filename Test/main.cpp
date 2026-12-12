@@ -7636,8 +7636,22 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
         material.metallic = 1.f;
         material.roughness = i ? 1.f : .25f;
         material.emissive = i ? traced : glm::vec3(0.f);
-        material.microOcclusion = .5f;
+        material.microOcclusion = i ? 0.f : .5f;
     }
+    // At normal incidence the GGX integral is symmetric around the normal.
+    // Integrate the two Schlick terms independently for the constant sky.
+    glm::vec2 brdf(0.f);
+    constexpr int samples = 4096;
+    for (int i = 0; i < samples; ++i) {
+        const float u = (i + .5f) / samples;
+        const float noH2 = (1.f - u) / (1.f + (.25f * .25f - 1.f) * u);
+        const float noL = 2.f * noH2 - 1.f;
+        const float g = glm::clamp(2.f * noL, 0.f, 1.f);
+        const float grazing = std::pow(1.f - std::sqrt(noH2), 5.f);
+        brdf += glm::vec2(1.f - grazing, grazing) * g / float(samples);
+    }
+    const glm::vec3 iblSpecular = sky * (f0 * brdf.x + brdf.y) * .5f;
+    const glm::vec3 tracedSpecular = traced * f0 * (.75f * .75f * .5f);
     frame.features = {};
     frame.features.shadows = frame.features.rayTracedShadows = false;
     frame.features.rayTracedGI = frame.features.rayTracedTranslucency = false;
@@ -7650,8 +7664,7 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
         const auto rgba = read();
         if (strength == 0.f && rgba != raster)
             throw std::runtime_error("zero reflection strength differs from RT off");
-        // F(NoV=1) = F0, smoothness = .75 and micro occlusion = .5.
-        const auto mapped = ACESFitted(f0 * (.75f * .75f * .5f) * glm::mix(sky, traced, strength));
+        const auto mapped = ACESFitted(glm::mix(iblSpecular, tracedSpecular, strength));
         for (int c = 0; c < 3; ++c) {
             const float encoded = 1.055f * std::pow(mapped[c], 1.f / 2.4f) - .055f;
             const int expected = int(std::lround(255.f * encoded));
@@ -7662,7 +7675,40 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
                     " got " + std::to_string(actual));
         }
     }
-    std::printf("[PBR blend] PASS sky, 25%% traced, traced once with micro occlusion\n");
+    std::printf("[PBR blend] PASS full IBL, 25%% traced, full traced with micro occlusion\n");
+
+    // Black GI replaces a nonzero raster irradiance term on a diffuse-only surface.
+    auto& primary = *scene.meshes[0].materialOverride;
+    primary.metallic = primary.microOcclusion = 0.f;
+    frame.features.rayTracedReflections = false;
+    frame.features.rayTracing = false;
+    render();
+    constexpr size_t center = 4 * (120 * 320 + 160);
+    const auto diffuse = read();
+    frame.features.rayTracing = frame.features.rayTracedGI = true;
+    frame.quality.giSamples = 1;
+    frame.quality.giStrength = 0.f;
+    render();
+    const auto gi = read();
+    if (diffuse[center] == 0 || gi[center] != 0 || gi[center + 1] != 0 || gi[center + 2] != 0)
+        throw std::runtime_error("PBR GI must replace diffuse irradiance");
+    std::printf("[PBR GI] PASS zero GI replaces diffuse irradiance\n");
+}
+
+static bool WriteGridHDRI(const std::filesystem::path& path)
+{
+    constexpr int width = 512, height = 256;
+    std::vector<float> pixels(width * height * 3);
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        const float u = (x + .5f) / width;
+        const float v = 1.f - (y + .5f) / height;
+        glm::vec3 color = glm::mix(glm::vec3(.15f, .10f, .065f), glm::vec3(.28f, .54f, .95f), v);
+        if (std::abs(u - .60f) < .085f && std::abs(v - .65f) < .09f) color += glm::vec3(4.5f, 5.5f, 7.f);
+        if (std::abs(u - .15f) < .12f && std::abs(v - .48f) < .055f) color += glm::vec3(5.f, 2.5f, .85f);
+        if (std::abs(u - .37f) < .035f && std::abs(v - .7f) < .18f) color += glm::vec3(1.5f, 1.5f, 1.5f);
+        for (int c = 0; c < 3; ++c) pixels[(y * width + x) * 3 + c] = color[c];
+    }
+    return stbi_write_hdr(path.string().c_str(), width, height, 3, pixels.data()) != 0;
 }
 
 static int RunRaySceneCapture(int argc, char** argv) {
@@ -7774,7 +7820,11 @@ static int RunRaySceneCapture(int argc, char** argv) {
             add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
             scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
         }
-        if(hdr) {
+        if (hdr && grid) {
+            const auto path = std::filesystem::u8path(output) / "fixture.hdr";
+            if (!WriteGridHDRI(path)) throw std::runtime_error("could not write sphere grid HDRI");
+            scene.environment.skyPath = path.string();
+        } else if (hdr) {
             const auto path=std::filesystem::u8path(output)/"fixture.hdr"; std::ofstream file(path,std::ios::binary);
             file << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 2\n";
             const unsigned char data[16]={120,80,60,129,30,100,180,129,50,120,40,129,200,150,40,129};

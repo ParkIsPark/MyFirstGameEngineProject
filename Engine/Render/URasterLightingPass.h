@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RHIResources.h"
+#include "FEnvironmentIBL.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -42,7 +43,8 @@ public:
               std::string* diagnostic = nullptr);
     bool PrepareEnvironment(const FRenderScene& scene,
                             std::uint64_t contextGeneration,
-                            std::string* diagnostic = nullptr);
+                            std::string* diagnostic = nullptr,
+                            FRHICommandList* commands = nullptr);
     bool Render(const FRenderScene& scene, const FRenderQuality& quality,
                 const UHardwareGBuffer& gbuffer, FRHITexture& target,
                 FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
@@ -57,6 +59,7 @@ public:
     bool IsReady() const { return initialized_; }
     unsigned EnvironmentTexture() const { return environmentTexture_ ? environmentTexture_->NativeHandle() : 0; }
     FRHITexture* EnvironmentResource() const { return environmentTexture_.get(); }
+    FEnvironmentIBLTextures IBLTextures() const { return ibl_.Textures(); }
     std::uint64_t EnvironmentRevision() const { return environmentRevision_; }
     const FRasterLightingPassStats& Stats() const { return stats_; }
     void InjectNextEnvironmentTextureUploadFailureForTesting() {
@@ -72,6 +75,7 @@ private:
 
     bool initialized_ = false;
     std::unique_ptr<FRHITexture> environmentTexture_;
+    FEnvironmentIBL ibl_;
     FRHIDevice* device_ = nullptr;
     std::uint64_t contextGeneration_ = 0;
     std::string environmentPath_;

@@ -84,11 +84,15 @@ struct FLightingShader {
         FRHITexture* uGIRadiance{};
         int uShadowMaskMode{};
         float uRayReflectionStrength{};
+        FRHITexture* uIrradiance{};
+        FRHITexture* uPrefilteredEnvironment{};
+        FRHITexture* uBRDFLUT{};
         FPointShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
 template<> struct TShaderPermutationDomain<FLightingShader> {
+    static constexpr std::uint32_t Indirect = 1;
     static constexpr std::uint32_t IndirectWithGI = 9;
     static constexpr std::uint32_t Pbr = 1u << 4;
     static std::vector<const char*> Dimensions() {
@@ -96,7 +100,7 @@ template<> struct TShaderPermutationDomain<FLightingShader> {
     }
     static bool ShouldCompilePermutation(std::uint32_t id) {
         const auto stage = id & ~Pbr;
-        return stage == 1 || stage == 2 || id == 4 || stage == IndirectWithGI;
+        return stage == Indirect || stage == 2 || id == 4 || stage == IndirectWithGI;
     }
     static std::vector<FShaderParameterField> Fields(std::uint32_t id);
     static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {

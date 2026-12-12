@@ -213,6 +213,9 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     texture("uMaterialProperties", in.gbuffer->TextureResource(EHardwareGBufferSemantic::MaterialProperties));
     texture("uIdentity", in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
     texture("uSky", in.environmentResource);
+    texture("uIrradiance", in.ibl.irradiance);
+    texture("uPrefilteredEnvironment", in.ibl.prefiltered);
+    texture("uBRDFLUT", in.ibl.brdfLUT);
     texture("uMaterialAtlas", atlas_.get());
     auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader->UniformLocation(name), value); };
     set("uOutputSize", glm::ivec2(in.width, in.height));

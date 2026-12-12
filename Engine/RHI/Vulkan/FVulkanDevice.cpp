@@ -183,7 +183,13 @@ struct FVulkanCommandList::FBindings {
     struct FBlock { uint32_t set, binding; std::vector<uint8_t> bytes; };
     struct FTexture { uint32_t set, binding; const FVulkanTexture* texture = nullptr; bool cube = false, array = false; };
     struct FStorageBuffer { std::string name; uint32_t binding; FVulkanBuffer* buffer=nullptr; };
-    struct FStorageImage { std::string name; uint32_t binding; FVulkanTexture* texture=nullptr; };
+    struct FStorageImage {
+        std::string name;
+        uint32_t binding;
+        FVulkanTexture* texture = nullptr;
+        VkImageView view = VK_NULL_HANDLE;
+        bool array = false;
+    };
     std::vector<FBlock> blocks;
     std::vector<FTexture> textures;
     std::vector<FStorageBuffer> storageBuffers;
@@ -1422,7 +1428,8 @@ bool FVulkanCommandList::SetComputeShader(FRHIShader& shader) {
         if (b.descriptorType==VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER) bindings_->blocks.push_back({b.set,b.binding,std::vector<uint8_t>(b.blockSize,0)});
         else if (b.descriptorType==VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) bindings_->textures.push_back({b.set,b.binding,nullptr,b.cube,b.array});
         else if (b.descriptorType==VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) bindings_->storageBuffers.push_back({b.name,b.binding,nullptr});
-        else if (b.descriptorType==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) bindings_->storageImages.push_back({b.name,b.binding,nullptr});
+        else if (b.descriptorType==VK_DESCRIPTOR_TYPE_STORAGE_IMAGE)
+            bindings_->storageImages.push_back({b.name, b.binding, nullptr, VK_NULL_HANDLE, b.array});
         else { error_="unsupported Vulkan compute descriptor: "+b.name; return false; }
     }
     vkCmdBindPipeline(s.slots[s.slot].command,VK_PIPELINE_BIND_POINT_COMPUTE,native->pipeline); return true;
@@ -1435,13 +1442,17 @@ bool FVulkanCommandList::SetStorageBuffer(const char* name, FRHIBuffer& buffer) 
     }
     it->buffer=native; return true;
 }
-bool FVulkanCommandList::SetStorageImage(const char* name, FRHITexture& image) {
+bool FVulkanCommandList::SetStorageImage(const char* name, FRHITexture& image, std::uint32_t mip) {
     auto* native=dynamic_cast<FVulkanTexture*>(&image);
     auto it=std::find_if(bindings_->storageImages.begin(),bindings_->storageImages.end(),[&](const auto& b){return name && b.name==name;});
-    if (!computeShader_ || !native || !image.Desc().storage || !native->IsValidFor(device_.state_->bufferOwner) || it==bindings_->storageImages.end()) {
+    if (!computeShader_ || !native || !image.Desc().storage || !native->IsValidFor(device_.state_->bufferOwner) ||
+        it==bindings_->storageImages.end() || mip >= native->mipLevels ||
+        it->array != (image.Desc().cube || image.Desc().arrayLayers != 0)) {
         error_="invalid Vulkan compute storage image"; return false;
     }
-    it->texture=native; return true;
+    it->texture = native;
+    it->view = native->handles_.storageMips.empty() ? native->handles_.view : native->handles_.storageMips[mip];
+    return true;
 }
 void FVulkanCommandList::SetCullMode(ERHICullMode mode) {
     if (!rendering_) { error_ = "Vulkan render pass is not active"; return; }
@@ -1690,7 +1701,9 @@ bool FVulkanCommandList::PushCompute() {
     }
     for (const auto& item:bindings_->storageImages) {
         auto* texture=item.texture ? item.texture : dynamic_cast<FVulkanTexture*>(s.dummyStorage.get());
-        if (!texture || !texture->IsValidFor(s.bufferOwner) || !texture->Desc().storage) { error_="invalid Vulkan compute storage image"; return false; }
+        if (!texture || !texture->IsValidFor(s.bufferOwner) || !texture->Desc().storage || (item.array && !item.texture)) {
+            error_="invalid Vulkan compute storage image"; return false;
+        }
         if (texture->layout!=VK_IMAGE_LAYOUT_GENERAL) Transition(*texture,ERHIAccess::ShaderRead,ERHIAccess::ShaderWrite);
         if (!error_.empty()) return false;
     }
@@ -1736,7 +1749,7 @@ bool FVulkanCommandList::PushCompute() {
     }
     for (const auto& b:bindings_->storageImages) {
         const auto* texture=b.texture ? b.texture : dynamic_cast<FVulkanTexture*>(s.dummyStorage.get());
-        images.push_back({VK_NULL_HANDLE,texture->handles_.view,VK_IMAGE_LAYOUT_GENERAL});
+        images.push_back({VK_NULL_HANDLE,b.view ? b.view : texture->handles_.view,VK_IMAGE_LAYOUT_GENERAL});
         VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}; write.dstSet=descriptor; write.dstBinding=b.binding;
         write.descriptorCount=1; write.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; write.pImageInfo=&images.back(); writes.push_back(write);
     }

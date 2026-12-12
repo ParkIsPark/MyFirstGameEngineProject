@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FGraphicsCapabilities.h"
+#include "FEnvironmentIBL.h"
 #include "FRenderFeatures.h"
 #include "FRenderOutputs.h"
 #include "FRenderQuality.h"
@@ -23,6 +24,7 @@ struct FRayEffectInputs
     FRenderQuality quality;
     unsigned environmentTexture = 0;
     FRHITexture* environmentResource = nullptr;
+    FEnvironmentIBLTextures ibl;
     int width = 0;
     int height = 0;
     std::uint64_t historySignature = 0;

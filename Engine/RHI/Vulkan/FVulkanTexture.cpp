@@ -18,12 +18,14 @@ VkFormat VulkanTextureFormat(ERHIPixelFormat format) {
 
 FVulkanTexture::~FVulkanTexture() {
     if (ownsImage_ && owner_ && owner_->device && owner_->generation == generation_ && handles_.image) {
-        owner_->retiredImages.push_back({handles_, owner_->submittedSerial + (owner_->frameActive ? 1u : 0u)});
+        const auto image = handles_.image;
+        owner_->retiredImages.push_back({std::move(handles_), owner_->submittedSerial + (owner_->frameActive ? 1u : 0u)});
         auto& live = owner_->liveImages;
-        live.erase(std::remove_if(live.begin(), live.end(), [&](const auto& item) { return item.image == handles_.image; }), live.end());
+        live.erase(std::remove_if(live.begin(), live.end(), [&](const auto& item) { return item.image == image; }), live.end());
     }
 }
-void DestroyImage(VkDevice device, FImageHandles image) {
+void DestroyImage(VkDevice device, const FImageHandles& image) {
+    for (auto view : image.storageMips) if (view) vkDestroyImageView(device, view, nullptr);
     for (auto face : image.faces) if (face) vkDestroyImageView(device, face, nullptr);
     if (image.view) vkDestroyImageView(device, image.view, nullptr);
     if (image.image) vkDestroyImage(device, image.image, nullptr);
@@ -52,6 +54,17 @@ bool CreateNativeImage(FBufferOwner& owner, VkExtent2D extent, VkFormat format, 
     if (cube) for (uint32_t face=0; face<6; ++face) {
         view.viewType=VK_IMAGE_VIEW_TYPE_2D; view.subresourceRange={aspect,0,1,face,1};
         if (vkCreateImageView(owner.device,&view,nullptr,&out.faces[face]) != VK_SUCCESS) { DestroyImage(owner.device,out); out={}; return false; }
+    }
+    if ((usage & VK_IMAGE_USAGE_STORAGE_BIT) && (cube || mipLevels > 1)) {
+        // Compute writes one mip through a 2D array view of the six cube faces.
+        if (cube) view.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        out.storageMips.resize(mipLevels);
+        for (uint32_t mip = 0; mip < mipLevels; ++mip) {
+            view.subresourceRange = {aspect, mip, 1, 0, info.arrayLayers};
+            if (vkCreateImageView(owner.device, &view, nullptr, &out.storageMips[mip]) != VK_SUCCESS) {
+                DestroyImage(owner.device, out); out = {}; return false;
+            }
+        }
     }
     return true;
 }

@@ -207,6 +207,16 @@
       ]
     },
     {
+      "name": "EnvironmentIBL",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "IntegrateBRDF",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "ComputeProbe",
       "stages": [
         "comp"

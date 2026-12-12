@@ -11,7 +11,7 @@ public:
     virtual bool Transition(FRHIBuffer&, ERHIAccess, ERHIAccess) { return RejectCompute(); }
     virtual bool SetComputeShader(FRHIShader&) { return RejectCompute(); }
     virtual bool SetStorageBuffer(const char*, FRHIBuffer&) { return RejectCompute(); }
-    virtual bool SetStorageImage(const char*, FRHITexture&) { return RejectCompute(); }
+    virtual bool SetStorageImage(const char*, FRHITexture&, std::uint32_t = 0) { return RejectCompute(); }
     virtual bool Dispatch(std::uint32_t, std::uint32_t, std::uint32_t) { return RejectCompute(); }
     const std::string& ComputeDiagnostic() const { return computeDiagnostic_; }
     virtual void BeginRenderPass(const FRHIRenderPassDesc&) = 0;

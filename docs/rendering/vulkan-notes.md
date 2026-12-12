@@ -104,14 +104,17 @@ ShadingModel 3 selects Cook-Torrance. The lighting shader uses bit 4 for
 SHADING_PBR, so indirect, direct and indirect with GI use IDs 17, 18 and 25.
 Shadow projection stays at ID 4. RayEffects IDs 0 and 1 load on first RT use.
 A missing ray variant only affects its own shading mode. The backend reports
-the mode and permutation in backendReason. Diffuse GI replaces diffuse ambient.
-PBR uses Reflection Strength to blend the sky and the traced reflection from
-0 (all sky) to 1 (all traced), with the same RGB Schlick and micro occlusion
-weights on both. A failed ray frame keeps the full sky reflection, ambient
-and raster shadows.
+the mode and permutation in backendReason. Vulkan bakes an irradiance cubemap
+and a roughness-indexed GGX cubemap when PBR first uses an HDRI or gradient.
+It reuses a BRDF integration LUT across changes to the environment. The maps
+are available with RT off and are sampled by both raster shading and ray hits.
+Reflection Strength blends the split-sum IBL specular and the weighted traced
+reflection. Both terms include micro occlusion. Diffuse GI replaces diffuse
+irradiance when its output is available. A failed ray frame keeps IBL and
+raster shadows.
 
-Run `Test/RunPBRComparison.ps1` to compare the Vulkan sphere grid with
-`.superpowers/baseline-p1/grid/` on both GPUs and thread modes. The upper row
+Run `Test/RunPBRComparison.ps1` to compare the gradient and HDRI Vulkan sphere
+grids with `.superpowers/baseline-p3/grid/` on both GPUs and thread modes. The upper row
 is dielectric and the lower row is metal. Roughness increases from 0.1 to 0.5
 to 0.9. The gate checks exact RGBA bytes, including across thread modes on
 each GPU. It also checks the GL fallback, same-frame ray and reconstruction

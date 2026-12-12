@@ -154,14 +154,24 @@ bool URasterLightingPass::LoadEnvironmentTexture(
 
 bool URasterLightingPass::PrepareEnvironment(
     const FRenderScene& scene, std::uint64_t contextGeneration,
-    std::string* diagnostic)
+    std::string* diagnostic, FRHICommandList* commands)
 {
     if (!device_ || !device_->IsContextActive() || contextGeneration_ != contextGeneration) {
         if (diagnostic) *diagnostic = "Raster lighting is not initialized for this context";
         return false;
     }
-    return LoadEnvironmentTexture(scene.environment.skyPath,
-                                  contextGeneration, diagnostic);
+    if (!LoadEnvironmentTexture(scene.environment.skyPath, contextGeneration, diagnostic)) return false;
+    if (dynamic_cast<FVulkanDevice*>(device_)) {
+        ibl_.SetSource(scene.worldId, environmentTexture_.get(), scene.environment);
+        if (commands && scene.shadingModel == ERenderShadingModel::Pbr) {
+            std::string error;
+            if (!ibl_.Prepare(*device_, *commands, environmentTexture_.get(), error)) {
+                if (diagnostic) *diagnostic = error;
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality& quality,
@@ -176,7 +186,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
         if (diagnostic) *diagnostic = "Raster lighting stage rejected invalid inputs/context";
         return false;
     }
-    if (!PrepareEnvironment(scene, contextGeneration_, diagnostic)) return false;
+    if (!PrepareEnvironment(scene, contextGeneration_, diagnostic, &commands)) return false;
 
     auto* map=device.GlobalShaderMap();
     std::string error;
@@ -213,6 +223,10 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     params.uDepth=gbuffer.DepthResource();
     if (!params.uPositionCoverage || !params.uGeometricNormal || !params.uShadingNormal || !params.uBaseColorRoughness || !params.uMaterialProperties || !params.uEmissive || !params.uDepth) { commands.EndRenderPass(); if(diagnostic) *diagnostic="Raster lighting missing G-buffer texture"; return false; }
     params.uSky=environmentTexture_.get();
+    const auto ibl = ibl_.Textures();
+    params.uIrradiance = ibl.irradiance;
+    params.uPrefilteredEnvironment = ibl.prefiltered;
+    params.uBRDFLUT = ibl.brdfLUT;
     params.uHasSky=environmentTexture_ ? 1 : 0; params.uDepthView=quality.depthView ? 1 : 0;
     params.uEye=scene.camera.eye; params.uCameraRight=scene.camera.right; params.uCameraUp=scene.camera.up; params.uCameraBackward=scene.camera.backward;
     params.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
@@ -332,6 +346,7 @@ void URasterLightingPass::ForgetCurrentResources() noexcept
 {
     initialized_ = false;
     environmentTexture_.reset();
+    ibl_ = {};
     device_ = nullptr;
     contextGeneration_ = 0;
     environmentPath_.clear();

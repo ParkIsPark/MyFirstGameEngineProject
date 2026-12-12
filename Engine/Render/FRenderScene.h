@@ -132,6 +132,7 @@ struct FRenderScene
     std::vector<FRenderPointLight> pointLights;
     bool usesDefaultPointLight = false;
     FRenderEnvironment environment;
+    std::uint64_t worldId = 0;
     bool showGrid = false;
 };
 

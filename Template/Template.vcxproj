@@ -111,6 +111,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\URasterLightingPass.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.cpp" />
@@ -280,6 +281,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\URasterLightingPass.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FRayEffectsBackendCommon.h" />
@@ -433,6 +435,10 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Reflection.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

@@ -80,7 +80,7 @@ public:
     bool Transition(FRHIBuffer&, ERHIAccess, ERHIAccess) override;
     bool SetComputeShader(FRHIShader&) override;
     bool SetStorageBuffer(const char*, FRHIBuffer&) override;
-    bool SetStorageImage(const char*, FRHITexture&) override;
+    bool SetStorageImage(const char*, FRHITexture&, std::uint32_t mip = 0) override;
     bool Dispatch(std::uint32_t, std::uint32_t, std::uint32_t) override;
     void BeginRenderPass(const FRHIRenderPassDesc&) override;
     void EndRenderPass() override;

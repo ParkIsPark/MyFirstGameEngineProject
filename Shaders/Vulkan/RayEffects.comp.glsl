@@ -1,6 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "ShadingModels.glsl"
+#if SHADING_PBR
+#include "EnvironmentLighting.glsl"
+#endif
 layout(std140) uniform RayUniforms {
     int uDoShadows,uDoGI,uDoReflections,uDoTranslucency,uHasSky;
     ivec2 uOutputSize;
@@ -86,9 +89,11 @@ float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);retur
 
 vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive)
 {
-    vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
 #if SHADING_PBR
-    radiance += sky(reflect(-view, normal)) * reflectionWeight(surface, dot(normal, view));
+    vec3 radiance = emissive + uEnvironmentTint *
+        (iblDiffuse(surface, normal) * (0.5 * uAmbientStrength) + iblSpecular(surface, normal, view));
+#else
+    vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
 #endif
     for (int i = 0; i < min(uLightCount, MAX_LIGHTS); ++i)
     {
@@ -142,7 +147,7 @@ if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
     float kt = (uDoTranslucency != 0) && p1.z > .5 ? 1.0 - clamp(p0.a, 0.0, 1.0) : 0.0;
     vec3 I = normalize(p - uEye), rd = normalize(reflect(I, sn));
 #if SHADING_PBR
-    // Raster contributes (1-s) * sky. This pass adds s * traced with the same RGB weight.
+    // Raster contributes (1-s) * IBL specular. This pass adds the weighted traced share.
     // Only transmission attenuates the remaining direct and diffuse indirect light.
     vec3 kr = (1.0 - kt) * ((uDoReflections != 0) ?
         reflectionWeight(primary, dot(sn, -I)) * uReflectionStrength : vec3(0.0));

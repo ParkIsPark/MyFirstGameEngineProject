@@ -12,6 +12,8 @@
 #include "FOpenGLDevice.h"
 #include "FRenderTarget.h"
 #include "FConsoleManager.h"
+#include "FEnvironmentIBL.h"
+#include "FRenderScene.h"
 #include "../Engine/Mesh/MaterialShading.h"
 #include "imgui.h"
 #include <GL/glew.h>
@@ -22,6 +24,7 @@
 #include <GLFW/glfw3.h>
 #include <cassert>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -33,6 +36,177 @@ static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std:
     bool called=false,ok=false;
     device.ReadbackTexture(texture,[&](FRHIReadbackResult&& result) {called=true; ok=result.ok; bytes=std::move(result.bytes); error=std::move(result.error);});
     device.FlushReadbacks(); return called && ok;
+}
+
+static glm::dvec2 IntegrateEnvironmentBRDF(double noV, double roughness)
+{
+    // Midpoint integration over light directions, in uniform solid angle.
+    // This does not use the shader's half-vector importance sampling or PDF.
+    constexpr int rows = 384, columns = 768;
+    constexpr double pi = 3.141592653589793;
+    const double r2 = roughness * roughness;
+    const glm::dvec3 view(std::sqrt(1.0 - noV * noV), 0.0, noV);
+    glm::dvec2 integral(0.0);
+    for (int x = 0; x < columns; ++x) {
+        const double phi = 2.0 * pi * (x + 0.5) / columns;
+        const double dx = std::cos(phi), dy = std::sin(phi);
+        for (int y = 0; y < rows; ++y) {
+            const double noL = (y + 0.5) / rows;
+            const double sine = std::sqrt(1.0 - noL * noL);
+            const auto half = glm::normalize(view + glm::dvec3(dx * sine, dy * sine, noL));
+            const double voH = glm::dot(view, half);
+            const double den = 1.0 + (r2 - 1.0) * half.z * half.z;
+            const double D = r2 / (pi * den * den);
+            const double G = (std::min)(1.0, 2.0 * half.z * (std::min)(noV, noL) / voH);
+            const double grazing = std::pow(1.0 - voH, 5.0);
+            integral += glm::dvec2(1.0 - grazing, grazing) * (D * G);
+        }
+    }
+    return integral * (2.0 * pi / (4.0 * noV * rows * columns));
+}
+
+static glm::vec3 ReadHalfRGB(const std::vector<std::uint8_t>& bytes, size_t pixel)
+{
+    std::uint16_t half[4];
+    std::memcpy(half, &bytes.at(pixel * sizeof(half)), sizeof(half));
+    return {glm::unpackHalf1x16(half[0]), glm::unpackHalf1x16(half[1]), glm::unpackHalf1x16(half[2])};
+}
+
+static bool CheckEnvironmentIBL(FVulkanDevice& device, std::string& error)
+{
+    auto* map = device.GlobalShaderMap();
+    if (!map || !map->Init(device, error)) return false;
+    const auto native = device.NativeInfo();
+    uint32_t familyCount = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(native.physicalDevice, &familyCount, nullptr);
+    std::vector<VkQueueFamilyProperties> families(familyCount);
+    vkGetPhysicalDeviceQueueFamilyProperties(native.physicalDevice, &familyCount, families.data());
+    const auto timestampBits = families.at(native.queueFamily).timestampValidBits;
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(native.physicalDevice, &properties);
+    struct TimestampPool {
+        VkDevice device;
+        VkQueryPool handle = VK_NULL_HANDLE;
+        ~TimestampPool() { if (handle) vkDestroyQueryPool(device, handle, nullptr); }
+    } timestamps{native.device};
+    if (timestampBits) {
+        VkQueryPoolCreateInfo desc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        desc.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        desc.queryCount = 2;
+        assert(vkCreateQueryPool(native.device, &desc, nullptr, &timestamps.handle) == VK_SUCCESS);
+    }
+
+    constexpr int width = 1024, height = 512;
+    constexpr float pi = 3.141592653589793f;
+    const auto environmentColor = [](const glm::vec3& direction) {
+        return glm::vec3(0.8f, 0.6f, 1.25f) + direction * glm::vec3(0.35f, 0.4f, 0.65f);
+    };
+    std::vector<glm::vec3> pixels(width * height);
+    for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
+        const float phi = pi * (2.f * (x + .5f) / width - 1.f);
+        const float latitude = pi * ((y + .5f) / height - .5f);
+        pixels[y * width + x] = environmentColor({std::cos(phi) * std::cos(latitude),
+                                                   std::sin(latitude), std::sin(phi) * std::cos(latitude)});
+    }
+    FRHITextureDesc hdrDesc;
+    hdrDesc.width = width;
+    hdrDesc.height = height;
+    hdrDesc.format = ERHIPixelFormat::RGB16F;
+    hdrDesc.addressU = ERHITextureAddress::Repeat;
+    hdrDesc.minFilter = hdrDesc.magFilter = ERHITextureFilter::Linear;
+    hdrDesc.initialData = pixels.data();
+    auto hdr = device.CreateTexture(hdrDesc);
+    assert(hdr);
+    FRenderEnvironment environment;
+    FEnvironmentIBL ibl;
+    const auto bake = [&](const char* label, FRHITexture* source, std::uint64_t world) {
+        ibl.SetSource(world, source, environment);
+        assert(device.BeginFrame());
+        const auto buffer = device.CurrentFrameCommandBuffer();
+        if (label && timestamps.handle) {
+            vkCmdResetQueryPool(buffer, timestamps.handle, 0, 2);
+            vkCmdWriteTimestamp2(buffer, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, timestamps.handle, 0);
+        }
+        auto commands = device.CreateCommandList();
+        const bool ok = commands && ibl.Prepare(device, *commands, source, error);
+        commands.reset();
+        if (label && timestamps.handle)
+            vkCmdWriteTimestamp2(buffer, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT, timestamps.handle, 1);
+        device.PresentRendered();
+        device.WaitIdle();
+        if (label && timestamps.handle) {
+            alignas(8) std::uint64_t ticks[2]{}; // VK_QUERY_RESULT_64_BIT also requires this on Win32.
+            assert(vkGetQueryPoolResults(native.device, timestamps.handle, 0, 2, sizeof(ticks), ticks,
+                                         sizeof(ticks[0]), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS);
+            const auto mask = timestampBits == 64 ? UINT64_MAX : (std::uint64_t{1} << timestampBits) - 1;
+            const double ms = double((ticks[1] - ticks[0]) & mask) * properties.limits.timestampPeriod * 1e-6;
+            std::cout << "IBL " << label << " precompute (GPU): " << ms << " ms\n";
+        }
+        return ok;
+    };
+    if (!bake("HDRI with LUT", hdr.get(), 1)) return false;
+
+    auto maps = ibl.Textures();
+    const auto lutId = maps.brdfLUT->ResourceId();
+    auto prefilterId = maps.prefiltered->ResourceId();
+    auto irradianceId = maps.irradiance->ResourceId();
+    std::vector<std::uint8_t> bytes;
+    if (!ReadAsync(device, *maps.brdfLUT, bytes, error)) return false;
+    const unsigned lutSize = maps.brdfLUT->Desc().width;
+    for (const auto point : {glm::vec2(.23f, .32f), glm::vec2(.56f, .58f), glm::vec2(.86f, .91f)}) {
+        const unsigned x = unsigned(point.x * lutSize), y = unsigned(point.y * lutSize);
+        const double noV = (x + .5) / lutSize, roughness = (y + .5) / lutSize;
+        const auto cpu = IntegrateEnvironmentBRDF(noV, roughness);
+        const glm::dvec2 gpu(ReadHalfRGB(bytes, y * lutSize + x));
+        std::cout << "BRDF NoV=" << noV << " r=" << roughness << " GPU=(" << gpu.x << ',' << gpu.y
+                  << ") CPU=(" << cpu.x << ',' << cpu.y << ")\n";
+        if (!(glm::length(cpu - gpu) <= .005)) { error = "BRDF LUT exceeds integration tolerance"; return false; }
+    }
+
+    if (!ReadAsync(device, *maps.prefiltered, bytes, error)) return false;
+    const unsigned size = maps.prefiltered->Desc().width;
+    float maxError = 0.f;
+    for (unsigned y : {0u, size / 2, size - 1}) for (unsigned x : {0u, size / 2, size - 1}) {
+        const float u = 2.f * (x + .5f) / size - 1.f;
+        const float v = 2.f * (y + .5f) / size - 1.f;
+        const glm::vec3 directions[] = {{1,-v,-u}, {-1,-v,u}, {u,1,v}, {u,-1,-v}, {u,-v,1}, {-u,-v,-1}};
+        for (unsigned face = 0; face < 6; ++face) {
+            const auto actual = ReadHalfRGB(bytes, (face * size + y) * size + x);
+            const auto delta = glm::length(actual - environmentColor(glm::normalize(directions[face])));
+            if (!(delta <= .004f)) { error = "prefilter mip 0 differs from the source direction"; return false; }
+            maxError = (std::max)(maxError, delta);
+        }
+    }
+    std::cout << "IBL prefilter mip 0: PASS (54 directions, max RGB error " << maxError << ")\n";
+
+    // With HDRI bound, changes to the hidden gradient and draw-time tint keep the same bake.
+    environment.horizon = environment.zenith = glm::vec3(.25f, .5f, 1.5f);
+    environment.tint = glm::vec3(.5f);
+    if (!bake(nullptr, hdr.get(), 1)) return false;
+    assert(ibl.Textures().prefiltered->ResourceId() == prefilterId);
+    assert(ibl.Textures().irradiance->ResourceId() == irradianceId);
+    if (!bake(nullptr, nullptr, 1)) return false;
+    maps = ibl.Textures();
+    assert(maps.prefiltered->ResourceId() != prefilterId && maps.irradiance->ResourceId() != irradianceId);
+    assert(maps.brdfLUT->ResourceId() == lutId);
+    if (!ReadAsync(device, *maps.irradiance, bytes, error)) return false;
+    for (size_t pixel = 0; pixel < bytes.size() / 8; ++pixel) {
+        if (!(glm::length(ReadHalfRGB(bytes, pixel) - environment.horizon) <= .001f)) {
+            error = "constant irradiance does not conserve the source radiance"; return false;
+        }
+    }
+    prefilterId = maps.prefiltered->ResourceId();
+    environment.zenith *= 2.f;
+    if (!bake(nullptr, nullptr, 1)) return false;
+    assert(ibl.Textures().prefiltered->ResourceId() != prefilterId);
+    prefilterId = ibl.Textures().prefiltered->ResourceId();
+    if (!bake(nullptr, nullptr, 2)) return false;
+    assert(ibl.Textures().prefiltered->ResourceId() != prefilterId);
+
+    if (!bake("HDRI with cached LUT", hdr.get(), 2)) return false;
+    assert(ibl.Textures().brdfLUT->ResourceId() == lutId);
+    std::cout << "IBL constant energy, sky/world invalidation and LUT reuse: PASS\n";
+    return true;
 }
 
 static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
@@ -416,6 +590,7 @@ int main() {
     }
     if (!CheckCompute(device,error)) return 1;
     if (!CheckMaterialShading(device,error)) { std::cerr << "Material shading probe: " << error << '\n'; return 1; }
+    if (!CheckEnvironmentIBL(device,error)) { std::cerr << "Environment IBL probe: " << error << '\n'; return 1; }
     for (int i=0;i<3;++i) { const float clear[4]={0,0,0,1}; if (!device.BeginFrame()) return 1; device.ClearAndPresent(clear); }
     UHardwareRasterizer rasterizer;
     if (!rasterizer.Init(device, device.ContextGeneration(), &error)) { std::cerr << "Vulkan raster init: " << error << '\n'; return 1; }

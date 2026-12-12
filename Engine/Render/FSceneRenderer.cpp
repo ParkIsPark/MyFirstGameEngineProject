@@ -464,7 +464,7 @@ private:
     bool RunDepthPrePass(FPassContext& frame) {
         const auto& request = frame.request;
         meshCache_.BeginFrame();
-        if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic) ||
+        if (!lighting_.PrepareEnvironment(request.scene, frame.generation, &frame.diagnostic, frame.commands) ||
             !gbuffer_.Resize(request.internalWidth, request.internalHeight, frame.generation) ||
             !rasterizer_.RenderDepthPrePass(request.scene, meshCache_, gbuffer_, frame.generation, *CurrentDevice(), *frame.commands, &frame.diagnostic)) {
             meshCache_.ReleaseUnused(); LogFailure(frame.diagnostic); return false;
@@ -497,6 +497,7 @@ private:
         rayInputs.features = request.features;
         rayInputs.quality = request.quality; rayInputs.environmentTexture = lighting_.EnvironmentTexture();
         rayInputs.environmentResource = lighting_.EnvironmentResource();
+        rayInputs.ibl = lighting_.IBLTextures();
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
         rayInputs.contextGeneration = frame.generation;

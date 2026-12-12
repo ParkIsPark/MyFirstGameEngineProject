@@ -1,6 +1,9 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "ShadingModels.glsl"
+#if SHADING_PBR && LIGHT_STAGE_INDIRECT
+#include "EnvironmentLighting.glsl"
+#endif
 layout(std140) uniform FSParams {
     int uHasSky;
     int uDepthView;
@@ -148,16 +151,17 @@ void main()
     vec3 normal = texture(uShadingNormal, uv).xyz;
 #if GI_ON
     vec3 indirect = texture(uGIRadiance, uv).rgb;
+#elif SHADING_PBR
+    vec3 indirect = iblDiffuse(material, normalize(normal)) * uEnvironmentTint * (0.5 * uAmbientStrength);
 #else
     vec3 indirect = ambientAt(normal, material.ka);
 #endif
 #if SHADING_PBR
-    // RayEffects adds the complementary traced share. Failed frames retain the full sky.
+    // RayEffects adds the complementary traced share. Failed frames retain all IBL specular.
     if (uRayReflectionStrength < 1.0) {
         vec3 N = normalize(normal);
         vec3 V = normalize(uEye - positionCoverage.xyz);
-        indirect += skyColor(reflect(-V, N)) * uEnvironmentTint *
-                    reflectionWeight(material, dot(N, V)) * (1.0 - uRayReflectionStrength);
+        indirect += iblSpecular(material, N, V) * uEnvironmentTint * (1.0 - uRayReflectionStrength);
     }
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);

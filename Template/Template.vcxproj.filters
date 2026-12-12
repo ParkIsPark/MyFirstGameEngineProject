@@ -132,6 +132,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\URasterLightingPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
@@ -285,6 +286,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\URasterLightingPass.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FRayEffectsBackendCommon.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
@@ -405,6 +407,10 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Reflection.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

@@ -134,6 +134,7 @@
     <ClCompile Include="Engine\Render\URayEffectsReconstruction.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHardwareGBuffer.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\URasterLightingPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
+    <ClCompile Include="Engine\Render\FEnvironmentIBL.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\UHybridPresentationPass.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\IRayTracingBackend.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\OpenGL\FGL43ComputeApi.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
@@ -300,6 +301,7 @@
     <ClInclude Include="Engine\Render\URayEffectsReconstruction.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHardwareGBuffer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\URasterLightingPass.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\FEnvironmentIBL.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\UHybridPresentationPass.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\IRayTracingBackend.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\OpenGL\FRayEffectsBackendCommon.h"><Filter>Engine\Render\OpenGL</Filter></ClInclude>
@@ -429,6 +431,10 @@
     <None Include="Shaders\Vulkan\manifest.json" />
     <None Include="Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="Shaders\Vulkan\Reflection.frag.glsl" />
+    <None Include="Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
+    <None Include="Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
+    <None Include="Shaders\Vulkan\Include\IBLSampling.glsl" />
+    <None Include="Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />
