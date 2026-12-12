@@ -69,7 +69,7 @@
   - `Shaders/Vulkan/Include/BRDF.glsl`: 강의 항만. `D_Blinn(NoH, r) = NoH^(2/r²−2) / (π r²)`(p.12), `D_GGX(NoH, r) = r² / (π (NoH²(r²−1)+1)²)`(p.13), `G_CookTorrance(NoH, NoV, NoL, VoH) = min(1, 2·NoH·NoV/VoH, 2·NoH·NoL/VoH)`(p.15), `F_Schlick(F0, VoH) = F0 + (1−F0)(1−VoH)^5`(p.19). 언리얼 대응 `BRDF.ush:296 D_Blinn`, `:311 D_GGX`, `F_Schlick`.
   - `Shaders/Vulkan/Include/ShadingModels.glsl`: 모델별 함수 `PhongBxDF`(§3.3), `CookTorranceBxDF`(§3.4), `pbrToPhong`, 그리고 `SHADING_PBR`로 고르는 진입 함수. 언리얼 대응 `ShadingModels.ush:212 DefaultLitBxDF`, `:1139 IntegrateBxDF`.
   - 라이팅을 하는 셰이더(지금 `RasterLighting.frag`·`HardwareForward.geom`·`HardwareRaster.geom`·`RayEffects.comp`, 계획 10 뒤에는 `LightPass`·`EnvironmentAmbient`·레이 히트 셰이딩)는 `ShadingModels.glsl`만 include한다.
-- GL(Deprecated): 셰이더 문자열의 식은 지금 그대로 얼린다. 재질 값은 C++ `ToPhong`이 만든 kd·ks·shininess를 받는다. 그래서 Phong 하이라이트는 GL과 Vulkan이 달라지고, GL 픽셀 일치 기준은 이 단계부터 Phong 하이라이트에 쓰지 않는다(GL은 PBR 모드도 없음, §3.7).
+- GL(Deprecated): 셰이더 문자열의 식은 지금 그대로 얼린다. 예외(2026-12-12 P0 검수): GL과 Vulkan의 디퓨즈가 같게 남도록 레이·GI 히트 지점 환경광(ka 한 번만), `sky()` 0 나누기 방지, 포워드 환경광의 BaseColor 텍스처는 GL에도 고쳤다. 스페큘러 식은 얼린 그대로다. 재질 값은 C++ `ToPhong`이 만든 kd·ks·shininess를 받는다. 그래서 Phong 하이라이트는 GL과 Vulkan이 달라지고, GL 픽셀 일치 기준은 이 단계부터 Phong 하이라이트에 쓰지 않는다(GL은 PBR 모드도 없음, §3.7).
 - 확인: C++ `ToPhong`과 GLSL `pbrToPhong` 결과가 같은지 작은 표로 검사(Roughness 0.045/0.3/0.5/1.0 × Metallic 0/1) — 두 구현이 어긋나는 실제 위험이 있어 넣는다.
 
 ### 3.3 Phong 모드 변환
