@@ -7522,7 +7522,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             const float tx = 129.f / 255.f, ty = 1.f / 255.f;
             const float normalLength = std::sqrt(tx*tx + ty*ty + 1.f);
             if (std::abs(f32(2,0) + tx / normalLength) > .003f ||
-                std::abs(f32(2,1) - ty / normalLength) > .003f ||
+                std::abs(f32(2,1) + ty / normalLength) > .003f ||
                 std::abs(f32(2,2) - 1.f / normalLength) > .003f ||
                 std::abs(f32(3,0) - .6f * srgb) > .003f ||
                 std::abs(f32(3,3) - .3f * (64.f/255.f)) > .003f ||
@@ -7822,6 +7822,51 @@ static void CheckPbrFurnace(FSceneRenderer& renderer, FSceneRenderFrame& frame, 
     std::printf("[PBR IBL fallback] PASS raster and ray hit, diagnostic, recovery and resource counters\n");
 }
 
+// A mirror looks at a normal-mapped surface behind the camera. Both light
+// positions are equidistant from each face; only the secondary hit's V tilt
+// changes its direct diffuse response.
+template<class Render, class Read>
+static void CheckGreenUpRayHit(FSceneRenderFrame& frame, UMesh& cube,
+                               const std::filesystem::path& output, Render render, Read read)
+{
+    Material source;
+    source.normalPixels.width = source.normalPixels.height = 1;
+    source.normalPixels.channels = 3; source.normalPixels.data = {128,192,255};
+    source.MarkRuntimeDirty();
+    FRenderScene scene;
+    scene.shadingModel = ERenderShadingModel::Pbr;
+    scene.camera.nearDistance=.1f; scene.camera.left=-.052f; scene.camera.rightPlane=.052f;
+    scene.camera.bottom=-.039f; scene.camera.top=.039f;
+    scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
+    for (int i=0;i<2;++i) {
+        FRenderMeshInstance instance; instance.mesh=&cube; instance.shadingModel=scene.shadingModel;
+        instance.modelTransform=glm::translate(glm::mat4(1),glm::vec3(0,0,i ? 2.f : -3.f));
+        instance.normalTransform=glm::mat3(1); instance.objectIdentity=i+1; instance.materialOverrideIdentity=i+1;
+        auto& material=instance.materialOverride.emplace();
+        material.baseColor=glm::vec3(i ? .7f : 1.f); material.metallic=i ? 0.f : 1.f;
+        material.roughness=i ? .8f : 0.f; material.microOcclusion=i ? 0.f : 1.f;
+        if (i) { material.source=&source; material.runtimeRevision=source.RuntimeRevision(); }
+        instance.rasterVisible=(i==0); scene.meshes.push_back(std::move(instance));
+    }
+    scene.visibleMeshIndices={0};
+    scene.pointLights={{glm::vec3(0,-1,0),glm::vec3(3.f)}};
+    frame.scene=scene; frame.features={}; frame.features.shadows=false;
+    frame.features.rayTracing=true; frame.features.rayTracedShadows=false;
+    frame.features.rayTracedGI=false; frame.features.rayTracedReflections=true;
+    frame.features.rayTracedTranslucency=false; frame.quality.shadingModel=3;
+    frame.quality.ambientStrength=0.f; frame.quality.reflStrength=1.f;
+    render(); const auto topPixels=read();
+    frame.scene.pointLights[0].worldPosition.y=1.f;
+    render(); const auto bottomPixels=read();
+    const std::size_t center=4u*(120u*320u+160u);
+    const int top=topPixels[center], bottom=bottomPixels[center];
+    if (top<=bottom+8) throw std::runtime_error("green-up secondary hit is not brighter from image top: " + std::to_string(top) + " vs " + std::to_string(bottom));
+    if (!stbi_write_png((output/"green-up-ray-top.png").string().c_str(),320,240,4,topPixels.data(),320*4) ||
+        !stbi_write_png((output/"green-up-ray-bottom.png").string().c_str(),320,240,4,bottomPixels.data(),320*4))
+        throw std::runtime_error("green-up ray PNG write failed");
+    std::printf("[Green-up ray hit] PASS top=%d bottom=%d\n",top,bottom);
+}
+
 static bool WriteGridHDRI(const std::filesystem::path& path)
 {
     constexpr int width = 512, height = 256;
@@ -7840,7 +7885,7 @@ static bool WriteGridHDRI(const std::filesystem::path& path)
 
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
-    bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false, normalMap=false, ormMap=false, lightRight=false, gouraud=false, flat=false;
+    bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false, normalMap=false, ormMap=false, lightRight=false, gouraud=false, flat=false, greenUpPlane=false, greenUpRay=false;
     int frames=1;
     for(int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
@@ -7850,6 +7895,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg.rfind("--effect=",0)==0) effect=arg.substr(9);
         else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--diffuse-only") diffuseOnly=true;
+        else if(arg=="--green-up-plane") greenUpPlane=true;
+        else if(arg=="--green-up-ray") greenUpRay=true;
         else if(arg=="--normal-map") normalMap=true;
         else if(arg=="--orm-map") ormMap=true;
         else if(arg=="--flat") flat=true;
@@ -7890,7 +7937,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
         auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,grid ? 96 : 32,grid ? 48 : 16));
-        auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(8.f)));
+        auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(greenUpPlane ? 1.f : 8.f)));
         FRenderScene scene; scene.camera.nearDistance=.1f;
         scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
         auto add=[&](UMesh* mesh,glm::vec3 position,FResolvedRenderMaterial material,unsigned identity) {
@@ -7910,7 +7957,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 const float u = (x + .5f) * 6.2831853f * 4.f / 128.f;
                 const float v = (y + .5f) * 6.2831853f * 4.f / 128.f;
                 const float fade = std::sin(3.14159265f * (y + .5f) / 128.f);
-                const glm::vec3 n = glm::normalize(glm::vec3(-.5f * fade * fade * std::cos(u) * std::sin(v), -.5f * fade * fade * std::sin(u) * std::cos(v), 1.f));
+                const glm::vec3 n = glm::normalize(glm::vec3(-.5f * fade * fade * std::cos(u) * std::sin(v), .5f * fade * fade * std::sin(u) * std::cos(v), 1.f));
                 for (int c = 0; c < 3; ++c) map.data[(y * 128 + x) * 3 + c] = static_cast<unsigned char>(std::lround((n[c] * .5f + .5f) * 255.f));
             }
         }
@@ -7918,8 +7965,23 @@ static int RunRaySceneCapture(int argc, char** argv) {
             auto& map = normalFixture.ormPixels;
             map.width = map.height = 1; map.channels = 3; map.data = {64,128,192};
         }
-        if (normalMap || ormMap) normalFixture.MarkRuntimeDirty();
-        if (grid) {
+        if (greenUpPlane) {
+            auto& map = normalFixture.normalPixels;
+            map.width = map.height = 1; map.channels = 3; map.data = {128,192,255};
+        }
+        if (normalMap || ormMap || greenUpPlane) normalFixture.MarkRuntimeDirty();
+        if (greenUpPlane) {
+            scene.shadingModel = gouraud ? ERenderShadingModel::Gouraud : ERenderShadingModel::Pbr;
+            scene.camera.eye = {0,1.7f,0}; scene.camera.right = {1,0,0};
+            scene.camera.up = {0,0,-1}; scene.camera.backward = {0,1,0};
+            scene.camera.left=-.07f; scene.camera.rightPlane=.07f;
+            scene.camera.bottom=-.0525f; scene.camera.top=.0525f;
+            scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
+            FResolvedRenderMaterial material; material.baseColor=glm::vec3(.7f); material.roughness=.8f;
+            material.source=&normalFixture; material.runtimeRevision=normalFixture.RuntimeRevision();
+            add(plane.get(), glm::vec3(0), material, 1);
+            scene.pointLights = {{glm::vec3(0,1,-1),glm::vec3(3.f)}};
+        } else if (grid) {
             scene.shadingModel = flat ? ERenderShadingModel::Flat : gouraud ? ERenderShadingModel::Gouraud : ERenderShadingModel::Pbr;
             scene.camera.left = -.052f; scene.camera.rightPlane = .052f;
             scene.camera.bottom = -.039f; scene.camera.top = .039f;
@@ -7965,6 +8027,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             quality.shadowMapResolution = 512;
             quality.shadowSoftness = 0.f;
         }
+        if (greenUpPlane) { quality.ambientStrength=0.f; quality.features.shadows=false; }
         if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
         if(!effect.empty()) {
@@ -8017,6 +8080,20 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 pixels = read();
+                if (greenUpPlane) {
+                    const auto topPixels = pixels;
+                    frame.scene.pointLights[0].worldPosition.z = 1.f;
+                    render();
+                    const auto bottomPixels = read();
+                    const std::size_t center = 4u * (120u * 320u + 160u);
+                    const int top = topPixels[center], bottom = bottomPixels[center];
+                    if (top <= bottom + 8) throw std::runtime_error("green-up plane is not brighter from image top: " + std::to_string(top) + " vs " + std::to_string(bottom));
+                    const auto root=std::filesystem::u8path(output);
+                    if (!stbi_write_png((root/"green-up-top.png").string().c_str(),320,240,4,topPixels.data(),320*4) ||
+                        !stbi_write_png((root/"green-up-bottom.png").string().c_str(),320,240,4,bottomPixels.data(),320*4))
+                        throw std::runtime_error("green-up plane PNG write failed");
+                    std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
+                }
                 if (grid && !app.VulkanDevice()) {
                     frame.scene.shadingModel = ERenderShadingModel::Phong;
                     for (auto& instance : frame.scene.meshes) instance.shadingModel = frame.scene.shadingModel;
@@ -8068,6 +8145,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     CheckPbrReflectionBlend(frame, *cube, render, read);
                     CheckPbrFurnace(renderer, frame, render, read);
                     std::printf("[PBR fallback] PASS raster, retry, reconstruction with reflections, unavailable backend\n");
+                    if (greenUpRay) CheckGreenUpRayHit(frame, *cube, std::filesystem::u8path(output), render, read);
                 }
                 success = true;
                 std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);

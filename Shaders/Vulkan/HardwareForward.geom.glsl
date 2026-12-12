@@ -110,7 +110,9 @@ void main()
             vec3 b = cross(vertexNormal, t) * gsIn[vertex].tangent.w;
             vec2 uv = gsIn[vertex].uv * vec2(gsIn[vertex].emissiveTilingX.a, gsIn[vertex].tilingY.x);
             uv = gsParams.uRepeatDiffuseTexture != 0 ? fract(uv) : clamp(uv, 0.0, 1.0);
-            vertexNormal = normalize(mat3(t, b, vertexNormal) * (textureLod(uNormalTexture, uv, 0.0).xyz * 2.0 - 1.0));
+            vec3 mapped = textureLod(uNormalTexture, uv, 0.0).xyz * 2.0 - 1.0;
+            mapped.y = -mapped.y; // green-up points toward the top image row (-V)
+            vertexNormal = normalize(mat3(t, b, vertexNormal) * mapped);
         }
         gsOut.shadingNormal = vertexNormal;
         gsOut.uv = gsIn[vertex].uv;

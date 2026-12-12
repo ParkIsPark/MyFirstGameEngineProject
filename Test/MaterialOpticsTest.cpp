@@ -16,6 +16,10 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <thread>
 
 namespace
 {
@@ -183,6 +187,41 @@ int main()
     const auto afterChange = UMaterial::TextureLoadStats();
     assert(afterChange.decodes == afterSecond.decodes + 2 && secondOverride.materialOverride.normalPixels.width == 2);
     assert(afterChange.flushes == afterSecond.flushes + 2); // missing file and changed file are cache misses
+    // A fresh ownerless component deserialized from resident paths must not
+    // wait for unrelated queued render work.
+    std::promise<void> detachedStarted, detachedRelease;
+    auto detachedStartedFuture = detachedStarted.get_future();
+    auto detachedReleaseFuture = detachedRelease.get_future().share();
+    std::atomic<bool> detachedWorkCompleted{false};
+    SubmitRenderingCommand("fresh deserialize cache probe", [&] {
+        detachedStarted.set_value(); detachedReleaseFuture.wait(); detachedWorkCompleted.store(true);
+    });
+    detachedStartedFuture.wait();
+    std::thread detachedReleaseWorker([&] { std::this_thread::sleep_for(std::chrono::milliseconds(1000)); detachedRelease.set_value(); });
+    UMeshComponent detachedComponent;
+    FLoadArchive detachedLoad(fields); detachedComponent.Serialize(detachedLoad);
+    const bool freshReturnedWithoutDrain = !detachedWorkCompleted.load();
+    detachedReleaseWorker.join();
+    assert(freshReturnedWithoutDrain);
+
+    // A live owned component must drain an in-flight frame before Serialize
+    // changes even its ordinary fields.
+    AActor liveOwner;
+    auto* liveComponent = new UMeshComponent();
+    liveOwner.SetMesh(liveComponent);
+    std::promise<void> started, release;
+    auto startedFuture = started.get_future();
+    auto releaseFuture = release.get_future().share();
+    std::atomic<bool> completed{false};
+    SubmitRenderingCommand("owned deserialize barrier probe", [&] {
+        started.set_value(); releaseFuture.wait(); completed.store(true);
+    });
+    startedFuture.wait();
+    std::thread releaseWorker([&] { std::this_thread::sleep_for(std::chrono::milliseconds(1000)); release.set_value(); });
+    FLoadArchive ownedLoad(fields); liveComponent->Serialize(ownedLoad);
+    const bool drainedBeforeMutation = completed.load();
+    releaseWorker.join();
+    assert(drainedBeforeMutation);
     StopRenderingThread();
     std::remove(mapPath);
 

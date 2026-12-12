@@ -117,7 +117,6 @@ std::vector<UMesh*> UFbxImporter::Load(const char* path, const LoadOptions& opt)
 
     Assimp::Importer importer;
     unsigned flags = aiProcess_Triangulate
-                   | aiProcess_CalcTangentSpace
                    | aiProcess_JoinIdenticalVertices
                    | aiProcess_GlobalScale
                    | aiProcess_PreTransformVertices;

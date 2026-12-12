@@ -37,7 +37,9 @@ void main()
     if (fsParams.uHasNormalTexture != 0) {
         vec3 t = normalize(fsIn.tangent.xyz - n * dot(n, fsIn.tangent.xyz));
         vec3 b = cross(n, t) * fsIn.tangent.w;
-        n = normalize(mat3(t, b, n) * (texture(uNormalTexture, addressed).xyz * 2.0 - 1.0));
+        vec3 mapped = texture(uNormalTexture, addressed).xyz * 2.0 - 1.0;
+        mapped.y = -mapped.y; // green-up points toward the top image row (-V)
+        n = normalize(mat3(t, b, n) * mapped);
     }
     vec3 orm = fsParams.uHasORMTexture != 0 ? texture(uORMTexture, addressed).rgb : vec3(1.0);
     vec3 emissive = fsIn.emissiveTilingX.rgb;

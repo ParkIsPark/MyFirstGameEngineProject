@@ -3,6 +3,7 @@
 #include "UMaterial.h"
 #include "URay.h"
 #include "FArchive.h"
+#include "../Render/RenderingThread.h"
 #include "../Render/FPrimitiveSceneProxy.h"
 
 REGISTER_COMPONENT("Mesh", UMeshComponent)
@@ -34,6 +35,10 @@ bool UMeshComponent::intersect(const URay& worldRay,
 
 void UMeshComponent::Serialize(FArchive& ar)
 {
+    // World loading constructs components before adoption; an owned component
+    // may already be observed by an in-flight frame, so drain before any field
+    // or material data changes. Undo/PIE clone components into fresh objects.
+    if (ar.IsLoading() && GetOwner()) FlushRenderingCommands();
     USceneComponent::Serialize(ar);
     ar.Field("Mesh", meshRef);
     ar.Field("Material", materialRef);      // shared material asset (Content/x.material)

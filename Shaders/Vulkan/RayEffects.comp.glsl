@@ -68,6 +68,7 @@ vec3 hitNormal(int instance, int triangle, vec2 bary)
     t = normalize(t - n * dot(n,t));
     vec3 b = cross(n,t) * sign(tangent.w) * sign(determinant(model));
     vec3 mapped = textureLod(uMaterialAtlas,vec3(hitUV(material,triangle,bary),layer),0.0).xyz * 2.0 - 1.0;
+    mapped.y = -mapped.y; // green-up points toward the top image row (-V)
     return normalize(mat3(t,b,n)*mapped);
 }
 LightingMaterial hitMaterial(int material, int triangle, vec2 bary)
