@@ -1,0 +1,106 @@
+# 계획 9: GPU 포스트프로세스 패스 체인 (언리얼 PostProcessing 방식)
+
+상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 "계획 9" 줄.
+
+출처: 고컴그 C13·C14 공부 중 사용자 요청(2026-12-12): "우리 쪽도 포스트 프로세스 계획에 대해서, 이것처럼 postpass를 바꾸는 계획(언리얼처럼, 포스트 프로세스 볼륨의 속성이나 필터에 따라서 화면 픽셀을 gpu 병렬처리하는거) 넣어줄 수 있어?". 강의 근거: `ACG_C13_Image Processing with Shader.pdf` p.7–8(풀스크린 쿼드 + 프래그먼트 셰이더 = 픽셀마다 커널), p.16–21(이웃 텍셀 읽기), p.22–27(네거티브·가우시안·박스 필터), p.33–34(리드백 없이 화면에 바로), `ACG_C14_ImageProcessingII.pdf` p.3–7(히스토그램), p.8–9(점 연산), p.14–18(지역 연산: 저역·메디안·고역, Sobel·Laplacian), p.23(큰 커널은 FFT), `ACG_C14-2_FBO.pdf` p.2–16(텍스처에 그리기 = 패스 출력을 다음 패스 입력으로).
+
+이 계획은 [05-render-features.md](05-render-features.md)의 "포스트프로세스 볼륨" 결정(2026-12-03, 볼륨이 설정값을 섞어 뷰 단위로 넘김)에 **그 값을 실제로 쓰는 GPU 패스 체인**을 더한다. 볼륨 쪽 결정은 그대로 두고 여기서 참조한다.
+
+## 지금 상태
+
+- 디퍼드 그래프 끝: `Composite`(HDR `SceneColorHDR`에 합성) → `Present`(`Engine/Render/FSceneRenderer.cpp` `AddPresentPass`). 포워드 그래프는 `Present`만.
+- `Present`는 풀스크린 셰이더 하나(`Engine/Render/Shaders/HybridPresentationShaders.h` `PresentationFragment`, Vulkan은 `FPresentShader`)에서 `exp2(uExposureEV)` 노출 → `acesFitted` 톤매핑 → `linearToSRGB`를 한 번에 한다. 노출 값은 `FRenderQuality::exposureEV`(CVar·Render Settings 슬라이더, `Engine/Editor/EditorEngine.cpp`의 "Exposure EV").
+- `Engine/Core/UPostProcessFilter.cpp`는 노출·대비·채도·감마·비네트를 **CPU 픽셀 for 루프**로 하는 교육용 소프트웨어 경로(`UScene::outputImage`)다. 하드웨어 렌더러는 쓰지 않는다.
+- 즉 "효과마다 패스 하나, 패스 출력이 다음 패스 입력"인 체인이 없고, 이웃을 보는 효과(블러·블룸·엣지·FXAA)가 하나도 없다.
+
+## 목표 구조
+
+언리얼 `Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp:514`의 `enum class EPass`(MotionBlur → PostProcessMaterialBeforeBloom → Tonemap → FXAA/SMAA → PostProcessMaterialAfterTonemapping → 시각화들)와 `PassSequence`를 축소해 따른다.
+
+```
+SceneColorHDR
+  → [BeforeTonemap 필터들]          (HDR, 사용자 필터 슬롯 1)
+  → Bloom                          (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
+  → AutoExposure                   (히스토그램 → 평균 휘도 → 눈 적응, 히스토리 텍스처)
+  → Tonemap                        (노출 · ACES · 대비 · 채도 · 비네트, 점 연산)
+  → FXAA                           (엣지 검출 + 엣지 방향 블러)
+  → [AfterTonemap 필터들]           (LDR, 사용자 필터 슬롯 2)
+  → Present                        (LDR → 백버퍼, sRGB 인코딩)
+```
+
+- 패스 하나 = 픽셀마다 커널 하나(C13 p.8). 입력·출력은 RDG 텍스처이고, 출력 텍스처가 다음 패스 입력이 된다(C14-2 FBO 체인, 언리얼에서는 RDG 텍스처가 이 역할).
+- 중간 텍스처는 RDG 임시 텍스처로 만들고 그래프가 수명·재사용(핑퐁)을 맡는다. 패스 사이 레이아웃 전환은 이미 있는 RDG `Compile()` 배리어 경로(GL no-op, Vulkan sync2)를 그대로 쓴다.
+- 꺼진 효과는 **패스를 등록하지 않는다**(언리얼 `PassSequence.SetEnabled`). 기본 설정이면 Tonemap → Present만 등록되어 지금과 비용이 같다.
+- 패스 등록은 `AddPostProcessPasses(graph, view, sceneColor) → FRDGTextureHandle` 함수 하나로 묶어 디퍼드·포워드 그래프가 같이 부른다(06의 "공통 패스는 같은 함수 공유" 규칙).
+
+## 설정 (`FPostProcessSettings`, 볼륨이 섞는 값)
+
+05의 1단계 `FPostProcessSettings`에 아래 항목을 둔다. 항목마다 `bOverride_*` 플래그(05의 제 판단)가 붙고, 볼륨 blend는 05 규칙 그대로다.
+
+| 묶음 | 항목 | 기본값 | 쓰는 패스 |
+|---|---|---|---|
+| 노출 | `ExposureMethod`(Manual / AutoHistogram), `ExposureBiasEV`, `AutoExposureMinEV`·`MaxEV`, `SpeedUp`·`SpeedDown` | Manual, 0, -4, 16, 3, 1 | AutoExposure, Tonemap |
+| 블룸 | `BloomIntensity`, `BloomThreshold`, `BloomSize` | 0(끔), 1.0, 1.0 | Bloom |
+| 톤매핑 | `Contrast`, `Saturation`, `VignetteIntensity`, `VignetteRadius` | 1, 1, 0, 0.75 | Tonemap |
+| AA | `bFXAA` | false | FXAA |
+| 필터 | `Filters[]` = `{ Type, Location(BeforeTonemap/AfterTonemap), Weight, Params }` | 비어 있음 | 필터 패스 |
+
+- 지금 `FRenderQuality::exposureEV` CVar는 `ExposureBiasEV`의 프로젝트 기본값으로 옮긴다(Render Settings 슬라이더는 월드 기본 `FPostProcessSettings` 편집으로 바꿈).
+- 필터 `Weight`는 볼륨 blend weight와 곱해져 원본과 섞는다: `out = mix(in, filtered, Weight)`. 그래서 볼륨 경계를 지날 때 필터도 부드럽게 들어오고 나간다.
+
+## 필터 (언리얼 Post Process Material 자리)
+
+언리얼은 머티리얼 그래프(`PostProcessMaterial.cpp`, Blendable Location)로 사용자 커널을 끼운다. 우리 엔진에는 머티리얼 그래프가 없으므로 **내장 필터 셰이더 목록**(`EPostProcessFilter`)으로 같은 자리를 채운다.
+
+| Type | 커널 | 종류 | 강의 |
+|---|---|---|---|
+| `Negative` | `out = 1 - in` | 점 연산 | C13 p.22 |
+| `Grayscale` | `out = dot(in, (0.2126, 0.7152, 0.0722))` | 점 연산 | C14 p.8 |
+| `Threshold` | `out = luma >= t ? 1 : 0` | 점 연산 | C14 p.9, p.28 |
+| `Posterize` | `out = floor(in * n) / n` (툰 느낌) | 점 연산 | C13 p.5 |
+| `BoxBlur` | 3×3 `[1 1 1]/9` | 지역 연산(저역) | C13 p.27, C14 p.15 |
+| `GaussianBlur` | 분리형 1D 가중치, 반경 `Params.radius` | 지역 연산(저역) | C13 p.23–25 |
+| `Median` | 3×3 중앙값 | 지역 연산 | C14 p.16 |
+| `Sharpen` | `[-1 -1 -1; -1 9 -1; -1 -1 -1]` | 지역 연산(원본+고역) | C14 p.18 |
+| `SobelEdge` | `sqrt(Gx² + Gy²)` | 지역 연산(고역) | C14 p.18, p.31 |
+| `Emboss` | 방향 미분 + 0.5 | 지역 연산 | C13 p.24 |
+
+- 이웃 읽기는 `vec2 d = 1.0 / textureSize(...)`로 오프셋을 만든다(C13 p.19–21). `textureOffset`은 상수 오프셋만 되므로(C13 p.18) 반경이 바뀌는 가우시안에는 쓰지 않는다.
+- 가우시안은 가로 패스 + 세로 패스 두 번으로 나눈다(N×N 대신 2N 샘플, C13 p.25의 메모리 일관성 질문에 대한 답). 블룸 블러와 같은 셰이더를 쓴다(언리얼 `PostProcessWeightedSampleSum.cpp`).
+- 같은 `Location`의 필터는 배열 순서대로 이어 붙인다. 나중에 머티리얼 그래프가 생기면 이 목록을 "엔진 내장 블렌더블"로 남기고 사용자 머티리얼을 같은 자리에 끼운다.
+
+## 패스별 메모
+
+1. **Bloom**: `BloomThreshold` 이상만 남기는 추출(점 연산) → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더함 → SceneColor에 `BloomIntensity`로 더함. FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
+2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
+3. **Tonemap**: 지금 `PresentationFragment`의 노출·ACES를 옮기고, `UPostProcessFilter`의 대비·채도·비네트 식을 GPU로 옮긴다(감마는 sRGB 인코딩이 맡으므로 넣지 않음). 출력은 LDR 선형. `uDepthView` 진단 모드는 Tonemap을 건너뛰는 분기로 유지.
+4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
+5. **Present**: LDR → `linearToSRGB` → 백버퍼/뷰포트 타깃. 지금 `Present`에서 노출·톤매핑을 뺀 형태.
+
+## 렌더 스레드·RHI
+
+- 렌더러는 볼륨 액터를 보지 않는다. 게임 스레드가 섞은 `FPostProcessSettings`를 뷰 패키지(`FSceneView`)에 값 복사로 싣는다(05·03 R7.5 규칙).
+- 이미지 커널은 **풀스크린 프래그먼트 패스**로 만든다(C13 구조, Vulkan dynamic rendering + GL Deprecated 경로 둘 다 동작). 히스토그램만 컴퓨트이고, 컴퓨트 표면이 Vulkan에만 있으므로(V6) GL에서는 AutoExposure를 등록하지 않고 Manual로 취급한다(진단 경고 1회).
+- 셰이더는 `Shaders/Vulkan/PostProcess*.glsl`, GL은 `HybridPresentationShaders.h` 옆에 같은 이름의 문자열. 퍼뮤테이션은 필터 Type별 셰이더 하나(분기 대신), 파라미터는 푸시 상수.
+- 패스 이름은 그래프 덤프에 `PostProcess.Bloom.Down2` 식으로 남겨, 언리얼 `VisualizePostProcessStack`처럼 어떤 패스가 켜졌는지 볼 수 있게 한다.
+
+## 단계 (각 단계 따로 빌드·확인)
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| P1 | `AddPostProcessPasses` 골격 + Present에서 Tonemap 분리(노출·ACES만) | 기본 설정에서 지금과 같은 화면(GL 바이트 동일, Vulkan 기존 비교 기준) |
+| P2 | `FPostProcessSettings` 월드 기본값(05 1단계) + `exposureEV` 이전 + Tonemap에 대비·채도·비네트 | 값 바꾸면 화면 반영(스크린샷), 기본값이면 P1과 같음 |
+| P3 | 필터 목록(점 연산 4개 → 지역 연산 6개), BeforeTonemap/AfterTonemap 자리 | 필터별 스크린샷, 꺼진 필터는 패스 미등록(그래프 덤프) |
+| P4 | Bloom(분리형 가우시안 공유) | 밝은 광원 주변 번짐, `BloomIntensity=0`이면 패스 미등록 |
+| P5 | AutoExposure(히스토그램 컴퓨트 + 히스토리) | 어두운 방 ↔ 밝은 밖 이동 시 노출이 Speed대로 따라감, GL은 Manual |
+| P6 | FXAA | 사선 엣지 계단 감소 비교 |
+| P7 | `APostProcessVolume`(05 2단계) | 볼륨 경계에서 blend radius만큼 값·필터 Weight가 부드럽게 바뀜, 겹치면 priority 높은 쪽 |
+
+- 순서 제안: P1·P2는 05 1단계와 함께, P7은 05 2단계와 함께. P3(필터)를 블룸보다 먼저 두는 이유는 C13 숙제 범위(필터 3개 이상)와 바로 이어지기 때문이다.
+- 지켜야 할 계약: RT off 계약은 영향 없음(포스트프로세스는 레이 백엔드를 건드리지 않음). 기본 설정의 화면 불변(P1). Developer Settings는 에디터 전용 유지.
+
+## 범위 밖 (이후 후보)
+
+- 머티리얼 그래프 기반 사용자 포스트프로세스 머티리얼
+- FFT 블룸, 피사계 심도, 모션 블러, TAA/TSR, 로컬 노출
+- `UPostProcessFilter`(CPU 소프트웨어 경로)는 교육용으로 그대로 둔다(제 판단, 지우라고 하면 지움)
