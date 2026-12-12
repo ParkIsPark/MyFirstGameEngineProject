@@ -34,21 +34,31 @@ radiance = lightSource / d2
 diffuse = albedo * radiance * max(dot(N,L), 0)
 specular = specularColor * radiance * pow(max(dot(N,normalize(L+V)),0), max(shininess,1))
 direct = diffuse + specular
-shadowedDirect = sum(lightVisibility[i] * direct[i])
+summedDirect = sum(direct[i])
 ```
 
-Composition never multiplies the whole raster result by visibility:
+The additive LightPass writes masked direct light into SceneColorHDR. A valid
+reconstructed RT mask multiplies the summed direct light per RGB channel. The
+raster shadow projection applies its scalar visibility only to the designated
+light. An unmasked light contributes its full direct light.
 
 ```text
+I = reconstructedGI if available, otherwise environmentAmbient
+D = masked direct light from LightPass
 kt = translucent ? 1 - clamp(opacity,0,1) : 0
 kr = (1-kt) * clamp(LegacyMirror * ReflectionStrength,0,1)
-kl = 1-kt-kr
-local = environmentAmbient + selectedDirect + GI
-HDR = emissive + kl*local + optical.rgb
+a = 1-kt-kr
 optical.rgb = kr*reflection + kt*(Fresnel*reflection + (1-Fresnel)*Beer*refraction)
+HDR = emissive + a*(I + D) + optical.rgb
 ```
 
-`selectedDirect` is reconstructed shadowed direct when valid, otherwise raster unshadowed direct. Missing GI is black. Missing optical contribution uses alpha 1 and RGB black, preserving fully local opaque rendering. An uncovered raster-lighting pixel contains procedural/HDRI sky in ambient, direct RGB `(0,0,0)`, and direct alpha `1`; alpha is intentionally initialized even though direct-light meaning is RGB.
+RenderDiffuseIndirect starts SceneColorHDR with emissive and `I`. GI replaces
+environment ambient when available. When reconstruction fails, the same frame
+uses environment ambient and raster shadows, and valid optical output still
+contributes. RenderReflections blends `optical.rgb + (1-a)*emissive` over
+SceneColorHDR with source One and destination SrcAlpha. This keeps emissive and
+destination alpha intact. Missing optical output leaves the accumulated color
+intact, and uncovered pixels retain the procedural or HDRI sky.
 
 Presentation evaluates `exposed = HDR * exp2(ExposureEV)`, applies the ACES fitted curve, then performs the engine's only linear-to-sRGB conversion. Base-color textures are uploaded as sRGB and decoded once by sampling. HDR environments and numeric buffers remain linear; no material/ray shader applies manual gamma.
 
@@ -56,7 +66,7 @@ Presentation evaluates `exposed = HDR * exp2(ExposureEV)`, applies the ACES fitt
 
 Use Windows, VS2022 with C++ workload/Windows SDK, C++17, and Win32. Dependency setup is vendored: headers in `include`, libraries in `lib`, runtime DLLs beside the executable in `bin`, and upstream Lua 5.4.9 in `ThirdParty/Lua`. No dependency download is part of the build; a suitable graphics driver is still required.
 
-`Engine::Init` tries OpenGL 4.3 compatibility and then 3.3 compatibility, initializes GLEW after making the context current, probes the actual version/entry points and establishes a context-generation identity. Below 3.3 is fatal. Hardware geometry, G-buffer, raster lighting, composition, and the OpenGL 3.3 ray path use GLSL 330. The OpenGL 4.3 ray path uses GLSL 430, SSBOs and image outputs.
+`Engine::Init` tries OpenGL 4.3 compatibility and then 3.3 compatibility, initializes GLEW after making the context current, probes the actual version/entry points and establishes a context-generation identity. Below 3.3 is fatal. Hardware geometry, G-buffer, raster lighting, reflection, presentation, and the OpenGL 3.3 ray path use GLSL 330. The OpenGL 4.3 ray path uses GLSL 430, SSBOs and image outputs.
 
 | Runtime route | Ray behavior |
 |---|---|
@@ -154,7 +164,7 @@ Deprecated CPU software raster, whole-frame `UMeshRayTracer`, and CPU-G-buffer `
 
 ## Shading, extraction and reuse
 
-Flat evaluates a face-oriented/precomputed lighting result; Gouraud interpolates vertex lighting; Phong uses interpolated normals for per-pixel lighting. G-buffer semantics retain position/coverage, geometric and shading normals/model, albedo/shininess, specular/mirror, object/material identity, precomputed lighting and emissive, plus depth. Materials resolve component overrides, shared assets and mesh material slots. Textures, wrap behavior and component UV tiling remain part of that path. Multiple point lights contribute subject to measured device limits; truncation warns. Environment/HDRI provides sky and ambient radiance; ray GI/reflections/shadows add the selected secondary contribution.
+Flat evaluates a face-oriented/precomputed lighting result; Gouraud interpolates vertex lighting; Phong uses interpolated normals for per-pixel lighting. G-buffer semantics retain position/coverage, geometric and shading normals/model, albedo/shininess, specular/mirror, object/material identity, precomputed lighting and emissive, plus depth. Materials resolve component overrides, shared assets and mesh material slots. Textures, wrap behavior and component UV tiling remain part of that path. Multiple point lights contribute subject to measured device limits; truncation warns. Environment/HDRI provides sky and ambient radiance. Valid ray GI replaces the ambient term, ray visibility masks direct lighting, and ray optics blend over the accumulated lighting.
 
 `UMesh::AssetId` is an immutable cache key and `GeometryRevision` is an explicit invalidation signal. Generators/importers finalize geometry. Call `MarkGeometryDirty` or `FinalizeGeometry` after edits; changing transforms or materials does not imply changing vertices/indices. `Material::RuntimeRevision` is likewise runtime-only and monotonic. Engine loaders, imports, editor commits, and cache replacements call `MarkRuntimeDirty`; code that mutates the currently public `texData`, dimensions, channels, or texture metadata directly must call it after the mutation. Raster and ray steady-frame signatures use this revision plus identity, dimensions, channels, path, and file timestamp, and never scan texture payload bytes. No per-frame geometry hash or readback is used. Extraction borrows large texture and triangle-slot arrays for the duration of one render call while copying scalar/transform state.
 
@@ -170,7 +180,7 @@ The reset-on-change history signature covers output/internal dimensions; camera 
 
 Clear glass uses `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`. The absorption conversion is `sigmaA=-log(clamp(color,.0001,1))/max(distance,.0001)` and `Beer=exp(-sigmaA*travelledDistance)`. Transport supports one closed-volume entry, same-instance/material exit search, one continuation hit/environment miss, Schlick Fresnel, and Snell refraction. Exit-boundary total internal reflection continues inside that same volume for at most four surface encounters, accumulating Beer distance, rather than substituting the unrelated camera-side entry reflection. An open/malformed volume or exhausted bounded search falls back to reflection and emits the existing deduplicated diagnostic. Transmissive shadows apply Fresnel and Beer attenuation without bending the shadow ray. Masked/general alpha blending, sorting, nested dielectrics, recursive mirrors, rough/frosted optics, metallic PBR, and caustics are out of scope.
 
-`Legacy Mirror` is the transitional compatibility scalar `mirrorFactor`; a value of 1 replaces local light when ray reflections are available. Clear glass does not overload it. When the ray backend is unavailable or a pass fails, mirror and glass weights fall back to local 1 / mirror 0 / transmission 0, shadow falls back to raster direct, and GI/optical outputs are neutral. No optional failure may blacken or remove the raster surface.
+`Legacy Mirror` is the transitional compatibility scalar `mirrorFactor`; a value of 1 replaces local light when ray reflections are available. Clear glass does not overload it. If the ray backend is unavailable or fails, mirror and glass weights fall back to local 1 / mirror 0 / transmission 0, and lighting uses environment ambient and raster shadows. A reconstruction failure uses the same ambient and shadow fallback while preserving valid ray optics. The raster surface remains visible.
 
 Defaults and accepted ranges are:
 

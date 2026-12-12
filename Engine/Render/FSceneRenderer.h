@@ -179,6 +179,7 @@ public:
     FSceneRenderer& operator=(const FSceneRenderer&) = delete;
 
     void SetDevice(FRHIDevice& device);
+    void InjectNextRayReconstructionFailureForTesting();
     FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }
     void Init();
     void Shutdown() noexcept;

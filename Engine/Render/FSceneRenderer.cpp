@@ -511,8 +511,11 @@ private:
             if (commands && reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, *CurrentDevice(), *commands, &frame.diagnostic))
                 frame.rayOutputs = reconstructed;
             else {
-                // Raw backend images are not reconstructed, shader-readable masks.
-                frame.rayOutputs = {};
+                // Only shadows and GI depend on reconstruction. Optics are already shader-readable.
+                frame.rayOutputs.shadowMaskResource = nullptr;
+                frame.rayOutputs.shadowMaskTarget.reset();
+                frame.rayOutputs.globalIlluminationResource = nullptr;
+                frame.rayOutputs.globalIlluminationTarget.reset();
                 reconstruction_.Reset(); temporalSequence_.Reset(); stats_.temporalFrameIndex = 0; LogFailure(frame.diagnostic);
             }
         }
@@ -650,6 +653,11 @@ std::uint64_t FSceneRenderer::ComparisonGeometryUploads() const
 FSceneRenderer::~FSceneRenderer()
 {
     Shutdown();
+}
+
+void FSceneRenderer::InjectNextRayReconstructionFailureForTesting()
+{
+    rayEffectsReconstruction_->InjectNextFailureForTesting();
 }
 
 void FSceneRenderer::Init()

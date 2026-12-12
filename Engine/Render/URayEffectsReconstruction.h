@@ -46,6 +46,7 @@ public:
                      FRayEffectOutputs& reconstructed,
                      FRHIDevice& device, FRHICommandList& commands,
                      std::string* diagnostic = nullptr);
+    void InjectNextFailureForTesting() { failNextReconstructionForTesting_ = true; }
     void Reset() noexcept;
     void Shutdown() noexcept;
     const FRayEffectsReconstructionStats& Stats() const { return stats_; }
@@ -65,5 +66,6 @@ private:
     int height_ = 0;
     std::uint64_t contextGeneration_ = 0;
     bool historyValid_ = false;
+    bool failNextReconstructionForTesting_ = false;
     FRayEffectsReconstructionStats stats_;
 };

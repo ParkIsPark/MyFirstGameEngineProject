@@ -76,6 +76,11 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     const bool hasShadow=raw.shadowMaskResource || raw.shadowMaskTarget;
     const bool hasGI=raw.globalIlluminationResource || raw.globalIlluminationTarget;
     if(!hasShadow && !hasGI) {out=raw; if(diagnostic) diagnostic->clear(); return true;}
+    if (failNextReconstructionForTesting_) {
+        failNextReconstructionForTesting_ = false;
+        if (diagnostic) *diagnostic = "Injected ray reconstruction failure";
+        return false;
+    }
     if(!EnsureResources(width,height,generation,device,diagnostic)) return false;
     auto* map=device.GlobalShaderMap(); std::string error;
     if(!map || !map->Init(device,error)) {if(diagnostic) *diagnostic=error; return false;}

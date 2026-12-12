@@ -2,11 +2,14 @@
 #include "FRenderMath.h"
 #include "FRenderQuality.h"
 #include "Shaders/HybridPresentationShaders.h"
+#include "Shaders/SharedLightingShaderSource.h"
 #include "UHybridPresentationPass.h"
 
 #include <cassert>
 #include <cmath>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 
 namespace
@@ -67,6 +70,30 @@ void CheckACESMonotonicity()
     assert(high.r < 1.0f && high.r > 0.9f);
 }
 
+std::string ReadShader(const char* path)
+{
+    std::ifstream shader(path);
+    assert(shader);
+    return std::string(std::istreambuf_iterator<char>(shader), {});
+}
+
+void CheckSceneLinearFragment(const std::string& source, bool hasDepthPreview)
+{
+    for (const char* displayTransform : {"linearToSRGB", "acesFitted", "uExposureEV"})
+        assert(source.find(displayTransform) == std::string::npos);
+
+    // Lighting helpers use pow/max/clamp for radiance and shadow math.
+    // The entry point only clamps the separate depth preview.
+    const auto entry = source.find("void main()");
+    assert(entry != std::string::npos);
+    const auto colorMath = hasDepthPreview ? source.substr(entry) : source;
+    assert(CountOccurrences(colorMath, "pow(") == 0);
+    assert(CountOccurrences(colorMath, "max(") == 0);
+    assert(CountOccurrences(colorMath, "clamp(") == (hasDepthPreview ? 1u : 0u));
+    if (hasDepthPreview)
+        assert(colorMath.find("clamp(1.0 - depth, 0.0, 1.0)") != std::string::npos);
+}
+
 void CheckSingleDisplayConversion()
 {
     const std::string presentation = HybridPresentationShaders::PresentationFragment;
@@ -84,6 +111,10 @@ int main()
     CheckInternalRenderSize();
     CheckOpticalWeightsRemainEnergyBounded();
     CheckACESMonotonicity();
+    CheckSceneLinearFragment(SharedLightingShaderSource::BuildRasterLightingFragmentShader(), true);
+    CheckSceneLinearFragment(RasterLightingShaders::ReflectionFragment, false);
+    CheckSceneLinearFragment(ReadShader("Shaders/Vulkan/RasterLighting.frag.glsl"), true);
+    CheckSceneLinearFragment(ReadShader("Shaders/Vulkan/Reflection.frag.glsl"), false);
     CheckSingleDisplayConversion();
     std::cout << "HybridPresentationContractTest passed\n";
     return 0;

@@ -3721,13 +3721,20 @@ public:
             check("ray mask attenuates summed direct light per channel",
                   checkMask(ERHIPixelFormat::RGBA16F,rayMask,-1,glm::vec3(0.5f,0.5f,0.75f)));
         }
+        URasterLightingPass interpolatedLighting;
+        auto interpolatedHDR = TestHDRTarget(lightingDevice, 1, 1);
+        const bool interpolatedLightingReady = interpolatedHDR &&
+            interpolatedLighting.Init(ContextGeneration(), lightingDevice, &diagnostic);
+        bool interpolatedDirectMasked = interpolatedLightingReady;
         bool interpolatedModelsPreserved = true;
         for (float model : {0.0f, 1.0f})
         {
             if (controlledGBuffer.BindForGeometry())
             {
                 const GLfloat shadingNormal[4] = {0.0f, 0.0f, 1.0f, model};
+                const GLfloat precomputedDirect[4] = {0.25f, 0.6f, 0.4f, 0.0f};
                 glClearBufferfv(GL_COLOR, 2, shadingNormal);
+                glClearBufferfv(GL_COLOR, 6, precomputedDirect);
                 controlledGBuffer.EndGeometry();
             }
             FRayEffectOutputs interpolatedShadow;
@@ -3745,13 +3752,40 @@ public:
                 interpolatedPixel.r < 0.01f &&
                 std::fabs(interpolatedPixel.g - 1.0f) < 0.01f &&
                 std::fabs(interpolatedPixel.b - 1.0f) < 0.01f;
+            if (interpolatedLightingReady && okay && interpolatedShadow.shadowMaskTarget)
+            {
+                FRHITextureDesc maskDesc;
+                maskDesc.width = maskDesc.height = 1;
+                maskDesc.format = ERHIPixelFormat::RGBA16F;
+                auto mask = lightingDevice.RegisterExternalTexture(
+                    maskDesc, interpolatedShadow.shadowMaskTarget->identity);
+                auto commands = lightingDevice.CreateCommandList();
+                const bool lit = mask && commands &&
+                    interpolatedLighting.Render(controlledScene, controlledQuality, controlledGBuffer,
+                        *interpolatedHDR, lightingDevice, *commands, ERasterLightingStage::Indirect, &diagnostic) &&
+                    interpolatedLighting.Render(controlledScene, controlledQuality, controlledGBuffer,
+                        *interpolatedHDR, lightingDevice, *commands, ERasterLightingStage::Direct,
+                        &diagnostic, nullptr, mask.get());
+                commands.reset();
+                const auto pixel = TestReadHDRPixel(*interpolatedHDR, 0, 0);
+                interpolatedDirectMasked = interpolatedDirectMasked && lit &&
+                    glm::length(glm::vec3(pixel) - glm::vec3(0.0f, 0.6f, 0.4f)) < 0.002f;
+            }
+            else
+            {
+                interpolatedDirectMasked = false;
+            }
         }
         check("Flat and Gouraud produce the same per-channel visibility as Phong",
               interpolatedModelsPreserved);
+        check("Flat and Gouraud LightPass multiply precomputed direct RGB by ray visibility",
+              interpolatedDirectMasked);
         if (controlledGBuffer.BindForGeometry())
         {
             const GLfloat phongNormal[4] = {0.0f, 0.0f, 1.0f, 2.0f};
+            const GLfloat black[4] = {};
             glClearBufferfv(GL_COLOR, 2, phongNormal);
+            glClearBufferfv(GL_COLOR, 6, black);
             controlledGBuffer.EndGeometry();
         }
         glBindTexture(GL_TEXTURE_2D, 0);
@@ -6313,6 +6347,10 @@ public:
             auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
             UWorld world; world.GetCamera().SetOrientation(0,0); world.GetCamera().SetFOV(60,1);
             auto* actor=new AActor; auto* component=new UMeshComponent; component->mesh=cube.get(); actor->SetMesh(component);
+            component->hasMaterialOverride = true;
+            component->materialOverride.kd = glm::vec3(0.65f, 0.08f, 0.12f);
+            component->materialOverride.ka = glm::vec3(0.3f);
+            component->materialOverride.km = glm::vec3(0.625f);
             actor->SetActorLocation({0,0,-5}); world.Spawn(actor);
             auto* light=new ALight(new PointLightComponent(glm::vec3(1),glm::vec3(10)));
             light->SetActorLocation({-2,2,-3}); world.Spawn(light);
@@ -6359,11 +6397,30 @@ public:
                 (compute ? recovered.rayDispatches>failedFrame.rayDispatches : recovered.rayDraws>failedFrame.rayDraws),
                 "successful ray retry skips fallback on the next frame");
 
+            auto reflectionOnly = features;
+            reflectionOnly.rayTracedShadows = false;
+            reflectionOnly.rayTracedGI = false;
+            const bool reflected = renderer.Render(world, world.GetCamera(), target, reflectionOnly,
+                                                   quality, backend, ContextGeneration());
+            const auto reflectionPixel = TestReadHDRPixel(*target.ColorResource(), 32, 32);
+            const auto beforeReconstructionFailure = renderer.Stats();
+            renderer.InjectNextRayReconstructionFailureForTesting();
+            const bool presented = renderer.Render(world, world.GetCamera(), target, features,
+                                                   quality, backend, ContextGeneration());
+            const auto failedReconstruction = renderer.Stats();
+            check(reflected && presented && reflectionPixel != rasterPixel &&
+                TestReadHDRPixel(*target.ColorResource(), 32, 32) == reflectionPixel &&
+                failedReconstruction.shadowDrawCalls == beforeReconstructionFailure.shadowDrawCalls + 6 &&
+                failedReconstruction.rayBackendCalls == beforeReconstructionFailure.rayBackendCalls + 1 &&
+                failedReconstruction.reconstructionPasses == beforeReconstructionFailure.reconstructionPasses &&
+                failedReconstruction.presentPasses == beforeReconstructionFailure.presentPasses + 1,
+                "reconstruction failure keeps reflections with same-frame ambient and raster shadows");
+
             const FBackendSelection incompatible{ERayBackendKind::Vulkan, {}};
             const bool initFailed=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
             const auto latched=renderer.Stats();
-            check(initFailed && latched.shadowDrawCalls==recovered.shadowDrawCalls+6 &&
-                latched.rayFactoryCalls>recovered.rayFactoryCalls && latched.rayBackendCalls==recovered.rayBackendCalls,
+            check(initFailed && latched.shadowDrawCalls==failedReconstruction.shadowDrawCalls+6 &&
+                latched.rayFactoryCalls>failedReconstruction.rayFactoryCalls && latched.rayBackendCalls==failedReconstruction.rayBackendCalls,
                 "ray initialization failure falls back on its first frame");
             const bool repeated=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
             check(repeated && renderer.Stats().shadowDrawCalls==latched.shadowDrawCalls+6 &&

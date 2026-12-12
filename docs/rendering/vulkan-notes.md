@@ -70,10 +70,11 @@ errors after device creation fail the run. Binary attachments and PNGs are
 written under `task3-evidence` in the batch 15 SDD directory. The same gate is
 included in `Test/RunVulkanSmoke.ps1`.
 
-Game windows render the scene using the Engine-owned Vulkan device, including
-forward, shadow, lighting, composite and Present passes. Swapchain formats use
-UNORM because Present performs sRGB encoding itself; comparison targets are
-RGBA8 UNORM.
+Game windows render the scene using the Engine-owned Vulkan device. Deferred
+Phong rendering accumulates diffuse indirect light, direct light and optional
+ray reflections in SceneColorHDR before Present. Flat and Gouraud use forward
+passes. Present performs sRGB encoding for the UNORM swapchain. Comparison
+targets use RGBA8 UNORM.
 
 # Final image and game-window checks (V4)
 
