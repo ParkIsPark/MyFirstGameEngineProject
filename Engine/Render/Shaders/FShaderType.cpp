@@ -27,7 +27,7 @@ void EnsureBuiltinShaderTypes() {
     static const bool editorGridRegistered = (RegisterLazyGlobalShader(&FEditorGridShader::StaticType()), true);
     (void)editorGridRegistered;
 }
-static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}}; return v; }
+static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}}; return v; }
 static std::vector<ERHIPixelFormat> GBufferFormats()
 {
     std::vector<ERHIPixelFormat> formats;
@@ -84,6 +84,12 @@ std::vector<FShaderParameterField> FBaseShader::Fields() { using P=FParameters; 
     {"uHasDiffuseTexture",offsetof(P,uHasDiffuseTexture),EShaderParameterType::Int},
     {"uRepeatDiffuseTexture",offsetof(P,uRepeatDiffuseTexture),EShaderParameterType::Int},
     {"uDiffuseTexture",offsetof(P,uDiffuseTexture),EShaderParameterType::Texture},
+    {"uHasNormalTexture",offsetof(P,uHasNormalTexture),EShaderParameterType::Int},
+    {"uHasORMTexture",offsetof(P,uHasORMTexture),EShaderParameterType::Int},
+    {"uHasEmissiveTexture",offsetof(P,uHasEmissiveTexture),EShaderParameterType::Int},
+    {"uNormalTexture",offsetof(P,uNormalTexture),EShaderParameterType::Texture},
+    {"uORMTexture",offsetof(P,uORMTexture),EShaderParameterType::Texture},
+    {"uEmissiveTexture",offsetof(P,uEmissiveTexture),EShaderParameterType::Texture},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FBaseShader, HardwareRasterShaders, Graphics)
 std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParameters; std::vector<FShaderParameterField> fields = {

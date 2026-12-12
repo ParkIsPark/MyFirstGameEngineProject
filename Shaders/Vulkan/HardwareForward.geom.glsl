@@ -4,9 +4,11 @@
 invariant gl_Position;
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
-layout(location = 0) in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } gsIn[];
+layout(location = 0) in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec4 tangent; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } gsIn[];
 const int MAX_POINT_LIGHTS = 16;
-layout(std140) uniform GSParams { int uPointLightCount; vec3 uPointLightPositions[MAX_POINT_LIGHTS]; vec3 uPointLightSources[MAX_POINT_LIGHTS]; vec3 uEye; } gsParams;
+layout(std140) uniform GSParams { int uPointLightCount; vec3 uPointLightPositions[MAX_POINT_LIGHTS]; vec3 uPointLightSources[MAX_POINT_LIGHTS]; vec3 uEye; int uHasNormalTexture; int uHasORMTexture; int uRepeatDiffuseTexture; } gsParams;
+uniform sampler2D uNormalTexture;
+uniform sampler2D uORMTexture;
 layout(location = 0) out GS_OUT {
     vec3 shadingNormal;
     vec2 uv;
@@ -17,6 +19,10 @@ layout(location = 0) out GS_OUT {
     flat vec3 faceSpecular;
     flat vec3 kd;
     flat vec3 ka;
+    vec3 kdDelta;
+    vec3 kaDelta;
+    flat vec3 faceKdDelta;
+    flat vec3 faceKaDelta;
     flat vec3 emissive;
     flat vec2 tiling;
 } gsOut;
@@ -64,6 +70,17 @@ void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseI
         specularRadiance += specular * visibility;
     }
 }
+vec2 mapUV(vec2 uv) {
+    uv *= vec2(gsIn[0].emissiveTilingX.a, gsIn[0].tilingY.x);
+    return gsParams.uRepeatDiffuseTexture != 0 ? fract(uv) : clamp(uv, 0.0, 1.0);
+}
+PhongMaterial phongAt(vec2 uv, vec4 base, vec4 pbr) {
+    if (gsParams.uHasORMTexture != 0) {
+        vec3 orm = textureLod(uORMTexture, mapUV(uv), 0.0).rgb;
+        pbr.z *= orm.r; base.a *= orm.g; pbr.x *= orm.b;
+    }
+    return pbrToPhong(base.rgb, pbr.x, base.a, pbr.z, pbr.y);
+}
 void main()
 {
     vec3 edge0 = gsIn[1].worldPosition - gsIn[0].worldPosition;
@@ -79,20 +96,37 @@ void main()
     vec4 baseColorRoughness = gsIn[0].baseColorRoughness;
     PhongMaterial phong = pbrToPhong(baseColorRoughness.rgb, pbr.x, baseColorRoughness.a, pbr.z, pbr.y);
     vec3 kd = phong.kd;
-    phong.kd = vec3(1.0); // Interpolate only diffuse irradiance; the fragment applies color and texture.
-    directAt(faceCenter, geometric, phong, faceDiffuseIrradiance, faceSpecular);
+    PhongMaterial facePhong = phongAt((gsIn[0].uv + gsIn[1].uv + gsIn[2].uv) / 3.0, baseColorRoughness, pbr);
+    vec3 faceKdDelta = facePhong.kd - phong.kd;
+    vec3 faceKaDelta = facePhong.ka - phong.ka;
+    facePhong.kd = vec3(1.0);
+    directAt(faceCenter, geometric, facePhong, faceDiffuseIrradiance, faceSpecular);
     for (int vertex = 0; vertex < 3; ++vertex)
     {
         gl_Position = gl_in[vertex].gl_Position;
-        gsOut.shadingNormal = gsIn[vertex].shadingNormal;
+        vec3 vertexNormal = normalize(gsIn[vertex].shadingNormal);
+        if (gsParams.uHasNormalTexture != 0) {
+            vec3 t = normalize(gsIn[vertex].tangent.xyz - vertexNormal * dot(vertexNormal, gsIn[vertex].tangent.xyz));
+            vec3 b = cross(vertexNormal, t) * gsIn[vertex].tangent.w;
+            vec2 uv = gsIn[vertex].uv * vec2(gsIn[vertex].emissiveTilingX.a, gsIn[vertex].tilingY.x);
+            uv = gsParams.uRepeatDiffuseTexture != 0 ? fract(uv) : clamp(uv, 0.0, 1.0);
+            vertexNormal = normalize(mat3(t, b, vertexNormal) * (textureLod(uNormalTexture, uv, 0.0).xyz * 2.0 - 1.0));
+        }
+        gsOut.shadingNormal = vertexNormal;
         gsOut.uv = gsIn[vertex].uv;
+        PhongMaterial vertexPhong = phongAt(gsIn[vertex].uv, baseColorRoughness, pbr);
         gsOut.kd = kd;
         gsOut.ka = phong.ka;
+        gsOut.kdDelta = vertexPhong.kd - kd;
+        gsOut.kaDelta = vertexPhong.ka - phong.ka;
+        gsOut.faceKdDelta = faceKdDelta;
+        gsOut.faceKaDelta = faceKaDelta;
+        vertexPhong.kd = vec3(1.0);
         gsOut.emissive = gsIn[0].emissiveTilingX.rgb;
         gsOut.tiling = vec2(gsIn[0].emissiveTilingX.a, gsIn[0].tilingY.x);
         gsOut.geometricNormal = geometric;
         directAt(gsIn[vertex].worldPosition,
-            normalize(gsIn[vertex].shadingNormal), phong,
+            vertexNormal, vertexPhong,
             gsOut.vertexDiffuseIrradiance, gsOut.vertexSpecular);
         gsOut.faceDiffuseIrradiance = faceDiffuseIrradiance;
         gsOut.faceSpecular = faceSpecular;

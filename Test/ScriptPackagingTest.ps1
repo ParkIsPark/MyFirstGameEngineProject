@@ -40,6 +40,11 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $projectDir 'Content\Scripts\Nested\Unreferenced.lua') 'unreferenced body'
     Write-Utf8 (Join-Path $projectDir 'Content\Outside.lua') 'outside body'
     Write-Utf8 (Join-Path $projectDir 'Content\Scripts\Ignore.txt') 'not lua'
+    foreach ($slot in @('base', 'normal', 'orm', 'emissive')) {
+        Write-Utf8 (Join-Path $projectDir "Content\Textures\$slot.ppm") "$slot texture marker"
+    }
+    Write-Utf8 (Join-Path $projectDir 'Content\Textures\mapped.material') "baseColorTex = Content/Textures/base.ppm`nnormalTex = Content/Textures/normal.ppm`normTex = Content/Textures/orm.ppm`nemissiveTex = Content/Textures/emissive.ppm"
+
     $externalScripts = Join-Path $tempRoot 'External Manifest Payload'
     Write-Utf8 (Join-Path $externalScripts 'Escaped.lua') 'must not package'
     $manifestLink = Join-Path $projectDir 'Content\Scripts\LinkedOutside'
@@ -104,6 +109,10 @@ Script = Content/Scripts/Referenced.lua
                  (Test-Path -LiteralPath (Join-Path $projectDir 'Content\Scripts\Nested\Unreferenced.lua')) -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Content\Outside.lua') -Raw) -ceq 'outside body') `
         'regular freeze retains all project-owned Content without rebasing or deletion'
+    foreach ($slot in @('base', 'normal', 'orm', 'emissive')) {
+        Assert-True ((Get-Content -LiteralPath (Join-Path $projectDir "Content\Textures\$slot.ppm") -Raw) -ceq "$slot texture marker") `
+            "package retains the $slot texture referenced by the project material"
+    }
     Assert-True ((Get-Content -LiteralPath (Join-Path $externalScripts 'Escaped.lua') -Raw) -ceq 'must not package') `
         'regular package leaves the external reparse target untouched'
 

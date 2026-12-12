@@ -101,7 +101,7 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
     }
     auto key = [](const FDrawItem& item) {
         const Material* source = item.material->source;
-        const bool hasTexture = source && source->texWidth > 0 && source->texHeight > 0 && !source->texData.empty();
+        const bool hasTexture = source && ((source->texWidth > 0 && source->texHeight > 0 && !source->texData.empty()) || !source->normalPixels.data.empty() || !source->ormPixels.data.empty() || !source->emissivePixels.data.empty());
         return std::make_tuple(item.variant, item.instance->shadingModel, item.command.assetId, item.command.section.firstIndex,
             reinterpret_cast<std::uintptr_t>(hasTexture ? source : nullptr));
     };
@@ -211,7 +211,7 @@ void FRHIMeshUploadAdapter::TransferBuffers(FMeshRenderData& data)
     data.layout.stride=sizeof(Vertex);
     data.layout.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
                             {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
-                            {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)}};
+                            {2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}};
 }
 bool FRHIMeshUploadAdapter::Reupload(FGPUMeshResource&, const FMeshGPUUploadView&, std::string& diagnostic) noexcept
 {
@@ -376,8 +376,54 @@ bool UHardwareRasterizer::ResolveMaterialTexture(
     ++materialTextureUploads_; diagnostic.clear(); return true;
 }
 
+bool UHardwareRasterizer::ResolveAdditionalTexture(const FMaterialTexturePixels& pixels,
+    std::uint64_t revision, bool srgb, float anisotropy, FRHITexture*& texture,
+    FRHIDevice& device, FRHICommandList& commands, std::string& diagnostic)
+{
+    texture = nullptr;
+    if (pixels.width <= 0 || pixels.height <= 0 || pixels.channels < 1 || pixels.channels > 4 ||
+        pixels.data.size() < static_cast<std::size_t>(pixels.width) * pixels.height * pixels.channels) return true;
+    auto it = additionalTextures_.find(&pixels);
+    if (it != additionalTextures_.end() && it->second.texture && it->second.signature == revision) {
+        it->second.lastUsedFrame = materialTextureFrame_;
+        texture = it->second.texture.get();
+        const auto sampling = SamplingPolicy(device, anisotropy);
+        const float effective = sampling.EffectiveAnisotropy();
+        if (sampling.anisotropySupported && effective != it->second.effectiveAnisotropy) {
+            if (!device.UpdateTextureAnisotropy(*texture, effective) || !commands.CheckError("Material map anisotropy update", diagnostic)) return false;
+            it->second.effectiveAnisotropy = effective;
+        }
+        return true;
+    }
+    Material canonicalSource;
+    canonicalSource.texData = pixels.data; canonicalSource.texWidth = pixels.width;
+    canonicalSource.texHeight = pixels.height; canonicalSource.texChannels = pixels.channels;
+    const auto rgba = ResampleRGBA8ToLayer(canonicalSource, pixels.width, pixels.height);
+    FRHITextureDesc desc; desc.width = pixels.width; desc.height = pixels.height;
+    desc.format = srgb ? ERHIPixelFormat::SRGBA8 : ERHIPixelFormat::RGBA8;
+    desc.initialData = rgba.data(); desc.generateMipmaps = true;
+    desc.minFilter = ERHITextureFilter::LinearMipmapLinear; desc.magFilter = ERHITextureFilter::Linear;
+    desc.anisotropy = SamplingPolicy(device, anisotropy).EffectiveAnisotropy();
+    auto candidate = device.CreateTexture(desc);
+    if (candidate) ++resourceAllocations_;
+    if (!candidate || !commands.CheckError("Material map upload", diagnostic)) {
+        if (candidate) ++releasedResources_;
+        ++materialTextureUploadFailures_; return false;
+    }
+    if (it != additionalTextures_.end() && it->second.texture) ++releasedResources_;
+    FMaterialTextureResource resource; resource.texture = std::move(candidate);
+    resource.signature = revision; resource.lastUsedFrame = materialTextureFrame_; resource.effectiveAnisotropy = desc.anisotropy;
+    additionalTextures_[&pixels] = std::move(resource);
+    texture = additionalTextures_[&pixels].texture.get(); ++materialTextureUploads_; return true;
+}
+
 void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
 {
+    for (auto it=additionalTextures_.begin(); it!=additionalTextures_.end();) {
+        if (it->second.lastUsedFrame == materialTextureFrame_) { ++it; continue; }
+        if (it->second.texture && device_ && device_->IsContextActive()) ++releasedResources_;
+        it = additionalTextures_.erase(it);
+    }
     for(auto it=materialTextures_.begin();it!=materialTextures_.end();) {
         if(it->second.lastUsedFrame==materialTextureFrame_) { ++it; continue; }
         if(it->second.texture && device_ && device_->IsContextActive()) ++releasedResources_;
@@ -386,9 +432,11 @@ void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
 }
 void UHardwareRasterizer::ClearMaterialTextures() noexcept
 {
-    if(contextGeneration_ && device_ && device_->IsContextActive())
+    if(contextGeneration_ && device_ && device_->IsContextActive()) {
         for(auto& p:materialTextures_) if(p.second.texture) ++releasedResources_;
-    materialTextures_.clear(); materialSignaturesThisFrame_.clear();
+        for(auto& p:additionalTextures_) if(p.second.texture) ++releasedResources_;
+    }
+    materialTextures_.clear(); additionalTextures_.clear(); materialSignaturesThisFrame_.clear();
 }
 
 std::uint64_t UHardwareRasterizer::ResourceIdentity() const
@@ -398,6 +446,10 @@ std::uint64_t UHardwareRasterizer::ResourceIdentity() const
     value = (value ^ (depthInstances_ ? depthInstances_->ResourceId() : 0)) * 1099511628211ull;
     for (const auto& entry : materialTextures_)
     {
+        value = (value ^ (entry.second.texture ? entry.second.texture->ResourceId() : 0)) * 1099511628211ull;
+        value = (value ^ entry.second.signature) * 1099511628211ull;
+    }
+    for (const auto& entry : additionalTextures_) {
         value = (value ^ (entry.second.texture ? entry.second.texture->ResourceId() : 0)) * 1099511628211ull;
         value = (value ^ entry.second.signature) * 1099511628211ull;
     }
@@ -574,6 +626,18 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
             }
             UploadMaterial(material, texture, params);
+            params.uNormalTexture = params.uORMTexture = params.uEmissiveTexture = nullptr;
+            if (material.source && dynamic_cast<FVulkanDevice*>(&device)) {
+                const auto& source = *material.source;
+                if (!ResolveAdditionalTexture(source.normalPixels, source.RuntimeRevision(), false, quality.anisotropy, params.uNormalTexture, device, commands, error) ||
+                    !ResolveAdditionalTexture(source.ormPixels, source.RuntimeRevision(), false, quality.anisotropy, params.uORMTexture, device, commands, error) ||
+                    !ResolveAdditionalTexture(source.emissivePixels, source.RuntimeRevision(), true, quality.anisotropy, params.uEmissiveTexture, device, commands, error)) {
+                    if (diagnostic) *diagnostic = error; return false;
+                }
+            }
+            params.uHasNormalTexture = params.uNormalTexture ? 1 : 0;
+            params.uHasORMTexture = params.uORMTexture ? 1 : 0;
+            params.uHasEmissiveTexture = params.uEmissiveTexture ? 1 : 0;
             if (forward) commands.SetParameters(pipeline, &forwardParams, forwardShader.Layout());
             else commands.SetParameters(pipeline, &params, shader.Layout());
             commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));

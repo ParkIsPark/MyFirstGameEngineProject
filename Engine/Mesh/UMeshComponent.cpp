@@ -42,6 +42,7 @@ void UMeshComponent::Serialize(FArchive& ar)
     if (hasMaterialOverride) materialOverride.Serialize(ar);
     if (ar.IsLoading())
     {
+        if (hasMaterialOverride) UMaterial::LoadTexture(materialOverride);
         if (!meshRef.empty() && !mesh)         mesh = UMesh::Resolve(meshRef);          // descriptor / .mesh
         if (!materialRef.empty())              sharedMaterial = UMaterial::Resolve(materialRef);
         MarkRenderStateDirty();

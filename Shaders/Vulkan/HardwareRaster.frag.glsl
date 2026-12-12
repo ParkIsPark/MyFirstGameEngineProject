@@ -2,6 +2,7 @@
 layout(location = 0) in GS_OUT {
     vec3 worldPosition;
     vec3 shadingNormal;
+    vec4 tangent;
     vec2 uv;
     flat vec3 geometricNormal;
     flat uvec2 identities;
@@ -18,23 +19,35 @@ layout(location = 4) out vec4 oMaterialProperties;
 layout(location = 5) out uvec2 oIdentity;
 layout(location = 6) out vec4 oPrecomputedLighting;
 layout(location = 7) out vec4 oEmissive;
-layout(std140) uniform FSParams { int uHasDiffuseTexture; int uRepeatDiffuseTexture; } fsParams;
+layout(std140) uniform FSParams { int uHasDiffuseTexture; int uRepeatDiffuseTexture; int uHasNormalTexture; int uHasORMTexture; int uHasEmissiveTexture; } fsParams;
 uniform sampler2D uDiffuseTexture;
+uniform sampler2D uNormalTexture;
+uniform sampler2D uORMTexture;
+uniform sampler2D uEmissiveTexture;
 void main()
 {
+    vec2 tiled = fsIn.uv * vec2(fsIn.emissiveTilingX.a, fsIn.tilingY.x);
+    vec2 addressed = fsParams.uRepeatDiffuseTexture != 0 ? fract(tiled) : clamp(tiled, 0.0, 1.0);
     vec3 baseColor = fsIn.baseColorRoughness.rgb;
     if (fsParams.uHasDiffuseTexture != 0)
     {
-        vec2 tiled = fsIn.uv * vec2(fsIn.emissiveTilingX.a, fsIn.tilingY.x);
-        vec2 addressed = fsParams.uRepeatDiffuseTexture != 0 ? fract(tiled) : clamp(tiled, 0.0, 1.0);
         baseColor *= texture(uDiffuseTexture, addressed).rgb;
     }
+    vec3 n = normalize(fsIn.shadingNormal);
+    if (fsParams.uHasNormalTexture != 0) {
+        vec3 t = normalize(fsIn.tangent.xyz - n * dot(n, fsIn.tangent.xyz));
+        vec3 b = cross(n, t) * fsIn.tangent.w;
+        n = normalize(mat3(t, b, n) * (texture(uNormalTexture, addressed).xyz * 2.0 - 1.0));
+    }
+    vec3 orm = fsParams.uHasORMTexture != 0 ? texture(uORMTexture, addressed).rgb : vec3(1.0);
+    vec3 emissive = fsIn.emissiveTilingX.rgb;
+    if (fsParams.uHasEmissiveTexture != 0) emissive *= texture(uEmissiveTexture, addressed).rgb;
     oPositionCoverage = vec4(fsIn.worldPosition, 1.0);
-    oGeometricNormal = vec4(normalize(fsIn.geometricNormal), fsIn.metallicMicroOcclusionAOOpacity.z);
-    oShadingNormal = vec4(normalize(fsIn.shadingNormal), fsIn.metallicMicroOcclusionAOOpacity.y);
-    oBaseColorRoughness = vec4(baseColor, fsIn.baseColorRoughness.a);
-    oMaterialProperties = vec4(fsIn.metallicMicroOcclusionAOOpacity.x, 0.0, 0.0, 0.0);
+    oGeometricNormal = vec4(normalize(fsIn.geometricNormal), fsIn.metallicMicroOcclusionAOOpacity.z * orm.r);
+    oShadingNormal = vec4(n, fsIn.metallicMicroOcclusionAOOpacity.y);
+    oBaseColorRoughness = vec4(baseColor, fsIn.baseColorRoughness.a * orm.g);
+    oMaterialProperties = vec4(fsIn.metallicMicroOcclusionAOOpacity.x * orm.b, 0.0, 0.0, 0.0);
     oIdentity = fsIn.identities;
     oPrecomputedLighting = vec4(0.0);
-    oEmissive = vec4(fsIn.emissiveTilingX.rgb, 0.0);
+    oEmissive = vec4(emissive, 0.0);
 }

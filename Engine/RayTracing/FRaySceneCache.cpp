@@ -15,7 +15,8 @@
 
 namespace
 {
-constexpr int TexelsPerTriangle = 7;
+constexpr int GLTexelsPerTriangle = 7;
+constexpr int VulkanTexelsPerTriangle = 10;
 constexpr std::uint64_t ExactFloatIntegerLimit = 16777216ull;
 constexpr std::size_t MaxPackedMaterialAtlasBytes = 256u * 1024u * 1024u;
 
@@ -281,7 +282,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         for (std::uint32_t triangleIndex : bvh.triIndices)
             built.triangleIndices.push_back(static_cast<float>(triangleIndex));
         built.triangleTexels.reserve(static_cast<std::size_t>(
-            instance.mesh->triangleCount()) * TexelsPerTriangle);
+            instance.mesh->triangleCount()) * (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle));
         glm::vec3 minimum(1.0e30f), maximum(-1.0e30f);
         for (int triangle = 0; triangle < instance.mesh->triangleCount(); ++triangle)
         {
@@ -299,6 +300,11 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 ? (*instance.triangleMaterialSlots)[static_cast<std::size_t>(triangle)]
                 : 0u;
             built.triangleTexels.emplace_back(EncodeUInt(slot), 0.0f, 0.0f, 0.0f);
+            if (backend_ == ERHIBackend::Vulkan) {
+                built.triangleTexels.push_back(a.tangent);
+                built.triangleTexels.push_back(b.tangent);
+                built.triangleTexels.push_back(c.tangent);
+            }
         }
         for (const Vertex& vertex : instance.mesh->vertices)
         {
@@ -362,7 +368,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         {
             const FBLAS& blas = blas_.at(asset);
             if (packed_.blasNodeTexels.size() / 2u > ExactFloatIntegerLimit ||
-                packed_.triangleTexels.size() / TexelsPerTriangle >
+                packed_.triangleTexels.size() / (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle) >
                     ExactFloatIntegerLimit ||
                 packed_.blasTriangleIndices.size() > ExactFloatIntegerLimit)
             {
@@ -373,7 +379,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
             }
             offsets[asset] = {
                 static_cast<int>(packed_.blasNodeTexels.size() / 2),
-                static_cast<int>(packed_.triangleTexels.size() / TexelsPerTriangle),
+                static_cast<int>(packed_.triangleTexels.size() / (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle)),
                 static_cast<int>(packed_.blasTriangleIndices.size()),
             };
             packed_.triangleTexels.insert(packed_.triangleTexels.end(),
@@ -384,7 +390,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 blas.triangleIndices.begin(), blas.triangleIndices.end());
         }
         packed_.triangleCount = static_cast<int>(
-            packed_.triangleTexels.size() / TexelsPerTriangle);
+            packed_.triangleTexels.size() / (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle));
         packed_.blasRevision = nextBLASRevision_++;
         blasSetHash_ = setHash;
     }
@@ -396,7 +402,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
             const FBLAS& blas = blas_.at(asset);
             offsets[asset] = {node, triangle, index};
             node += static_cast<int>(blas.nodeTexels.size() / 2);
-            triangle += static_cast<int>(blas.triangleTexels.size() / TexelsPerTriangle);
+            triangle += static_cast<int>(blas.triangleTexels.size() / (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle));
             index += static_cast<int>(blas.triangleIndices.size());
         }
     }
@@ -530,6 +536,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         packed_.materialCount = 0;
 
         std::vector<const Material*> textureSources;
+        struct ExtraMap { const FMaterialTexturePixels* pixels; bool linear; };
+        std::vector<ExtraMap> extraMaps;
         packed_.primaryOpticsTexels.reserve(scene.materialsByIdentity.size() * 2u);
         for (const FResolvedRenderMaterial& material : scene.materialsByIdentity)
         {
@@ -549,19 +557,36 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                     textureSources.end())
                     textureSources.push_back(material.source);
             }
+        if (backend_ == ERHIBackend::Vulkan) {
+            for (const FRenderMeshInstance* instance : validInstances)
+                for (std::size_t slot = 0; slot < MaterialCount(*instance); ++slot) {
+                    const Material* source = MaterialAt(*instance, slot).source;
+                    if (!source) continue;
+                    for (const auto map : {ExtraMap{&source->normalPixels, true}, ExtraMap{&source->ormPixels, true}, ExtraMap{&source->emissivePixels, false}}) {
+                        if (map.pixels->width <= 0 || map.pixels->height <= 0 || map.pixels->channels < 1 || map.pixels->channels > 4 ||
+                            map.pixels->data.size() < static_cast<std::size_t>(map.pixels->width) * map.pixels->height * map.pixels->channels) continue;
+                        if (std::none_of(extraMaps.begin(), extraMaps.end(), [&](const ExtraMap& e) { return e.pixels == map.pixels; }))
+                            extraMaps.push_back(map);
+                    }
+                }
+        }
+        for (const auto& map : extraMaps) {
+            packed_.textureWidth = std::max(packed_.textureWidth, map.pixels->width);
+            packed_.textureHeight = std::max(packed_.textureHeight, map.pixels->height);
+        }
         for (const Material* source : textureSources)
         {
             packed_.textureWidth = std::max(packed_.textureWidth, source->texWidth);
             packed_.textureHeight = std::max(packed_.textureHeight, source->texHeight);
         }
-        packed_.textureLayerCount = static_cast<int>(textureSources.size());
-        if (!textureSources.empty())
+        packed_.textureLayerCount = static_cast<int>(textureSources.size() + extraMaps.size());
+        if (packed_.textureLayerCount > 0)
         {
             const std::size_t width = static_cast<std::size_t>(packed_.textureWidth);
             const std::size_t height = static_cast<std::size_t>(packed_.textureHeight);
             if (width > MaxPackedMaterialAtlasBytes / 4u ||
                 height > MaxPackedMaterialAtlasBytes / (width * 4u) ||
-                textureSources.size() > MaxPackedMaterialAtlasBytes /
+                static_cast<std::size_t>(packed_.textureLayerCount) > MaxPackedMaterialAtlasBytes /
                     (width * height * 4u))
             {
                 packed_.valid = false;
@@ -570,7 +595,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 return packed_;
             }
             const std::size_t layerBytes = width * height * 4u;
-            packed_.textureArrayRGBA.resize(layerBytes * textureSources.size());
+            packed_.textureArrayRGBA.resize(layerBytes * packed_.textureLayerCount);
             for (std::size_t layer = 0; layer < textureSources.size(); ++layer)
             {
                 const Material& source = *textureSources[layer];
@@ -579,8 +604,25 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 std::copy(resampled.begin(), resampled.end(),
                     packed_.textureArrayRGBA.begin() + layer * layerBytes);
             }
+            for (std::size_t i = 0; i < extraMaps.size(); ++i) {
+                const auto& map = extraMaps[i];
+                Material tmp; tmp.texData = map.pixels->data; tmp.texWidth = map.pixels->width;
+                tmp.texHeight = map.pixels->height; tmp.texChannels = map.pixels->channels;
+                auto rgba = ResampleRGBA8ToLayer(tmp, packed_.textureWidth, packed_.textureHeight);
+                if (map.linear) for (std::size_t k = 0; k < rgba.size(); k += 4)
+                    for (int c = 0; c < 3; ++c) {
+                        const float v = rgba[k+c] / 255.0f;
+                        const float encoded = v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f/2.4f) - 0.055f;
+                        rgba[k+c] = static_cast<unsigned char>(std::round(encoded * 255.0f));
+                    }
+                std::copy(rgba.begin(), rgba.end(), packed_.textureArrayRGBA.begin() + (textureSources.size() + i) * layerBytes);
+            }
         }
 
+        auto extraLayer = [&](const FMaterialTexturePixels* pixels) -> float {
+            const auto it = std::find_if(extraMaps.begin(), extraMaps.end(), [&](const ExtraMap& e) { return e.pixels == pixels; });
+            return it == extraMaps.end() ? -1.0f : static_cast<float>(textureSources.size() + (it - extraMaps.begin()));
+        };
         for (const FRenderMeshInstance* instance : validInstances)
             for (std::size_t slot = 0; slot < MaterialCount(*instance); ++slot)
             {
@@ -613,7 +655,10 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                     static_cast<float>(layer));
                 packed_.materialTexels.emplace_back(instance->uvTiling * sourceTiling,
                     repeat, 0.0f);
-                packed_.materialTexels.emplace_back(0.0f);
+                const Material* mapSource = material.source;
+                packed_.materialTexels.emplace_back(mapSource ? extraLayer(&mapSource->normalPixels) : -1.0f,
+                    mapSource ? extraLayer(&mapSource->ormPixels) : -1.0f,
+                    mapSource ? extraLayer(&mapSource->emissivePixels) : -1.0f, 0.0f);
                 packed_.materialTexels.emplace_back(
                     material.transmittanceColor, material.opacity);
                 packed_.materialTexels.emplace_back(material.refraction,

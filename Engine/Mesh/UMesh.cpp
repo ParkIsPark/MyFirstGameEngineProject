@@ -2,6 +2,7 @@
 #include "FMeshRenderData.h"
 #include "../Render/RenderingThread.h"
 #include "UMesh.h"
+#include "UMaterial.h"
 #include "URay.h"
 #include "BVH.h"
 #include "UObjImporter.h"
@@ -99,6 +100,39 @@ void UMesh::FinalizeGeometry()
     MarkGeometryDirty();
 }
 
+// Accumulate UV derivatives in index order, then orthogonalize against the normal.
+void UMesh::GenerateTangents()
+{
+    std::vector<glm::vec3> tangents(vertices.size(), glm::vec3(0));
+    std::vector<glm::vec3> bitangents(vertices.size(), glm::vec3(0));
+    for (std::size_t i = 0; i + 2 < indices.size(); i += 3) {
+        const auto a = indices[i], b = indices[i+1], c = indices[i+2];
+        if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) continue;
+        const glm::vec3 e1 = vertices[b].position - vertices[a].position;
+        const glm::vec3 e2 = vertices[c].position - vertices[a].position;
+        const glm::vec2 d1 = vertices[b].uv - vertices[a].uv;
+        const glm::vec2 d2 = vertices[c].uv - vertices[a].uv;
+        const float determinant = d1.x*d2.y - d1.y*d2.x;
+        if (!std::isfinite(determinant) || std::abs(determinant) < 1e-12f) continue;
+        const glm::vec3 t = (e1*d2.y - e2*d1.y) / determinant;
+        const glm::vec3 bt = (e2*d1.x - e1*d2.x) / determinant;
+        for (auto index : {a,b,c}) { tangents[index] += t; bitangents[index] += bt; }
+    }
+    for (std::size_t i = 0; i < vertices.size(); ++i) {
+        glm::vec3 n = vertices[i].normal;
+        const float n2 = glm::dot(n,n);
+        n = std::isfinite(n2) && n2 > 1e-20f ? n / std::sqrt(n2) : glm::vec3(0,1,0);
+        glm::vec3 t = tangents[i] - n * glm::dot(n,tangents[i]);
+        const float t2 = glm::dot(t,t);
+        if (!std::isfinite(t2) || t2 < 1e-20f) {
+            const glm::vec3 axis = std::abs(n.x) < 0.9f ? glm::vec3(1,0,0) : glm::vec3(0,1,0);
+            t = glm::normalize(axis - n * glm::dot(axis,n));
+        } else t /= std::sqrt(t2);
+        const float handedness = glm::dot(glm::cross(n,t),bitangents[i]) < 0 ? -1.0f : 1.0f;
+        vertices[i].tangent = glm::vec4(t, handedness);
+    }
+}
+
 void UMesh::BuildBVH()
 {
     bvh = std::make_unique<BVH>();
@@ -173,6 +207,18 @@ UMesh* UMesh::GenerateSphere(float radius, int segW, int segH)
         push((height - 2) * width + 1, (height - 3) * width + (i + 1), (height - 3) * width + i);
     }
 
+    m->GenerateTangents();
+    // The duplicated longitude vertices share a basis across the UV seam.
+    for (int j = 0; j < height - 2; ++j) {
+        Vertex& first = m->vertices[j * width];
+        Vertex& last = m->vertices[j * width + width - 1];
+        const glm::vec3 sum = glm::vec3(first.tangent) + glm::vec3(last.tangent);
+        if (glm::dot(sum, sum) > 1e-20f) {
+            const glm::vec3 t = glm::normalize(sum);
+            first.tangent = glm::vec4(t, first.tangent.w);
+            last.tangent = glm::vec4(t, first.tangent.w);
+        }
+    }
     m->FinalizeGeometry();
     return m;
 }
@@ -210,6 +256,7 @@ UMesh* UMesh::GenerateCube(const glm::vec3& h)
         m->indices.push_back(base + 0); m->indices.push_back(base + 3); m->indices.push_back(base + 2);
         base += 4;
     }
+    m->GenerateTangents();
     m->FinalizeGeometry();
     return m;
 }
@@ -232,6 +279,7 @@ UMesh* UMesh::GeneratePlane(const glm::vec2& size)
         { {-sx, 0.0f,  sz}, n, {0.0f, 1.0f} },
     };
     m->indices = { 0, 2, 1, 0, 3, 2 };
+    m->GenerateTangents();
     m->FinalizeGeometry();
     return m;
 }
@@ -344,15 +392,11 @@ std::string MeshKey(const std::string& ref)
 }
 void LoadMeshTexture(Material& material)
 {
-    if (material.diffuseTexPath.empty() || !material.texData.empty()) return;
-    int w = 0, h = 0, channels = 0;
-    stbi_set_flip_vertically_on_load(0);
-    unsigned char* pixels = stbi_load(material.diffuseTexPath.c_str(), &w, &h, &channels, 0);
-    if (!pixels) { std::printf("[Mesh] texture load failed: %s\n", material.diffuseTexPath.c_str()); return; }
-    material.texData.assign(pixels, pixels + static_cast<size_t>(w) * h * channels);
-    material.texWidth = w; material.texHeight = h; material.texChannels = channels;
-    stbi_image_free(pixels);
-    material.MarkRuntimeDirty();
+    if ((!material.diffuseTexPath.empty() && material.texData.empty()) ||
+        (!material.normalTexPath.empty() && material.normalPixels.data.empty()) ||
+        (!material.ormTexPath.empty() && material.ormPixels.data.empty()) ||
+        (!material.emissiveTexPath.empty() && material.emissivePixels.data.empty()))
+        UMaterial::LoadTexture(material);
 }
 }
 
@@ -443,7 +487,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 3; versions 1 and 2 remain readable)
+// .mesh binary I/O   (magic 'UMSH', version 4; versions 1, 2 and 3 remain readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -486,10 +530,10 @@ bool UMesh::SaveBinary(const char* path) const
     if (!f) return false;
 
     f.write("UMSH", 4);
-    uint32_t version = 3; wr(f, version);
+    uint32_t version = 4; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
-    for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); }
+    for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); wr(f, v.tangent); }
 
     uint32_t in = (uint32_t)indices.size(); wr(f, in);
     for (uint32_t idx : indices) wr(f, idx);
@@ -517,14 +561,14 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2 && version != 3)) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2 && version != 3 && version != 4)) return nullptr;
 
     UMesh* m = new UMesh();
 
     uint32_t vn = 0; if (!rd(f, vn) || vn > (1u << 27)) { delete m; return nullptr; }
     m->vertices.resize(vn);
     for (uint32_t i = 0; i < vn; ++i)
-    { Vertex& v = m->vertices[i]; if (!rd(f, v.position) || !rd(f, v.normal) || !rd(f, v.uv)) { delete m; return nullptr; } }
+    { Vertex& v = m->vertices[i]; if (!rd(f, v.position) || !rd(f, v.normal) || !rd(f, v.uv) || (version >= 4 && !rd(f, v.tangent))) { delete m; return nullptr; } }
 
     uint32_t in = 0; if (!rd(f, in) || in > (1u << 29)) { delete m; return nullptr; }
     m->indices.resize(in);
@@ -562,6 +606,7 @@ UMesh* UMesh::LoadBinary(const char* path)
             std::any_of(m->indices.begin(), m->indices.end(), [&](uint32_t i) { return i >= m->vertices.size(); })) { delete m; return nullptr; }
     }
 
+    if (version < 4) m->GenerateTangents();
     if (!m->vertices.empty() || !m->indices.empty()) m->FinalizeGeometry();
     return m;
 }

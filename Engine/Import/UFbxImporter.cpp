@@ -4,6 +4,7 @@
 #include "UObjImporter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <utility>
 #include <glm/glm.hpp>
@@ -100,8 +101,27 @@ namespace
         if (m->mMaterialIndex < sc->mNumMaterials)
             ConvertMaterial(sc->mMaterials[m->mMaterialIndex], mesh->material);
 
-        if (!mesh->vertices.empty() || !mesh->indices.empty())
+        if (!mesh->vertices.empty() || !mesh->indices.empty()) {
+            mesh->GenerateTangents();
+            if (m->HasTangentsAndBitangents()) {
+                for (unsigned i = 0; i < m->mNumVertices; ++i) {
+                    glm::vec3 t(m->mTangents[i].x, m->mTangents[i].y, m->mTangents[i].z);
+                    glm::vec3 b(m->mBitangents[i].x, m->mBitangents[i].y, m->mBitangents[i].z);
+                    if (opt.swapYZ) { std::swap(t.y, t.z); t.z = -t.z; std::swap(b.y, b.z); b.z = -b.z; }
+                    const glm::vec3 normal = mesh->vertices[i].normal;
+                    const float n2 = glm::dot(normal, normal);
+                    const float b2 = glm::dot(b, b);
+                    if (!std::isfinite(n2) || n2 < 1e-20f || !std::isfinite(b2) || b2 < 1e-20f) continue;
+                    const glm::vec3 n = glm::normalize(normal);
+                    t -= n * glm::dot(n, t);
+                    const float t2 = glm::dot(t, t);
+                    if (!std::isfinite(t2) || t2 < 1e-20f) continue;
+                    t = glm::normalize(t);
+                    mesh->vertices[i].tangent = glm::vec4(t, glm::dot(glm::cross(n, t), b) < 0.f ? -1.f : 1.f);
+                }
+            }
             mesh->FinalizeGeometry();
+        }
 
         return mesh;
     }
@@ -113,6 +133,7 @@ std::vector<UMesh*> UFbxImporter::Load(const char* path, const LoadOptions& opt)
 
     Assimp::Importer importer;
     unsigned flags = aiProcess_Triangulate
+                   | aiProcess_CalcTangentSpace
                    | aiProcess_JoinIdenticalVertices
                    | aiProcess_GlobalScale
                    | aiProcess_PreTransformVertices;

@@ -233,8 +233,8 @@ static void CheckFinalRendererSourceInvariants()
     Require(rasterizerCpp.find("material.texData.data()") == std::string::npos &&
         rayCache.find("HashBytes(hash, source.texData.data()") == std::string::npos,
         "steady material signatures never scan texture payload bytes");
-    Require(CountText(rasterizerCpp, "ResampleRGBA8ToLayer(") == 1 &&
-        CountText(rayCache, "ResampleRGBA8ToLayer(") == 1,
+    Require(CountText(rasterizerCpp, "ResampleRGBA8ToLayer(") == 2 &&
+        CountText(rayCache, "ResampleRGBA8ToLayer(") == 2,
         "raster uploads and ray layers share one 1/2/3/4-channel canonicalizer");
     Require(hardware.find("texture(uDiffuseTexture") ==
             hardware.find("inline constexpr const char* Fragment") +

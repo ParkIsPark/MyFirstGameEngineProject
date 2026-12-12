@@ -17,6 +17,7 @@ struct FRenderQuality;
 struct FRenderMeshInstance;
 struct FResolvedRenderMaterial;
 struct Material;
+struct FMaterialTexturePixels;
 class UGPUMeshCache;
 class UHardwareGBuffer;
 
@@ -111,7 +112,7 @@ public:
     std::uint64_t ResourceAllocations() const { return resourceAllocations_; }
     std::uint64_t ReleasedResources() const { return releasedResources_; }
     std::uint64_t ResourceIdentity() const;
-    std::size_t OwnedMaterialTextureCount() const { return materialTextures_.size(); }
+    std::size_t OwnedMaterialTextureCount() const { return materialTextures_.size() + additionalTextures_.size(); }
     FRHITexture* MaterialTextureForTesting(const Material* material) const
     {
         const auto found = materialTextures_.find(material);
@@ -133,6 +134,8 @@ private:
                                 float requestedAnisotropy,
                                 FRHITexture*& texture, FRHIDevice& device, FRHICommandList& commands,
                                 std::string& diagnostic);
+    bool ResolveAdditionalTexture(const FMaterialTexturePixels&, std::uint64_t, bool, float,
+                                  FRHITexture*&, FRHIDevice&, FRHICommandList&, std::string&);
     void ReleaseUnusedMaterialTextures() noexcept;
     void ClearMaterialTextures() noexcept;
     std::unique_ptr<FRHIDevice> ownedDevice_;
@@ -157,6 +160,7 @@ private:
         float effectiveAnisotropy = 1.0f;
     };
     std::unordered_map<const Material*, FMaterialTextureResource> materialTextures_;
+    std::unordered_map<const FMaterialTexturePixels*, FMaterialTextureResource> additionalTextures_;
     std::unordered_map<const Material*, std::uint64_t> materialSignaturesThisFrame_;
     std::uint64_t materialTextureFrame_ = 0;
     std::uint64_t materialTextureUploads_ = 0;

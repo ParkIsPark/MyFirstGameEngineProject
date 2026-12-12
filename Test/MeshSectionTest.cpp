@@ -1,4 +1,6 @@
 #include "UMesh.h"
+#include "UMaterial.h"
+#include "FArchive.h"
 #include "MaterialShading.h"
 #include "URay.h"
 #include <cassert>
@@ -33,18 +35,43 @@ static void WriteV1(const std::filesystem::path& path, const UMesh& mesh) {
     assert(out);
 }
 int main() {
+    std::unique_ptr<UMesh> quad(UMesh::GeneratePlane(glm::vec2(2.0f)));
+    for (const auto& v : quad->vertices) {
+        assert(glm::length(glm::vec3(v.tangent) - glm::vec3(1,0,0)) < 1e-5f);
+        assert(std::abs(glm::dot(v.normal, glm::vec3(v.tangent))) < 1e-5f);
+        assert(v.tangent.w == -1.0f);
+    }
+    std::unique_ptr<UMesh> sphere(UMesh::GenerateSphere(1.0f, 28, 14));
+    for (int row = 0; row < 12; ++row)
+        assert(glm::length(glm::vec3(sphere->vertices[row * 28].tangent) -
+                           glm::vec3(sphere->vertices[row * 28 + 27].tangent)) < 1e-5f);
     const Material defaults;
     for (const char* name : {"Cube.mesh", "Plane.mesh", "Sphere.mesh"}) {
         const auto asset = std::filesystem::path("Engine/Content/BasicShapes") / name;
         std::ifstream header(asset, std::ios::binary);
         std::uint32_t version = 0;
-        assert(header.seekg(4) && header.read(reinterpret_cast<char*>(&version), sizeof(version)) && version == 3);
+        assert(header.seekg(4) && header.read(reinterpret_cast<char*>(&version), sizeof(version)) && version == 4);
         std::unique_ptr<UMesh> shape(UMesh::LoadBinary(asset.string().c_str()));
         assert(shape && shape->material.baseColor == defaults.baseColor && shape->material.roughness == defaults.roughness);
     }
     const auto root=std::filesystem::temp_directory_path()/"mesh-section-test";
     std::filesystem::create_directories(root);
-    const auto v1=root/"v1.mesh", v2=root/"v2.mesh", broken=root/"broken.mesh";
+    // PPM is generated at test time: every slot must load the original bytes,
+    // while the GPU probe separately verifies linear versus sRGB sampling.
+    const auto image = root / "slots.ppm", materialPath = root / "slots.material";
+    { std::ofstream out(image, std::ios::binary); out << "P6\n1 1\n255\n"; const unsigned char rgb[] = {128,64,192}; out.write(reinterpret_cast<const char*>(rgb),3); }
+    Material mapped; mapped.diffuseTexPath = image.generic_string();
+    mapped.normalTexPath = mapped.ormTexPath = mapped.emissiveTexPath = mapped.diffuseTexPath;
+    FSaveArchive saved; mapped.Serialize(saved);
+    Material restored; FLoadArchive input(saved.str()); restored.Serialize(input);
+    assert(restored.diffuseTexPath == mapped.diffuseTexPath && restored.normalTexPath == mapped.normalTexPath &&
+           restored.ormTexPath == mapped.ormTexPath && restored.emissiveTexPath == mapped.emissiveTexPath);
+    assert(UMaterial::Save(materialPath.string(), mapped));
+    const Material* loadedMaps = UMaterial::Resolve(materialPath.string());
+    const std::vector<unsigned char> expected = {128,64,192};
+    assert(loadedMaps && loadedMaps->texData == expected && loadedMaps->normalPixels.data == expected &&
+           loadedMaps->ormPixels.data == expected && loadedMaps->emissivePixels.data == expected);
+    const auto v1=root/"v1.mesh", v2=root/"v2.mesh", v3=root/"v3.mesh", broken=root/"broken.mesh";
     UMesh original; original.materials.resize(2);
     for (unsigned i=0;i<12;++i) { Vertex v{}; v.position={static_cast<float>((i/3)*3+(i%3==1?1:0)),static_cast<float>(i%3==2?1:0),0}; v.normal={static_cast<float>(i/3),0,1}; v.uv={static_cast<float>(i),0}; original.vertices.push_back(v); original.indices.push_back(i); }
     original.triMaterial={1,0,1,0}; WriteV1(v1,original);
@@ -64,11 +91,29 @@ int main() {
     assert(loaded->GeometryRevision()==revision+1 && loaded->indices[0]==3 && loaded->indices[6]==0);
     assert(loaded->SaveBinary(v2.string().c_str()));
     std::ifstream in(v2,std::ios::binary); std::vector<char> bytes((std::istreambuf_iterator<char>(in)),{}); in.close();
-    assert(bytes.size()>32 && bytes[4]==3); std::unique_ptr<UMesh> roundtrip(UMesh::LoadBinary(v2.string().c_str()));
+    assert(bytes.size()>32 && bytes[4]==4); std::unique_ptr<UMesh> roundtrip(UMesh::LoadBinary(v2.string().c_str()));
+    assert(roundtrip && roundtrip->vertices[0].tangent == loaded->vertices[0].tangent);
     assert(roundtrip && roundtrip->indices==loaded->indices && roundtrip->triMaterial==loaded->triMaterial && roundtrip->Sections().size()==2);
+    // Derive a legacy v3 fixture by removing the four tangent floats per vertex.
+    std::vector<char> legacy(bytes.begin(), bytes.begin() + 12);
+    legacy[4] = 3;
+    const std::size_t vertexStride = 12 + 12 + 8 + 16;
+    for (std::size_t i = 0; i < loaded->vertices.size(); ++i) {
+        const auto begin = bytes.begin() + 12 + i * vertexStride;
+        legacy.insert(legacy.end(), begin, begin + 32);
+    }
+    legacy.insert(legacy.end(), bytes.begin() + 12 + loaded->vertices.size() * vertexStride, bytes.end());
+    { std::ofstream out(v3,std::ios::binary); out.write(legacy.data(), legacy.size()); }
+    std::unique_ptr<UMesh> fromV3(UMesh::LoadBinary(v3.string().c_str()));
+    assert(fromV3 && fromV3->vertices.size() == loaded->vertices.size());
+    for (const auto& vertex : fromV3->vertices) {
+        assert(std::abs(glm::length(glm::vec3(vertex.tangent)) - 1.0f) < 1e-5f);
+        assert(std::abs(glm::dot(glm::normalize(vertex.normal), glm::vec3(vertex.tangent))) < 1e-5f);
+    }
     bytes[bytes.size()-12]=0; // second section firstIndex becomes invalid
     { std::ofstream out(broken,std::ios::binary); out.write(bytes.data(),bytes.size()); }
     assert(!UMesh::LoadBinary(broken.string().c_str()));
-    std::filesystem::remove(v1); std::filesystem::remove(v2); std::filesystem::remove(broken); std::filesystem::remove(root);
-    std::cout << "Mesh sections: stable order, v1/v3 round trip and validation PASS\n";
+    std::filesystem::remove(image); std::filesystem::remove(materialPath);
+    std::filesystem::remove(v1); std::filesystem::remove(v2); std::filesystem::remove(v3); std::filesystem::remove(broken); std::filesystem::remove(root);
+    std::cout << "Mesh sections: stable order, v1/v4 round trip and validation PASS\n";
 }

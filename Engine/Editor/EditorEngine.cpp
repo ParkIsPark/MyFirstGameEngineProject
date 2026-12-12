@@ -236,11 +236,6 @@ void EditorEngine::LoadWorld(const std::string& path)
     const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_string();
     SetEditorWorld(w, worldName);
 
-    // Reload CPU diffuse textures from their serialized paths (pixels aren't saved).
-    auto reload = [](Material& m) { if (!m.diffuseTexPath.empty() && m.texData.empty()) LoadMaterialTexture(m, m.diffuseTexPath); };
-    for (AActor* act : editorWorld_->GetScene().Actors)
-        if (UMeshComponent* mc = act->mesh)
-        { if (mc->hasMaterialOverride) reload(mc->materialOverride); }
 
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;                          // a freshly opened world starts clean

@@ -2757,14 +2757,14 @@ public:
         check("ray packing preserves every slot and textured secondary metadata",
               firstMaterialPack.valid && firstMaterialPack.materialCount == 2 &&
               firstMaterialPack.textureLayerCount == 1 &&
-              firstMaterialPack.triangleTexels.size() == 12u * 7u);
+              firstMaterialPack.triangleTexels.size() == 12u * 10u);
         check("ray atlas resamples each texture across the full normalized layer",
               firstMaterialPack.textureWidth == 2 &&
               firstMaterialPack.textureHeight == 2 &&
               firstMaterialPack.materialTexels.size() == 2u * 8u &&
               firstMaterialPack.textureArrayRGBA.size() == 2u * 2u * 4u &&
-              firstMaterialPack.materialTexels[13].x == 0.0f &&
-              firstMaterialPack.materialTexels[13].y == 0.0f &&
+              firstMaterialPack.materialTexels[13].x == -1.0f &&
+              firstMaterialPack.materialTexels[13].y == -1.0f &&
               firstMaterialPack.primaryOpticsTexels.size() == 4u);
         check("closed-volume validity is packed per ray instance",
               firstMaterialPack.instanceTexels.size() == 7u &&
@@ -2791,6 +2791,33 @@ public:
         check("runtime-only material revisions repack ray texture storage",
               revisionOnlyMaterialPack.materialRevision !=
                   changedMaterialRevision);
+        auto& mappedSlot = materialMesh->materials[1];
+        for (auto* pixels : {&mappedSlot.normalPixels, &mappedSlot.ormPixels, &mappedSlot.emissivePixels}) {
+            pixels->width = pixels->height = 1; pixels->channels = 3; pixels->data = {128, 64, 192};
+        }
+        mappedSlot.MarkRuntimeDirty();
+        materialScene.meshes.front().materialSlots[1].runtimeRevision = mappedSlot.RuntimeRevision();
+        const FPackedRayScene mapsPack = materialCache.Prepare(materialScene);
+        const auto decodeSrgb = [](unsigned char b) {
+            const float v = b / 255.f;
+            return v <= .04045f ? v / 12.92f : std::pow((v + .055f) / 1.055f, 2.4f);
+        };
+        const auto& layers = mapsPack.materialTexels[13];
+        const std::size_t layerBytes = static_cast<std::size_t>(mapsPack.textureWidth) * mapsPack.textureHeight * 4;
+        const bool layerIndicesValid = layers.x == 1.f && layers.y == 2.f && layers.z == 3.f && mapsPack.textureLayerCount == 4;
+        bool rayMapColors = layerIndicesValid && mapsPack.textureArrayRGBA.size() == layerBytes * 4;
+        if (rayMapColors) {
+            for (int c = 0; c < 3; ++c) {
+                const unsigned char authored[] = {128, 64, 192};
+                rayMapColors &= std::abs(decodeSrgb(mapsPack.textureArrayRGBA[layerBytes + c]) - authored[c] / 255.f) < .005f;
+                rayMapColors &= std::abs(decodeSrgb(mapsPack.textureArrayRGBA[2 * layerBytes + c]) - authored[c] / 255.f) < .005f;
+                rayMapColors &= mapsPack.textureArrayRGBA[3 * layerBytes + c] == authored[c];
+            }
+        }
+        check("ray atlas preserves map slots, linear normal/ORM and sRGB emissive", rayMapColors);
+        check("Vulkan ray triangles retain the vertex tangent basis",
+              mapsPack.triangleTexels.size() >= 10 &&
+              mapsPack.triangleTexels[7] == materialMesh->vertices[materialMesh->indices[0]].tangent);
         materialScene.meshes.front().materialOverride =
             materialScene.meshes.front().materialSlots[0];
         materialScene.meshes.front().materialOverrideIdentity = 499u;
@@ -7355,12 +7382,13 @@ static bool WriteGBufferFiles(const std::string& directory, const std::vector<st
 
 
 static int RunRHIGBufferCompare(int argc, char** argv) {
-    int sceneNumber = 0; bool threaded = true; std::string output, deviceName;
+    int sceneNumber = 0; bool threaded = true, mapProbe = false; std::string output, deviceName;
     for (int i = 2; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--scene=", 0) == 0) sceneNumber = std::atoi(arg.c_str() + 8);
         else if (arg.rfind("--output-dir=", 0) == 0) output = arg.substr(13);
         else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
+        else if (arg == "--map-probe") mapProbe = true;
         else if (arg == "--thread=0") threaded = false;
         else if (arg == "--thread=1") threaded = true;
         else { std::fprintf(stderr, "unknown G-buffer argument: %s\n", arg.c_str()); return 2; }
@@ -7388,6 +7416,18 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         material.roughness = .3f;
         material.ao = .7f;
         material.microOcclusion = .42f;
+        if (mapProbe) {
+            auto& source = cube->material;
+            source.texWidth = source.texHeight = 1; source.texChannels = 3;
+            source.texData = {128, 128, 128};
+            source.normalPixels.width = source.normalPixels.height = 1; source.normalPixels.channels = 3;
+            source.normalPixels.data = {192, 128, 255};
+            source.ormPixels.width = source.ormPixels.height = 1; source.ormPixels.channels = 3;
+            source.ormPixels.data = {128, 64, 192};
+            source.emissivePixels.width = source.emissivePixels.height = 1; source.emissivePixels.channels = 3;
+            source.emissivePixels.data = {128, 128, 128};
+            source.MarkRuntimeDirty(); material.runtimeRevision = source.RuntimeRevision(); material.emissive = glm::vec3(1.0f);
+        }
         const int count = sceneNumber == 2 ? 100 : sceneNumber == 3 ? 2 : 1;
         for (int i = 0; i < count; ++i) {
             FRenderMeshInstance instance; instance.mesh = cube.get();
@@ -7430,6 +7470,29 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             }
         });
         FlushRenderingCommands();
+        if (success && mapProbe) {
+            if (!requestedVulkan || sceneNumber != 1) throw std::runtime_error("map probe requires Vulkan scene 1");
+            const std::size_t pixel = 120 * 320 + 160;
+            auto f32 = [&](int attachment, int component) {
+                float value; std::memcpy(&value, attachments[attachment].data() + (pixel * 4 + component) * 4, 4); return value;
+            };
+            auto f16 = [&](int attachment, int component) {
+                std::uint16_t value; std::memcpy(&value, attachments[attachment].data() + (pixel * 4 + component) * 2, 2); return GBufferHalfToFloat(value);
+            };
+            const float srgb = std::pow((128.f / 255.f + .055f) / 1.055f, 2.4f);
+            const float tx = 129.f / 255.f, ty = 1.f / 255.f;
+            const float normalLength = std::sqrt(tx*tx + ty*ty + 1.f);
+            if (std::abs(f32(2,0) + tx / normalLength) > .003f ||
+                std::abs(f32(2,1) - ty / normalLength) > .003f ||
+                std::abs(f32(2,2) - 1.f / normalLength) > .003f ||
+                std::abs(f32(3,0) - .6f * srgb) > .003f ||
+                std::abs(f32(3,3) - .3f * (64.f/255.f)) > .003f ||
+                std::abs(f32(1,3) - .7f * (128.f/255.f)) > .003f ||
+                std::abs(f32(4,0) - .35f * (192.f/255.f)) > .003f ||
+                std::abs(f16(7,0) - srgb) > .003f)
+                throw std::runtime_error("texture slot color space or ORM channel mismatch");
+            std::printf("[Material map color space] PASS sRGB base/emissive, linear normal/ORM channels\n");
+        }
         if (success) success = WriteGBufferFiles(output, attachments, error);
         loop.Exit(); started = false;
         const auto validation = app.VulkanValidationMessageCount();
@@ -7604,7 +7667,7 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
 
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
-    bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false;
+    bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false, normalMap=false, ormMap=false, lightRight=false, gouraud=false, flat=false;
     int frames=1;
     for(int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
@@ -7614,6 +7677,11 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg.rfind("--effect=",0)==0) effect=arg.substr(9);
         else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--diffuse-only") diffuseOnly=true;
+        else if(arg=="--normal-map") normalMap=true;
+        else if(arg=="--orm-map") ormMap=true;
+        else if(arg=="--flat") flat=true;
+        else if(arg=="--light-right") lightRight=true;
+        else if(arg=="--gouraud") gouraud=true;
         else if(arg=="--thread=0") threaded=false;
         else if(arg=="--thread=1") threaded=true;
         else if(arg=="--hdr=0") hdr=false;
@@ -7660,8 +7728,26 @@ static int RunRaySceneCapture(int argc, char** argv) {
             instance.materialOverrideIdentity=identity; instance.objectIdentity=identity;
             scene.visibleMeshIndices.push_back(scene.meshes.size()); scene.meshes.push_back(std::move(instance));
         };
+        Material normalFixture;
+        if (normalMap) {
+            auto& map = normalFixture.normalPixels;
+            map.width = map.height = 128; map.channels = 3;
+            map.data.resize(128 * 128 * 3);
+            for (int y = 0; y < 128; ++y) for (int x = 0; x < 128; ++x) {
+                const float u = (x + .5f) * 6.2831853f * 4.f / 128.f;
+                const float v = (y + .5f) * 6.2831853f * 4.f / 128.f;
+                const float fade = std::sin(3.14159265f * (y + .5f) / 128.f);
+                const glm::vec3 n = glm::normalize(glm::vec3(-.5f * fade * fade * std::cos(u) * std::sin(v), -.5f * fade * fade * std::sin(u) * std::cos(v), 1.f));
+                for (int c = 0; c < 3; ++c) map.data[(y * 128 + x) * 3 + c] = static_cast<unsigned char>(std::lround((n[c] * .5f + .5f) * 255.f));
+            }
+        }
+        if (ormMap) {
+            auto& map = normalFixture.ormPixels;
+            map.width = map.height = 1; map.channels = 3; map.data = {64,128,192};
+        }
+        if (normalMap || ormMap) normalFixture.MarkRuntimeDirty();
         if (grid) {
-            scene.shadingModel = ERenderShadingModel::Pbr;
+            scene.shadingModel = flat ? ERenderShadingModel::Flat : gouraud ? ERenderShadingModel::Gouraud : ERenderShadingModel::Pbr;
             scene.camera.left = -.052f; scene.camera.rightPlane = .052f;
             scene.camera.bottom = -.039f; scene.camera.top = .039f;
             scene.environment.horizon = glm::vec3(.25f, .28f, .34f);
@@ -7673,11 +7759,12 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     material.baseColor = glm::vec3(.86f, .34f, .095f);
                     material.metallic = float(row);
                     material.roughness = roughness[col];
+                    if (normalMap || ormMap) { material.source = &normalFixture; material.runtimeRevision = normalFixture.RuntimeRevision(); }
                     add(sphere.get(), glm::vec3((col - 1) * 1.55f, row ? -.77f : .77f, -5.f),
                         material, 1 + row * 3 + col);
                 }
             }
-            scene.pointLights = {{glm::vec3(-1.f, 3.f, 1.f), glm::vec3(35.f)}};
+            scene.pointLights = {{glm::vec3(lightRight ? 3.f : -1.f, 3.f, 1.f), glm::vec3(35.f)}};
         } else {
             FResolvedRenderMaterial mirror; mirror.baseColor=glm::vec3(.9f,.56f,.32f); mirror.metallic=1.0f; mirror.roughness=.12f;
             FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
@@ -7695,7 +7782,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         }
         FRenderQuality quality; quality.features.rayTracing=true;
         if (grid) {
-            quality.shadingModel = 3;
+            quality.shadingModel = flat ? 0 : gouraud ? 1 : 3;
             quality.features.rayTracing = config == "pbr-on";
             quality.features.rayTracedTranslucency = false;
             quality.shadowMapResolution = 512;

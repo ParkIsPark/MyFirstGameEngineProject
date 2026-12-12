@@ -47,6 +47,10 @@ struct FBaseShader {
         int uHasDiffuseTexture{};
         int uRepeatDiffuseTexture{};
         FRHITexture* uDiffuseTexture{};
+        int uHasNormalTexture{}, uHasORMTexture{}, uHasEmissiveTexture{};
+        FRHITexture* uNormalTexture{};
+        FRHITexture* uORMTexture{};
+        FRHITexture* uEmissiveTexture{};
     };
     DECLARE_GLOBAL_SHADER(FBaseShader)
 };

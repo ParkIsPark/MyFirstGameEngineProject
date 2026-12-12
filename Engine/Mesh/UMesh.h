@@ -51,6 +51,8 @@ public:
     FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
+    // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.
+    void GenerateTangents();
 
     int triangleCount() const { return static_cast<int>(indices.size()) / 3; }
 

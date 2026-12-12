@@ -60,6 +60,20 @@ void UMaterial::LoadTexture(Material& m)
     FlushRenderingCommands();
     m.texData.clear(); m.texWidth = m.texHeight = m.texChannels = 0;
     m.MarkRuntimeDirty();
+    auto loadMap = [](const std::string& path, FMaterialTexturePixels& map) {
+        map = {};
+        if (path.empty()) return;
+        int width = 0, height = 0, channels = 0;
+        unsigned char* pixels = stbi_load(path.c_str(), &width, &height, &channels, 0);
+        if (!pixels) return;
+        map.data.assign(pixels, pixels + static_cast<size_t>(width) * height * channels);
+        map.width = width; map.height = height; map.channels = channels;
+        stbi_image_free(pixels);
+    };
+    stbi_set_flip_vertically_on_load(0);
+    loadMap(m.normalTexPath, m.normalPixels);
+    loadMap(m.ormTexPath, m.ormPixels);
+    loadMap(m.emissiveTexPath, m.emissivePixels);
     if (m.diffuseTexPath.empty()) return;
     int w = 0, h = 0, n = 0;
     stbi_set_flip_vertically_on_load(0);

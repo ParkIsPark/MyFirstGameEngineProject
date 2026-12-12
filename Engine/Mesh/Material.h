@@ -9,6 +9,12 @@
 enum class EWrapMode { Repeat, Clamp };
 enum class EMaterialBlendMode { Opaque, Translucent };
 
+struct FMaterialTexturePixels
+{
+    std::vector<unsigned char> data;
+    int width = 0, height = 0, channels = 0;
+};
+
 // Authoring values are linear PBR material properties.
 struct Material
 {
@@ -31,6 +37,7 @@ struct Material
     // ---- diffuse texture (P3) ----
     std::string diffuseTexPath;                 // Content-relative; empty = untextured
     std::string normalTexPath, ormTexPath, emissiveTexPath;
+    FMaterialTexturePixels normalPixels, ormPixels, emissivePixels;
     EWrapMode   wrapMode = EWrapMode::Repeat;   // per-material UV addressing
     glm::vec2   uvTiling = glm::vec2(1.0f);     // UV scale before wrap
 

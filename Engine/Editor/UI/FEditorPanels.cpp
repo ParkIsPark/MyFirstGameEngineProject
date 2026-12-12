@@ -620,6 +620,35 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
 
     }
 
+    auto textureSlot = [&](const char* label, std::string& path, bool disabled) {
+        if (!MatchesDetail(label)) return;
+        ImGui::PushID(label);
+        ImGui::BeginDisabled(disabled);
+        ImGui::Text("%s: %s", label, path.empty() ? "(none)" : path.c_str());
+        ImGui::Button("Set texture (drop image / click)", ImVec2(-1, 0));
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_TEX")) {
+                std::string picked;
+                if (EditorLegacyPathFromUtf8((const char*)payload->Data, picked)) {
+                    path = CopyToContent(picked); reloadTexture = true; content_.clear(); ScanContent(); ch = true;
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (ImGui::IsItemClicked()) {
+            const std::string picked = FFileDialog::OpenAsset();
+            if (!picked.empty()) { path = CopyToContent(picked); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
+        }
+        if (!path.empty() && ImGui::SmallButton("Clear")) { path.clear(); reloadTexture = true; ch = true; }
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    };
+    const int materialShading = playing_ ? activeRS().shadingModel : EditorViewportShading();
+    const bool mapsUnavailable = RHIBackend() == ERHIBackend::OpenGL;
+    textureSlot("Normal Texture", edited.normalTexPath, mapsUnavailable || materialShading == 0);
+    textureSlot("ORM Texture", edited.ormTexPath, mapsUnavailable);
+    textureSlot("Emissive Texture", edited.emissiveTexPath, mapsUnavailable);
+
     if (componentTarget && activeMaterialUndoTarget_ != componentTarget)
     {
         activeMaterialUndoTarget_ = componentTarget;

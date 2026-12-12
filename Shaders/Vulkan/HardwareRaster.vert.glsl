@@ -10,13 +10,15 @@ layout(location = 11) in vec4 aBaseColorRoughness;
 layout(location = 12) in vec4 aMetallicMicroOcclusionAOOpacity;
 layout(location = 13) in vec4 aEmissiveTilingX;
 layout(location = 14) in vec4 aTilingY;
+layout(location = 15) in vec4 aTangent;
 layout(std140) uniform VSParams { mat4 uViewProjection; };
-layout(location = 0) out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } vsOut;
+layout(location = 0) out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec4 tangent; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } vsOut;
 void main()
 {
     vec4 world = aModel * vec4(aPosition, 1.0);
     vsOut.worldPosition = world.xyz;
     vsOut.shadingNormal = aNormalTransform * aNormal;
+    vsOut.tangent = vec4(mat3(aModel) * aTangent.xyz, aTangent.w * sign(determinant(mat3(aModel))));
     vsOut.uv = aUV;
     vsOut.identities = aIdentities;
     vsOut.baseColorRoughness = aBaseColorRoughness;

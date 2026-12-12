@@ -229,8 +229,10 @@ UMesh* UObjImporter::Load(const char* path)
     NormalizeImportedWinding(*mesh, normalProvided);
     ComputeMissingNormals(*mesh, normalProvided);
 
-    if (!mesh->vertices.empty() || !mesh->indices.empty())
+    if (!mesh->vertices.empty() || !mesh->indices.empty()) {
+        mesh->GenerateTangents();
         mesh->FinalizeGeometry();
+    }
 
     return mesh;
 }
@@ -324,8 +326,10 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         if (it != matMap.end()) g.mesh->material = it->second;
         NormalizeImportedWinding(*g.mesh, g.normalProvided);
         ComputeMissingNormals(*g.mesh, g.normalProvided);
-        if (!g.mesh->vertices.empty() || !g.mesh->indices.empty())
+        if (!g.mesh->vertices.empty() || !g.mesh->indices.empty()) {
+            g.mesh->GenerateTangents();
             g.mesh->FinalizeGeometry();
+        }
         out.push_back(g.mesh);
     }
     return out;

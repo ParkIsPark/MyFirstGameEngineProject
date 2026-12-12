@@ -4,10 +4,11 @@
 invariant gl_Position;
 layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
-layout(location = 0) in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } gsIn[];
+layout(location = 0) in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec4 tangent; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } gsIn[];
 layout(location = 0) out GS_OUT {
     vec3 worldPosition;
     vec3 shadingNormal;
+    vec4 tangent;
     vec2 uv;
     flat vec3 geometricNormal;
     flat uvec2 identities;
@@ -29,6 +30,7 @@ void main()
         gl_Position = gl_in[vertex].gl_Position;
         gsOut.worldPosition = gsIn[vertex].worldPosition;
         gsOut.shadingNormal = normalize(gsIn[vertex].shadingNormal);
+        gsOut.tangent = gsIn[vertex].tangent;
         gsOut.uv = gsIn[vertex].uv;
         gsOut.identities = gsIn[vertex].identities;
         gsOut.baseColorRoughness = gsIn[vertex].baseColorRoughness;
