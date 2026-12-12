@@ -572,7 +572,7 @@ bool UHardwareRasterizer::RenderBasePass(const FRenderScene& scene, const FRende
 }
 bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
                                                 FRHITexture& color, FRHITexture& depth, FRHITexture* sky, std::uint64_t generation,
-                                                FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
+                                                FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FShadowParameters* shadow)
 {
     FRHIRenderPassDesc pass; pass.width=color.Desc().width; pass.height=color.Desc().height;
     FRHIColorAttachment attachment; attachment.texture=&color; attachment.load=ERHILoadOp::Load; pass.colors.push_back(attachment);
@@ -581,7 +581,7 @@ bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const
 }
 bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
                                            const FRHIRenderPassDesc& pass, FRHITexture* sky, bool forward, std::uint64_t generation,
-                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FPointShadowParameters* shadow)
+                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FShadowParameters* shadow)
 {
     if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
     if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
@@ -597,12 +597,11 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
     forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
     forwardParams.uAmbientStrength=quality.ambientStrength;
-    const int lights=std::min<int>(pointLightLimit_,static_cast<int>(scene.pointLights.size()));
-    forwardParams.uPointLightCount=lights;
-    for(int i=0;i<lights;++i) {
-        forwardParams.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
-        forwardParams.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
-    }
+    const auto lights = PackRenderLights(scene);
+    forwardParams.uPointLightCount = std::min(pointLightLimit_, lights.points);
+    forwardParams.uDirectionalLightCount = lights.count - lights.points;
+    forwardParams.uPointLightPositions = lights.positions;
+    forwardParams.uPointLightSources = lights.sources;
     params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
@@ -654,14 +653,7 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
                                             std::uint64_t generation, FRHIDevice& device,
                                             FRHICommandList& commands, std::string* diagnostic)
 {
-    auto* map=device.GlobalShaderMap();
-    if (!map || !cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
-    TShaderRef<FPointShadowShader> shader(*map);
-    if (!shader) return false;
-    if (device_!=&device || contextGeneration_!=generation || !shadowVariants_[0] || !shadowVariants_[1] || !shadowVariants_[2]) {
-        if (diagnostic) *diagnostic="Point shadow pipelines unavailable for context";
-        return false;
-    }
+    if (!cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
     glm::mat4 projection(0.0f);
     projection[0][0]=1.0f; projection[1][1]=1.0f;
     projection[2][2]=-(farPlane+nearPlane)/(farPlane-nearPlane);
@@ -673,23 +665,44 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     }
     const glm::vec3 directions[6]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
     const glm::vec3 up[6]={{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}};
+    glm::mat4 matrices[6];
+    for (unsigned face=0;face<6;++face)
+        matrices[face]=projection*glm::lookAt(light,light+directions[face],up[face]);
+    return RenderShadowDepth(scene,cache,cube,matrices,generation,device,commands,diagnostic);
+}
+
+bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshCache& cache,
+                                            FRHITexture& target, const glm::mat4* matrices,
+                                            std::uint64_t generation, FRHIDevice& device,
+                                            FRHICommandList& commands, std::string* diagnostic)
+{
+    const bool vulkan=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
+    auto* map=device.GlobalShaderMap();
+    if (!map) return false;
+    TShaderRef<FPointShadowShader> shader(*map);
+    if (!shader) return false;
+    if (device_!=&device || contextGeneration_!=generation || !shadowVariants_[0] || !shadowVariants_[1] || !shadowVariants_[2]) {
+        if (diagnostic) *diagnostic="Shadow pipelines unavailable for context";
+        return false;
+    }
     cache.SetDevice(&device);
     try {
         const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true, vulkan);
         if (!UploadInstances(device, shadowInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
         const auto layout = MeshInstanceLayout();
-        for (unsigned face=0;face<6;++face) {
-            FRHIRenderPassDesc pass; pass.width=cube.Desc().width; pass.height=cube.Desc().height;
-            pass.depth.texture=&cube; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
+        for (unsigned face=0;face<(target.Desc().cube ? 6u : 1u);++face) {
+            FRHIRenderPassDesc pass; pass.width=target.Desc().width; pass.height=target.Desc().height;
+            pass.depth.texture=&target; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
             commands.BeginRenderPass(pass); FEndPass end{commands};
-            FPointShadowShader::FParameters params; params.uShadowMatrix=projection*glm::lookAt(light,light+directions[face],up[face]);
+            FPointShadowShader::FParameters params; params.uShadowMatrix=matrices[face];
             for (const auto& batch : list.batches) {
                 const auto& item = list.items[batch.first];
                 const auto& resource = cache.Acquire(*item.instance->mesh, generation);
                 if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
                 BindMesh(commands, *item.instance->mesh->RenderData());
                 commands.SetInstanceInput(*shadowInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
-                const auto variant = vulkan && item.variant != 2 ? 1u - item.variant : item.variant;
+                // Only Vulkan cube faces use a positive-height viewport.
+                const auto variant = vulkan && target.Desc().cube && item.variant != 2 ? 1u - item.variant : item.variant;
                 auto& pipeline = *shadowVariants_[variant];
                 commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());
                 commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
@@ -697,7 +710,7 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
             }
         }
     } catch(const std::exception& e) { if(diagnostic) *diagnostic=e.what(); return false; }
-    std::string error; if (!commands.CheckError("Point shadow depth",error)) { if(diagnostic) *diagnostic=error; return false; }
+    std::string error; if (!commands.CheckError("Shadow depth",error)) { if(diagnostic) *diagnostic=error; return false; }
     if(diagnostic) diagnostic->clear(); return true;
 }
 

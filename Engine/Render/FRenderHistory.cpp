@@ -110,6 +110,12 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Scalar(scene.pointLights.size());
     for (const auto& light : scene.pointLights)
     { hash.Vector(light.worldPosition); hash.Vector(light.sourceIntensity); }
+    if (!scene.directionalLights.empty()) {
+        hash.Scalar(scene.directionalLights.size());
+        for (const auto& sun : scene.directionalLights) {
+            hash.Vector(sun.direction); hash.Vector(sun.sourceIntensity); hash.Scalar(sun.castShadows);
+        }
+    }
     hash.Scalar(scene.usesDefaultPointLight);
     hash.String(scene.environment.skyPath); hash.Scalar(FileStamp(scene.environment.skyPath));
     hash.Vector(scene.environment.tint); hash.Vector(scene.environment.horizon);

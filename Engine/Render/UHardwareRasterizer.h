@@ -88,10 +88,12 @@ public:
     bool RenderForwardBasePass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&,
                                FRHITexture& color, FRHITexture& depth, FRHITexture* sky,
                                std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr,
-                               const FPointShadowParameters* shadow = nullptr);
+                               const FShadowParameters* shadow = nullptr);
     bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
                            const glm::vec3& light, float nearPlane, float farPlane,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
+    bool RenderShadowDepth(const FRenderScene&, UGPUMeshCache&, FRHITexture& target,
+                           const glm::mat4* matrices, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
                                  FRHITexture& depth, FRHITexture* sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
@@ -126,7 +128,7 @@ private:
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
-                          FRHITexture* sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FPointShadowParameters* shadow = nullptr);
+                          FRHITexture* sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FShadowParameters* shadow = nullptr);
     void UploadMaterial(const FResolvedRenderMaterial& material,
                         FRHITexture* texture, FBaseShader::FParameters& params) const;
     bool ResolveMaterialTexture(const Material* material,

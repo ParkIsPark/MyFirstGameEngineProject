@@ -6,7 +6,7 @@ layout(triangles) in;
 layout(triangle_strip, max_vertices = 3) out;
 layout(location = 0) in VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec4 tangent; vec2 uv; flat uvec2 identities; flat vec4 baseColorRoughness; flat vec4 metallicMicroOcclusionAOOpacity; flat vec4 emissiveTilingX; flat vec4 tilingY; } gsIn[];
 const int MAX_POINT_LIGHTS = 16;
-layout(std140) uniform GSParams { int uPointLightCount; vec3 uPointLightPositions[MAX_POINT_LIGHTS]; vec3 uPointLightSources[MAX_POINT_LIGHTS]; vec3 uEye; int uHasNormalTexture; int uHasORMTexture; int uRepeatDiffuseTexture; } gsParams;
+layout(std140) uniform GSParams { int uPointLightCount, uDirectionalLightCount; vec3 uPointLightPositions[MAX_POINT_LIGHTS]; vec3 uPointLightSources[MAX_POINT_LIGHTS]; vec3 uEye; int uHasNormalTexture; int uHasORMTexture; int uRepeatDiffuseTexture; } gsParams;
 uniform sampler2D uNormalTexture;
 uniform sampler2D uORMTexture;
 layout(location = 0) out GS_OUT {
@@ -28,7 +28,12 @@ layout(location = 0) out GS_OUT {
 } gsOut;
 
 uniform samplerCube uShadowCube;
-layout(std140) uniform GSShadow { vec3 uShadowLightPosition; float uShadowNear, uShadowFar, uShadowTexel; int uShadowLightIndex; };
+layout(std140) uniform GSShadow { vec3 uShadowLightPosition; float uShadowNear, uShadowFar, uShadowTexel; int uShadowLightIndex;
+    mat4 uSunMatrix;
+    float uSunTexel, uSunDepthScale;
+    int uSunShadowIndex;
+};
+#include "DirectionalShadow.glsl"
 float pointShadow(vec3 position, vec3 normal) {
     vec3 d=position-uShadowLightPosition;
     float distanceToLight=length(d);
@@ -66,6 +71,14 @@ void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseI
                                 gsParams.uPointLightPositions[i], gsParams.uPointLightSources[i], false,
                            diffuse, specular);
         float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;
+        diffuseIrradiance += diffuse * visibility;
+        specularRadiance += specular * visibility;
+    }
+    for (int i = gsParams.uPointLightCount; i < gsParams.uPointLightCount + gsParams.uDirectionalLightCount; ++i) {
+        vec3 diffuse, specular;
+        vec3 L = gsParams.uPointLightPositions[i];
+        evaluateDirectionalLight(N, V, phong, L, gsParams.uPointLightSources[i], false, diffuse, specular);
+        float visibility = i == uSunShadowIndex ? directionalShadow(position, N, L) : 1.0;
         diffuseIrradiance += diffuse * visibility;
         specularRadiance += specular * visibility;
     }

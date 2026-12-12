@@ -25,11 +25,16 @@ const std::vector<const FShaderType*>& RegisteredGlobalShaders();
 void EnsureBuiltinShaderTypes();
 #define DECLARE_GLOBAL_SHADER(T) static const FShaderType& StaticType(); static FRHIGraphicsPipelineDesc Description(); static std::vector<FShaderParameterField> Fields();
 #define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields, &TShaderPermutationDomain<T>::Dimensions, &TShaderPermutationDomain<T>::ShouldCompilePermutation, &TShaderPermutationDomain<T>::Fields, &TShaderPermutationDomain<T>::Configure}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
-struct FPointShadowParameters {
+struct FShadowParameters {
     FRHITexture* uShadowCube{};
     glm::vec3 uShadowLightPosition{};
     float uShadowNear{}, uShadowFar{}, uShadowTexel{};
     int uShadowLightIndex{-1};
+    // Depth in ShadowProjection and forward, projected R8 mask in LightPass.
+    FRHITexture* uSunShadow{};
+    glm::mat4 uSunMatrix{1.f};
+    float uSunTexel{}, uSunDepthScale{};
+    int uSunShadowIndex{-1};
 };
 struct FPointShadowShader {
     struct FParameters { glm::mat4 uShadowMatrix{}; };
@@ -77,18 +82,18 @@ struct FLightingShader {
         glm::vec3 uSkyZenith{};
         float uSkyExponent{};
         float uAmbientStrength{};
-        int uPointLightCount{};
+        int uPointLightCount{}, uDirectionalLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         FRHITexture* uShadowMask{};
         FRHITexture* uGIRadiance{};
-        int uShadowMaskMode{};
+        int uShadowMaskMode{}, uProjectSun{};
         float uRayReflectionStrength{};
         int uHasIBL{};
         FRHITexture* uIrradiance{};
         FRHITexture* uPrefilteredEnvironment{};
         FRHITexture* uBRDFLUT{};
-        FPointShadowParameters shadow;
+        FShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
@@ -129,7 +134,7 @@ struct FForwardShader {
     struct FParameters {
         FBaseShader::FParameters base;
         int uShadingModel{};
-        int uPointLightCount{};
+        int uPointLightCount{}, uDirectionalLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         glm::vec3 uEye{};
@@ -137,7 +142,7 @@ struct FForwardShader {
         int uHasSky{};
         glm::vec3 uEnvironmentTint{}, uSkyHorizon{}, uSkyZenith{};
         float uSkyExponent{}, uAmbientStrength{};
-        FPointShadowParameters shadow;
+        FShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FForwardShader)
 };

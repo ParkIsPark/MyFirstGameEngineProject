@@ -18,13 +18,16 @@ layout(std140) uniform FSParams {
     vec3 uSkyZenith;
     float uSkyExponent;
     float uAmbientStrength;
-    int uPointLightCount;
+    int uPointLightCount, uDirectionalLightCount;
     vec3 uPointLightPositions[16];
     vec3 uPointLightSources[16];
     vec3 uShadowLightPosition;
     float uShadowNear, uShadowFar, uShadowTexel;
     int uShadowLightIndex;
-    int uShadowMaskMode;
+    int uShadowMaskMode, uProjectSun;
+    mat4 uSunMatrix;
+    float uSunTexel, uSunDepthScale;
+    int uSunShadowIndex;
 #if SHADING_PBR
     float uRayReflectionStrength;
 #if LIGHT_STAGE_INDIRECT
@@ -59,6 +62,7 @@ LightingMaterial readMaterial(vec2 uv)
 }
 
 uniform samplerCube uShadowCube;
+#include "DirectionalShadow.glsl"
 
 float pointShadow(vec3 position, vec3 normal) {
     vec3 d=position-uShadowLightPosition;
@@ -111,7 +115,7 @@ vec3 ambientAt(vec3 normal, vec3 ambientCoefficient)
     return ambientCoefficient * skyColor(N) * uEnvironmentTint *
            (0.5 * uAmbientStrength);
 }
-vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask)
+vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask, vec2 uv)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(uEye - position);
@@ -126,6 +130,13 @@ vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask)
         float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
         direct += (diffuse + specular) * visibility;
     }
+    for (int i = uPointLightCount; i < uPointLightCount + uDirectionalLightCount; ++i) {
+        vec3 diffuse, specular;
+        evaluateDirectionalLight(N, V, material, uPointLightPositions[i], uPointLightSources[i],
+                                 true, diffuse, specular);
+        float visibility = i == uSunShadowIndex ? textureLod(uSunShadow, uv, 0.0).r : 1.0;
+        direct += (diffuse + specular) * visibility;
+    }
     return uShadowMaskMode == SHADOW_RAY ? direct * mask : direct;
 }
 void main()
@@ -134,7 +145,14 @@ void main()
     vec4 positionCoverage = texture(uPositionCoverage, uv);
 #if LIGHT_STAGE_SHADOW_PROJECTION
     vec3 normal = texture(uShadingNormal, uv).xyz;
-    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
+    float visibility = 1.0;
+    if (positionCoverage.a > 0.5) {
+        if (uProjectSun != 0)
+            visibility = directionalShadow(positionCoverage.xyz, texture(uGeometricNormal, uv).xyz,
+                                           uPointLightPositions[uSunShadowIndex]);
+        else
+            visibility = pointShadow(positionCoverage.xyz, normalize(normal));
+    }
     oSceneColor = vec4(vec3(visibility), 1.0);
 #elif LIGHT_STAGE_INDIRECT
     if (uDepthView != 0)
@@ -181,6 +199,6 @@ void main()
     }
     vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, uv).rgb;
     oSceneColor = vec4(directAt(positionCoverage.xyz, texture(uShadingNormal, uv).xyz,
-                                   readMaterial(uv), mask), 0.0);
+                                   readMaterial(uv), mask, uv), 0.0);
 #endif
 }

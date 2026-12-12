@@ -40,6 +40,7 @@
 #include "UPhysicsWorld.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
+#include "UDirectionalLightComponent.h"
 #include "EnvironmentLightComponent.h"
 #include "LightComponent.h"
 #include "FWorldSerializer.h"
@@ -123,7 +124,10 @@ std::string FormatCount(size_t value) {
     return digits;
 }
 const char* ActorKind(const AActor* actor) {
-    if (dynamic_cast<const ALight*>(actor)) return dynamic_cast<const EnvironmentLightComponent*>(static_cast<const ALight*>(actor)->lightComp) ? "Environment Light" : "Point Light";
+    if (const auto* light = dynamic_cast<const ALight*>(actor)) {
+        if (dynamic_cast<const UDirectionalLightComponent*>(light->lightComp)) return "Directional Light";
+        return dynamic_cast<const EnvironmentLightComponent*>(light->lightComp) ? "Environment Light" : "Point Light";
+    }
     return actor->mesh ? "Static Mesh" : "Actor";
 }
 const char* ActorGlyph(const AActor* actor) {
@@ -238,6 +242,7 @@ void EditorEngine::DrawToolbar()
         if (ImGui::MenuItem("Cube")) AddActor("Cube", "Cube");
         if (ImGui::MenuItem("Sphere")) AddActor("Sphere", "Sphere");
         if (ImGui::MenuItem("Plane")) AddActor("Plane", "Plane");
+        if (ImGui::MenuItem("Directional Light")) AddActor("DirectionalLight", "DirectionalLight");
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
         ImGui::EndPopup();
@@ -352,6 +357,7 @@ void EditorEngine::DrawOutliner()
         if (ImGui::MenuItem("Cube")) AddActor("Cube", "Cube");
         if (ImGui::MenuItem("Sphere")) AddActor("Sphere", "Sphere");
         if (ImGui::MenuItem("Plane")) AddActor("Plane", "Plane");
+        if (ImGui::MenuItem("Directional Light")) AddActor("DirectionalLight", "DirectionalLight");
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
         ImGui::EndPopup();
@@ -523,7 +529,8 @@ void EditorEngine::DrawDetails()
         if(physicsOpen) { ImGui::BeginDisabled(playing_); ImGui::PushID("physics"); DrawCollisionDetails(*a->physics); ImGui::PopID(); ImGui::EndDisabled(); }
     }
     if(light && light->lightComp) {
-        EditorWidgets::SectionHeader(u8"\ue1c2 Light",dynamic_cast<EnvironmentLightComponent*>(light->lightComp)?"Environment":"Point",&lightOpen);
+        EditorWidgets::SectionHeader(u8"\ue1c2 Light",dynamic_cast<EnvironmentLightComponent*>(light->lightComp)?"Environment":
+            dynamic_cast<UDirectionalLightComponent*>(light->lightComp)?"Directional":"Point",&lightOpen);
         if(lightOpen) { ImGui::BeginDisabled(playing_); ImGui::PushID("light"); DrawLightDetails(*light); ImGui::PopID(); ImGui::EndDisabled(); }
     }
     for(size_t i=0;i<a->Components().size();++i) {
@@ -879,11 +886,22 @@ void EditorEngine::DrawLightDetails(ALight& light)
     LightComponent* lc = light.lightComp;
     if(!gDetailsFilter.IsActive()) {
         if (dynamic_cast<EnvironmentLightComponent*>(lc)) ImGui::SeparatorText("Environment Light (GI)");
+        else if (dynamic_cast<UDirectionalLightComponent*>(lc)) ImGui::SeparatorText("Directional Light");
         else ImGui::SeparatorText("Point Light");
     }
     if(MatchesDetail("Light Color")) { ImGui::ColorEdit3("Light Color", &lc->LightColor.x); SnapshotDetailsEditStart(); }
     if(MatchesDetail("Intensity")) { ImGui::DragFloat3("Intensity", &lc->LightIntensity.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); }
 
+    if (auto* sun = dynamic_cast<UDirectionalLightComponent*>(lc)) {
+        if (MatchesDetail("Direction")) {
+            const auto d = sun->Direction();
+            ImGui::Text("Direction (rotation)   %.2f  %.2f  %.2f", d.x, d.y, d.z);
+        }
+        if (MatchesDetail("Cast Shadows")) {
+            bool enabled = sun->castShadows;
+            if (ImGui::Checkbox("Cast Shadows", &enabled)) { PushUndo(); sun->castShadows = enabled; }
+        }
+    }
     if (auto* el = dynamic_cast<EnvironmentLightComponent*>(lc))
     {
         // Sky image (HDRI / image): an actor-placed sky texture. Dropping or

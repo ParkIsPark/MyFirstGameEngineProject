@@ -201,7 +201,7 @@ FRasterLightingPassStats URasterLightingPass::Stats() const
 bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality& quality,
                                  const UHardwareGBuffer& gbuffer, FRHITexture& target,
                                  FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
-                                 std::string* diagnostic, const FPointShadowParameters* shadow,
+                                 std::string* diagnostic, const FShadowParameters* shadow,
                                  FRHITexture* shadowMask, FRHITexture* giRadiance, bool hasRayReflections)
 {
     if (device_ != &device || device.ContextGeneration() != contextGeneration_ ||
@@ -219,7 +219,9 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
         giRadiance->Desc().width == gbuffer.Width() && giRadiance->Desc().height == gbuffer.Height();
     using Domain = TShaderPermutationDomain<FLightingShader>;
     auto permutation = useGI ? Domain::IndirectWithGI : static_cast<std::uint32_t>(stage);
-    if (scene.shadingModel == ERenderShadingModel::Pbr && stage != ERasterLightingStage::ShadowProjection) {
+    if (stage == ERasterLightingStage::SunProjection)
+        permutation = static_cast<std::uint32_t>(ERasterLightingStage::ShadowProjection);
+    else if (scene.shadingModel == ERenderShadingModel::Pbr && stage != ERasterLightingStage::ShadowProjection) {
         if (dynamic_cast<FVulkanDevice*>(&device)) permutation |= Domain::Pbr;
         else WarnOpenGLPbrFallback();
     }
@@ -233,6 +235,10 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
+    if (stage != ERasterLightingStage::ShadowProjection) params.shadow.uShadowCube = nullptr;
+    if (stage != ERasterLightingStage::SunProjection && stage != ERasterLightingStage::Direct)
+        params.shadow.uSunShadow = nullptr;
+    params.uProjectSun = stage == ERasterLightingStage::SunProjection;
     params.uShadowMask=shadowMask;
     params.uRayReflectionStrength = hasRayReflections ? quality.reflStrength : 0.0f;
     params.uGIRadiance = useGI ? giRadiance : nullptr;
@@ -275,11 +281,11 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
             ++stats_.overflowWarnings;
         }
     }
-    params.uPointLightCount=lightCount;
-    for (int i=0;i<lightCount;++i) {
-        params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
-        params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
-    }
+    const auto lights = PackRenderLights(scene);
+    params.uPointLightCount = lightCount;
+    params.uDirectionalLightCount = lights.count - lights.points;
+    params.uPointLightPositions = lights.positions;
+    params.uPointLightSources = lights.sources;
     commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
     commands.Draw(3);
     commands.EndRenderPass();

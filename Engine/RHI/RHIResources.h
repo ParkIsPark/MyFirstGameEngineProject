@@ -9,7 +9,13 @@
 #include <string>
 
 enum class EShaderParameterType { Texture, Int, UInt, Float, Vec2, Vec3, Vec4, Mat3, Mat4, Vec3Array, IVec2 };
-struct FShaderParameterField { const char* name; std::size_t offset; EShaderParameterType type; std::uint32_t count = 1; };
+struct FShaderParameterField {
+    const char* name;
+    std::size_t offset;
+    EShaderParameterType type;
+    std::uint32_t count = 1;
+    bool vulkanOnly = false; // Deliberately absent from the frozen GL shaders.
+};
 struct FShaderParameterBinding { std::size_t offset; EShaderParameterType type; int location; unsigned textureUnit; std::uint32_t count; };
 struct FShaderParameterLayout { std::vector<FShaderParameterBinding> bindings; };
 

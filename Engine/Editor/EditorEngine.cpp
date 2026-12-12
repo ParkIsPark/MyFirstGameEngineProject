@@ -41,6 +41,7 @@
 #include "UPhysicsWorld.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
+#include "UDirectionalLightComponent.h"
 #include "EnvironmentLightComponent.h"
 #include "LightComponent.h"
 #include "FWorldSerializer.h"
@@ -258,6 +259,11 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
     {
         a = new ALight(new PointLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
     }
+    else if (t == "DirectionalLight")
+    {
+        a = new ALight(new UDirectionalLightComponent());
+        a->SetActorRotation(glm::vec3(-50.f, -35.f, 0.f));
+    }
     else if (t == "EnvLight")
     {
         a = new ALight(new EnvironmentLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
@@ -439,6 +445,7 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
         std::unique_ptr<UActorComponent> copy;
         if (auto* c = dynamic_cast<UScriptComponent*>(source.get())) copy = std::make_unique<UScriptComponent>(*c);
         else if (auto* c = dynamic_cast<UMeshComponent*>(source.get())) copy = std::make_unique<UMeshComponent>(*c);
+        else if (auto* c = dynamic_cast<UDirectionalLightComponent*>(source.get())) copy = std::make_unique<UDirectionalLightComponent>(*c);
         else if (auto* c = dynamic_cast<PointLightComponent*>(source.get())) copy = std::make_unique<PointLightComponent>(*c);
         else if (auto* c = dynamic_cast<EnvironmentLightComponent*>(source.get())) copy = std::make_unique<EnvironmentLightComponent>(*c);
         else if (auto* c = dynamic_cast<LightComponent*>(source.get())) copy = std::make_unique<LightComponent>(*c);

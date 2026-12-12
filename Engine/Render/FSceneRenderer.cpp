@@ -167,7 +167,7 @@ private:
         std::string diagnostic;
         FRHICommandList* commands = nullptr;
         FRayEffectOutputs rayOutputs;
-        FPointShadowParameters shadow;
+        FShadowParameters shadow;
 
         FRHITexture* RayShadowMask() const {
             auto* mask = rayOutputs.shadowMaskResource;
@@ -177,6 +177,53 @@ private:
     };
     static bool UseDeferredGraph(const FWorldRenderRequest& request) {
         return IsDeferredShading(request.scene.shadingModel) && !request.quality.depthView;
+    }
+    bool warnedGLSun_ = false, warnedSunLimit_ = false, warnedSunShadow_ = false;
+    FRDGTextureHandle AddSunDepthPass(FRDGBuilder& graph, FPassContext& frame) {
+        const auto& request = frame.request;
+        const auto& scene = request.scene;
+        if (scene.directionalLights.empty()) return {};
+        if (!dynamic_cast<FVulkanDevice*>(CurrentDevice())) {
+            if (!warnedGLSun_) std::cerr << "[Renderer] warning: deprecated OpenGL skips directional lights\n";
+            warnedGLSun_ = true;
+            return {};
+        }
+        const auto lights = PackRenderLights(scene);
+        if (lights.count - lights.points < static_cast<int>(scene.directionalLights.size()) && !warnedSunLimit_) {
+            std::cerr << "[Renderer] warning: truncating directional lights at the combined " << lights.Capacity << " light limit\n";
+            warnedSunLimit_ = true;
+        }
+        if (lights.requestedSunShadows > 1 && !warnedSunShadow_) {
+            std::cerr << "[Renderer] warning: only the first shadow-casting directional light casts shadows\n";
+            warnedSunShadow_ = true;
+        }
+        const int index = lights.shadowSun;
+        if (index < 0 || !request.features.shadows || request.quality.depthView || scene.visibleMeshIndices.empty()) return {};
+        FRHITextureDesc desc;
+        desc.width = desc.height = request.quality.shadowMapResolution;
+        desc.format = ERHIPixelFormat::Depth24;
+        desc.depthStencil = true;
+        const auto map = graph.CreateTexture(desc, "SunShadowDepth");
+        FRDGPassParameters depth;
+        depth.accesses.push_back({map, ERDGAccess::DepthWrite, ERHILoadOp::Clear, ERHIStoreOp::Store});
+        const auto direction = -lights.positions[index];
+        graph.AddPass("SunShadowDepth", &depth, ERDGPassFlags::None, [this,&frame,&graph,map,index,direction](FRHICommandList& commands) {
+            if (frame.RayShadowMask()) return;
+            const auto& scene = frame.request.scene;
+            const auto fit = FitSunShadow(scene, direction, frame.request.quality.shadowMapResolution);
+            auto& shadow = frame.shadow;
+            shadow.uSunShadowIndex = index;
+            shadow.uSunMatrix = fit.worldToClip;
+            shadow.uSunTexel = fit.texelSize;
+            shadow.uSunDepthScale = fit.depthScale;
+            shadow.uSunShadow = graph.GetTexture(map);
+            if (!rasterizer_.RenderShadowDepth(scene, meshCache_, *shadow.uSunShadow, &shadow.uSunMatrix,
+                    frame.generation, *CurrentDevice(), commands, &frame.diagnostic)) {
+                LogFailure(frame.diagnostic);
+                throw std::runtime_error("Directional shadow failed");
+            }
+        });
+        return map;
     }
     FRDGTextureHandle AddShadowDepthPass(FRDGBuilder& graph, FPassContext& frame) {
         const auto& request=frame.request; const auto& scene=request.scene;
@@ -259,31 +306,34 @@ private:
         });
     }
     FRDGTextureHandle AddShadowProjectionPass(FRDGBuilder& graph, FPassContext& frame,
-                                              const FSceneTextures& scene, FRDGTextureHandle cube) {
-        if (!cube.IsValid()) return {};
+                                              const FSceneTextures& scene, FRDGTextureHandle depth, bool sun) {
+        if (!depth.IsValid()) return {};
         FRHITextureDesc desc;
         desc.width=frame.request.internalWidth; desc.height=frame.request.internalHeight;
         // Five-tap PCF gives k/5, exactly representable as 51*k in R8 UNORM.
         desc.format=ERHIPixelFormat::R8; desc.renderTarget=true;
-        auto mask=graph.CreateTexture(desc,"ShadowMask");
+        auto mask=graph.CreateTexture(desc,sun ? "SunShadowMask" : "ShadowMask");
         auto params=LightingInputs(scene);
-        params.accesses.push_back({cube,ERDGAccess::Read});
+        params.accesses.push_back({depth,ERDGAccess::Read});
         params.accesses.push_back({mask,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
-        graph.AddPass("ShadowProjection",&params,ERDGPassFlags::None,[this,&frame,&graph,mask](FRHICommandList& commands) {
+        graph.AddPass(sun ? "SunShadowProjection" : "ShadowProjection",&params,ERDGPassFlags::None,[this,&frame,&graph,mask,sun](FRHICommandList& commands) {
             if (frame.RayShadowMask()) return;
-            RunLightingStage(frame, commands, ERasterLightingStage::ShadowProjection, *graph.GetTexture(mask));
+            RunLightingStage(frame, commands, sun ? ERasterLightingStage::SunProjection : ERasterLightingStage::ShadowProjection, *graph.GetTexture(mask));
         });
         return mask;
     }
     void RenderLights(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene,
-                      FRDGTextureHandle cube) {
-        const auto mask = AddShadowProjectionPass(graph, frame, scene, cube);
+                      FRDGTextureHandle cube, FRDGTextureHandle sun) {
+        const auto mask = AddShadowProjectionPass(graph, frame, scene, cube, false);
+        const auto sunMask = AddShadowProjectionPass(graph, frame, scene, sun, true);
         auto params = LightingInputs(scene);
         if (cube.IsValid()) params.accesses.push_back({cube, ERDGAccess::Read});
+        if (sunMask.IsValid()) params.accesses.push_back({sunMask, ERDGAccess::Read});
         if (mask.IsValid()) params.accesses.push_back({mask, ERDGAccess::Read});
         params.accesses.push_back({scene.SceneColorHDR, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
-        graph.AddPass("LightPass", &params, ERDGPassFlags::None, [this, &frame, &graph, scene, mask](FRHICommandList& commands) {
+        graph.AddPass("LightPass", &params, ERDGPassFlags::None, [this, &frame, &graph, scene, mask, sunMask](FRHICommandList& commands) {
             auto* visibility = frame.RayShadowMask();
+            frame.shadow.uSunShadow = !visibility && sunMask.IsValid() ? graph.GetTexture(sunMask) : nullptr;
             if (!visibility && mask.IsValid()) visibility = graph.GetTexture(mask);
             RunLightingStage(frame, commands, ERasterLightingStage::Direct,
                              *graph.GetTexture(scene.SceneColorHDR), visibility);
@@ -385,8 +435,9 @@ private:
             // Ray visibility can skip this cube draw. Keep the fallback available
             // until the ray backend and reconstruction have completed this frame.
             const auto cube = AddShadowDepthPass(graph, frame);
+            const auto sun = AddSunDepthPass(graph, frame);
             RenderDiffuseIndirect(graph, frame, scene);
-            RenderLights(graph, frame, scene, cube);
+            RenderLights(graph, frame, scene, cube, sun);
             if (std::find(request.passPlan.begin(), request.passPlan.end(), ERenderPass::Reflections) != request.passPlan.end())
                 RenderReflections(graph, frame, scene);
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
@@ -410,6 +461,7 @@ private:
             gbuffer_.Release();
             FRDGBuilder graph(*CurrentDevice(),pool_,frame.generation);
             auto shadow=AddShadowDepthPass(graph,frame);
+            auto sun=AddSunDepthPass(graph,frame);
             FRHITextureDesc color; color.width=request.internalWidth; color.height=request.internalHeight; color.format=ERHIPixelFormat::RGBA16F; color.renderTarget=true;
             color.minFilter=ERHITextureFilter::Linear; color.magFilter=ERHITextureFilter::Linear;
             FRHITextureDesc depthDesc; depthDesc.width=request.internalWidth; depthDesc.height=request.internalHeight; depthDesc.format=ERHIPixelFormat::Depth24; depthDesc.depthStencil=true;
@@ -427,6 +479,7 @@ private:
             base.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
             // Translucent surfaces use depth writes after the opaque equal-depth phase.
             base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
+            if (sun.IsValid()) base.accesses.push_back({sun,ERDGAccess::Read});
             if (shadow.IsValid()) base.accesses.push_back({shadow,ERDGAccess::Read});
             debug=background;
             auto* f=&frame; auto* g=&graph;

@@ -36,12 +36,17 @@ static std::vector<ERHIPixelFormat> GBufferFormats()
     return formats;
 }
 static void AppendShadowFields(std::vector<FShaderParameterField>& f, std::size_t base) {
- using P=FPointShadowParameters;
+ using P=FShadowParameters;
  f.push_back({"uShadowCube",base+offsetof(P,uShadowCube),EShaderParameterType::Texture});
  f.push_back({"uShadowLightPosition",base+offsetof(P,uShadowLightPosition),EShaderParameterType::Vec3});
  f.push_back({"uShadowNear",base+offsetof(P,uShadowNear),EShaderParameterType::Float});
  f.push_back({"uShadowFar",base+offsetof(P,uShadowFar),EShaderParameterType::Float});
  f.push_back({"uShadowTexel",base+offsetof(P,uShadowTexel),EShaderParameterType::Float});
+ f.push_back({"uSunShadow",base+offsetof(P,uSunShadow),EShaderParameterType::Texture,1,true});
+ f.push_back({"uSunMatrix",base+offsetof(P,uSunMatrix),EShaderParameterType::Mat4,1,true});
+ f.push_back({"uSunTexel",base+offsetof(P,uSunTexel),EShaderParameterType::Float,1,true});
+ f.push_back({"uSunDepthScale",base+offsetof(P,uSunDepthScale),EShaderParameterType::Float,1,true});
+ f.push_back({"uSunShadowIndex",base+offsetof(P,uSunShadowIndex),EShaderParameterType::Int,1,true});
  f.push_back({"uShadowLightIndex",base+offsetof(P,uShadowLightIndex),EShaderParameterType::Int});
 }
 FRHIGraphicsPipelineDesc FPointShadowShader::Description() {
@@ -114,6 +119,8 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uSkyZenith",offsetof(P,uSkyZenith),EShaderParameterType::Vec3},
     {"uSkyExponent",offsetof(P,uSkyExponent),EShaderParameterType::Float},
     {"uAmbientStrength",offsetof(P,uAmbientStrength),EShaderParameterType::Float},
+    {"uDirectionalLightCount",offsetof(P,uDirectionalLightCount),EShaderParameterType::Int,1,true},
+    {"uProjectSun",offsetof(P,uProjectSun),EShaderParameterType::Int,1,true},
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},
     {"uPointLightSources",offsetof(P,uPointLightSources),EShaderParameterType::Vec3Array,16},
@@ -237,6 +244,7 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  auto f=FBaseShader::Fields();
  for(auto& e:f) e.offset+=offsetof(FParameters,base);
  f.push_back({"uShadingModel",offsetof(FParameters,uShadingModel),EShaderParameterType::Int});
+ f.push_back({"uDirectionalLightCount",offsetof(FParameters,uDirectionalLightCount),EShaderParameterType::Int,1,true});
  f.push_back({"uPointLightCount",offsetof(FParameters,uPointLightCount),EShaderParameterType::Int});
  f.push_back({"uPointLightPositions",offsetof(FParameters,uPointLightPositions),EShaderParameterType::Vec3Array,16});
  f.push_back({"uPointLightSources",offsetof(FParameters,uPointLightSources),EShaderParameterType::Vec3Array,16});

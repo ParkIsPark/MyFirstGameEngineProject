@@ -237,15 +237,12 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     set("uGIStrength", in.quality.giStrength); set("uReflectionStrength", in.quality.reflStrength);
     set("uShadowSamples", std::clamp(in.quality.shadowSamples, 1, 16));
     set("uShadowSoftness", std::max(in.quality.shadowSoftness, 0.0f));
-    const int count = std::min<int>(16, static_cast<int>(in.scene->pointLights.size()));
-    set("uLightCount", count);
-    std::array<glm::vec3, 16> positions{}, sources{};
-    for (int i = 0; i < count; ++i) {
-        positions[i] = in.scene->pointLights[i].worldPosition;
-        sources[i] = in.scene->pointLights[i].sourceIntensity;
-    }
-    commands->SetUniformArray(shader->UniformLocation("uLightPositions"), positions.data(), 16);
-    commands->SetUniformArray(shader->UniformLocation("uLightSources"), sources.data(), 16);
+    const auto lights = PackRenderLights(*in.scene);
+    set("uLightCount", lights.count);
+    set("uPointLightCount", lights.points);
+    set("uSunShadowIndex", lights.shadowSun);
+    commands->SetUniformArray(shader->UniformLocation("uLightPositions"), lights.positions.data(), lights.Capacity);
+    commands->SetUniformArray(shader->UniformLocation("uLightSources"), lights.sources.data(), lights.Capacity);
     if (!commands->Dispatch((static_cast<unsigned>(in.width) + 7) / 8,
                             (static_cast<unsigned>(in.height) + 7) / 8, 1)) {
         if (diagnostic) *diagnostic = commands->ComputeDiagnostic();

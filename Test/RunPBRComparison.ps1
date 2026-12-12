@@ -24,7 +24,39 @@ try {
         throw "GL PBR fallback failed. See $gl/capture.log"
     }
     Write-Host 'OpenGL PBR fallback PASS'
+    $glSun = Join-Path $evidence 'P4-gl'
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & .\bin\Test.exe --rhi=gl --ray-scene-capture --config=sun-phong --frames=3 "--output-dir=$glSun" *> "$glSun.log"
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $saved }
+    $output = Get-Content -LiteralPath "$glSun.log" -Raw
+    if ($code -ne 0 -or [regex]::Matches($output, 'deprecated OpenGL skips directional lights').Count -ne 1) {
+        throw "OpenGL sun warning check failed. See $glSun.log"
+    }
+    Write-Host 'OpenGL directional light warning PASS'
     foreach ($device in 'NVIDIA','AMD') {
+        foreach ($mode in 'phong','pbr') {
+            $name = "P4-$device-$mode"
+            $candidate = Join-Path $evidence $name
+            $log = "$candidate.log"
+            $saved = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & .\bin\Test.exe --rhi=vulkan --ray-scene-capture "--config=sun-$mode" "--device=$device" "--output-dir=$candidate" *> $log
+                $code = $LASTEXITCODE
+            } finally { $ErrorActionPreference = $saved }
+            $output = Get-Content -LiteralPath $log -Raw
+            if ($code -eq 0 -and $output -match '(?m)^SKIP:') { Write-Host "$name SKIP"; continue }
+            if ($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
+                $output -notmatch '\[Ray capture\] PASS validation=0' -or
+                $output -notmatch '\[Sun\] mean=' -or
+                [regex]::Matches($output, 'only the first shadow-casting directional light').Count -ne 1) {
+                throw "$name directional light check failed. See $log"
+            }
+            Write-Host "$name PASS"
+        }
         foreach ($sky in 'gradient','hdri') {
             $hdr = [int]($sky -eq 'hdri')
             foreach ($rt in 'off','on') {

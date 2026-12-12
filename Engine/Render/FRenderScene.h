@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -109,6 +110,13 @@ struct FRenderPointLight
     glm::vec3 sourceIntensity = glm::vec3(1.0f);
 };
 
+struct FRenderDirectionalLight
+{
+    glm::vec3 direction = glm::vec3(0, 0, -1);
+    glm::vec3 sourceIntensity = glm::vec3(1.0f);
+    bool castShadows = true;
+};
+
 struct FRenderEnvironment
 {
     std::string skyPath;
@@ -130,10 +138,31 @@ struct FRenderScene
     // Dense scalar-only material table. Identity N is stored at index N-1.
     std::vector<FResolvedRenderMaterial> materialsByIdentity;
     std::vector<FRenderPointLight> pointLights;
+    std::vector<FRenderDirectionalLight> directionalLights;
     bool usesDefaultPointLight = false;
     FRenderEnvironment environment;
     bool showGrid = false;
 };
+
+// Point slots stay first, followed by surface-to-sun directions. Both
+// Vulkan lighting paths and the ray backend use the same ordering and cap.
+struct FRenderLightList
+{
+    static constexpr int Capacity = 16;
+    std::array<glm::vec3, Capacity> positions{}, sources{};
+    int points = 0, count = 0;
+    int shadowSun = -1;
+    int requestedSunShadows = 0;
+};
+FRenderLightList PackRenderLights(const FRenderScene& scene);
+
+struct FSunShadowFit
+{
+    glm::mat4 worldToClip{1.0f}; // Vulkan depth [0,1], XY [-1,1]
+    float texelSize = 0;
+    float depthScale = 0;
+};
+FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int resolution);
 
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr, int shadingModel = 2);
 FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel);

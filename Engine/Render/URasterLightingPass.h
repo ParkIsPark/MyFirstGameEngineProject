@@ -15,8 +15,8 @@ struct FRayEffectOutputs;
 class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
-struct FPointShadowParameters;
-enum class ERasterLightingStage { Indirect = 1, Direct, ShadowProjection = 4 };
+struct FShadowParameters;
+enum class ERasterLightingStage { Indirect = 1, Direct, ShadowProjection = 4, SunProjection };
 
 struct FRasterLightingPassStats
 {
@@ -48,7 +48,7 @@ public:
     bool Render(const FRenderScene& scene, const FRenderQuality& quality,
                 const UHardwareGBuffer& gbuffer, FRHITexture& target,
                 FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
-                std::string* diagnostic = nullptr, const FPointShadowParameters* shadow = nullptr,
+                std::string* diagnostic = nullptr, const FShadowParameters* shadow = nullptr,
                 FRHITexture* shadowMask = nullptr, FRHITexture* giRadiance = nullptr,
                 bool hasRayReflections = false);
     bool RenderReflections(const UHardwareGBuffer& gbuffer, FRHITexture& target,

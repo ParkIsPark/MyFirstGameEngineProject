@@ -13,7 +13,7 @@ layout(std140) uniform RayUniforms {
     int uInstanceCount,uGISamples,uGIBounces,uShadowSamples,uPrimaryOpticsBase,uPrimaryMaterialCount,uFrameIndex;
     float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent,uAmbientStrength;
     vec3 uEye,uEnvironmentTint,uSkyHorizon,uSkyZenith;
-    int uLightCount;
+    int uLightCount, uPointLightCount, uSunShadowIndex;
     vec3 uLightPositions[16],uLightSources[16];
 };
 layout(local_size_x=8,local_size_y=8,local_size_z=1)in;
@@ -105,11 +105,16 @@ vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface
 #else
     vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
 #endif
-    for (int i = 0; i < min(uLightCount, MAX_LIGHTS); ++i)
-    {
+    for (int i = 0; i < min(uPointLightCount, MAX_LIGHTS); ++i) {
         vec3 diffuse, specular;
         evaluatePointLight(position, normal, view, surface,
-                                uLightPositions[i], uLightSources[i], true, diffuse, specular);
+                           uLightPositions[i], uLightSources[i], true, diffuse, specular);
+        radiance += diffuse + specular;
+    }
+    for (int i = uPointLightCount; i < min(uLightCount, MAX_LIGHTS); ++i) {
+        vec3 diffuse, specular;
+        evaluateDirectionalLight(normal, view, surface,
+                                 uLightPositions[i], uLightSources[i], true, diffuse, specular);
         radiance += diffuse + specular;
     }
     return radiance;
@@ -131,13 +136,61 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
 float fres(float c,float a,float b){float r=(a-b)/(a+b),f=r*r,q=1.-clamp(c,0.,1.);return f+(1.-f)*q*q*q*q*q;}vec3 beer(vec3 c,float refd,float d){vec3 s=-log(clamp(c,vec3(.0001),vec3(1)))/max(refd,.0001);return exp(-s*max(d,0.));}int findIns(uint id){for(int i=0;i<uInstanceCount;++i)if(iid(i).x==id)return i;return -1;}
 vec3 glassRay(vec3 p,vec3 I,vec3 n,float ep,uvec2 ids,vec4 p0,vec4 p1,vec3 reflected){vec3 en=dot(I,n)<0.?n:-n;float F=fres(dot(-I,en),1.,p1.x);vec3 insideDirection=refract(I,en,1./max(p1.x,1.));if(dot(insideDirection,insideDirection)<1e-8)return reflected;int ins=findIns(ids.x);if(ins<0||!iclosed(ins))return reflected;insideDirection=normalize(insideDirection);vec3 insideOrigin=p-en*ep;float insideDistance=0.;for(int internalBounce=0;internalBounce<4;++internalBounce){float xt=1e20;int tr;vec2 ba;if(!blas(ins,insideOrigin,insideDirection,ep,0u,0u,xt,tr,ba)||mid(ins,tr)!=ids.y)return reflected;insideDistance+=xt;vec3 xn0=hitNormal(ins,tr,ba);vec3 hp=insideOrigin+insideDirection*xt,exitNormal=dot(insideDirection,xn0)<0.?xn0:-xn0;vec3 outd=refract(insideDirection,exitNormal,max(p1.x,1.));if(dot(outd,outd)>=1e-8){vec3 transmitted=shadeRay(hp-exitNormal*ep,normalize(outd),ep,ids.x,ids.y);return F*reflected+(1.-F)*beer(p0.rgb,p1.y,insideDistance)*transmitted;}insideDirection=normalize(reflect(insideDirection,exitNormal));insideOrigin=hp+insideDirection*ep;}return reflected;}
 vec3 shadowT(vec3 ro,vec3 rd,float ep,float dst,uint oo,uint om){vec3 throughput=vec3(1);bool crossed=false;vec3 origin=ro;float remain=dst;for(int step=0;step<12;++step){if(remain<=ep)return throughput;float ht;int hi,tr;vec2 ba;if(!trace(origin,rd,ep,remain-ep,oo,om,ht,hi,tr,ba))return throughput;int m=mi(hi,tr);vec4 q0=so(m,0),q1=so(m,1);if(q1.z<.5)return vec3(0);if(q1.w<.5){float advance=ht+ep;origin+=rd*advance;remain-=advance;oo=0u;om=0u;continue;}if(crossed||!iclosed(hi))return vec3(0);vec3 hp=origin+rd*ht;float xt=remain-ht;int xtr;vec2 xb;if(!blas(hi,hp+rd*ep,rd,ep,0u,0u,xt,xtr,xb)||mid(hi,xtr)!=mid(hi,tr))return vec3(0);throughput*=(1.-fres(abs(dot(-rd,hitNormal(hi,tr,ba))),1.,q1.x))*beer(q0.rgb,q1.y,xt);float advance=ht+ep+xt;origin+=rd*advance;remain-=advance;oo=0u;om=0u;crossed=true;}return vec3(0);}
+vec3 lightVisibility(vec3 org, vec3 d, float ep, float dst, uvec2 ids, vec2 fc, int l)
+{
+    vec3 t, b;
+    basis(d, t, b);
+    vec3 visible = vec3(0);
+    for (int s = 0; s < 16; ++s) {
+        if (s >= uShadowSamples) break;
+        vec2 seed = fc + vec2(float(l)*37.17+float(s)*11.73, float(l)*19.31+float(s)*7.91);
+        float a = h(seed), q = h(seed.yx + vec2(13.1,29.7));
+        vec3 jd = normalize(d + (t*cos(6.2831853*q) + b*sin(6.2831853*q))*uShadowSoftness*sqrt(a));
+        visible += shadowT(org, jd, ep, dst, ids.x, ids.y);
+    }
+    return visible / float(uShadowSamples);
+}
+
 void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(px,uOutputSize)))return;vec2 uv=(vec2(px)+vec2(.5))/vec2(uOutputSize);vec2 fc=vec2(float(px.x)+.5,float(uOutputSize.y-px.y)-.5);if((uDoShadows != 0))imageStore(oShadowMask,px,vec4(0,0,0,1));if((uDoGI != 0))imageStore(oGIRadiance,px,vec4(0));if((uDoReflections != 0)||(uDoTranslucency != 0))imageStore(oOpticalContribution,px,vec4(0,0,0,1));vec4 pc=textureLod(uPositionCoverage,uv,0.0);if(pc.a<=.5)return;vec3 p=pc.xyz;vec4 shadingNormal=textureLod(uShadingNormal,uv,0.0), geometricNormal=textureLod(uGeometricNormal,uv,0.0);
 vec3 sn=normalize(shadingNormal.xyz),gn=normalize(geometricNormal.xyz);
 vec4 baseColorRoughness=textureLod(uBaseColorRoughness,uv,0.0);
 LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,textureLod(uMaterialProperties,uv,0.0).r,
                                  baseColorRoughness.a,geometricNormal.a,shadingNormal.a);
 uvec2 ids=textureLod(uIdentity,uv,0.0).rg;float ep=.0015+.001*length(p-uEye);vec3 org=p+gn*ep;
-if((uDoShadows != 0)){vec3 unshadowed=vec3(0),shadowed=vec3(0),v=normalize(uEye-p);for(int l=0;l<MAX_LIGHTS;++l){if(l>=uLightCount)break;vec3 to=uLightPositions[l]-p;float dst=length(to);if(dst<=1e-5)continue;vec3 df,ss;evaluatePointLight(p,sn,v,primary,uLightPositions[l],uLightSources[l],true,df,ss);vec3 contribution=df+ss;unshadowed+=contribution;vec3 d=to/dst,t,b;basis(d,t,b);vec3 visible=vec3(0);for(int s=0;s<16;++s){if(s>=uShadowSamples)break;vec2 seed=fc+vec2(float(l)*37.17+float(s)*11.73,float(l)*19.31+float(s)*7.91);float a=h(seed),q=h(seed.yx+vec2(13.1,29.7));vec3 jd=normalize(d+(t*cos(6.2831853*q)+b*sin(6.2831853*q))*uShadowSoftness*sqrt(a));visible+=shadowT(org,jd,ep,dst,ids.x,ids.y);}shadowed+=contribution*(visible/float(uShadowSamples));}vec3 ratio=vec3(1);if(unshadowed.r!=0.)ratio.r=shadowed.r/max(unshadowed.r,1e-5);if(unshadowed.g!=0.)ratio.g=shadowed.g/max(unshadowed.g,1e-5);if(unshadowed.b!=0.)ratio.b=shadowed.b/max(unshadowed.b,1e-5);imageStore(oShadowMask,px,vec4(clamp(ratio,vec3(0),vec3(1)),1));}
+if (uDoShadows != 0) {
+    vec3 unshadowed = vec3(0), shadowed = vec3(0), v = normalize(uEye - p);
+    // Keep point arithmetic in its own loop. Merging the point and sun
+    // branches changes rounding in the legacy ray visibility references.
+    for (int l = 0; l < MAX_LIGHTS; ++l) {
+        if (l >= uPointLightCount) break;
+        vec3 to = uLightPositions[l] - p;
+        float dst = length(to);
+        if (dst <= 1e-5) continue;
+        vec3 df, ss;
+        evaluatePointLight(p, sn, v, primary, uLightPositions[l], uLightSources[l], true, df, ss);
+        vec3 contribution = df + ss;
+        unshadowed += contribution;
+        vec3 d = to / dst;
+        shadowed += contribution * lightVisibility(org, d, ep, dst, ids, fc, l);
+    }
+    for (int l = uPointLightCount; l < min(uLightCount, MAX_LIGHTS); ++l) {
+        vec3 d = uLightPositions[l], df, ss;
+        evaluateDirectionalLight(sn, v, primary, d, uLightSources[l], true, df, ss);
+        vec3 contribution = df + ss;
+        unshadowed += contribution;
+        if (l != uSunShadowIndex) {
+            shadowed += contribution;
+            continue;
+        }
+        // Use the same unbounded interval as secondary scene rays.
+        shadowed += contribution * lightVisibility(org, d, ep, 1e20, ids, fc, l);
+    }
+    vec3 ratio = vec3(1);
+    if (unshadowed.r != 0.) ratio.r = shadowed.r / max(unshadowed.r, 1e-5);
+    if (unshadowed.g != 0.) ratio.g = shadowed.g / max(unshadowed.g, 1e-5);
+    if (unshadowed.b != 0.) ratio.b = shadowed.b / max(unshadowed.b, 1e-5);
+    imageStore(oShadowMask, px, vec4(clamp(ratio, vec3(0), vec3(1)), 1));
+}
 // Each GI bounce receives indirect diffuse with its own AO in PBR mode.
 #if SHADING_PBR
 vec3 throughput = primary.ka;

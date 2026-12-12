@@ -3792,7 +3792,7 @@ public:
                 FRHITextureDesc desc; desc.width=desc.height=1; desc.format=format; desc.initialData=data;
                 auto mask=lightingDevice.CreateTexture(desc);
                 auto commands=lightingDevice.CreateCommandList();
-                FPointShadowParameters shadowParams; shadowParams.uShadowLightIndex=lightIndex;
+                FShadowParameters shadowParams; shadowParams.uShadowLightIndex=lightIndex;
                 auto hdr = TestHDRTarget(lightingDevice, 1, 1);
                 if (!ready || !mask || !commands || !hdr ||
                     !pass.Render(lights, controlledQuality, controlledGBuffer, *hdr, lightingDevice,
@@ -7913,9 +7913,10 @@ static int RunRaySceneCapture(int argc, char** argv) {
             frames=static_cast<int>(parsed);
         } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
     }
+    const bool sun = config == "sun-phong" || config == "sun-pbr";
     const bool grid = config == "pbr-off" || config == "pbr-on";
-    if((!grid && config!="deterministic" && config!="stochastic") || output.empty()) {
-        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on and --output-dir\n"); return 2;
+    if((!grid && !sun && config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan = RequestedVulkan();
@@ -7981,6 +7982,31 @@ static int RunRaySceneCapture(int argc, char** argv) {
             material.source=&normalFixture; material.runtimeRevision=normalFixture.RuntimeRevision();
             add(plane.get(), glm::vec3(0), material, 1);
             scene.pointLights = {{glm::vec3(0,1,-1),glm::vec3(3.f)}};
+        } else if (sun) {
+            scene.shadingModel = config == "sun-pbr" ? ERenderShadingModel::Pbr : ERenderShadingModel::Phong;
+            scene.camera.eye = {0,4.2f,6.f};
+            scene.camera.backward = glm::normalize(glm::vec3(0,3.6f,6.f));
+            scene.camera.up = glm::cross(scene.camera.backward, scene.camera.right);
+            scene.camera.left=-.06f; scene.camera.rightPlane=.06f;
+            scene.camera.bottom=-.045f; scene.camera.top=.045f;
+            auto place = [&](UMesh* mesh, glm::vec3 position, glm::vec3 color, float roughness) {
+                FResolvedRenderMaterial material;
+                material.baseColor = color; material.roughness = roughness;
+                add(mesh, position, material, unsigned(scene.meshes.size()+1));
+                auto& instance = scene.meshes.back();
+                instance.hasBounds = true;
+                instance.boundsMin = instance.boundsMax = mesh->vertices.front().position;
+                for (const auto& vertex : mesh->vertices) {
+                    instance.boundsMin = glm::min(instance.boundsMin, vertex.position);
+                    instance.boundsMax = glm::max(instance.boundsMax, vertex.position);
+                }
+            };
+            place(plane.get(), {0,0,0}, {.46f,.48f,.52f}, .85f);
+            place(cube.get(), {-1.8f,.8f,-1.6f}, {.7f,.19f,.08f}, .65f);
+            place(cube.get(), {1.15f,.8f,-1.6f}, {.17f,.32f,.7f}, .5f);
+            place(sphere.get(), {-1.6f,.65f,1.25f}, {.12f,.5f,.32f}, .35f);
+            place(sphere.get(), {.75f,.65f,1.2f}, {.88f,.54f,.13f}, .25f);
+            scene.directionalLights.push_back({glm::normalize(glm::vec3(.9f,-1.f,-.45f)), {1.35f,1.25f,1.1f}, true});
         } else if (grid) {
             scene.shadingModel = flat ? ERenderShadingModel::Flat : gouraud ? ERenderShadingModel::Gouraud : ERenderShadingModel::Pbr;
             scene.camera.left = -.052f; scene.camera.rightPlane = .052f;
@@ -8025,6 +8051,14 @@ static int RunRaySceneCapture(int argc, char** argv) {
             quality.features.rayTracing = config == "pbr-on";
             quality.features.rayTracedTranslucency = false;
             quality.shadowMapResolution = 512;
+            quality.shadowSoftness = 0.f;
+        }
+        if (sun) {
+            quality.shadingModel = config == "sun-pbr" ? 3 : 2;
+            quality.features.rayTracing = false;
+            quality.features.shadows = quality.features.rayTracedShadows = true;
+            quality.features.rayTracedReflections = quality.features.rayTracedTranslucency = false;
+            quality.ambientStrength = .45f;
             quality.shadowSoftness = 0.f;
         }
         if (greenUpPlane) { quality.ambientStrength=0.f; quality.features.shadows=false; }
@@ -8094,6 +8128,102 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("green-up plane PNG write failed");
                     std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
                 }
+                if (sun && app.VulkanDevice()) {
+                    const auto root = std::filesystem::u8path(output);
+                    const auto save = [&](const char* file, const std::vector<std::uint8_t>& rgba) {
+                        if (!stbi_write_png((root/file).string().c_str(),320,240,4,rgba.data(),320*4))
+                            throw std::runtime_error("sun PNG write failed");
+                    };
+                    save("raster.png", pixels);
+                    if (!stats.shadowDrawCalls) throw std::runtime_error("missing sun depth pass");
+                    frame.features.rayTracing = true;
+                    render();
+                    const auto ray = read();
+                    save("ray.png", ray);
+                    if (!renderer.Stats().rayDispatches || renderer.Stats().shadowDrawCalls != stats.shadowDrawCalls)
+                        throw std::runtime_error("sun did not use ray visibility");
+                    frame.scene.directionalLights.front().castShadows = false;
+                    render();
+                    const auto lit = read();
+                    frame.features.rayTracing = false;
+                    render();
+                    const auto unshadowed = read();
+                    int litPeak = 0;
+                    for (size_t i = 0; i < lit.size(); ++i)
+                        litPeak = std::max(litPeak, std::abs(int(lit[i])-unshadowed[i]));
+                    std::printf("[Sun] disabled peak=%d\n", litPeak);
+                    unsigned changed = 0, shadowed = 0;
+                    double errorSum = 0;
+                    for (size_t i = 0; i < ray.size(); i += 4) {
+                        int peak = 0;
+                        for (int c = 0; c < 3; ++c) {
+                            const int delta = std::abs(int(pixels[i+c])-ray[i+c]);
+                            errorSum += delta;
+                            peak = std::max(peak, delta);
+                        }
+                        if (peak > 8) ++changed;
+                        if (lit[i] > ray[i]+32 && lit[i] > pixels[i]+32) ++shadowed;
+                    }
+                    const double mean = errorSum / (320*240*3);
+                    std::printf("[Sun] mean=%.4f above8=%u common-shadow=%u\n", mean, changed, shadowed);
+                    if (litPeak > 1 || mean > 2.0 || changed > 320*240*0.03 || shadowed < 1000)
+                        throw std::runtime_error("directional shadow comparison failed");
+                    frame.scene.directionalLights.front().castShadows = true;
+                    frame.scene.directionalLights.push_back({glm::vec3(0,-1,0), glm::vec3(.25f), true});
+                    render();
+                    const auto two = read();
+                    frame.features.rayTracing = true;
+                    render();
+                    const auto twoRay = read();
+                    frame.scene.directionalLights.back().castShadows = false;
+                    render();
+                    if (twoRay == ray || twoRay != read()) throw std::runtime_error("second ray sun incorrectly shadowed");
+                    frame.features.rayTracing = false;
+                    render();
+                    if (two == pixels || read() != two) throw std::runtime_error("second sun did not light without shadowing");
+                    frame.scene.pointLights.push_back({glm::vec3(0,3,1), glm::vec3(5)});
+                    render();
+                    const auto mixed = read();
+                    if (mixed == two) throw std::runtime_error("point and sun do not coexist");
+                    frame.features.rayTracing = true;
+                    renderer.InjectNextRayReconstructionFailureForTesting();
+                    render();
+                    if (read() != mixed) throw std::runtime_error("same-frame fallback lost the cube or sun shadow");
+                    frame.features.rayTracing = false;
+                    frame.scene.directionalLights.front().castShadows = false;
+                    render();
+                    if (read() == mixed) throw std::runtime_error("point mask suppressed sun mask");
+
+                    // The sun faces away from the primary surface. Only a hit
+                    // on the large receiver behind the eye can return red.
+                    scene.meshes.clear();
+                    scene.visibleMeshIndices.clear();
+                    scene.camera = FRenderCamera{};
+                    scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
+                    scene.directionalLights = {{{0,0,1}, {1,0,0}, false}};
+                    FResolvedRenderMaterial white;
+                    white.roughness = 0.f;
+                    add(cube.get(), {0,0,-3}, white, 1);
+                    add(cube.get(), {0,0,2}, white, 2);
+                    scene.meshes[1].modelTransform = glm::scale(scene.meshes[1].modelTransform, glm::vec3(32,32,1));
+                    scene.meshes[1].rasterVisible = false;
+                    scene.visibleMeshIndices.resize(1);
+                    frame.scene = scene;
+                    frame.features.rayTracing = true;
+                    frame.features.shadows = frame.features.rayTracedShadows = false;
+                    frame.quality.giSamples = 4;
+                    frame.quality.ambientStrength = 0.f;
+                    for (bool mirror : {false, true}) {
+                        frame.features.rayTracedReflections = mirror;
+                        frame.features.rayTracedGI = !mirror;
+                        frame.scene.meshes[0].materialOverride->metallic = mirror ? 1.f : 0.f;
+                        render();
+                        const auto indirect = read();
+                        const size_t center = 4u * (120*320+160);
+                        if (indirect[center] < 100 || indirect[center+1] > 1)
+                            throw std::runtime_error(mirror ? "sun absent from reflection" : "sun absent from GI");
+                    }
+                }
                 if (grid && !app.VulkanDevice()) {
                     frame.scene.shadingModel = ERenderShadingModel::Phong;
                     for (auto& instance : frame.scene.meshes) instance.shadingModel = frame.scene.shadingModel;
@@ -8148,7 +8278,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if (greenUpRay) CheckGreenUpRayHit(frame, *cube, std::filesystem::u8path(output), render, read);
                 }
                 success = true;
-                std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)stats.rayDispatches,(unsigned long long)stats.reconstructionPasses,stats.temporalFrameIndex);
+                const auto captureStats = sun ? renderer.Stats() : stats;
+                std::printf("[Ray capture] dispatches=%llu reconstruction=%llu frame-index=%u\n",(unsigned long long)captureStats.rayDispatches,(unsigned long long)captureStats.reconstructionPasses,captureStats.temporalFrameIndex);
                 renderer.Shutdown();
             } catch(const std::exception& e) {error=e.what(); success=false;}
         });

@@ -279,6 +279,7 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
     };
     layout.bindings.clear(); std::string errors, warnings;
     for (const auto& field:fields) {
+        if (field.vulkanOnly) continue;
         const auto it=std::find_if(active.begin(),active.end(),[&](const Active& a){return a.name==field.name;});
         if (it==active.end()) {
             warnings+=std::string("inactive uniform: ")+field.name+"; ";

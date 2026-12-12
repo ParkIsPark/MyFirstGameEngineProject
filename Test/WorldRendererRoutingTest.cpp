@@ -21,6 +21,8 @@
 #include "ALight.h"
 #include "EnvironmentLightComponent.h"
 #include "PointLightComponent.h"
+#include "UDirectionalLightComponent.h"
+#include "FWorldSerializer.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
 #include "UWorld.h"
@@ -119,6 +121,53 @@ bool HasValidRenderRouting(const std::string& editor, const std::string& game)
     return draw != std::string::npos && beginUI != std::string::npos &&
         drawUI != std::string::npos && endUI != std::string::npos &&
         draw < beginUI && beginUI < drawUI && drawUI < endUI;
+}
+
+void CheckDirectionalLight()
+{
+    UWorld world;
+    auto* sun = new UDirectionalLightComponent({.25f,.5f,1.f}, glm::vec3(2.f));
+    auto* actor = new ALight(sun);
+    actor->SetActorRotation({-90.f,0,0});
+    actor->SetActorLocation({3,4,5});
+    sun->castShadows = false;
+    world.Spawn(actor);
+    const auto text = FWorldSerializer::Save(world);
+    Require(text.find("DirectionalLight") != std::string::npos, "missing directional type");
+    std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(text));
+    Require(loaded && FWorldSerializer::Save(*loaded) == text, "directional light round trip");
+    auto scene = ExtractRenderScene(*loaded, loaded->GetCamera());
+    Require(scene.pointLights.empty() && scene.directionalLights.size() == 1, "sun introduced a default point light");
+    const auto light = scene.directionalLights.front();
+    Require(!light.castShadows && Near(light.direction.y, -1) && Near(light.sourceIntensity.x, .5f) &&
+        Near(light.sourceIntensity.z, 2.f), "directional transform, source or shadow flag");
+    scene.directionalLights.push_back({{0,-1,0}, glm::vec3(1), true});
+    scene.directionalLights.push_back(scene.directionalLights.back());
+    auto list = PackRenderLights(scene);
+    Require(list.shadowSun == 1 && list.count == 3 && list.requestedSunShadows == 2, "first shadow-enabled sun");
+    scene.pointLights.resize(15);
+    list = PackRenderLights(scene);
+    Require(list.points == 15 && list.count == 16 && list.shadowSun == -1, "combined light cap");
+
+    scene.camera = FRenderCamera{};
+    FRenderMeshInstance caster;
+    caster.hasBounds = true;
+    caster.boundsMin = {-1,-1,-6}; caster.boundsMax = {1,1,-4};
+    scene.meshes.push_back(caster);
+    auto ground = caster;
+    ground.boundsMin = {-50,-1,-10}; ground.boundsMax = {50,-1,0};
+    scene.meshes.push_back(ground);
+    const auto fit = FitSunShadow(scene, {0,-1,0}, 1024);
+    for (int i = 0; i < 8; ++i) {
+        const auto clip = fit.worldToClip * glm::vec4(i&1 ? 1.f : -1.f, i&2 ? 1.f : -1.f, i&4 ? -4.f : -6.f, 1.f);
+        Require(std::abs(clip.x) < 1 && std::abs(clip.y) < 1 && clip.z > 0 && clip.z < 1, "sun caster outside map");
+    }
+    scene.camera.eye.x += .25f * fit.texelSize;
+    const auto shifted = FitSunShadow(scene, {0,-1,0}, 1024);
+    Require(fit.worldToClip == shifted.worldToClip, "subtexel movement changed the shadow projection");
+    scene.camera.eye.x += fit.texelSize;
+    const auto stepped = FitSunShadow(scene, {0,-1,0}, 1024);
+    Require(Near(std::abs(stepped.worldToClip[3].x-fit.worldToClip[3].x), 2.f/1024), "sun grid did not advance by one texel");
 }
 
 void CheckNormalRouteSourceIsolation()
@@ -810,6 +859,7 @@ void CheckRenderTargetGenerationAwareLifetime()
 
 int main()
 {
+    CheckDirectionalLight();
     CheckNormalRouteSourceIsolation();
     CheckDeprecatedOverrideFactoryIsExplicitAndLazy();
     CheckHiddenActorsAndDepthPlan();

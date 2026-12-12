@@ -94,6 +94,17 @@ vec3 pbrMirrorWeight(PbrMaterial material, float NoV)
 #define makeLightingMaterial pbrToPhong
 #endif
 
+void evaluateDirectionalLight(vec3 N, vec3 V, LightingMaterial material,
+                              vec3 L, vec3 incident, bool normalizedSpecular,
+                              out vec3 diffuse, out vec3 specular)
+{
+#if SHADING_PBR
+    CookTorranceBxDF(material, N, L, V, incident, diffuse, specular);
+#else
+    PhongBxDF(material, N, L, V, incident, normalizedSpecular, diffuse, specular);
+#endif
+}
+
 void evaluatePointLight(vec3 position, vec3 N, vec3 V, LightingMaterial material,
                         vec3 lightPosition, vec3 lightSource, bool normalizedSpecular,
                         out vec3 diffuse, out vec3 specular)
@@ -102,11 +113,7 @@ void evaluatePointLight(vec3 position, vec3 N, vec3 V, LightingMaterial material
     float distanceSquared = dot(toLight, toLight);
     vec3 L = distanceSquared > 1.0e-12 ? toLight * inversesqrt(distanceSquared) : vec3(0.0, 1.0, 0.0);
     vec3 incident = lightSource / max(distanceSquared, 0.01);
-#if SHADING_PBR
-    CookTorranceBxDF(material, N, L, V, incident, diffuse, specular);
-#else
-    PhongBxDF(material, N, L, V, incident, normalizedSpecular, diffuse, specular);
-#endif
+    evaluateDirectionalLight(N, V, material, L, incident, normalizedSpecular, diffuse, specular);
 }
 
 #endif

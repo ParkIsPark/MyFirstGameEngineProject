@@ -191,6 +191,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Light\PointLightComponent.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.cpp" />
     <!-- Engine: Physics -->
     <ClCompile Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Physics\USphereComponent.cpp" />
@@ -383,6 +384,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Light\LightComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Light\PointLightComponent.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.h" />
     <!-- Engine: Physics headers -->
     <ClInclude Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Physics\UShapeComponent.h" />
@@ -439,6 +441,7 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\DirectionalShadow.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

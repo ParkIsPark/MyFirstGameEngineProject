@@ -221,6 +221,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Light\PointLightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.cpp"><Filter>Engine\Light</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.cpp"><Filter>Engine\Physics</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Physics\USphereComponent.cpp"><Filter>Engine\Physics</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Physics\UBoxComponent.cpp"><Filter>Engine\Physics</Filter></ClCompile>
@@ -360,6 +361,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.h"><Filter>Engine\Light</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Light\LightComponent.h"><Filter>Engine\Light</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Light\PointLightComponent.h"><Filter>Engine\Light</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.h"><Filter>Engine\Light</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.h"><Filter>Engine\Physics</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Physics\UShapeComponent.h"><Filter>Engine\Physics</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Physics\USphereComponent.h"><Filter>Engine\Physics</Filter></ClInclude>
@@ -411,6 +413,7 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\DirectionalShadow.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

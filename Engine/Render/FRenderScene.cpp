@@ -9,6 +9,7 @@
 #include "EnvironmentLightComponent.h"
 #include "Material.h"
 #include "PointLightComponent.h"
+#include "UDirectionalLightComponent.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
 #include "UScene.h"
@@ -77,6 +78,89 @@ void UpdateBounds(FRenderMeshInstance& instance)
         instance.boundsMax = glm::max(instance.boundsMax, vertex.position);
     }
 }
+}
+
+FRenderLightList PackRenderLights(const FRenderScene& scene)
+{
+    FRenderLightList list;
+    for (const auto& point : scene.pointLights) {
+        if (list.count == list.Capacity) break;
+        list.positions[list.count] = point.worldPosition;
+        list.sources[list.count++] = point.sourceIntensity;
+    }
+    list.points = list.count;
+    for (const auto& sun : scene.directionalLights) {
+        if (list.count == list.Capacity) break;
+        if (sun.castShadows) {
+            if (list.shadowSun < 0) list.shadowSun = list.count;
+            ++list.requestedSunShadows;
+        }
+        list.positions[list.count] = -sun.direction;
+        list.sources[list.count++] = sun.sourceIntensity;
+    }
+    return list;
+}
+
+FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int resolution)
+{
+    const auto& camera = scene.camera;
+    const float nearZ = camera.nearDistance > 0 ? camera.nearDistance : 0.1f;
+    const auto axis = std::abs(direction.y) < 0.99f ? glm::vec3(0,1,0) : glm::vec3(0,0,1);
+    const auto right = glm::normalize(glm::cross(direction, axis));
+    const auto up = glm::cross(right, direction);
+    const auto basis = glm::transpose(glm::mat3(right, up, direction));
+    // Intersect the projected receiver bounds with the camera frustum's
+    // footprint. Keep depth from *all* casters, including off-camera ones.
+    glm::vec3 lo(1.e30f), hi(-1.e30f);
+    float farZ = nearZ;
+    bool missingBounds = false;
+    for (const auto& mesh : scene.meshes) {
+        if (!mesh.hasBounds) { missingBounds = true; continue; }
+        for (int i = 0; i < 8; ++i) {
+            const glm::vec3 local(i&1 ? mesh.boundsMax.x : mesh.boundsMin.x,
+                                  i&2 ? mesh.boundsMax.y : mesh.boundsMin.y,
+                                  i&4 ? mesh.boundsMax.z : mesh.boundsMin.z);
+            const glm::vec3 world(mesh.modelTransform * glm::vec4(local, 1));
+            const auto p = basis * world;
+            lo.z = std::min(lo.z, p.z);
+            hi.z = std::max(hi.z, p.z);
+            if (mesh.rasterVisible) {
+                lo = glm::min(lo, p);
+                hi = glm::max(hi, p);
+                farZ = std::max(farZ, glm::dot(camera.eye - world, camera.backward));
+            }
+        }
+    }
+    farZ = missingBounds ? 1000.f : std::min(1000.f, std::ceil(farZ));
+    glm::vec3 fmin(1.e30f), fmax(-1.e30f);
+    for (int i = 0; i < 8; ++i) {
+        const float z = i&4 ? farZ : nearZ;
+        const auto offset = camera.right * (i&1 ? camera.rightPlane : camera.left) +
+                            camera.up * (i&2 ? camera.top : camera.bottom);
+        const auto corner = basis * (camera.eye - camera.backward * z + offset * (z / nearZ));
+        fmin = glm::min(fmin, corner);
+        fmax = glm::max(fmax, corner);
+    }
+    if (missingBounds || lo.x > hi.x) {
+        lo = glm::min(lo, fmin);
+        hi = glm::max(hi, fmax);
+    } else {
+        lo.x = std::max(lo.x, fmin.x); lo.y = std::max(lo.y, fmin.y);
+        hi.x = std::min(hi.x, fmax.x); hi.y = std::min(hi.y, fmax.y);
+    }
+    // Quantize the extent independently of the center. Leave two texels
+    // around the footprint for rounding, receiver offset and the PCF taps.
+    const float extent = std::max(0.125f, std::ceil(std::max(hi.x-lo.x, hi.y-lo.y) * 8.f) / 8.f);
+    FSunShadowFit fit;
+    fit.texelSize = extent / float(std::max(resolution - 4, 1));
+    const float scale = 2.f / (resolution * fit.texelSize);
+    const auto center = glm::floor(glm::vec2(lo + hi) * (0.5f / fit.texelSize) + 0.5f) * fit.texelSize;
+    fit.depthScale = 1.f / (hi.z - lo.z + 2.f);
+    fit.worldToClip = glm::mat4(basis);
+    for (int i = 0; i < 3; ++i)
+        fit.worldToClip[i] *= glm::vec4(scale, scale, fit.depthScale, 1);
+    fit.worldToClip[3] = glm::vec4(-center * scale, (1.f - lo.z) * fit.depthScale, 1);
+    return fit;
 }
 
 glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection)
@@ -223,7 +307,11 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
         if (viewOptions && viewOptions->hiddenActors.count(actor)) continue;
         const ALight* light = dynamic_cast<const ALight*>(actor);
         if (!light || !light->lightComp) continue;
-        if (const auto* point = dynamic_cast<const PointLightComponent*>(light->lightComp))
+        if (const auto* sun = dynamic_cast<const UDirectionalLightComponent*>(light->lightComp))
+        {
+            result.directionalLights.push_back({sun->Direction(), sun->LightColor * sun->LightIntensity, sun->castShadows});
+        }
+        else if (const auto* point = dynamic_cast<const PointLightComponent*>(light->lightComp))
         {
             FRenderPointLight renderLight;
             renderLight.worldPosition = point->GetWorldLocation();
@@ -258,7 +346,7 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
     // Preserve the existing Editor/Game Hybrid fallback. The transitional CPU
     // raster executor retains its historical (-4,4,-3) internal default until
     // hardware raster lighting replaces it in Task 8.
-    if (result.pointLights.empty())
+    if (result.pointLights.empty() && result.directionalLights.empty())
     {
         result.usesDefaultPointLight = true;
         FRenderPointLight renderLight;
