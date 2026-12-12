@@ -11,7 +11,7 @@
 
 ## 1. 하드웨어 테셀레이션 + displacement (결정)
 
-- **패스 순서는 그대로**(`FSceneRenderer.cpp:325-339`: ShadowDepth → DepthPrePass → BasePass → RasterLighting → RayEffects → Composite → EditorGrid → Present).
+- **패스 순서는 그대로**(`FSceneRenderer.cpp:325-339`: ShadowDepth → DepthPrePass → BasePass → RasterLighting → RayEffects → Composite → EditorGrid → Present). 테셀레이션은 ShadowDepth·DepthPrePass·BasePass 안에서만 바뀌므로 [계획 10](15-unreal-lighting-order.md)(조명 단계, Composite 제거)과 [계획 9](14-postprocess-chain.md)(Present 자리를 `AddPostProcessingPasses`로)와 독립이다.
 - ShadowDepth·DepthPrePass·BasePass 파이프라인에 **테셀 변형**을 더한다(`UHardwareRasterizer.cpp:282-294`). 드로우 명령에 테셀 플래그(`FMeshDrawCommand.h:27-36`).
 - 세 패스는 **같은 TCS/TES**를 쓰고 `gl_Position`을 `invariant`로 둔다. 그래야 PrePass 깊이와 BasePass equal depth가 어긋나지 않는다.
 - **레벨**: 모서리 두 끝점을 화면에 투영한 길이 ÷ 목표 픽셀(8px). 같은 모서리는 이웃 패치에서도 같은 값이 나와 균열이 안 생긴다. inner = 바깥 레벨의 최댓값. 화면 밖·뒷면 패치는 0(버림). `fractional_even_spacing`. 그림자 패스는 그 광원 뷰 기준으로 레벨을 구한다.
@@ -37,7 +37,7 @@
 
 ## 4. 포워드 반투명 패스 (결정)
 
-- Composite 뒤·EditorGrid 앞에 둔다. 뒤→앞 정렬(지금 정렬 위치 `UHardwareRasterizer.cpp:109-110`), FS에서 Phong을 직접 계산하고 알파 블렌드, 깊이는 테스트만 하고 쓰지 않는다.
+- 불투명 조명이 끝난 HDR SceneColor 위, EditorGrid·포스트프로세스 앞에 둔다. 지금 그래프에서는 Composite 뒤, [계획 10](15-unreal-lighting-order.md) 뒤에는 RenderReflections 뒤(언리얼처럼 반사 다음 반투명). 뒤→앞 정렬(지금 정렬 위치 `UHardwareRasterizer.cpp:109-110`), FS에서 Phong을 직접 계산하고 알파 블렌드, 깊이는 테스트만 하고 쓰지 않는다.
 - RT clear glass 머티리얼은 기존 G-buffer 경로를 유지한다.
 - `docs/rendering/hardware-raster-ray-effects.md:169-170`의 "Masked/general alpha blending … out of scope" 문장을 갱신한다.
 
