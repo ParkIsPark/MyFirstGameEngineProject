@@ -132,27 +132,34 @@ this suite, use `Test/RunPBRComparison.ps1 -RecordVulkanReferences`.
 Add a Directional Light and rotate it to aim its local -Z axis. Translation
 does not affect illumination. Color times Intensity is incident radiance
 without distance falloff. Use the existing Exposure EV control. The deprecated
-OpenGL path skips suns with a warning.
+OpenGL path skips suns with a warning. With no authored point light, GL
+and the legacy CPU paths keep their respective fallback point lights.
 
 Vulkan packs point lights first, then directional lights, up to 16 total.
 The first sun with Cast Shadows checked receives a single orthographic map.
-Its XY bounds cover the overlapping camera and visible receiver footprints
-in light space. Including all caster depths preserves shadows from outside
-the view. The quantized extent and texel-aligned center stabilize translation.
-Large depth ranges can reduce resolution because there are no cascades.
+The slice extends to the farthest visible receiver corner's distance from
+the eye rounded up to a power of two, capped at the camera far plane.
+A bounding sphere of that slice fixes the XY extent for a given slice and
+frustum, independent of camera orientation. The center snaps to whole
+texels. Crossing a distance band changes the resolution. Large slices
+can produce coarser edges because there are no cascades. Depth includes
+all bounded casters, even those outside the view. Empty meshes are skipped.
 
 Deferred lighting projects each depth map into its own R8 mask before the
 additive LightPass. Flat and Gouraud sample depth directly. A valid ray mask
 replaces both projections. Ray visibility uses the weighted direct-light sum,
 including the contribution from unshadowed suns. Secondary hits use the
-same incident radiance as primary shading.
+same incident radiance as primary shading. GI and reflection hits trace
+a shadow ray toward the selected sun when shadows are enabled, using the
+same material transmittance rules as primary shadow rays.
 
 The PBR comparison gate also runs the sun-phong and sun-pbr fixtures.
 It compares hard shadows with ray reconstruction to five-tap raster PCF.
 The mean RGB difference must stay at or below 2/255, with at most 3% of
 pixels differing by over 8/255. At least 1,000 pixels must darken in both
 paths. The gate checks the single warning for two suns and mixed-light
-recovery in the frame where reconstruction fails.
+recovery in the frame where reconstruction fails. A separate red-light
+probe measures GI and reflected light with and without sun occlusion.
 
 ## Local Vulkan reference captures
 

@@ -91,7 +91,10 @@ vec3 hitEmissive(int material, int triangle, vec2 bary)
 
 float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);return fract(sin(dot(x,vec2(127.1,311.7)))*43758.5453);}void basis(vec3 n,out vec3 t,out vec3 b){vec3 u=abs(n.y)<.99?vec3(0,1,0):vec3(1,0,0);t=normalize(cross(u,n));b=cross(n,t);}vec3 hemi(vec3 n,float a,float b){float r=sqrt(a),p=6.2831853*b;vec3 t,bt;basis(n,t,bt);return normalize(t*r*cos(p)+bt*r*sin(p)+n*sqrt(max(0.,1.-a)));}
 
-vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive)
+vec3 shadowT(vec3 ro, vec3 rd, float ep, float dst, uint oo, uint om);
+
+vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive,
+                 int instance, int triangle, float epsilon)
 {
 #if SHADING_PBR
     vec3 ambient;
@@ -115,7 +118,16 @@ vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface
         vec3 diffuse, specular;
         evaluateDirectionalLight(normal, view, surface,
                                  uLightPositions[i], uLightSources[i], true, diffuse, specular);
-        radiance += diffuse + specular;
+        vec3 visibility = vec3(1.0);
+        if (i == uSunShadowIndex && dot(normal, uLightPositions[i]) > 0.0) {
+            // Offset from the triangle plane even on normal-mapped surfaces.
+            vec3 face = cross(tp(triangle,1) - tp(triangle,0), tp(triangle,2) - tp(triangle,0));
+            vec3 geometric = xn(ir0(instance), ir1(instance), ir2(instance), face);
+            if (dot(geometric, normal) < 0.0) geometric = -geometric;
+            visibility = shadowT(position + epsilon * geometric, uLightPositions[i], epsilon, 1e20,
+                                 iid(instance).x, mid(instance, triangle));
+        }
+        radiance += (diffuse + specular) * visibility;
     }
     return radiance;
 }
@@ -130,7 +142,7 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
     int material = mi(instance, triangle);
     return hitLighting(origin + direction * distance, hitNormal(instance, triangle, bary),
                        normalize(-direction), hitMaterial(material, triangle, bary),
-                       hitEmissive(material, triangle, bary));
+                       hitEmissive(material, triangle, bary), instance, triangle, epsilon);
 }
 
 float fres(float c,float a,float b){float r=(a-b)/(a+b),f=r*r,q=1.-clamp(c,0.,1.);return f+(1.-f)*q*q*q*q*q;}vec3 beer(vec3 c,float refd,float d){vec3 s=-log(clamp(c,vec3(.0001),vec3(1)))/max(refd,.0001);return exp(-s*max(d,0.));}int findIns(uint id){for(int i=0;i<uInstanceCount;++i)if(iid(i).x==id)return i;return -1;}
@@ -198,7 +210,7 @@ vec3 throughput = primary.ka;
 vec3 throughput = primary.kd;
 #endif
 if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
-vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),surface,hitEmissive(material,tr,ba));
+vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),surface,hitEmissive(material,tr,ba),hi,tr,ep);
 #if SHADING_PBR
 through *= surface.ka;
 #else

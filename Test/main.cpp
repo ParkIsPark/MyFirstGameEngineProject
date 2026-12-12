@@ -8128,6 +8128,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("green-up plane PNG write failed");
                     std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
                 }
+                if (sun && !app.VulkanDevice()) {
+                    frame.scene.directionalLights.clear();
+                    frame.scene.pointLights = {{{6,8,2}, glm::vec3(1.f)}};
+                    frame.scene.usesDefaultPointLight = true;
+                    render();
+                    if (read() != pixels) throw std::runtime_error("GL sun-only scene lost its default point light");
+                }
                 if (sun && app.VulkanDevice()) {
                     const auto root = std::filesystem::u8path(output);
                     const auto save = [&](const char* file, const std::vector<std::uint8_t>& rgba) {
@@ -8207,21 +8214,34 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     add(cube.get(), {0,0,2}, white, 2);
                     scene.meshes[1].modelTransform = glm::scale(scene.meshes[1].modelTransform, glm::vec3(32,32,1));
                     scene.meshes[1].rasterVisible = false;
+                    // A broad blocker behind the primary face intercepts sun
+                    // rays returning from the rear receiver, even for diffuse GI.
+                    add(cube.get(), {0,0,-5}, white, 3);
+                    scene.meshes[2].modelTransform = glm::scale(scene.meshes[2].modelTransform, glm::vec3(48,48,1));
+                    scene.meshes[2].rasterVisible = false;
                     scene.visibleMeshIndices.resize(1);
                     frame.scene = scene;
                     frame.features.rayTracing = true;
-                    frame.features.shadows = frame.features.rayTracedShadows = false;
+                    frame.features.shadows = frame.features.rayTracedShadows = true;
                     frame.quality.giSamples = 4;
                     frame.quality.ambientStrength = 0.f;
                     for (bool mirror : {false, true}) {
                         frame.features.rayTracedReflections = mirror;
                         frame.features.rayTracedGI = !mirror;
+                        frame.scene.directionalLights[0].castShadows = false;
                         frame.scene.meshes[0].materialOverride->metallic = mirror ? 1.f : 0.f;
                         render();
                         const auto indirect = read();
                         const size_t center = 4u * (120*320+160);
                         if (indirect[center] < 100 || indirect[center+1] > 1)
                             throw std::runtime_error(mirror ? "sun absent from reflection" : "sun absent from GI");
+                        frame.scene.directionalLights[0].castShadows = true;
+                        render();
+                        const auto blocked = read();
+                        std::printf("[Sun hit] %s red=%d blocked=%d\n", mirror ? "reflection" : "GI",
+                                    indirect[center], blocked[center]);
+                        if (blocked[center] > 2)
+                            throw std::runtime_error(mirror ? "sun leaked into reflection" : "sun leaked into GI");
                     }
                 }
                 if (grid && !app.VulkanDevice()) {
