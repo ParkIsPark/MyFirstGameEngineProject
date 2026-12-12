@@ -103,15 +103,20 @@ layer installed as described above.
 ShadingModel 3 selects Cook-Torrance. The lighting shader uses bit 4 for
 SHADING_PBR, so indirect, direct and indirect with GI use IDs 17, 18 and 25.
 Shadow projection stays at ID 4. RayEffects IDs 0 and 1 load on first RT use.
-Diffuse GI replaces diffuse ambient. A successful traced reflection replaces
-the sky reflection and uses RGB Schlick weights. A failed ray frame keeps the
-sky reflection, ambient and raster shadows.
+A missing ray variant only affects its own shading mode. The backend reports
+the mode and permutation in backendReason. Diffuse GI replaces diffuse ambient.
+PBR uses Reflection Strength to blend the sky and the traced reflection from
+0 (all sky) to 1 (all traced), with the same RGB Schlick and micro occlusion
+weights on both. A failed ray frame keeps the full sky reflection, ambient
+and raster shadows.
 
 Run `Test/RunPBRComparison.ps1` to compare the Vulkan sphere grid with
 `.superpowers/baseline-p1/grid/` on both GPUs and thread modes. The upper row
 is dielectric and the lower row is metal. Roughness increases from 0.1 to 0.5
 to 0.9. The gate checks exact RGBA bytes, including across thread modes on
-each GPU. It also checks same-frame ray and reconstruction failure recovery.
+each GPU. It also checks the GL fallback, same-frame ray and reconstruction
+failure recovery, and reflection blending against a constant sky and an
+emissive object at strengths 0, 0.25 and 1.
 The PNGs and logs go to `.superpowers/sdd/batch2-plan11/`. To record just
 this suite, use `Test/RunPBRComparison.ps1 -RecordVulkanReferences`.
 

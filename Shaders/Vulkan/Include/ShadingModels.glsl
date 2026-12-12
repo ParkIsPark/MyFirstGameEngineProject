@@ -78,7 +78,7 @@ void CookTorranceBxDF(PbrMaterial material, vec3 N, vec3 L, vec3 V, vec3 inciden
 vec3 reflectionWeight(PbrMaterial material, float NoV)
 {
     float smoothness = 1.0 - material.roughness;
-    return F_Schlick(material.f0, clamp(NoV, 0.0, 1.0)) * (smoothness * smoothness);
+    return F_Schlick(material.f0, clamp(NoV, 0.0, 1.0)) * (smoothness * smoothness) * material.microOcclusion;
 }
 
 #if SHADING_PBR

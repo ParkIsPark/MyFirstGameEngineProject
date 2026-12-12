@@ -119,7 +119,7 @@ IMPLEMENT_GLOBAL_SHADER(FLightingShader, RasterLightingShaders, Graphics)
 std::vector<FShaderParameterField> TShaderPermutationDomain<FLightingShader>::Fields(std::uint32_t id) {
     auto fields = FLightingShader::Fields();
     if (id & Pbr)
-        fields.push_back({"uHasRayReflections",offsetof(FLightingShader::FParameters,uHasRayReflections),EShaderParameterType::Int});
+        fields.push_back({"uRayReflectionStrength",offsetof(FLightingShader::FParameters,uRayReflectionStrength),EShaderParameterType::Float});
     if ((id & ~Pbr) != IndirectWithGI) {
         fields.erase(std::remove_if(fields.begin(), fields.end(), [](const FShaderParameterField& field) {
             return std::strcmp(field.name, "uGIRadiance") == 0;

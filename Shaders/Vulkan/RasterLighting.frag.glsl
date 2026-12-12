@@ -23,7 +23,7 @@ layout(std140) uniform FSParams {
     int uShadowLightIndex;
     int uShadowMaskMode;
 #if SHADING_PBR
-    int uHasRayReflections;
+    float uRayReflectionStrength;
 #endif
 };
 layout(location=0) in vec2 vUV;
@@ -152,11 +152,12 @@ void main()
     vec3 indirect = ambientAt(normal, material.ka);
 #endif
 #if SHADING_PBR
-    // GI replaces diffuse ambient only. Use the sky until a traced reflection is available.
-    if (uHasRayReflections == 0) {
+    // RayEffects adds the complementary traced share. Failed frames retain the full sky.
+    if (uRayReflectionStrength < 1.0) {
         vec3 N = normalize(normal);
         vec3 V = normalize(uEye - positionCoverage.xyz);
-        indirect += skyColor(reflect(-V, N)) * uEnvironmentTint * reflectionWeight(material, dot(N, V));
+        indirect += skyColor(reflect(-V, N)) * uEnvironmentTint *
+                    reflectionWeight(material, dot(N, V)) * (1.0 - uRayReflectionStrength);
     }
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);

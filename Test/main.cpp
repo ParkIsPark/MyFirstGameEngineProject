@@ -7551,6 +7551,57 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     }
 }
 
+// A normal-incidence metal sees a constant sky or an emissive cube behind the camera.
+// No other light contributes, so the expected RGB is independent of the grid references.
+template<class Render, class Read>
+static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Render render, Read read)
+{
+    const glm::vec3 sky(.25f, .75f, .5f), traced(1.f, .125f, .25f);
+    const glm::vec3 f0(.75f, .5f, .25f);
+    auto& scene = frame.scene;
+    scene.pointLights.clear();
+    scene.environment = {};
+    scene.environment.horizon = scene.environment.zenith = sky;
+    scene.meshes.resize(2);
+    scene.visibleMeshIndices = {0};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& instance = scene.meshes[i];
+        instance.mesh = &cube;
+        instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(0, 0, i ? 2.f : -3.f));
+        auto& material = *instance.materialOverride;
+        material.baseColor = f0;
+        material.metallic = 1.f;
+        material.roughness = i ? 1.f : .25f;
+        material.emissive = i ? traced : glm::vec3(0.f);
+        material.microOcclusion = .5f;
+    }
+    frame.features = {};
+    frame.features.shadows = frame.features.rayTracedShadows = false;
+    frame.features.rayTracedGI = frame.features.rayTracedTranslucency = false;
+    render();
+    const auto raster = read();
+    frame.features.rayTracing = true;
+    for (float strength : {0.f, .25f, 1.f}) {
+        frame.quality.reflStrength = strength;
+        render();
+        const auto rgba = read();
+        if (strength == 0.f && rgba != raster)
+            throw std::runtime_error("zero reflection strength differs from RT off");
+        // F(NoV=1) = F0, smoothness = .75 and micro occlusion = .5.
+        const auto mapped = ACESFitted(f0 * (.75f * .75f * .5f) * glm::mix(sky, traced, strength));
+        for (int c = 0; c < 3; ++c) {
+            const float encoded = 1.055f * std::pow(mapped[c], 1.f / 2.4f) - .055f;
+            const int expected = int(std::lround(255.f * encoded));
+            const int actual = rgba[4 * (120 * 320 + 160) + c];
+            if (std::abs(actual - expected) > 1)
+                throw std::runtime_error("PBR reflection blend s=" + std::to_string(strength) +
+                    " channel " + std::to_string(c) + " expected " + std::to_string(expected) +
+                    " got " + std::to_string(actual));
+        }
+    }
+    std::printf("[PBR blend] PASS sky, 25%% traced, traced once with micro occlusion\n");
+}
+
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
     bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false;
@@ -7749,6 +7800,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     render();
                     if (read() != raster || renderer.Stats().rayBackendCalls != recovered.rayBackendCalls)
                         throw std::runtime_error("PBR unavailable backend did not restore raster output");
+                    frame.backendSelection = selection;
+                    CheckPbrReflectionBlend(frame, *cube, render, read);
                     std::printf("[PBR fallback] PASS raster, retry, reconstruction with reflections, unavailable backend\n");
                 }
                 success = true;

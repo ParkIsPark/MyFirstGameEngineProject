@@ -33,11 +33,16 @@ void main()
         PbrMaterial pbr = makePbrMaterial(vec3(0.6, 0.2, 0.8), float(sampleIndex % 2),
                                           roughness[sampleIndex / 2], 0.35, 0.62);
         vec3 N = vec3(0.0, 0.0, 1.0);
-        float NoV = field == 7 ? 1.0 : (field == 8 ? 0.5 : 0.25);
+        int angle = (field - 7) % 3;
+        float NoV = angle == 0 ? 1.0 : (angle == 1 ? 0.5 : 0.25);
+        if (field >= 10) {
+            oValue = vec4(reflectionWeight(pbr, NoV), 0.0);
+            return;
+        }
         vec3 V = vec3(sqrt(1.0 - NoV * NoV), 0.0, NoV);
-        vec3 L = field == 8 ? reflect(-V, N) : V;
+        vec3 L = angle == 1 ? reflect(-V, N) : V;
         vec3 diffuse, specular;
         CookTorranceBxDF(pbr, N, L, V, vec3(2.0), diffuse, specular);
-        oValue = vec4(diffuse + specular, reflectionWeight(pbr, NoV).r);
+        oValue = vec4(diffuse + specular, 0.0);
     }
 }

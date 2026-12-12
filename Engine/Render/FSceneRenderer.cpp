@@ -295,8 +295,7 @@ private:
         const auto& request = frame.request;
         if (!lighting_.Render(request.scene, request.quality, gbuffer_, target, *CurrentDevice(),
                               commands, stage, &frame.diagnostic, &frame.shadow, mask, gi,
-                              frame.rayOutputs.opticalContributionResource && request.features.rayTracedReflections &&
-                              request.quality.reflStrength > 0.0f)) {
+                              frame.rayOutputs.opticalContributionResource && request.features.rayTracedReflections)) {
             LogFailure(frame.diagnostic);
             throw std::runtime_error("Lighting stage failed");
         }

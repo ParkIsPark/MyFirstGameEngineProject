@@ -79,7 +79,7 @@ struct FLightingShader {
         FRHITexture* uShadowMask{};
         FRHITexture* uGIRadiance{};
         int uShadowMaskMode{};
-        int uHasRayReflections{};
+        float uRayReflectionStrength{};
         FPointShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)

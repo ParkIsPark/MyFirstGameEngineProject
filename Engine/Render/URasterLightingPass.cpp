@@ -200,7 +200,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
     params.uShadowMask=shadowMask;
-    params.uHasRayReflections=hasRayReflections ? 1 : 0;
+    params.uRayReflectionStrength = hasRayReflections ? quality.reflStrength : 0.0f;
     params.uGIRadiance = useGI ? giRadiance : nullptr;
     // Only an executed cube pass sets a per-light index. Ray visibility covers the sum.
     params.uShadowMaskMode=shadowMask ? (params.shadow.uShadowLightIndex >= 0 ? 1 : 2) : 0;
