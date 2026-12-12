@@ -48,6 +48,8 @@
 | 15 | R7.5 | 게임 스레드 / 렌더 스레드 분리(렌더 명령 큐, `FFrameEndSync`식 펜스) | 03 |
 | 16 | R8 | 오디오 자리(빈 서브시스템) | 03 |
 | 이후 | Vulkan 백엔드 | `Engine/RHI/Vulkan/` 구현, 백엔드 스위치로 GL과 같은 장면 비교. 하위 단계 V0~V8 | 07, 10 |
+| 이후 | 계획 10 (L1~L3) | 조명을 언리얼 4단계로: `RenderDiffuseIndirect` → `RenderLights`(라이트마다 ShadowMask → LightPass) → `RenderReflections`, `LightingDirect`·RayEffects 덩어리·Composite 제거. L1(RT off) → L2(RT 그림자) → L3(GI·반사) | 15 |
+| 이후 | 계획 9 (P1~P7) | `AddPresentPass` → `AddPostProcessingPasses`(Tonemap 한 패스가 지금 Present 일), 설정·필터·Bloom·AutoExposure·FXAA·볼륨. 계획 10과 독립이지만 P1은 Composite 제거(L3) 뒤에 하면 조명 끝 지점이 한 번만 바뀜(제 판단) | 14, 05 |
 
 제안한 첫 구현 묶음: 계획 1 + R0~R2 (사용자 확인 전).
 
