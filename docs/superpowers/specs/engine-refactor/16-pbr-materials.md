@@ -103,7 +103,7 @@
 - BasePass(`HardwareRaster`)는 퍼뮤테이션이 필요 없다. G-buffer에는 모드와 상관없이 **PBR 속성을 그대로** 쓰고, 변환은 라이팅에서 한다(저장 한 벌 원칙을 G-buffer까지 유지).
 - G-buffer의 모델 채널(`ShadingNormalModel.w`)과 픽셀별 모델 분기는 지운다(지연 경로에는 Phong·PBR만 오고 그건 퍼뮤테이션이 고름). 06의 "Phong/PBR은 재질의 셰이딩 모델 분기" 문장은 이것으로 대체. 이 자리가 PBR 값에 쓰인다. 지울 곳: `RasterLighting.frag.glsl:169-177`의 Flat·Gouraud(모델 0·1) 잔재 분기, `RayEffects.comp.glsl:65-66`의 `model==2` 섀도 출력 분기(지연 경로면 항상 참이므로 조건 제거), GL 문자열 쪽 같은 분기.
 - PBR 모드의 환경광(P3 IBL 전): 필터 없는 하늘 조회로 임시 근사한다. diffuse `sky(N)·diffuseColor·AO·(지금 ambient 세기)`, specular `sky(R)·F_Schlick(N·V, F0)·(1−Roughness)²`. 금속이 하이라이트 밖에서 검게 보이는 것을 막는다. P3에서 사전 필터 IBL로 바뀐다(제 판단).
-- 포워드 경로(Flat·Gouraud)는 GS에서 `pbrToPhong`으로 변환한 뒤 지금 계산 그대로. PBR 모드에서 포워드는 쓰지 않는다.
+- 포워드 경로(Flat·Gouraud)는 GS에서 `pbrToPhong`으로 변환한 뒤 지금 계산 그대로. 하이라이트도 정규화하지 않은 옛 식을 유지한다(정규화 `D_blinn`은 Phong 모드에만, 2026-12-12 구현에서 확인). PBR 모드에서 포워드는 쓰지 않는다.
 - 2026-12-07 "포워드에서는 RT를 켤 수 없다"는 그대로. PBR 모드는 지연 경로라 RT를 켤 수 있다(Phong과 같음, `FSceneRenderer.cpp:176,756`의 `== Phong` 조건을 "지연 모드"로 넓힘).
 
 ### 3.6 G-buffer 재배치 (8장 유지)
@@ -131,7 +131,7 @@
 ### 3.8 저장·임포트
 
 - `.material`·월드 재질 블록은 새 키(`baseColor, metallic, roughness, ao, microOcclusion, emissive`, 텍스처 경로들)로 저장한다. 2026-12-02 "예전 형식 호환은 챙기지 않는다"를 따르되, 9묶음 `.mesh v1` 때처럼 **사용자 Content 보호용으로 읽기만** 예전 키를 받는다(제 판단): `kd/ks/shininess`가 있고 새 키가 없으면 아래 역변환을 한 번 적용. 저장은 항상 새 키.
-- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있거나(채널 차 > 0.1) `lum(ks) > 0.25`면 `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.**
+- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있고(채널 차 > 0.1) `lum(ks) > 0.25`면(구현 2026-12-12: "또는"이면 어두운 색 스페큘러도 금속이 돼서 "그리고"로 정함) `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.**
 - 코드에 박힌 예시 재질(`EditorEngine.cpp:297` ks 0.4, `:1076` ks 0.3 등)은 PBR 값으로 직접 고쳐 쓴다(역변환에 맡기지 않음).
 - 교육용 CPU 렌더러(`URasterizer`·`UMeshRayTracer`·`UHybridPass`, Deprecated 회귀용)도 같은 `ToPhong` 변환값을 쓴다. 예전 Phong 값을 그대로 쓰는 예외 경로는 만들지 않는다.
 - MTL(`Kd/Ks/Ns`, `map_Kd`)과 FBX(Assimp diffuse/specular/shininess)는 이 역변환을 쓴다. Assimp가 PBR 키(`AI_MATKEY_BASE_COLOR`, `METALLIC_FACTOR`, `ROUGHNESS_FACTOR`, glTF)를 주면 그것을 먼저 쓴다(제 판단).
@@ -162,7 +162,7 @@
 
 ### 4.1 노멀맵 (P2)
 
-- tangent를 **정점 속성**으로 넣는다(제 판단): `Vertex`에 `tangent`(vec4, w = 손잡이 부호), `.mesh` 판 올림(v3), BasicShapes 다시 굽기, 임포터는 Assimp `aiProcess_CalcTangentSpace` 또는 MikkTSpace식 계산, v1/v2 `.mesh`는 읽을 때 tangent를 계산. 인스턴스 속성과 겹치지 않게 location 15.
+- tangent를 **정점 속성**으로 넣는다(제 판단): `Vertex`에 `tangent`(vec4, w = 손잡이 부호), `.mesh` 판 올림(v4, P0a가 PBR 재질용으로 v3를 씀), BasicShapes 다시 굽기, 임포터는 Assimp `aiProcess_CalcTangentSpace` 또는 MikkTSpace식 계산, v1/v2 `.mesh`는 읽을 때 tangent를 계산. 인스턴스 속성과 겹치지 않게 location 15.
 - 대안(화면 미분으로 FS에서 TBN 만들기)은 형식 변경이 없지만 UV 이음매에서 틀어지고 GS·포워드·레이 히트 지점에 쓸 수 없어 고르지 않는다.
 - 노멀맵은 모든 셰이딩 모드에서 쓴다(확정 설계 "Normal은 그대로"). 단 Flat은 면 법선을 쓰는 모드라 노멀맵을 무시한다(제 판단, Details에서 회색).
 - 레이 히트 지점도 노멀맵을 샘플(`textureLod`, CLAUDE.md의 분기 루프 규칙).
