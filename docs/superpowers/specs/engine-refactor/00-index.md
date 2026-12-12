@@ -50,6 +50,8 @@
 | 이후 | Vulkan 백엔드 | `Engine/RHI/Vulkan/` 구현, 백엔드 스위치로 GL과 같은 장면 비교. 하위 단계 V0~V8 | 07, 10 |
 | 이후 | 계획 10 (L1~L3) | 조명을 언리얼 4단계로: `RenderDiffuseIndirect` → `RenderLights`(라이트마다 ShadowMask → LightPass) → `RenderReflections`, `LightingDirect`·RayEffects 덩어리·Composite 제거. L1(RT off) → L2(RT 그림자) → L3(GI·반사) | 15 |
 | 이후 | 계획 9 (P1~P7) | `AddPresentPass` → `AddPostProcessingPasses`(Tonemap 한 패스가 지금 Present 일), 설정·필터·Bloom·AutoExposure·FXAA·볼륨. 계획 10과 독립이지만 P1은 Composite 제거(L3) 뒤에 하면 조명 끝 지점이 한 번만 바뀜(제 판단) | 14, 05 |
+| 이후 | 계획 7 (1~6) | 하드웨어 테셀레이션 + displacement(Shadow·PrePass·Base에 테셀 변형, 같은 TCS/TES), RT BVH 교체 + 구운 메시, Identity 장 GPU 클릭 선택, 포워드 반투명, 거리·그림자 컬링. 깊이 패스 안만 바뀌어 계획 9·10과 독립. 반투명 자리는 계획 10 뒤 `RenderTranslucency` | 12 |
+| 이후 | 계획 8 | B-스플라인 높이 곡면 랜드스케이프(`ULandscapeComponent`). `TBSpline`·`ComputeBasis`(09) 뒤 | 13, 09 |
 
 제안한 첫 구현 묶음: 계획 1 + R0~R2 (사용자 확인 전).
 

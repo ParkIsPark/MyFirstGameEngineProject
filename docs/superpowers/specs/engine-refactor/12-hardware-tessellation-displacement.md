@@ -15,7 +15,8 @@
 - ShadowDepth·DepthPrePass·BasePass 파이프라인에 **테셀 변형**을 더한다(`UHardwareRasterizer.cpp:282-294`). 드로우 명령에 테셀 플래그(`FMeshDrawCommand.h:27-36`).
 - 세 패스는 **같은 TCS/TES**를 쓰고 `gl_Position`을 `invariant`로 둔다. 그래야 PrePass 깊이와 BasePass equal depth가 어긋나지 않는다.
 - **레벨**: 모서리 두 끝점을 화면에 투영한 길이 ÷ 목표 픽셀(8px). 같은 모서리는 이웃 패치에서도 같은 값이 나와 균열이 안 생긴다. inner = 바깥 레벨의 최댓값. 화면 밖·뒷면 패치는 0(버림). `fractional_even_spacing`. 그림자 패스는 그 광원 뷰 기준으로 레벨을 구한다.
-- **displacement**: TES에서 `textureLod`로 높이맵을 읽어 법선 방향으로 (h − Center)·Magnitude만큼 민다.
+- **displacement**: TES에서 `textureLod`로 높이맵을 읽어 법선 방향으로 (h − Center)·Magnitude만큼 민다. TES에는 픽셀 미분이 없으므로 밉 레벨은 쪼갠 삼각형의 화면 크기에서 직접 정한다. displacement 텍스처는 FS뿐 아니라 TES 단계에도 바인딩한다.
+- **패스별 레벨**: PrePass와 BasePass는 반드시 같은 레벨(같은 입력·같은 코드)이어야 equal depth가 맞는다. 그림자 깊이 그리기는 광원 뷰 기준이라 더 낮은 레벨을 써도 된다. [계획 10](15-unreal-lighting-order.md)으로 그림자 깊이가 RenderLights 안으로 들어가도, 그 안의 그림자 깊이 드로우에 같은 테셀 변형이 붙는다.
 - **머티리얼**: displacement 텍스처, `Magnitude`/`Center`(기본 4.0 / 0.5), 테셀레이션 켬 플래그.
 - **RHI**: 파이프라인에 tesc/tese 단계와 패치 정점 수, `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST`, `tessellationShader` 장치 기능(`RHIResources.h:88-105`, `FVulkanDevice.cpp:732` 근처). GL은 `GL_PATCHES`. 셰이더 바인딩 스크립트(`Scripts/CompileVulkanShaders.ps1`·`RemapVulkanBindings.cpp`)가 tesc/tese 단계를 다루게 한다.
 
