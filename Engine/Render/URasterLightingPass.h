@@ -47,7 +47,8 @@ public:
                 const UHardwareGBuffer& gbuffer, FRHITexture& target,
                 FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
                 std::string* diagnostic = nullptr, const FPointShadowParameters* shadow = nullptr,
-                FRHITexture* shadowMask = nullptr, FRHITexture* giRadiance = nullptr);
+                FRHITexture* shadowMask = nullptr, FRHITexture* giRadiance = nullptr,
+                bool hasRayReflections = false);
     bool RenderReflections(const UHardwareGBuffer& gbuffer, FRHITexture& target,
                            const FRayEffectOutputs& effects, FRHIDevice& device,
                            FRHICommandList& commands, std::string* diagnostic = nullptr);

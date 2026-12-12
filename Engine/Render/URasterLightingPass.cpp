@@ -7,6 +7,7 @@
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
 #include "FGlobalShaderMap.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 
 
 #include "stb_image.h"
@@ -166,7 +167,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
                                  const UHardwareGBuffer& gbuffer, FRHITexture& target,
                                  FRHIDevice& device, FRHICommandList& commands, ERasterLightingStage stage,
                                  std::string* diagnostic, const FPointShadowParameters* shadow,
-                                 FRHITexture* shadowMask, FRHITexture* giRadiance)
+                                 FRHITexture* shadowMask, FRHITexture* giRadiance, bool hasRayReflections)
 {
     if (device_ != &device || device.ContextGeneration() != contextGeneration_ ||
         !gbuffer.IsComplete() || gbuffer.ContextGeneration() != contextGeneration_ ||
@@ -181,19 +182,27 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader map unavailable" : error; return false; }
     const bool useGI = stage == ERasterLightingStage::Indirect && giRadiance &&
         giRadiance->Desc().width == gbuffer.Width() && giRadiance->Desc().height == gbuffer.Height();
-    const auto permutation = useGI ? TShaderPermutationDomain<FLightingShader>::IndirectWithGI
-                                   : static_cast<std::uint32_t>(stage);
-    const auto* shader=map->Find(FLightingShader::StaticType(),permutation,&error);
-    if (!shader || !shader->pipeline) {
+    using Domain = TShaderPermutationDomain<FLightingShader>;
+    auto permutation = useGI ? Domain::IndirectWithGI : static_cast<std::uint32_t>(stage);
+    if (scene.shadingModel == ERenderShadingModel::Pbr && stage != ERasterLightingStage::ShadowProjection) {
+        if (dynamic_cast<FVulkanDevice*>(&device)) permutation |= Domain::Pbr;
+        else {
+            static const int warned = std::fprintf(stderr, "[Renderer] warning: PBR unavailable on OpenGL, using Phong\n");
+            (void)warned;
+        }
+    }
+    TShaderRef<FLightingShader> shader(*map, permutation, &error);
+    if (!shader) {
         if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader or target unavailable" : error; return false;
     }
     FRHIRenderPassDesc pass; pass.width=gbuffer.Width(); pass.height=gbuffer.Height();
     const bool additive = stage == ERasterLightingStage::Direct;
     pass.colors = {{&target, additive ? ERHILoadOp::Load : ERHILoadOp::DontCare}};
-    commands.BeginRenderPass(pass); commands.SetPipeline(*shader->pipeline);
+    commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
     params.uShadowMask=shadowMask;
+    params.uHasRayReflections=hasRayReflections ? 1 : 0;
     params.uGIRadiance = useGI ? giRadiance : nullptr;
     // Only an executed cube pass sets a per-light index. Ray visibility covers the sum.
     params.uShadowMaskMode=shadowMask ? (params.shadow.uShadowLightIndex >= 0 ? 1 : 2) : 0;
@@ -234,7 +243,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
         params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
         params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
-    commands.SetParameters(*shader->pipeline,&params,shader->layout);
+    commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
     commands.Draw(3);
     commands.EndRenderPass();
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }

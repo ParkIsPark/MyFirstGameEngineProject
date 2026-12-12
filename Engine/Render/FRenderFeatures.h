@@ -2,6 +2,12 @@
 #include <optional>
 #include <algorithm>
 
+// Keep the historical Phong fallback for unknown mode IDs above the valid range.
+inline int SanitizeShadingModel(int value)
+{
+    return value == 3 ? value : std::clamp(value, 0, 2);
+}
+
 enum class ELegacyRendererOverride
 {
     None,
@@ -39,7 +45,7 @@ inline FResolvedRenderFeatures ResolveRenderFeatures(
 {
     FResolvedRenderFeatures result;
     result.features = profile;
-    result.shadingModel = std::clamp(overrides.shadingModel.value_or(viewportShading.value_or(profileShading)), 0, 2);
+    result.shadingModel = SanitizeShadingModel(overrides.shadingModel.value_or(viewportShading.value_or(profileShading)));
     auto& f = result.features;
     f.hardwareRaster = true;
     f.shadows = overrides.shadows.value_or(f.shadows);

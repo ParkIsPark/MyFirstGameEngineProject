@@ -56,7 +56,7 @@ void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseI
     {
         vec3 diffuse;
         vec3 specular;
-        evaluatePhongPointLight(position, N, V, phong,
+        evaluatePointLight(position, N, V, phong,
                                 gsParams.uPointLightPositions[i], gsParams.uPointLightSources[i], false,
                            diffuse, specular);
         float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;

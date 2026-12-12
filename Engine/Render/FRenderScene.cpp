@@ -27,6 +27,7 @@ ERenderShadingModel ResolveShadingModel(int value)
 {
     if (value <= 0) return ERenderShadingModel::Flat;
     if (value == 1) return ERenderShadingModel::Gouraud;
+    if (value == 3) return ERenderShadingModel::Pbr;
     return ERenderShadingModel::Phong;
 }
 

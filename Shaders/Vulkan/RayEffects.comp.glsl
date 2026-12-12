@@ -44,22 +44,25 @@ vec3 hitNormal(int instance, int triangle, vec2 bary)
     return xn(ir0(instance), ir1(instance), ir2(instance), localNormal);
 }
 
-PhongMaterial hitMaterial(int material, int triangle, vec2 bary)
+LightingMaterial hitMaterial(int material, int triangle, vec2 bary)
 {
     vec4 pbr = materials[material * 8 + 1];
-    return pbrToPhong(sampleBaseColor(material, triangle, bary), pbr.x,
+    return makeLightingMaterial(sampleBaseColor(material, triangle, bary), pbr.x,
                       materials[material * 8].a, pbr.z, pbr.y);
 }
 
 float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);return fract(sin(dot(x,vec2(127.1,311.7)))*43758.5453);}void basis(vec3 n,out vec3 t,out vec3 b){vec3 u=abs(n.y)<.99?vec3(0,1,0):vec3(1,0,0);t=normalize(cross(u,n));b=cross(n,t);}vec3 hemi(vec3 n,float a,float b){float r=sqrt(a),p=6.2831853*b;vec3 t,bt;basis(n,t,bt);return normalize(t*r*cos(p)+bt*r*sin(p)+n*sqrt(max(0.,1.-a)));}
 
-vec3 hitLighting(vec3 position, vec3 normal, vec3 view, PhongMaterial phong, vec3 emissive)
+vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive)
 {
-    vec3 radiance = emissive + phong.ka * sky(normal) * (0.5 * uAmbientStrength);
+    vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
+#if SHADING_PBR
+    radiance += sky(reflect(-view, normal)) * reflectionWeight(surface, dot(normal, view));
+#endif
     for (int i = 0; i < min(uLightCount, MAX_LIGHTS); ++i)
     {
         vec3 diffuse, specular;
-        evaluatePhongPointLight(position, normal, view, phong,
+        evaluatePointLight(position, normal, view, surface,
                                 uLightPositions[i], uLightSources[i], true, diffuse, specular);
         radiance += diffuse + specular;
     }
@@ -85,10 +88,43 @@ vec3 shadowT(vec3 ro,vec3 rd,float ep,float dst,uint oo,uint om){vec3 throughput
 void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(px,uOutputSize)))return;vec2 uv=(vec2(px)+vec2(.5))/vec2(uOutputSize);vec2 fc=vec2(float(px.x)+.5,float(uOutputSize.y-px.y)-.5);if((uDoShadows != 0))imageStore(oShadowMask,px,vec4(0,0,0,1));if((uDoGI != 0))imageStore(oGIRadiance,px,vec4(0));if((uDoReflections != 0)||(uDoTranslucency != 0))imageStore(oOpticalContribution,px,vec4(0,0,0,1));vec4 pc=textureLod(uPositionCoverage,uv,0.0);if(pc.a<=.5)return;vec3 p=pc.xyz;vec4 shadingNormal=textureLod(uShadingNormal,uv,0.0), geometricNormal=textureLod(uGeometricNormal,uv,0.0);
 vec3 sn=normalize(shadingNormal.xyz),gn=normalize(geometricNormal.xyz);
 vec4 baseColorRoughness=textureLod(uBaseColorRoughness,uv,0.0);
-PhongMaterial primary=pbrToPhong(baseColorRoughness.rgb,textureLod(uMaterialProperties,uv,0.0).r,
+LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,textureLod(uMaterialProperties,uv,0.0).r,
                                  baseColorRoughness.a,geometricNormal.a,shadingNormal.a);
-float mir=max(primary.km.r,max(primary.km.g,primary.km.b));uvec2 ids=textureLod(uIdentity,uv,0.0).rg;float ep=.0015+.001*length(p-uEye);vec3 org=p+gn*ep;
-if((uDoShadows != 0)){vec3 unshadowed=vec3(0),shadowed=vec3(0),v=normalize(uEye-p);for(int l=0;l<MAX_LIGHTS;++l){if(l>=uLightCount)break;vec3 to=uLightPositions[l]-p;float dst=length(to);if(dst<=1e-5)continue;vec3 df,ss;evaluatePhongPointLight(p,sn,v,primary,uLightPositions[l],uLightSources[l],true,df,ss);vec3 contribution=df+ss;unshadowed+=contribution;vec3 d=to/dst,t,b;basis(d,t,b);vec3 visible=vec3(0);for(int s=0;s<16;++s){if(s>=uShadowSamples)break;vec2 seed=fc+vec2(float(l)*37.17+float(s)*11.73,float(l)*19.31+float(s)*7.91);float a=h(seed),q=h(seed.yx+vec2(13.1,29.7));vec3 jd=normalize(d+(t*cos(6.2831853*q)+b*sin(6.2831853*q))*uShadowSoftness*sqrt(a));visible+=shadowT(org,jd,ep,dst,ids.x,ids.y);}shadowed+=contribution*(visible/float(uShadowSamples));}vec3 ratio=vec3(1);if(unshadowed.r!=0.)ratio.r=shadowed.r/max(unshadowed.r,1e-5);if(unshadowed.g!=0.)ratio.g=shadowed.g/max(unshadowed.g,1e-5);if(unshadowed.b!=0.)ratio.b=shadowed.b/max(unshadowed.b,1e-5);imageStore(oShadowMask,px,vec4(clamp(ratio,vec3(0),vec3(1)),1));}
-if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=primary.kd;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);PhongMaterial phong=hitMaterial(material,tr,ba);
-vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),phong,materials[material*8+3].rgb);through*=phong.kd;ro=hp+n*ep;rd=hemi(n,h(fc+vec2(float(s*11+bn),.37)),h(fc.yx+vec2(float(s*13),float(bn)+.61)));oo=iid(hi).x;om=mid(hi,tr);}}imageStore(oGIRadiance,px,vec4(g*(uGIStrength/float(uGISamples)),1));}
-if((uDoReflections != 0)||(uDoTranslucency != 0)){vec4 p0=po(ids.y,0),p1=po(ids.y,1);float kt=(uDoTranslucency != 0)&&p1.z>.5?1.-clamp(p0.a,0.,1.):0.;float kr=(1.-kt)*((uDoReflections != 0)?clamp(mir*uReflectionStrength,0.,1.):0.);float kl=1.-kt-kr;vec3 I=normalize(p-uEye),rd=normalize(reflect(I,sn));vec3 reflected=(kr>0.||kt>0.)?shadeRay(org,rd,ep,ids.x,ids.y):vec3(0);vec3 glass=kt>0.?glassRay(p,I,sn,ep,ids,p0,p1,reflected):vec3(0);imageStore(oOpticalContribution,px,vec4(kr*reflected+kt*glass,kl));}}
+uvec2 ids=textureLod(uIdentity,uv,0.0).rg;float ep=.0015+.001*length(p-uEye);vec3 org=p+gn*ep;
+if((uDoShadows != 0)){vec3 unshadowed=vec3(0),shadowed=vec3(0),v=normalize(uEye-p);for(int l=0;l<MAX_LIGHTS;++l){if(l>=uLightCount)break;vec3 to=uLightPositions[l]-p;float dst=length(to);if(dst<=1e-5)continue;vec3 df,ss;evaluatePointLight(p,sn,v,primary,uLightPositions[l],uLightSources[l],true,df,ss);vec3 contribution=df+ss;unshadowed+=contribution;vec3 d=to/dst,t,b;basis(d,t,b);vec3 visible=vec3(0);for(int s=0;s<16;++s){if(s>=uShadowSamples)break;vec2 seed=fc+vec2(float(l)*37.17+float(s)*11.73,float(l)*19.31+float(s)*7.91);float a=h(seed),q=h(seed.yx+vec2(13.1,29.7));vec3 jd=normalize(d+(t*cos(6.2831853*q)+b*sin(6.2831853*q))*uShadowSoftness*sqrt(a));visible+=shadowT(org,jd,ep,dst,ids.x,ids.y);}shadowed+=contribution*(visible/float(uShadowSamples));}vec3 ratio=vec3(1);if(unshadowed.r!=0.)ratio.r=shadowed.r/max(unshadowed.r,1e-5);if(unshadowed.g!=0.)ratio.g=shadowed.g/max(unshadowed.g,1e-5);if(unshadowed.b!=0.)ratio.b=shadowed.b/max(unshadowed.b,1e-5);imageStore(oShadowMask,px,vec4(clamp(ratio,vec3(0),vec3(1)),1));}
+// Each GI bounce receives indirect diffuse with its own AO in PBR mode.
+#if SHADING_PBR
+vec3 throughput = primary.ka;
+#else
+vec3 throughput = primary.kd;
+#endif
+if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
+vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),surface,materials[material*8+3].rgb);
+#if SHADING_PBR
+through *= surface.ka;
+#else
+through *= surface.kd;
+#endif
+ro=hp+n*ep;rd=hemi(n,h(fc+vec2(float(s*11+bn),.37)),h(fc.yx+vec2(float(s*13),float(bn)+.61)));oo=iid(hi).x;om=mid(hi,tr);}}imageStore(oGIRadiance,px,vec4(g*(uGIStrength/float(uGISamples)),1));}
+if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
+    vec4 p0 = po(ids.y, 0), p1 = po(ids.y, 1);
+    float kt = (uDoTranslucency != 0) && p1.z > .5 ? 1.0 - clamp(p0.a, 0.0, 1.0) : 0.0;
+    vec3 I = normalize(p - uEye), rd = normalize(reflect(I, sn));
+#if SHADING_PBR
+    // Replace the raster sky lobe with an RGB reflection. Only transmission
+    // attenuates the remaining direct and diffuse indirect light.
+    vec3 kr = (1.0 - kt) * ((uDoReflections != 0) ?
+        clamp(reflectionWeight(primary, dot(sn, -I)) * uReflectionStrength, 0.0, 1.0) : vec3(0.0));
+    float kl = 1.0 - kt;
+    bool traceReflection = any(greaterThan(kr, vec3(0.0)));
+#else
+    float mir = max(primary.km.r, max(primary.km.g, primary.km.b));
+    float kr = (1.0 - kt) * ((uDoReflections != 0) ? clamp(mir * uReflectionStrength, 0.0, 1.0) : 0.0);
+    float kl = 1.0 - kt - kr;
+    bool traceReflection = kr > 0.0;
+#endif
+    vec3 reflected = (traceReflection || kt > 0.0) ? shadeRay(org, rd, ep, ids.x, ids.y) : vec3(0.0);
+    vec3 glass = kt > 0.0 ? glassRay(p, I, sn, ep, ids, p0, p1, reflected) : vec3(0.0);
+    imageStore(oOpticalContribution, px, vec4(kr * reflected + kt * glass, kl));
+}
+}

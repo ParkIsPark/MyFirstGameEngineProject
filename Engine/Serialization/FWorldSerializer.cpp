@@ -216,7 +216,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         if (hdr == "World")
         {
             a.Field("TimeDilation", world->TimeDilation);
-            if (a.HasField("ShadingModel")) { int sm=2; a.Field("ShadingModel",sm); sc.renderOverrides.shadingModel=std::clamp(sm,0,2); }
+            if (a.HasField("ShadingModel")) { int sm=2; a.Field("ShadingModel",sm); sc.renderOverrides.shadingModel=SanitizeShadingModel(sm); }
             if (worldFormat <= 2 && a.HasField("RenderMode"))
             {
                 std::string token; a.Field("RenderMode", token);

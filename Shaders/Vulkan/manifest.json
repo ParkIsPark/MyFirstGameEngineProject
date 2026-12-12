@@ -73,7 +73,8 @@
             "LIGHT_STAGE_INDIRECT=1",
             "LIGHT_STAGE_DIRECT=0",
             "LIGHT_STAGE_SHADOW_PROJECTION=0",
-            "GI_ON=0"
+            "GI_ON=0",
+            "SHADING_PBR=0"
           ]
         },
         {
@@ -82,7 +83,8 @@
             "LIGHT_STAGE_INDIRECT=0",
             "LIGHT_STAGE_DIRECT=1",
             "LIGHT_STAGE_SHADOW_PROJECTION=0",
-            "GI_ON=0"
+            "GI_ON=0",
+            "SHADING_PBR=0"
           ]
         },
         {
@@ -91,7 +93,8 @@
             "LIGHT_STAGE_INDIRECT=0",
             "LIGHT_STAGE_DIRECT=0",
             "LIGHT_STAGE_SHADOW_PROJECTION=1",
-            "GI_ON=0"
+            "GI_ON=0",
+            "SHADING_PBR=0"
           ]
         },
         {
@@ -100,7 +103,38 @@
             "LIGHT_STAGE_INDIRECT=1",
             "LIGHT_STAGE_DIRECT=0",
             "LIGHT_STAGE_SHADOW_PROJECTION=0",
-            "GI_ON=1"
+            "GI_ON=1",
+            "SHADING_PBR=0"
+          ]
+        },
+        {
+          "id": 17,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=1",
+            "LIGHT_STAGE_DIRECT=0",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0",
+            "GI_ON=0",
+            "SHADING_PBR=1"
+          ]
+        },
+        {
+          "id": 18,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=0",
+            "LIGHT_STAGE_DIRECT=1",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0",
+            "GI_ON=0",
+            "SHADING_PBR=1"
+          ]
+        },
+        {
+          "id": 25,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=1",
+            "LIGHT_STAGE_DIRECT=0",
+            "LIGHT_STAGE_SHADOW_PROJECTION=0",
+            "GI_ON=1",
+            "SHADING_PBR=1"
           ]
         }
       ]
@@ -168,10 +202,8 @@
         "comp"
       ],
       "permutations": [
-        {
-          "id": 0,
-          "defines": []
-        }
+        { "id": 0, "defines": ["SHADING_PBR=0"] },
+        { "id": 1, "defines": ["SHADING_PBR=1"] }
       ]
     },
     {

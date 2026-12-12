@@ -10,7 +10,7 @@ FRenderQuality ReadRenderQuality(
     const FIniFile& ini, const char* section, const FRenderQuality& defaults)
 {
     FRenderQuality quality = defaults;
-    quality.shadingModel = std::clamp(ini.GetInt(section, "ShadingModel", quality.shadingModel), 0, 2);
+    quality.shadingModel = SanitizeShadingModel(ini.GetInt(section, "ShadingModel", quality.shadingModel));
     quality.features.shadows = ini.GetInt(section, "Shadows", quality.features.shadows) != 0;
     quality.features.rayTracing = ini.GetInt(section, "RayTracing", quality.features.rayTracing) != 0;
     quality.features.rayTracedShadows = ini.GetInt(section, "RayTracedShadows", quality.features.rayTracedShadows) != 0;

@@ -79,22 +79,25 @@ struct FLightingShader {
         FRHITexture* uShadowMask{};
         FRHITexture* uGIRadiance{};
         int uShadowMaskMode{};
+        int uHasRayReflections{};
         FPointShadowParameters shadow;
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
 template<> struct TShaderPermutationDomain<FLightingShader> {
     static constexpr std::uint32_t IndirectWithGI = 9;
+    static constexpr std::uint32_t Pbr = 1u << 4;
     static std::vector<const char*> Dimensions() {
-        return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT", "LIGHT_STAGE_SHADOW_PROJECTION", "GI_ON"};
+        return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT", "LIGHT_STAGE_SHADOW_PROJECTION", "GI_ON", "SHADING_PBR"};
     }
     static bool ShouldCompilePermutation(std::uint32_t id) {
-        return id == 1 || id == 2 || id == 4 || id == IndirectWithGI;
+        const auto stage = id & ~Pbr;
+        return stage == 1 || stage == 2 || id == 4 || stage == IndirectWithGI;
     }
     static std::vector<FShaderParameterField> Fields(std::uint32_t id);
     static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {
         if (id == 4) desc.colorFormats = {ERHIPixelFormat::R8};
-        if (id == 2) desc.blendMode = ERHIBlendMode::Additive;
+        if ((id & ~Pbr) == 2) desc.blendMode = ERHIBlendMode::Additive;
     }
 };
 struct FReflectionShader {

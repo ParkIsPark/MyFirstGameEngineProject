@@ -69,7 +69,7 @@
 namespace { int gEditorViewportShading = 2; }
 int EditorViewportShading() { return gEditorViewportShading; }
 void SetEditorViewportShading(int value) {
-    gEditorViewportShading = std::clamp(value,0,2);
+    gEditorViewportShading = SanitizeShadingModel(value);
     std::error_code ec; std::filesystem::create_directories("Config",ec);
     if (ec) return;
     const char* path="Config/EditorSettings.ini";
@@ -108,7 +108,7 @@ void SetEditorViewportShading(int value) {
 void LoadEditorViewportShading() {
     gEditorViewportShading=2;
     FIniFile ini; if (ini.LoadFromFile("Config/EditorSettings.ini"))
-        gEditorViewportShading=std::clamp(ini.GetInt("Viewport","ShadingModel",2),0,2);
+        gEditorViewportShading=SanitizeShadingModel(ini.GetInt("Viewport","ShadingModel",2));
 }
 namespace {
 ImGuiTextFilter gDetailsFilter;
@@ -272,14 +272,12 @@ void EditorEngine::DrawToolbar()
     int sm = EditorViewportShading();
     FRenderQuality toolbarProfile = FRenderQualityCVars::Read("Editor");
     const char* models[] = { "Flat", "Gouraud", "Phong", "PBR" };
-    for (int i=0; i<4; ++i) {
-        ImGui::SameLine(0, 0); ImGui::BeginDisabled(i == 3);
+    for (int i=0; i<IM_ARRAYSIZE(models); ++i) {
+        ImGui::SameLine(0, 0);
         const bool selected = sm == i;
         if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.24f,.55f,1,1));
         if (ImGui::Button(models[i], ImVec2(0,28))) { sm = i; SetEditorViewportShading(i); }
         if (selected) ImGui::PopStyleColor();
-        ImGui::EndDisabled();
-        if (i == 3 && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Not implemented yet");
     }
     FRenderFeatures features = toolbarProfile.features;
     features.shadows = worldOverrides.shadows.value_or(features.shadows);

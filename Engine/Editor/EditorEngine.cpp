@@ -82,7 +82,7 @@ void EditorEngine::TickEditorObjects(float dt) {
 
 namespace {
     EditorEngine* gQualityEditor = nullptr;
-    const char* kShading[] = { "Flat", "Gouraud", "Phong" };
+    const char* kShading[] = { "Flat", "Gouraud", "Phong", "PBR" };
     // Load an image file into a Material's CPU diffuse texture (used by the CPU
     // raster's SampleDiffuse). stb impl is in USkyHDRI.cpp.
     bool LoadMaterialTexture(Material& m, const std::string& path)
@@ -937,7 +937,7 @@ void EditorEngine::DrawRenderSettings()
         bool shadingOverride=overrides.shadingModel.has_value();
         if(ImGui::Checkbox("Override Shading",&shadingOverride)) { if(!playing_) PushUndo(); if(shadingOverride) overrides.shadingModel=playing_ ? base.shadingModel : EditorViewportShading(); else overrides.shadingModel.reset(); }
         int shading=overrides.shadingModel.value_or(base.shadingModel); ImGui::BeginDisabled(!shadingOverride);
-        if(ImGui::Combo("Shading",&shading,kShading,3)) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
+        if(ImGui::Combo("Shading",&shading,kShading,IM_ARRAYSIZE(kShading))) { if(!playing_) PushUndo(); overrides.shadingModel=shading; } ImGui::EndDisabled();
 
         ImGui::EndDisabled();
         }
@@ -954,7 +954,7 @@ void EditorEngine::DrawRenderSettings()
         const char* profile = (rsTab_ == 0) ? "Editor" : "Game";
         FRenderQuality rs = disabled ? gameRS_ : FRenderQualityCVars::Read(profile);
         bool changed = false;
-        changed |= ImGui::Combo("Shading",&rs.shadingModel,kShading,3);
+        changed |= ImGui::Combo("Shading",&rs.shadingModel,kShading,IM_ARRAYSIZE(kShading));
         changed |= ImGui::Checkbox("Shadows",&rs.features.shadows);
         changed |= ImGui::Checkbox("Ray Tracing",&rs.features.rayTracing);
         changed |= ImGui::Checkbox("Ray Shadows",&rs.features.rayTracedShadows);

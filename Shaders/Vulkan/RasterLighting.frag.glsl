@@ -22,6 +22,9 @@ layout(std140) uniform FSParams {
     float uShadowNear, uShadowFar, uShadowTexel;
     int uShadowLightIndex;
     int uShadowMaskMode;
+#if SHADING_PBR
+    int uHasRayReflections;
+#endif
 };
 layout(location=0) in vec2 vUV;
 layout(location = 0) out vec4 oSceneColor;
@@ -40,13 +43,13 @@ uniform sampler2D uShadowMask;
 const int SHADOW_RASTER = 1;
 const int SHADOW_RAY = 2;
 
-PhongMaterial readPhongMaterial(vec2 uv)
+LightingMaterial readMaterial(vec2 uv)
 {
     vec4 baseColorRoughness = texture(uBaseColorRoughness, uv);
     float metallic = texture(uMaterialProperties, uv).r;
     float ao = texture(uGeometricNormal, uv).a;
     float microOcclusion = texture(uShadingNormal, uv).a;
-    return pbrToPhong(baseColorRoughness.rgb, metallic, baseColorRoughness.a, ao, microOcclusion);
+    return makeLightingMaterial(baseColorRoughness.rgb, metallic, baseColorRoughness.a, ao, microOcclusion);
 }
 
 uniform samplerCube uShadowCube;
@@ -102,7 +105,7 @@ vec3 ambientAt(vec3 normal, vec3 ambientCoefficient)
     return ambientCoefficient * skyColor(N) * uEnvironmentTint *
            (0.5 * uAmbientStrength);
 }
-vec3 phongDirectAt(vec3 position, vec3 normal, PhongMaterial material, vec3 mask)
+vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(uEye - position);
@@ -111,7 +114,7 @@ vec3 phongDirectAt(vec3 position, vec3 normal, PhongMaterial material, vec3 mask
     {
         vec3 diffuse;
         vec3 specular;
-        evaluatePhongPointLight(position, N, V, material,
+        evaluatePointLight(position, N, V, material,
                                 uPointLightPositions[i], uPointLightSources[i], true,
                            diffuse, specular);
         float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
@@ -141,10 +144,20 @@ void main()
         return;
     }
     vec4 emissiveData = texture(uEmissive, uv);
+    LightingMaterial material = readMaterial(uv);
+    vec3 normal = texture(uShadingNormal, uv).xyz;
 #if GI_ON
     vec3 indirect = texture(uGIRadiance, uv).rgb;
 #else
-    vec3 indirect = ambientAt(texture(uShadingNormal, uv).xyz, readPhongMaterial(uv).ka);
+    vec3 indirect = ambientAt(normal, material.ka);
+#endif
+#if SHADING_PBR
+    // GI replaces diffuse ambient only. Use the sky until a traced reflection is available.
+    if (uHasRayReflections == 0) {
+        vec3 N = normalize(normal);
+        vec3 V = normalize(uEye - positionCoverage.xyz);
+        indirect += skyColor(reflect(-V, N)) * uEnvironmentTint * reflectionWeight(material, dot(N, V));
+    }
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);
 #elif LIGHT_STAGE_DIRECT
@@ -154,7 +167,7 @@ void main()
         return;
     }
     vec3 mask = uShadowMaskMode == 0 ? vec3(1.0) : texture(uShadowMask, uv).rgb;
-    oSceneColor = vec4(phongDirectAt(positionCoverage.xyz, texture(uShadingNormal, uv).xyz,
-                                   readPhongMaterial(uv), mask), 0.0);
+    oSceneColor = vec4(directAt(positionCoverage.xyz, texture(uShadingNormal, uv).xyz,
+                                   readMaterial(uv), mask), 0.0);
 #endif
 }

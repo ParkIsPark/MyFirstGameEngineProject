@@ -13,7 +13,7 @@ void FRenderQualityCVars::Register(const char* profile) {
     FRenderQuality q;
     auto& manager = FConsoleManager::Get();
     manager.RegisterConsoleVariable("r.RenderThread", 1, "Render thread mode");
-    manager.RegisterConsoleVariable(Name(profile, "ShadingModel").c_str(), q.shadingModel, "Shading model: 0 Flat, 1 Gouraud, 2 Phong");
+    manager.RegisterConsoleVariable(Name(profile, "ShadingModel").c_str(), q.shadingModel, "Shading model: 0 Flat, 1 Gouraud, 2 Phong, 3 PBR");
     manager.RegisterConsoleVariable(Name(profile, "Shadows").c_str(), q.features.shadows, "Raster shadows");
     manager.RegisterConsoleVariable(Name(profile, "RayTracing").c_str(), q.features.rayTracing, "Ray effects");
     manager.RegisterConsoleVariable(Name(profile, "RayTracedShadows").c_str(), q.features.rayTracedShadows, "Ray shadows");
@@ -36,7 +36,7 @@ void FRenderQualityCVars::Register(const char* profile) {
 }
 FRenderQuality FRenderQualityCVars::Read(const char* profile) {
     FRenderQuality q; auto& manager = FConsoleManager::Get();
-    q.shadingModel = std::clamp(manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->GetInt(),0,2);
+    q.shadingModel = SanitizeShadingModel(manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->GetInt());
     q.features.shadows = manager.FindConsoleVariable(Name(profile, "Shadows").c_str())->GetBool();
     q.features.rayTracing = manager.FindConsoleVariable(Name(profile, "RayTracing").c_str())->GetBool();
     q.features.rayTracedShadows = manager.FindConsoleVariable(Name(profile, "RayTracedShadows").c_str())->GetBool();
@@ -60,7 +60,7 @@ FRenderQuality FRenderQualityCVars::Read(const char* profile) {
 }
 void FRenderQualityCVars::Write(const char* profile, const FRenderQuality& q) {
     auto& manager = FConsoleManager::Get();
-    manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->Set(ToString(std::clamp(q.shadingModel,0,2)).c_str());
+    manager.FindConsoleVariable(Name(profile, "ShadingModel").c_str())->Set(ToString(SanitizeShadingModel(q.shadingModel)).c_str());
     manager.FindConsoleVariable(Name(profile, "Shadows").c_str())->Set(ToString(q.features.shadows).c_str());
     manager.FindConsoleVariable(Name(profile, "RayTracing").c_str())->Set(ToString(q.features.rayTracing).c_str());
     manager.FindConsoleVariable(Name(profile, "RayTracedShadows").c_str())->Set(ToString(q.features.rayTracedShadows).c_str());

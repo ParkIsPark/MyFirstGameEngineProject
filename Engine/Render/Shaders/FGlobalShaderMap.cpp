@@ -82,6 +82,9 @@ bool FGlobalShaderMap::Init(FRHIDevice& device, std::string& diagnostic) {
         const std::uint32_t count = 1u << dimensions.size();
         for (std::uint32_t id = 0; id < count; ++id) {
             if (!type->shouldCompilePermutation(id)) continue;
+            // The deprecated GL source only supports the Phong permutations.
+            if (type == &FLightingShader::StaticType() && (id & TShaderPermutationDomain<FLightingShader>::Pbr) &&
+                !dynamic_cast<FVulkanDevice*>(&device)) continue;
             if(!Compile(*type,id,diagnostic)) {
                 if(dynamic_cast<FVulkanDevice*>(&device) && diagnostic.find("SPIR-V missing:")==0) {
                     static std::set<std::string> reported;

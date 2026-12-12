@@ -136,6 +136,7 @@ static void CheckFinalRendererSourceInvariants()
     const std::string rhiDraw = FunctionBody(rhiCommandCpp, "void FOpenGLCommandList::SetPipeline(");
     const std::string rhiRestore = FunctionBody(rhiStateCpp, "void RestoreState(");
     const std::string presentationDraw = FunctionBody(presentationCpp, "bool UHybridPresentationPass::Present(");
+    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(");
     const std::string reflectionDraw = FunctionBody(lightingCpp, "bool URasterLightingPass::RenderReflections(");
     const std::string rhiCommandHeader = ReadSource("Engine/RHI/OpenGL/FOpenGLCommandList.h");
     const std::string gl33Draw = FunctionBody(gl33Cpp,
@@ -155,7 +156,7 @@ static void CheckFinalRendererSourceInvariants()
     Require(operationalDisablesSRGB(rhiDraw) &&
         rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
         rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
-        lightingCpp.find("commands.SetPipeline(*shader->pipeline)") != std::string::npos &&
+        lightingRender.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         reflectionDraw.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("commands->SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
@@ -185,7 +186,6 @@ static void CheckFinalRendererSourceInvariants()
         CountText(gl33Cpp, "BuildRayEffectsFragmentShader()") == 1 &&
         CountText(gl43Cpp, "BuildRayEffectsComputeShader()") == 1,
         "each production shader initialization calls its one intended shared-lighting builder");
-    const auto lightingRender=FunctionBody(lightingCpp, "bool URasterLightingPass::Render(");
     Require(lightingRender.find("GetOrCreatePipeline")==std::string::npos && lightingRender.find("UniformLocation")==std::string::npos &&
         reflectionDraw.find("GetOrCreatePipeline")==std::string::npos && reflectionDraw.find("UniformLocation")==std::string::npos &&
         presentationDraw.find("glGetUniformLocation")==std::string::npos,

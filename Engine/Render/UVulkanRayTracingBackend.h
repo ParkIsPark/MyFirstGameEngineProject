@@ -27,7 +27,7 @@ private:
 
     FRHIDevice& device_;
     FRaySceneCache sceneCache_;
-    FRHIShader* shader_ = nullptr;
+    std::array<FRHIShader*, 2> shaders_{};
     std::array<std::unique_ptr<FRHIBuffer>, 8> buffers_;
     std::array<std::unique_ptr<FRHITexture>, 3> outputs_;
     std::unique_ptr<FRHITexture> atlas_;

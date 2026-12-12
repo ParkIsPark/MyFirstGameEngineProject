@@ -24,7 +24,7 @@ UVulkanRayTracingBackend::~UVulkanRayTracingBackend() noexcept { Shutdown(); }
 
 bool UVulkanRayTracingBackend::Init(std::uint64_t generation, std::string* diagnostic)
 {
-    if (shader_ && generation_ == generation && device_.IsContextActive()) return true;
+    if (shaders_[0] && shaders_[1] && generation_ == generation && device_.IsContextActive()) return true;
     if (generation_ && generation_ != generation) ReleaseResources(false);
     if (!generation || generation != device_.ContextGeneration() || !device_.IsContextActive()) {
         if (diagnostic) *diagnostic = "Vulkan ray backend requires the active device generation";
@@ -33,9 +33,12 @@ bool UVulkanRayTracingBackend::Init(std::uint64_t generation, std::string* diagn
     std::string error;
     auto* map = device_.GlobalShaderMap();
     RegisterLazyComputeShader("RayEffects");
-    shader_ = map ? map->FindCompute("RayEffects", 0, error) : nullptr;
-    if (!map) error = "Vulkan ray shader map is unavailable";
-    if (!shader_) { if (diagnostic) *diagnostic = error; return false; }
+    // Warm both variants only at first RT use. Switching models needs no pipeline creation.
+    if (!map) { if (diagnostic) *diagnostic = "Vulkan ray shader map is unavailable"; return false; }
+    for (unsigned id = 0; id < shaders_.size(); ++id) {
+        shaders_[id] = map->FindCompute("RayEffects", id, error);
+        if (!shaders_[id]) { if (diagnostic) *diagnostic = error; return false; }
+    }
     generation_ = generation;
     return true;
 }
@@ -170,13 +173,14 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
         return false;
     }
     if (!Init(in.contextGeneration, diagnostic)) return false;
+    auto* shader = shaders_[in.scene->shadingModel == ERenderShadingModel::Pbr ? 1u : 0u];
     const auto& packed = sceneCache_.Prepare(*in.scene);
     warnings_ = packed.warnings;
     if (!packed.valid) { if (diagnostic) *diagnostic = packed.diagnostic; return false; }
     if (!ResizeOutputs(in.width, in.height, mask, diagnostic) ||
         !UploadScene(packed, in.quality.anisotropy, diagnostic)) return false;
     auto commands = device_.CreateCommandList();
-    if (!commands || !commands->SetComputeShader(*shader_)) {
+    if (!commands || !commands->SetComputeShader(*shader)) {
         if (diagnostic) *diagnostic = "Vulkan ray compute command list unavailable";
         return false;
     }
@@ -194,7 +198,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
             return false;
         }
     auto texture = [&](const char* name, FRHITexture* resource) {
-        const int unit = shader_->TextureUnit(name);
+        const int unit = shader->TextureUnit(name);
         if (resource && unit >= 0) commands->SetTexture(static_cast<unsigned>(unit), *resource);
     };
     texture("uPositionCoverage", in.gbuffer->TextureResource(EHardwareGBufferSemantic::PositionCoverage));
@@ -205,7 +209,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     texture("uIdentity", in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
     texture("uSky", in.environmentResource);
     texture("uMaterialAtlas", atlas_.get());
-    auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader_->UniformLocation(name), value); };
+    auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader->UniformLocation(name), value); };
     set("uOutputSize", glm::ivec2(in.width, in.height));
     set("uDoShadows", int(bool(mask & Shadow))); set("uDoGI", int(bool(mask & GI)));
     set("uDoReflections", int(in.features.rayTracedReflections && in.quality.reflStrength > 0));
@@ -231,8 +235,8 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
         positions[i] = in.scene->pointLights[i].worldPosition;
         sources[i] = in.scene->pointLights[i].sourceIntensity;
     }
-    commands->SetUniformArray(shader_->UniformLocation("uLightPositions"), positions.data(), 16);
-    commands->SetUniformArray(shader_->UniformLocation("uLightSources"), sources.data(), 16);
+    commands->SetUniformArray(shader->UniformLocation("uLightPositions"), positions.data(), 16);
+    commands->SetUniformArray(shader->UniformLocation("uLightSources"), sources.data(), 16);
     if (!commands->Dispatch((static_cast<unsigned>(in.width) + 7) / 8,
                             (static_cast<unsigned>(in.height) + 7) / 8, 1)) {
         if (diagnostic) *diagnostic = commands->ComputeDiagnostic();
@@ -261,7 +265,7 @@ void UVulkanRayTracingBackend::ReleaseResources(bool active) noexcept
     for (auto& p : buffers_) Release(p, stats_, active);
     for (auto& p : outputs_) Release(p, stats_, active);
     Release(atlas_, stats_, active);
-    shader_ = nullptr;
+    shaders_ = {};
     width_ = height_ = 0; mask_ = 0;
     blasRevision_ = instanceRevision_ = materialRevision_ = 0;
     stats_.ownedOutputTextures = 0; stats_.residentBLAS = 0;

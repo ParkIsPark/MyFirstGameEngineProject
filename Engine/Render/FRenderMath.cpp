@@ -11,7 +11,7 @@
 
 FRenderQuality SanitizeRenderQuality(FRenderQuality value)
 {
-    value.shadingModel = std::clamp(value.shadingModel, 0, 2);
+    value.shadingModel = SanitizeShadingModel(value.shadingModel);
     value.features.hardwareRaster = true;
     value.ssaa = value.ssaa <= 1 ? 1 : 2;
     if (value.shadowMapResolution != 512 && value.shadowMapResolution != 1024 && value.shadowMapResolution != 2048) value.shadowMapResolution = 1024;

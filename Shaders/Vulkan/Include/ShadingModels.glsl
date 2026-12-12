@@ -39,16 +39,69 @@ void PhongBxDF(PhongMaterial material, vec3 N, vec3 L, vec3 V, vec3 incident,
         (normalization * BlinnLobe(max(dot(N, H), 0.0), n)) : vec3(0.0);
 }
 
-// P1 adds CookTorranceBxDF and selects it for the deferred/ray permutation.
-void evaluatePhongPointLight(vec3 position, vec3 N, vec3 V, PhongMaterial material,
-                             vec3 lightPosition, vec3 lightSource, bool normalizedSpecular,
-                             out vec3 diffuse, out vec3 specular)
+struct PbrMaterial {
+    vec3 kd;
+    vec3 f0;
+    vec3 ka;
+    float roughness;
+    float microOcclusion;
+};
+
+PbrMaterial makePbrMaterial(vec3 baseColor, float metallic, float roughness,
+                            float ao, float microOcclusion)
+{
+    float metal = clamp(metallic, 0.0, 1.0);
+    vec3 kd = baseColor * (1.0 - metal);
+    return PbrMaterial(kd, mix(vec3(0.04), baseColor, metal), kd * ao,
+                       clamp(roughness, 0.0, 1.0), microOcclusion);
+}
+
+void CookTorranceBxDF(PbrMaterial material, vec3 N, vec3 L, vec3 V, vec3 incident,
+                      out vec3 diffuse, out vec3 specular)
+{
+    float NoL = max(dot(N, L), 0.0);
+    float NoV = max(dot(N, V), 0.0);
+    diffuse = material.kd * incident * NoL;
+    specular = vec3(0.0);
+    vec3 sum = L + V;
+    if (NoL <= 0.0 || NoV <= 0.0 || dot(sum, sum) <= 1.0e-12) return;
+    vec3 H = normalize(sum);
+    float NoH = clamp(dot(N, H), 0.0, 1.0);
+    float VoH = clamp(dot(V, H), 0.0, 1.0);
+    float D = D_GGX(NoH, material.roughness);
+    float G = G_CookTorrance(NoH, NoV, NoL, VoH);
+    vec3 F = F_Schlick(material.f0, VoH);
+    // Light units absorb Lambert's 1/pi. Cancel NoL against incident irradiance.
+    specular = (BRDF_PI * F * D * G / (4.0 * NoV)) * incident * material.microOcclusion;
+}
+
+vec3 reflectionWeight(PbrMaterial material, float NoV)
+{
+    float smoothness = 1.0 - material.roughness;
+    return F_Schlick(material.f0, clamp(NoV, 0.0, 1.0)) * (smoothness * smoothness);
+}
+
+#if SHADING_PBR
+#define LightingMaterial PbrMaterial
+#define makeLightingMaterial makePbrMaterial
+#else
+#define LightingMaterial PhongMaterial
+#define makeLightingMaterial pbrToPhong
+#endif
+
+void evaluatePointLight(vec3 position, vec3 N, vec3 V, LightingMaterial material,
+                        vec3 lightPosition, vec3 lightSource, bool normalizedSpecular,
+                        out vec3 diffuse, out vec3 specular)
 {
     vec3 toLight = lightPosition - position;
     float distanceSquared = dot(toLight, toLight);
     vec3 L = distanceSquared > 1.0e-12 ? toLight * inversesqrt(distanceSquared) : vec3(0.0, 1.0, 0.0);
     vec3 incident = lightSource / max(distanceSquared, 0.01);
+#if SHADING_PBR
+    CookTorranceBxDF(material, N, L, V, incident, diffuse, specular);
+#else
     PhongBxDF(material, N, L, V, incident, normalizedSpecular, diffuse, specular);
+#endif
 }
 
 #endif

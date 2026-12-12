@@ -156,7 +156,7 @@ public:
             try { Init(); } catch (const std::exception& e) { LogFailure(e.what()); return false; }
         }
         FPassContext frame{request, generation};
-        if (UseDeferredGraph(request)) return BuildDeferredPhongGraph(frame);
+        if (UseDeferredGraph(request)) return BuildDeferredGraph(frame);
         return BuildForwardGraph(frame);
     }
 
@@ -176,7 +176,7 @@ private:
         }
     };
     static bool UseDeferredGraph(const FWorldRenderRequest& request) {
-        return request.scene.shadingModel==ERenderShadingModel::Phong && !request.quality.depthView;
+        return IsDeferredShading(request.scene.shadingModel) && !request.quality.depthView;
     }
     FRDGTextureHandle AddShadowDepthPass(FRDGBuilder& graph, FPassContext& frame) {
         const auto& request=frame.request; const auto& scene=request.scene;
@@ -294,7 +294,9 @@ private:
                           FRHITexture& target, FRHITexture* mask = nullptr, FRHITexture* gi = nullptr) {
         const auto& request = frame.request;
         if (!lighting_.Render(request.scene, request.quality, gbuffer_, target, *CurrentDevice(),
-                              commands, stage, &frame.diagnostic, &frame.shadow, mask, gi)) {
+                              commands, stage, &frame.diagnostic, &frame.shadow, mask, gi,
+                              frame.rayOutputs.opticalContributionResource && request.features.rayTracedReflections &&
+                              request.quality.reflStrength > 0.0f)) {
             LogFailure(frame.diagnostic);
             throw std::runtime_error("Lighting stage failed");
         }
@@ -356,7 +358,7 @@ private:
             ++stats_.presentPasses;
         });
     }
-    bool BuildDeferredPhongGraph(FPassContext& frame) {
+    bool BuildDeferredGraph(FPassContext& frame) {
         const auto& request=frame.request;
         try {
             const bool hasRayEffects=std::find(request.passPlan.begin(),request.passPlan.end(),ERenderPass::RayTracedEffects)!=request.passPlan.end();
@@ -827,7 +829,7 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     stats_.culledInstances = scene.culledInstances;
     FRenderFeatures normalized = frame.features;
     normalized.hardwareRaster = true;
-    if (scene.shadingModel != ERenderShadingModel::Phong || quality.depthView) normalized.rayTracing = false;
+    if (!IsDeferredShading(scene.shadingModel) || quality.depthView) normalized.rayTracing = false;
     FRenderFeatures effective = normalized;
     if (!backendSelection.IsAvailable()) effective.rayTracing = false;
     const std::vector<ERenderPass> passPlan = BuildRenderPipelinePlan(effective);

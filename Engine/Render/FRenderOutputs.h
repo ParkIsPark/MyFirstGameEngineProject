@@ -10,13 +10,19 @@
 class FRHITexture;
 // Logical shading meanings shared by all physical renderer implementations.
 // Flat uses a per-primitive geometric normal, Gouraud interpolates vertex-lit
-// color, and Phong performs per-pixel lighting from interpolated attributes.
+// color, and Phong and PBR use per-pixel deferred lighting.
 enum class ERenderShadingModel
 {
     Flat = 0,
     Gouraud = 1,
     Phong = 2,
+    Pbr = 3,
 };
+
+constexpr bool IsDeferredShading(ERenderShadingModel model)
+{
+    return model == ERenderShadingModel::Phong || model == ERenderShadingModel::Pbr;
+}
 
 // Logical material and surface data for one covered G-buffer pixel.
 struct FLogicalGBufferSample
