@@ -9,6 +9,12 @@
 #include <fstream>
 #include <sstream>
 #include <cctype>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <unordered_set>
+#include <array>
+#include <cstdio>
 
 namespace
 {
@@ -55,33 +61,110 @@ namespace
     }
 }
 
-void UMaterial::LoadTexture(Material& m)
+namespace
 {
-    FlushRenderingCommands();
-    m.texData.clear(); m.texWidth = m.texHeight = m.texChannels = 0;
-    m.MarkRuntimeDirty();
-    auto loadMap = [](const std::string& path, FMaterialTexturePixels& map) {
-        map = {};
-        if (path.empty()) return;
-        int width = 0, height = 0, channels = 0;
-        unsigned char* pixels = stbi_load(path.c_str(), &width, &height, &channels, 0);
-        if (!pixels) return;
-        map.data.assign(pixels, pixels + static_cast<size_t>(width) * height * channels);
-        map.width = width; map.height = height; map.channels = channels;
+struct FCachedTexture {
+    bool exists = false;
+    std::filesystem::file_time_type stamp{};
+    std::uintmax_t size = 0;
+    std::uint64_t revision = 0;
+    FMaterialTexturePixels pixels;
+};
+std::mutex GTextureMutex;
+std::unordered_map<std::string, std::shared_ptr<const FCachedTexture>> GTextureCache;
+std::unordered_set<std::string> GWarnedTexturePaths;
+std::uint64_t GTextureRevision = 1;
+UMaterial::FTextureLoadStats GTextureStats;
+
+std::shared_ptr<const FCachedTexture> FindTexture(const std::string& path, bool& flushed)
+{
+    if (path.empty()) return {};
+    std::unique_lock<std::mutex> guard(GTextureMutex);
+    std::error_code error;
+    const auto stamp = std::filesystem::last_write_time(path, error);
+    bool exists = !error;
+    std::uintmax_t size = 0;
+    if (exists) { size = std::filesystem::file_size(path, error); exists = !error; }
+    const auto found = GTextureCache.find(path);
+    if (found != GTextureCache.end() && found->second->exists == exists &&
+        (!exists || (found->second->stamp == stamp && found->second->size == size))) {
+        ++GTextureStats.cacheHits;
+        return found->second;
+    }
+    // stb's vertical-flip setting is process-wide in the existing image
+    // loaders. Drain prior render work before decoding a new file; cache hits
+    // never need a flush. Do not hold the cache mutex across the drain.
+    guard.unlock();
+    if (!flushed) {
+        FlushRenderingCommands();
+        { std::lock_guard<std::mutex> lock(GTextureMutex); ++GTextureStats.flushes; }
+        flushed = true;
+    }
+    guard.lock();
+    const auto filled = GTextureCache.find(path);
+    if (filled != GTextureCache.end() && filled->second->exists == exists &&
+        (!exists || (filled->second->stamp == stamp && filled->second->size == size))) {
+        ++GTextureStats.cacheHits;
+        return filled->second;
+    }
+    auto entry = std::make_shared<FCachedTexture>();
+    entry->exists = exists; entry->stamp = stamp; entry->size = size; entry->revision = GTextureRevision++;
+    int width = 0, height = 0, channels = 0;
+    stbi_set_flip_vertically_on_load(0);
+    ++GTextureStats.decodes;
+    unsigned char* pixels = stbi_load(path.c_str(), &width, &height, &channels, 0);
+    if (pixels) {
+        entry->pixels.data.assign(pixels, pixels + static_cast<std::size_t>(width) * height * channels);
+        entry->pixels.width = width; entry->pixels.height = height; entry->pixels.channels = channels;
         stbi_image_free(pixels);
-    };
-    stbi_set_flip_vertically_on_load(0);
-    loadMap(m.normalTexPath, m.normalPixels);
-    loadMap(m.ormTexPath, m.ormPixels);
-    loadMap(m.emissiveTexPath, m.emissivePixels);
-    if (m.diffuseTexPath.empty()) return;
-    int w = 0, h = 0, n = 0;
-    stbi_set_flip_vertically_on_load(0);
-    unsigned char* d = stbi_load(m.diffuseTexPath.c_str(), &w, &h, &n, 0);
-    if (!d) return;
-    m.texData.assign(d, d + (size_t)w * h * n);
-    m.texWidth = w; m.texHeight = h; m.texChannels = n;
-    stbi_image_free(d);
+    } else if (GWarnedTexturePaths.insert(path).second) {
+        ++GTextureStats.warnings;
+        std::fprintf(stderr, "[Material] texture load failed: %s\n", path.c_str());
+    }
+    GTextureCache[path] = entry;
+    return entry;
+}
+
+void LoadTextures(Material& m, bool flushBeforeMutation)
+{
+    const std::array<std::string, 4> paths{m.diffuseTexPath, m.normalTexPath, m.ormTexPath, m.emissiveTexPath};
+    std::array<std::shared_ptr<const FCachedTexture>, 4> entries;
+    bool changed = false, flushed = false;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        entries[i] = FindTexture(paths[i], flushed);
+        const auto revision = entries[i] ? entries[i]->revision : 0;
+        changed |= m.loadedTexturePaths[i] != paths[i] || m.loadedTextureRevisions[i] != revision;
+        const std::size_t residentBytes = i == 0 ? m.texData.size() :
+            i == 1 ? m.normalPixels.data.size() : i == 2 ? m.ormPixels.data.size() : m.emissivePixels.data.size();
+        if (paths[i].empty()) changed |= residentBytes != 0;
+        else if (entries[i]) changed |= residentBytes != entries[i]->pixels.data.size();
+        // Explicit editor reload refreshes from the resident cache even if the
+        // file revision is unchanged; component clones take the fast path.
+        if (flushBeforeMutation && !paths[i].empty()) changed = true;
+    }
+    if (!changed) return;
+    if (flushBeforeMutation && !flushed) {
+        FlushRenderingCommands();
+        std::lock_guard<std::mutex> guard(GTextureMutex); ++GTextureStats.flushes;
+    }
+    auto pixels = [&](std::size_t i) { return entries[i] ? entries[i]->pixels : FMaterialTexturePixels{}; };
+    auto base = pixels(0);
+    m.texData = std::move(base.data); m.texWidth = base.width; m.texHeight = base.height; m.texChannels = base.channels;
+    m.normalPixels = pixels(1); m.ormPixels = pixels(2); m.emissivePixels = pixels(3);
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        m.loadedTexturePaths[i] = paths[i];
+        m.loadedTextureRevisions[i] = entries[i] ? entries[i]->revision : 0;
+    }
+    m.MarkRuntimeDirty();
+}
+}
+
+void UMaterial::LoadTexture(Material& m) { LoadTextures(m, true); }
+void UMaterial::LoadTextureForDeserialization(Material& m) { LoadTextures(m, false); }
+UMaterial::FTextureLoadStats UMaterial::TextureLoadStats()
+{
+    std::lock_guard<std::mutex> guard(GTextureMutex);
+    return GTextureStats;
 }
 
 Material* UMaterial::Resolve(const std::string& path)

@@ -9,6 +9,7 @@
 #include "UMesh.h"
 #include "UMeshComponent.h"
 #include "UWorld.h"
+#include "RenderingThread.h"
 
 #include <cassert>
 #include <cmath>
@@ -139,8 +140,51 @@ int main()
     assert(serialized.str().find("Revision") == std::string::npos &&
            serialized.str().find("revision") == std::string::npos);
     const std::uint64_t beforeTextureReload = reloaded.RuntimeRevision();
+    const auto beforeEmptyLoad = UMaterial::TextureLoadStats();
     UMaterial::LoadTexture(reloaded);
-    assert(reloaded.RuntimeRevision() > beforeTextureReload);
+    const auto afterEmptyLoad = UMaterial::TextureLoadStats();
+    assert(reloaded.RuntimeRevision() == beforeTextureReload &&
+           afterEmptyLoad.flushes == beforeEmptyLoad.flushes && afterEmptyLoad.decodes == beforeEmptyLoad.decodes);
+    // Textures created by older paths may not have cache metadata. Clearing
+    // their path must still remove the stale pixels.
+    reloaded.texData = {1,2,3}; reloaded.texWidth = reloaded.texHeight = 1; reloaded.texChannels = 3;
+    UMaterial::LoadTexture(reloaded);
+    assert(reloaded.texData.empty() && reloaded.texWidth == 0);
+
+    const char* mapPath = "material_optics_cache.tmp.ppm";
+    const char* missingPath = "material_optics_missing.tmp.ppm";
+    { std::ofstream out(mapPath, std::ios::binary); out << "P6\n1 1\n255\n"; const char rgb[] = {char(128),char(64),char(192)}; out.write(rgb,3); }
+    const std::string fields = std::string("HasMatOverride = 1\nbaseColorTex = ") + mapPath +
+        "\nnormalTex = " + mapPath + "\normTex = " + mapPath + "\nemissiveTex = " + mapPath + "\n";
+    StartRenderingThread(ERenderThreadMode::On, {});
+    assert(IsRenderingThreadRunning());
+    const auto beforeCache = UMaterial::TextureLoadStats();
+    UMeshComponent firstOverride, secondOverride;
+    FLoadArchive firstLoad(fields); firstOverride.Serialize(firstLoad);
+    const auto afterFirst = UMaterial::TextureLoadStats();
+    FLoadArchive secondLoad(fields); secondOverride.Serialize(secondLoad);
+    const auto afterSecond = UMaterial::TextureLoadStats();
+    assert(afterFirst.decodes == beforeCache.decodes + 1 && afterSecond.decodes == afterFirst.decodes);
+    assert(afterFirst.flushes == beforeCache.flushes + 1);
+    assert(afterSecond.cacheHits >= afterFirst.cacheHits + 4 && afterSecond.flushes == afterFirst.flushes);
+    assert(firstOverride.materialOverride.normalPixels.data == secondOverride.materialOverride.normalPixels.data &&
+           !secondOverride.materialOverride.normalPixels.data.empty());
+    Material clone = firstOverride.materialOverride;
+    const auto cloneRevision = clone.RuntimeRevision();
+    UMaterial::LoadTextureForDeserialization(clone);
+    assert(clone.RuntimeRevision() == cloneRevision && UMaterial::TextureLoadStats().decodes == afterSecond.decodes);
+    Material missingA, missingB; missingA.normalTexPath = missingPath; missingB.ormTexPath = missingPath;
+    const auto beforeMissing = UMaterial::TextureLoadStats();
+    UMaterial::LoadTextureForDeserialization(missingA); UMaterial::LoadTextureForDeserialization(missingB);
+    const auto afterMissing = UMaterial::TextureLoadStats();
+    assert(afterMissing.warnings == beforeMissing.warnings + 1 && afterMissing.decodes == beforeMissing.decodes + 1);
+    { std::ofstream out(mapPath, std::ios::binary); out << "P6\n2 1\n255\n"; const char rgb[] = {1,2,3,4,5,6}; out.write(rgb,6); }
+    UMaterial::LoadTextureForDeserialization(secondOverride.materialOverride);
+    const auto afterChange = UMaterial::TextureLoadStats();
+    assert(afterChange.decodes == afterSecond.decodes + 2 && secondOverride.materialOverride.normalPixels.width == 2);
+    assert(afterChange.flushes == afterSecond.flushes + 2); // missing file and changed file are cache misses
+    StopRenderingThread();
+    std::remove(mapPath);
 
     std::remove("material_optics_format2.tmp.material");
     Material authored;

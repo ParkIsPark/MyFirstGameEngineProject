@@ -197,7 +197,7 @@ namespace
         target.twoSided = edited.twoSided;
         target.SanitizeOptics();
         if (reloadTexture) UMaterial::LoadTexture(target);
-        else target.MarkRuntimeDirty();
+        target.MarkRuntimeDirty();
     }
 }
 

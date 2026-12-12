@@ -109,10 +109,42 @@ Script = Content/Scripts/Referenced.lua
                  (Test-Path -LiteralPath (Join-Path $projectDir 'Content\Scripts\Nested\Unreferenced.lua')) -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Content\Outside.lua') -Raw) -ceq 'outside body') `
         'regular freeze retains all project-owned Content without rebasing or deletion'
-    foreach ($slot in @('base', 'normal', 'orm', 'emissive')) {
-        Assert-True ((Get-Content -LiteralPath (Join-Path $projectDir "Content\Textures\$slot.ppm") -Raw) -ceq "$slot texture marker") `
-            "package retains the $slot texture referenced by the project material"
+    # Freeze a separate project copy and validate the actual material references
+    # in its output, including byte equality against the source-side textures.
+    $packageOutput = Join-Path $tempRoot 'Packaged Texture Project'
+    New-Item -ItemType Directory -Force -Path (Join-Path $packageOutput 'Content') | Out-Null
+    Write-Utf8 (Join-Path $projectDir 'Content\Textures\unreferenced.ppm') 'unreferenced marker'
+    Copy-Item -LiteralPath (Join-Path $projectDir 'Content\Textures') -Destination (Join-Path $packageOutput 'Content') -Recurse
+    Write-Utf8 (Join-Path $packageOutput 'EngineRoot.props') @"
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003"><PropertyGroup><EngineRootDir>$engineForProps</EngineRootDir></PropertyGroup></Project>
+"@
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $packageOutput | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'separate texture project freeze succeeds'
+    function Test-PackagedTextureReferences([string]$SourceRoot, [string]$OutputRoot) {
+        $material = Join-Path $OutputRoot 'Content\Textures\mapped.material'
+        if (-not (Test-Path -LiteralPath $material -PathType Leaf)) { return $false }
+        $fields = @{}
+        foreach ($line in Get-Content -LiteralPath $material) {
+            if ($line -match '^\s*(baseColorTex|normalTex|ormTex|emissiveTex)\s*=\s*(.+?)\s*$') { $fields[$Matches[1]] = $Matches[2] }
+        }
+        $expected = @{baseColorTex='Content/Textures/base.ppm'; normalTex='Content/Textures/normal.ppm'; ormTex='Content/Textures/orm.ppm'; emissiveTex='Content/Textures/emissive.ppm'}
+        foreach ($key in @('baseColorTex','normalTex','ormTex','emissiveTex')) {
+            if (-not $fields.ContainsKey($key) -or $fields[$key] -cne $expected[$key]) { return $false }
+            $source = Join-Path $SourceRoot $fields[$key]
+            $output = Join-Path $OutputRoot $fields[$key]
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf) -or -not (Test-Path -LiteralPath $output -PathType Leaf)) { return $false }
+            if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $output).Hash) { return $false }
+        }
+        return $true
     }
+    Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) 'packaged material resolves all four byte-identical texture sidecars'
+    Assert-True (Test-Path -LiteralPath (Join-Path $packageOutput 'Content\Textures\unreferenced.ppm')) 'project-owned unreferenced texture remains packaged'
+    $normalOutput = Join-Path $packageOutput 'Content\Textures\normal.ppm'
+    Remove-Item -LiteralPath $normalOutput
+    Assert-True (-not (Test-PackagedTextureReferences $projectDir $packageOutput)) 'negative control rejects a missing referenced packaged texture'
+    Copy-Item -LiteralPath (Join-Path $projectDir 'Content\Textures\normal.ppm') -Destination $normalOutput
+    Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) 'restored packaged sidecar passes again'
     Assert-True ((Get-Content -LiteralPath (Join-Path $externalScripts 'Escaped.lua') -Raw) -ceq 'must not package') `
         'regular package leaves the external reparse target untouched'
 

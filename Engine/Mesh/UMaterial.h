@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <cstdint>
 struct Material;
 
 // ---------------------------------------------------------------------------
@@ -14,9 +15,9 @@ struct Material;
 // ---------------------------------------------------------------------------
 namespace UMaterial
 {
-    // Shared material for a Content path (.material native / .mtl read). The
-    // diffuse texture pixels are loaded from diffuseTexPath so the result is
-    // render-ready (CPU raster + GPU upload). nullptr only on empty path.
+    // Shared material for a Content path (.material native / .mtl read).
+    // All four texture slots are loaded as raw bytes for CPU/GPU use.
+    // Returns nullptr only for an empty material path.
     Material* Resolve(const std::string& path);
 
     // Write a Material to a native .material file (numeric + diffuseTexPath; the
@@ -24,7 +25,13 @@ namespace UMaterial
     // instance and the file agree. Returns false on I/O failure.
     bool Save(const std::string& path, const Material& m);
 
-    // (Re)load the diffuse texture pixels into m from m.diffuseTexPath (sRGB kept
-    // raw; SampleDiffuse converts). No-op when the path is empty.
+    // Reload all texture slots. The cache uses path, file timestamp and size;
+    // missing paths warn once per process and are retried when metadata changes.
+    // Pixels stay raw; sampling applies the slot's color-space conversion.
     void LoadTexture(Material& m);
+    // Override proxies own their pixel copies. Resident paths do not flush;
+    // an uncached decode drains prior render work before stb image loading.
+    void LoadTextureForDeserialization(Material& m);
+    struct FTextureLoadStats { std::uint64_t decodes = 0, cacheHits = 0, flushes = 0, warnings = 0; };
+    FTextureLoadStats TextureLoadStats();
 }

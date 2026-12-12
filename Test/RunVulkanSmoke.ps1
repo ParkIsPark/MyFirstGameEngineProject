@@ -54,6 +54,8 @@ if (!$?) { throw 'RHI G-buffer comparison failed' }
 if (!$?) { throw 'RHI final comparison failed' }
 & (Join-Path $PSScriptRoot 'RunRHIRayComparison.ps1') -RecordVulkanReferences:$RecordVulkanReferences
 if (!$?) { throw 'RHI ray comparison failed' }
+& (Join-Path $PSScriptRoot 'RunMaterialMapChecks.ps1')
+if (!$?) { throw 'Material map checks failed' }
 & (Join-Path $PSScriptRoot 'RunPBRComparison.ps1') -RecordVulkanReferences:$RecordVulkanReferences
 if (!$?) { throw 'PBR comparison failed' }
 $rayEvidence='.superpowers/sdd/2026-12-08-engine-refactor-batch18-vulkan-v6/ray-counters'

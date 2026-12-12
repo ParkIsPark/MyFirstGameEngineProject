@@ -487,12 +487,51 @@ static int RunMeshRevisionGates()
                     m.baseColor.r, m.baseColor.g, m.baseColor.b, m.metallic, m.roughness, m.emissive.r, m.emissive.g, m.emissive.b);
     }
     for (UMesh* mesh : meshes) delete mesh;
+    // A UV-mapped triangle enters the same Assimp postprocess and ConvertMesh
+    // path as FBX. Check the actual dP/dv, not Assimp's reported bitangent.
+    {
+        std::ofstream obj(path);
+        obj << "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+               "vt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\n"
+               "f 1/1/1 2/2/1 3/3/1\n";
+    }
+    auto tangentCheck = [&](bool flip) {
+        UFbxImporter::LoadOptions options; options.flipUV = flip;
+        auto result = UFbxImporter::Load(path, options);
+        bool ok = result.size() == 1 && result[0]->indices.size() == 3;
+        if (ok) {
+            const auto& mesh = *result[0];
+            const auto& a = mesh.vertices[mesh.indices[0]];
+            const auto& b = mesh.vertices[mesh.indices[1]];
+            const auto& c = mesh.vertices[mesh.indices[2]];
+            const glm::vec3 e1=b.position-a.position, e2=c.position-a.position;
+            const glm::vec2 d1=b.uv-a.uv, d2=c.uv-a.uv;
+            const float det=d1.x*d2.y-d1.y*d2.x;
+            if (std::abs(det)<1e-6f) ok=false;
+            else {
+                const glm::vec3 expectedT=glm::normalize((e1*d2.y-e2*d1.y)/det);
+                const glm::vec3 expectedB=glm::normalize((e2*d1.x-e1*d2.x)/det);
+                for (const auto& vertex : mesh.vertices) {
+                    const glm::vec3 t(vertex.tangent);
+                    const glm::vec3 bitangent=glm::cross(glm::normalize(vertex.normal),t)*vertex.tangent.w;
+                    if (glm::dot(t,expectedT) <= .999f || glm::dot(bitangent,expectedB) <= .999f)
+                        std::printf("Assimp flipUV=%d tangent dot=%.6f bitangent dot=%.6f w=%.1f\n", flip, glm::dot(t,expectedT), glm::dot(bitangent,expectedB), vertex.tangent.w);
+                    ok = ok && glm::dot(t,expectedT) > .999f && glm::dot(bitangent,expectedB) > .999f;
+                }
+            }
+        }
+        for (UMesh* mesh : result) delete mesh;
+        return ok;
+    };
+    const bool unflippedTangent = tangentCheck(false), flippedTangent = tangentCheck(true);
+    std::printf("[%s] Assimp tangent handedness follows UV derivatives with flipUV off and on\n",
+                unflippedTangent && flippedTangent ? "PASS" : "FAIL");
     std::remove(path);
     std::remove(materialPath);
     std::printf("[%s] Assimp conversion finalizes geometry exactly once\n",
                 passed ? "PASS" : "FAIL");
     std::printf("[%s] Partial Assimp PBR keys keep missing fields at their PBR defaults\n", importedPbr ? "PASS" : "FAIL");
-    return passed && importedPbr ? 0 : 1;
+    return passed && importedPbr && unflippedTangent && flippedTangent ? 0 : 1;
 }
 
 class FHardwareRasterSelfTestApp final : public Engine

@@ -217,3 +217,7 @@ Vulkan is the default for editor and game. `--rhi=gl|vulkan` takes precedence ov
 ## Vulkan-only build (V8)
 
 `/p:EngineWithGL=false` removes the diagnostic OpenGL backend and its libraries from Engine and Template Editor/Game. Test retains GL for comparison. Explicit OpenGL requests log that the backend is not built and continue with Vulkan; if Vulkan is unavailable, startup logs the cause and fails. GL ray and educational renderer sources are under `Engine/Render/OpenGL/`.
+
+## Tangent-space normal-map convention
+
+Normal maps use the OpenGL-style **+Y (green-up)** convention: RGB is decoded as `2 * RGB - 1`, and green points along increasing texture V in the mesh tangent basis. Image rows are loaded without a vertical flip. Invert the green channel of DirectX-style (?Y) normal maps before importing them; there is no material switch for that conversion. OBJ uses its imported UVs to generate tangents. The Assimp/FBX importer applies its `flipUV` option (enabled by default) to UV coordinates and derives the basis for those resulting UVs; it does not invert the normal-map green channel.

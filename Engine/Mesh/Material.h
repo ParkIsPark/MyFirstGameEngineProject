@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <vector>
 #include <string>
+#include <array>
 
 // UV addressing for the diffuse texture. GL sampler wrap is texture-wide, so
 // per-material wrap is applied in SampleDiffuse / the shader (P3 decision).
@@ -38,6 +39,9 @@ struct Material
     std::string diffuseTexPath;                 // Content-relative; empty = untextured
     std::string normalTexPath, ormTexPath, emissiveTexPath;
     FMaterialTexturePixels normalPixels, ormPixels, emissivePixels;
+    // Runtime-only source revisions; copied with resident pixel data during clones.
+    std::array<std::string, 4> loadedTexturePaths{};
+    std::array<std::uint64_t, 4> loadedTextureRevisions{};
     EWrapMode   wrapMode = EWrapMode::Repeat;   // per-material UV addressing
     glm::vec2   uvTiling = glm::vec2(1.0f);     // UV scale before wrap
 
