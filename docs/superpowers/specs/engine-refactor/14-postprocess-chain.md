@@ -28,14 +28,15 @@ SceneColorHDR
   → Tonemap                        (한 패스: 블룸 더하기 · 노출 · ACES · 대비 · 채도 · 비네트 · 점 연산 필터들)
   → FXAA                           (엣지 검출 + 엣지 방향 블러)
   → [AfterTonemap 이웃 필터들]      (LDR, 사용자 필터 슬롯 2, 이웃을 보는 필터만 패스)
-  → Present                        (LDR → 백버퍼, sRGB 인코딩)
+  ⇒ 마지막으로 켜진 패스가 출력 타깃에 직접 씀(sRGB 인코딩 포함, 별도 Present 패스 없음)
 ```
 
 - 패스 하나 = 픽셀마다 커널 하나(C13 p.8). 입력·출력은 RDG 텍스처이고, 출력 텍스처가 다음 패스 입력이 된다(C14-2 FBO 체인, 언리얼에서는 RDG 텍스처가 이 역할).
 - 중간 텍스처는 RDG 임시 텍스처로 만들고 그래프가 수명·재사용(핑퐁)을 맡는다. 패스 사이 레이아웃 전환은 이미 있는 RDG `Compile()` 배리어 경로(GL no-op, Vulkan sync2)를 그대로 쓴다.
 - **패스를 끊는 기준(2026-12-12, 언리얼 구조 확인)**: 자기 픽셀 값만 보는 연산(점 연산)은 Tonemap 패스 하나에 몰아넣고, 다른 픽셀의 *이번 패스 결과*가 필요한 곳에서만 패스를 끊는다. 한 패스 안의 프래그먼트는 동시에 돌아 옆 픽셀의 결과를 읽을 수 없기 때문이다. 끊는 곳: 화면 전체 평균이 필요한 노출(히스토그램), 줄인 텍스처가 필요한 블룸, 톤매핑이 끝난 이웃이 필요한 FXAA, 이웃을 보는 필터, 가우시안의 가로/세로. 언리얼 근거: `PostProcessing.cpp`의 `AddHistogramPass`(1428) → `AddHistogramEyeAdaptationPass`(1473) → `AddGaussianBloomPasses`(1586) → `AddCombineLUTPass`(1111) → `AddTonemapPass`(1651) → `AddFXAAPass`(1670), `AddPostProcessMaterialChain`(963 등). `Shaders/Private/PostProcessTonemap.usf`는 한 패스에서 블룸 텍스처를 더하고(47), 노출값을 읽고(24, `EyeAdaptationCommon.ush`), LUT 컬러 그레이딩·비네트(78)·그레인을 적용한다.
-- 꺼진 효과는 **패스를 등록하지 않는다**(언리얼 `PassSequence.SetEnabled`). 기본 설정이면 Tonemap → Present만 등록되어 지금과 비용이 같다.
-- 패스 등록은 `AddPostProcessPasses(graph, view, sceneColor) → FRDGTextureHandle` 함수 하나로 묶어 디퍼드·포워드 그래프가 같이 부른다(06의 "공통 패스는 같은 함수 공유" 규칙).
+- 꺼진 효과는 **패스를 등록하지 않는다**(언리얼 `PassSequence.SetEnabled`). 기본 설정이면 Tonemap 한 패스만 등록되어 지금(Present 한 패스)과 비용이 같다.
+- **Draw에서 조립되는 최상위 그래프에는 단계 하나로 들어간다**(언리얼과 같음). 언리얼 `FDeferredShadingSceneRenderer::Render`(`DeferredShadingRenderer.cpp:1724`)는 `RenderPrePass` → `RenderBasePass` → `RenderShadowDepthMaps` → `RenderLights` … → `AddPostProcessingPasses`(4329)처럼 **함수 하나 = 단계 하나**로 부르고, 각 함수가 안에서 필요한 패스를 여러 개 AddPass한다. 포스트프로세스도 `AddPostProcessingPasses` 한 번이고, 안의 `TOverridePassSequence<EPass> PassSequence(ViewFamilyOutput)`(`PostProcessing.cpp:637`, 출력 454)가 **마지막으로 켜진 패스의 출력을 뷰 패밀리 출력 타깃으로 바꿔 끼운다**. 즉 언리얼에는 따로 Present 패스가 없고 포스트프로세스의 끝이 곧 화면 출력이다.
+- 우리도 같게: 지금 `AddPresentPass`(`FSceneRenderer.cpp`)를 **`AddPostProcessingPasses(graph, view, sceneColor, outputTarget)`로 바꾼다**. 디퍼드·포워드 그래프는 Composite 다음에 이 함수 하나만 부르고, 효과별 패스 등록은 함수 안에서 한다. 출력 타깃은 PassSequence식으로 마지막 켜진 패스에 넘긴다(기본 설정이면 Tonemap 한 패스가 노출·ACES·sRGB까지 하고 출력 타깃에 바로 씀 = 지금 Present와 같은 일).
 
 ## 설정 (`FPostProcessSettings`, 볼륨이 섞는 값)
 
@@ -80,7 +81,7 @@ SceneColorHDR
 2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
 3. **Tonemap**: 한 패스에서 블룸 더하기 → 노출(EyeAdaptation 결과 또는 Manual) → BeforeTonemap 점 연산 필터 → ACES → 대비·채도·비네트 → AfterTonemap 점 연산 필터. 지금 `PresentationFragment`의 노출·ACES와 `UPostProcessFilter`의 대비·채도·비네트 식을 옮긴다(감마는 sRGB 인코딩이 맡음). 대비·채도를 언리얼처럼 LUT로 먼저 구울지는 P2에서 코드 읽고 정한다. 출력은 LDR 선형. `uDepthView` 진단 모드는 Tonemap을 건너뛰는 분기로 유지.
 4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
-5. **Present**: LDR → `linearToSRGB` → 백버퍼/뷰포트 타깃. 지금 `Present`에서 노출·톤매핑을 뺀 형태.
+5. **최종 출력**: 별도 패스가 아니다. 마지막으로 켜진 패스(FXAA나 이웃 필터가 꺼져 있으면 Tonemap)가 `linearToSRGB`까지 하고 출력 타깃(백버퍼/뷰포트)에 쓴다(언리얼 `PassSequence.AcceptOverrideIfLastPass`, `PostProcessing.cpp:760`).
 
 ## 렌더 스레드·RHI
 
@@ -93,7 +94,7 @@ SceneColorHDR
 
 | 우리 항목 | 언리얼 코드 | 셰이더 |
 |---|---|---|
-| 패스 순서·켜고 끄기 (`AddPostProcessPasses`) | `Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp` (`enum class EPass` 514, `PassSequence`) | |
+| 패스 순서·켜고 끄기·마지막 패스 출력 바꿔 끼우기 (`AddPostProcessingPasses`) | `Engine/Source/Runtime/Renderer/Private/PostProcess/PostProcessing.cpp` (`enum class EPass` 514, `PassSequence`) | |
 | 풀스크린 패스 도우미 | `Engine/Source/Runtime/Renderer/Public/ScreenPass.h` (`AddDrawScreenPass`, `FScreenPassTexture`) | |
 | `FPostProcessSettings` 항목·`bOverride_*` | `Engine/Source/Runtime/Engine/Classes/Engine/Scene.h` 715 (`bOverride_BloomIntensity` 824 등) | |
 | 볼륨 액터 | `Engine/Source/Runtime/Engine/Classes/Engine/PostProcessVolume.h` 22 | |
@@ -113,7 +114,7 @@ SceneColorHDR
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| P1 | `AddPostProcessPasses` 골격 + Present에서 Tonemap 분리(노출·ACES만) | 기본 설정에서 지금과 같은 화면(GL 바이트 동일, Vulkan 기존 비교 기준) |
+| P1 | `AddPresentPass` → `AddPostProcessingPasses` 교체(PassSequence 골격, Tonemap 한 패스가 지금 Present 일을 그대로) | 기본 설정에서 지금과 같은 화면(GL 바이트 동일, Vulkan 기존 비교 기준) |
 | P2 | `FPostProcessSettings` 월드 기본값(05 1단계) + `exposureEV` 이전 + Tonemap에 대비·채도·비네트 | 값 바꾸면 화면 반영(스크린샷), 기본값이면 P1과 같음 |
 | P3 | 필터 목록(점 연산 4개 → 지역 연산 6개), BeforeTonemap/AfterTonemap 자리 | 필터별 스크린샷, 꺼진 필터는 패스 미등록(그래프 덤프) |
 | P4 | Bloom(분리형 가우시안 공유) | 밝은 광원 주변 번짐, `BloomIntensity=0`이면 패스 미등록 |
