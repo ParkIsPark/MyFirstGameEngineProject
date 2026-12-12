@@ -69,7 +69,24 @@
       "permutations": [
         {
           "id": 0,
-          "defines": []
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=0",
+            "LIGHT_STAGE_DIRECT=0"
+          ]
+        },
+        {
+          "id": 1,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=1",
+            "LIGHT_STAGE_DIRECT=0"
+          ]
+        },
+        {
+          "id": 2,
+          "defines": [
+            "LIGHT_STAGE_INDIRECT=0",
+            "LIGHT_STAGE_DIRECT=1"
+          ]
         }
       ]
     },
@@ -127,32 +144,72 @@
     },
     {
       "name": "EditorGrid",
-      "stageSources": { "vert": "ForwardBackground" },
-      "permutations": [{ "id": 0, "defines": [] }]
+      "stageSources": {
+        "vert": "ForwardBackground"
+      },
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     },
     {
       "name": "RayEffects",
-      "stages": ["comp"],
-      "permutations": [{ "id": 0, "defines": [] }]
+      "stages": [
+        "comp"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     },
     {
       "name": "ComputeProbe",
-      "stages": ["comp"],
-      "permutations": [{ "id": 0, "defines": [] }]
+      "stages": [
+        "comp"
+      ],
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     },
     {
       "name": "ComputeProbeDisplay",
-      "permutations": [{ "id": 0, "defines": [] }]
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     },
     {
       "name": "RayAccumulate",
-      "stageSources": { "vert": "Present" },
-      "permutations": [{ "id": 0, "defines": [] }]
+      "stageSources": {
+        "vert": "Present"
+      },
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     },
     {
       "name": "RayFilter",
-      "stageSources": { "vert": "Present" },
-      "permutations": [{ "id": 0, "defines": [] }]
+      "stageSources": {
+        "vert": "Present"
+      },
+      "permutations": [
+        {
+          "id": 0,
+          "defines": []
+        }
+      ]
     }
   ]
 }

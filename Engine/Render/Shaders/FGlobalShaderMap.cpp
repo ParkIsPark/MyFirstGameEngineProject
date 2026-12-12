@@ -48,6 +48,7 @@ bool FGlobalShaderMap::Compile(const FShaderType& type, std::uint32_t id, std::s
         diagnostic=std::string(type.name)+": invalid shader permutation"; return false;
     }
     FCompiledGlobalShader shader; auto desc=type.description(); desc.permutationId=id;
+    type.configurePermutation(id,desc);
     if(dynamic_cast<FVulkanDevice*>(device_)) {
         FVulkanShaderModuleSet available;
         if(!desc.shaderName || !*desc.shaderName || !LoadVulkanShader(desc.shaderName,id,available,diagnostic)) {

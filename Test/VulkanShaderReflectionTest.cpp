@@ -54,7 +54,13 @@ int main() {
     assert(std::any_of(shader.reflection.bindings.begin(), shader.reflection.bindings.end(),
         [](const auto& binding) { return binding.name == "VSParams" && binding.set == 0; }));
     checkFields("HardwareRaster", FBaseShader::Fields());
-    checkFields("RasterLighting", FLightingShader::Fields());
+    for (std::uint32_t permutation=0; permutation<3; ++permutation) {
+        checkFields("RasterLighting", TShaderPermutationDomain<FLightingShader>::Fields(permutation), permutation);
+        auto desc=FLightingShader::Description();
+        TShaderPermutationDomain<FLightingShader>::Configure(permutation, desc);
+        assert(desc.colorFormats.size() == (permutation == 0 ? 2u : 1u));
+        assert(desc.blendMode == (permutation == 2 ? ERHIBlendMode::Additive : ERHIBlendMode::None));
+    }
     checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(0));
     checkFields("Composite", TShaderPermutationDomain<FCompositeShader>::Fields(1), 1);
     checkFields("Present", FPresentShader::Fields());

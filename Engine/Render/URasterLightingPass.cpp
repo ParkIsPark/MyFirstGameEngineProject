@@ -235,7 +235,8 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
                                  FRHIDevice& device,
                                  FRHICommandList& commands,
                                  std::string* diagnostic,
-                                 const FPointShadowParameters* shadow)
+                                 const FPointShadowParameters* shadow,
+                                 ERasterLightingStage stage, FRHITexture* sceneColor)
 {
     output = {};
     if (device_ != &device || device.ContextGeneration() != contextGeneration || !gbuffer.IsComplete() ||
@@ -246,11 +247,17 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
     auto* map=device.GlobalShaderMap();
     std::string error;
     if (!map || !map->Init(device,error)) { if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader map unavailable" : error; return false; }
-    TShaderRef<FLightingShader> shader(*map);
-    if (!shader) { if (diagnostic) *diagnostic="Raster lighting shader unavailable"; return false; }
+    const std::uint32_t permutation = stage == ERasterLightingStage::Indirect ? 1u
+        : stage == ERasterLightingStage::Direct ? 2u : 0u;
+    const auto* shader=map->Find(FLightingShader::StaticType(),permutation,&error);
+    if (!shader || !shader->pipeline || (stage != ERasterLightingStage::Combined && !sceneColor)) {
+        if (diagnostic) *diagnostic=error.empty() ? "Raster lighting shader or target unavailable" : error; return false;
+    }
     FRHIRenderPassDesc pass; pass.width=width_; pass.height=height_;
-    pass.colors={{environmentAmbientTexture_.get(),ERHILoadOp::DontCare},{unshadowedDirectTexture_.get(),ERHILoadOp::DontCare}};
-    commands.BeginRenderPass(pass); commands.SetPipeline(shader.Pipeline());
+    if (stage == ERasterLightingStage::Combined)
+        pass.colors={{environmentAmbientTexture_.get(),ERHILoadOp::DontCare},{unshadowedDirectTexture_.get(),ERHILoadOp::DontCare}};
+    else pass.colors={{sceneColor,stage == ERasterLightingStage::Direct ? ERHILoadOp::Load : ERHILoadOp::DontCare}};
+    commands.BeginRenderPass(pass); commands.SetPipeline(*shader->pipeline);
     FLightingShader::FParameters params;
     if (shadow) params.shadow=*shadow;
     params.uPositionCoverage=gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
@@ -292,7 +299,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene,
         params.uPointLightPositions[i]=scene.pointLights[static_cast<std::size_t>(i)].worldPosition;
         params.uPointLightSources[i]=scene.pointLights[static_cast<std::size_t>(i)].sourceIntensity;
     }
-    commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
+    commands.SetParameters(*shader->pipeline,&params,shader->layout);
     commands.Draw(3);
     commands.EndRenderPass();
     if (!commands.CheckError("Raster lighting pass",error)) { if (diagnostic) *diagnostic=error; return false; }

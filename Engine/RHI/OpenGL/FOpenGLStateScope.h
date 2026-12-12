@@ -1,4 +1,5 @@
 #pragma once
+enum class ERHIBlendMode;
 
 #include <memory>
 
@@ -10,7 +11,7 @@ public:
     ~FOpenGLStateScope();
     FOpenGLStateScope(const FOpenGLStateScope&) = delete;
     FOpenGLStateScope& operator=(const FOpenGLStateScope&) = delete;
-    void SetSourceAlphaBlend(unsigned drawBufferCount);
+    void SetBlendMode(ERHIBlendMode mode, unsigned drawBufferCount);
 private:
     struct FImpl;
     std::unique_ptr<FImpl> impl_;

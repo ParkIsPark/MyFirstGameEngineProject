@@ -634,7 +634,7 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     if (!s.device || !desc.shaderName || !*desc.shaderName) { error = "Vulkan pipeline requires shaderName and an initialized device"; return nullptr; }
     std::ostringstream key;
     key << desc.shaderName << ':' << desc.permutationId << ':' << desc.vertexLayout.stride << ':' << desc.instanceLayout.stride
-        << ':' << desc.depthTest << ':' << desc.depthWrite << ':' << desc.blend << ':' << static_cast<int>(desc.depthCompare)
+        << ':' << desc.depthTest << ':' << desc.depthWrite << ':' << static_cast<int>(desc.blendMode) << ':' << static_cast<int>(desc.depthCompare)
         << ':' << static_cast<int>(desc.depthFormat) << ':' << static_cast<int>(desc.polygonMode) << ':' << static_cast<int>(desc.frontFace);
     for (const auto& a : desc.vertexLayout.attributes)
         key << ':' << a.location << ',' << a.components << ',' << static_cast<int>(a.type) << ',' << a.normalized << ',' << a.offset << ',' << a.divisor << ',' << a.integer;
@@ -741,9 +741,9 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     std::vector<VkPipelineColorBlendAttachmentState> blend(desc.colorFormats.size());
     std::vector<VkFormat> colorFormats;
     for (size_t i = 0; i < blend.size(); ++i) {
-        blend[i].blendEnable = desc.blend;
-        blend[i].srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA; blend[i].dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].colorBlendOp = VK_BLEND_OP_ADD;
-        blend[i].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; blend[i].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].alphaBlendOp = VK_BLEND_OP_ADD;
+        blend[i].blendEnable = desc.blendMode != ERHIBlendMode::None;
+        blend[i].srcColorBlendFactor = desc.blendMode == ERHIBlendMode::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA; blend[i].dstColorBlendFactor = desc.blendMode == ERHIBlendMode::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].colorBlendOp = VK_BLEND_OP_ADD;
+        blend[i].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE; blend[i].dstAlphaBlendFactor = desc.blendMode == ERHIBlendMode::Additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA; blend[i].alphaBlendOp = VK_BLEND_OP_ADD;
         blend[i].colorWriteMask = desc.colorWriteMask[i];
         // The V2 cube writes linear color into its sRGB offscreen target.
         colorFormats.push_back(std::strcmp(desc.shaderName, "TestCube") == 0 ? LegacyCubeColorFormat(s.format) : VulkanTextureFormat(desc.colorFormats[i]));

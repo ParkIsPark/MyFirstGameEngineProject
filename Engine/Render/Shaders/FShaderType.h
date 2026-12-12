@@ -7,6 +7,7 @@ template<class T> struct TShaderPermutationDomain {
     static std::vector<const char*> Dimensions() { return {}; }
     static bool ShouldCompilePermutation(std::uint32_t id) { return id == 0; }
     static std::vector<FShaderParameterField> Fields(std::uint32_t) { return T::Fields(); }
+    static void Configure(std::uint32_t, FRHIGraphicsPipelineDesc&) {}
 };
 struct FShaderType {
     const char* name;
@@ -17,12 +18,13 @@ struct FShaderType {
     std::vector<const char*> (*permutationDimensions)();
     bool (*shouldCompilePermutation)(std::uint32_t);
     std::vector<FShaderParameterField> (*permutationFields)(std::uint32_t);
+    void (*configurePermutation)(std::uint32_t, FRHIGraphicsPipelineDesc&);
 };
 void RegisterGlobalShader(const FShaderType* type);
 const std::vector<const FShaderType*>& RegisteredGlobalShaders();
 void EnsureBuiltinShaderTypes();
 #define DECLARE_GLOBAL_SHADER(T) static const FShaderType& StaticType(); static FRHIGraphicsPipelineDesc Description(); static std::vector<FShaderParameterField> Fields();
-#define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields, &TShaderPermutationDomain<T>::Dimensions, &TShaderPermutationDomain<T>::ShouldCompilePermutation, &TShaderPermutationDomain<T>::Fields}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
+#define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields, &TShaderPermutationDomain<T>::Dimensions, &TShaderPermutationDomain<T>::ShouldCompilePermutation, &TShaderPermutationDomain<T>::Fields, &TShaderPermutationDomain<T>::Configure}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
 struct FPointShadowParameters {
     FRHITexture* uShadowCube{};
     glm::vec3 uShadowLightPosition{};
@@ -86,6 +88,15 @@ struct FLightingShader {
     };
     DECLARE_GLOBAL_SHADER(FLightingShader)
 };
+template<> struct TShaderPermutationDomain<FLightingShader> {
+    static std::vector<const char*> Dimensions() { return {"LIGHT_STAGE_INDIRECT", "LIGHT_STAGE_DIRECT"}; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 3; }
+    static std::vector<FShaderParameterField> Fields(std::uint32_t) { return FLightingShader::Fields(); }
+    static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {
+        if (id != 0) desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+        if (id == 2) desc.blendMode = ERHIBlendMode::Additive;
+    }
+};
 struct FCompositeShader {
     struct FParameters {
         FRHITexture* uPositionCoverage{};
@@ -110,6 +121,7 @@ template<> struct TShaderPermutationDomain<FCompositeShader> {
     static std::vector<const char*> Dimensions() { return {"GI_ON"}; }
     static bool ShouldCompilePermutation(std::uint32_t id) { return id < 2; }
     static std::vector<FShaderParameterField> Fields(std::uint32_t id);
+    static void Configure(std::uint32_t, FRHIGraphicsPipelineDesc&) {}
 };
 struct FForwardShader {
     struct FParameters {

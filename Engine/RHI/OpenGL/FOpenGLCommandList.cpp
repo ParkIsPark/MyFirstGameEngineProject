@@ -76,8 +76,8 @@ void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
     glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE); glDisable(GL_SAMPLE_COVERAGE); glDisable(GL_FRAMEBUFFER_SRGB); glDisable(GL_DITHER);
     glDisable(GL_PRIMITIVE_RESTART); glDisable(GL_DEPTH_CLAMP); glDisable(GL_POLYGON_OFFSET_FILL);
     glPolygonMode(GL_FRONT_AND_BACK,d.polygonMode==ERHIPolygonMode::Line ? GL_LINE : GL_FILL);
-    if (d.blend) state_.SetSourceAlphaBlend(static_cast<unsigned>(d.colorFormats.size()));
-    for(unsigned i=0;i<8;++i) { if(d.blend) glEnablei(GL_BLEND,i); else glDisablei(GL_BLEND,i); auto mask=d.colorWriteMask[i]; glColorMaski(i,mask&1 ? GL_TRUE:GL_FALSE,mask&2 ? GL_TRUE:GL_FALSE,mask&4 ? GL_TRUE:GL_FALSE,mask&8 ? GL_TRUE:GL_FALSE); }
+    if (d.blendMode != ERHIBlendMode::None) state_.SetBlendMode(d.blendMode, static_cast<unsigned>(d.colorFormats.size()));
+    for(unsigned i=0;i<8;++i) { if(d.blendMode != ERHIBlendMode::None) glEnablei(GL_BLEND,i); else glDisablei(GL_BLEND,i); auto mask=d.colorWriteMask[i]; glColorMaski(i,mask&1 ? GL_TRUE:GL_FALSE,mask&2 ? GL_TRUE:GL_FALSE,mask&4 ? GL_TRUE:GL_FALSE,mask&8 ? GL_TRUE:GL_FALSE); }
     glBindVertexArray(vao_);
 }
 void FOpenGLCommandList::SetVertexInput(const FRHIBuffer& vertices, const FRHIVertexLayout& layout, const FRHIBuffer* indices)

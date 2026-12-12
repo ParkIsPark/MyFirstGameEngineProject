@@ -21,8 +21,14 @@ layout(std140) uniform FSParams {
     int uShadowLightIndex;
 };
 layout(location=0) in vec2 vUV;
+#if LIGHT_STAGE_INDIRECT || LIGHT_STAGE_DIRECT
+layout(location = 0) out vec4 oSceneColor;
+vec4 oEnvironmentAmbient;
+vec4 oUnshadowedDirect;
+#else
 layout(location = 0) out vec4 oEnvironmentAmbient;
 layout(location = 1) out vec4 oUnshadowedDirect;
+#endif
 uniform sampler2D uPositionCoverage;
 uniform sampler2D uGeometricNormal;
 uniform sampler2D uShadingNormalModel;
@@ -142,7 +148,7 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
     }
     return direct;
 }
-void main()
+void rasterLighting()
 {
     float depth = texture(uDepth, vec2(vUV.x, 1.0-vUV.y)).r;
     vec4 positionCoverage = texture(uPositionCoverage, vec2(vUV.x, 1.0-vUV.y));
@@ -180,4 +186,15 @@ void main()
     oUnshadowedDirect = vec4(phongDirectAt(
         positionCoverage.xyz, normalModel.xyz, albedoShininess.rgb,
         specularMirror.rgb, albedoShininess.a), 1.0);
+}
+
+void main()
+{
+    rasterLighting();
+#if LIGHT_STAGE_INDIRECT
+    vec3 emissive = texture(uPositionCoverage, vec2(vUV.x, 1.0-vUV.y)).a > 0.5 ? texture(uEmissive, vec2(vUV.x, 1.0-vUV.y)).rgb : vec3(0.0);
+    oSceneColor = vec4(emissive + oEnvironmentAmbient.rgb, 1.0);
+#elif LIGHT_STAGE_DIRECT
+    oSceneColor = vec4(oUnshadowedDirect.rgb, 0.0);
+#endif
 }

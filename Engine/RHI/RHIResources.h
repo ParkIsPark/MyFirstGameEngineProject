@@ -85,6 +85,7 @@ struct FRHIVertexAttribute
     bool integer = false;
 };
 struct FRHIVertexLayout { std::vector<FRHIVertexAttribute> attributes; std::size_t stride = 0; };
+enum class ERHIBlendMode { None, AlphaBlend, Additive };
 struct FRHIGraphicsPipelineDesc
 {
     std::uint32_t permutationId = 0;
@@ -96,7 +97,8 @@ struct FRHIGraphicsPipelineDesc
     FRHIVertexLayout instanceLayout;
     std::vector<ERHIPixelFormat> colorFormats;
     ERHIPixelFormat depthFormat = ERHIPixelFormat::Depth24;
-    bool depthTest = false, depthWrite = false, blend = false;
+    bool depthTest = false, depthWrite = false;
+    ERHIBlendMode blendMode = ERHIBlendMode::None;
     ERHIDepthCompare depthCompare = ERHIDepthCompare::Less;
     std::array<unsigned char, 8> colorWriteMask = {{15,15,15,15,15,15,15,15}};
     ERHIPolygonMode polygonMode = ERHIPolygonMode::Fill;

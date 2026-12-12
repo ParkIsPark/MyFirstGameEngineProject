@@ -16,6 +16,7 @@ class UHardwareGBuffer;
 class FRHIDevice;
 class FRHICommandList;
 struct FPointShadowParameters;
+enum class ERasterLightingStage { Combined, Indirect, Direct };
 
 struct FRasterLightingPassStats
 {
@@ -55,7 +56,8 @@ public:
                 const UHardwareGBuffer& gbuffer, std::uint64_t contextGeneration,
                 FRasterLightingOutput& output, FRHIDevice& device,
                 FRHICommandList& commands, std::string* diagnostic = nullptr,
-                const FPointShadowParameters* shadow = nullptr);
+                const FPointShadowParameters* shadow = nullptr,
+                ERasterLightingStage stage = ERasterLightingStage::Combined, FRHITexture* sceneColor = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return initialized_; }

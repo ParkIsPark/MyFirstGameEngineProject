@@ -1,3 +1,4 @@
+#include "../RHIResources.h"
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "FOpenGLStateScope.h"
 #include <GL/glew.h>
@@ -221,7 +222,7 @@ FOpenGLStateScope::~FOpenGLStateScope()
     RestoreState(impl_->state);
 }
 
-void FOpenGLStateScope::SetSourceAlphaBlend(unsigned drawBufferCount)
+void FOpenGLStateScope::SetBlendMode(ERHIBlendMode mode, unsigned drawBufferCount)
 {
     if (!drawBufferCount) return;
     auto& state = *impl_;
@@ -231,8 +232,9 @@ void FOpenGLStateScope::SetSourceAlphaBlend(unsigned drawBufferCount)
         state.blendStates[i] = CaptureBlendState(state.indexedBlend, i);
     if (count > state.savedBlendCount) state.savedBlendCount = count;
 
-    const FOpenGLBlendState sourceAlpha{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-        GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
+    const FOpenGLBlendState sourceAlpha = mode == ERHIBlendMode::Additive
+        ? FOpenGLBlendState{GL_ONE, GL_ONE, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD}
+        : FOpenGLBlendState{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
     for (unsigned i = 0; i < count; ++i)
         ApplyBlendState(state.indexedBlend, i, sourceAlpha);
 }

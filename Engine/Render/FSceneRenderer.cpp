@@ -250,6 +250,34 @@ private:
         auto* f=&frame;
         graph.AddPass("RasterLighting",&lighting,ERDGPassFlags::NeverCull,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunLighting(*f)) throw std::runtime_error("RasterLighting failed"); });
     }
+    void AddLightingStage(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene,
+                          FRDGTextureHandle shadow, ERasterLightingStage stage) {
+        FRDGPassParameters params;
+        for (auto handle:scene.GBuffer) params.accesses.push_back({handle,ERDGAccess::Read});
+        params.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
+        if (shadow.IsValid()) params.accesses.push_back({shadow,ERDGAccess::Read});
+        params.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,
+            stage == ERasterLightingStage::Direct ? ERHILoadOp::Load : ERHILoadOp::DontCare,ERHIStoreOp::Store});
+        auto* f=&frame; auto* g=&graph;
+        graph.AddPass(stage == ERasterLightingStage::Indirect ? "RenderDiffuseIndirect" : "RenderLights",
+            &params,ERDGPassFlags::None,[this,f,g,scene,stage](FRHICommandList& commands) {
+                const auto& request=f->request;
+                if (!lighting_.Render(request.scene,request.quality,gbuffer_,f->generation,f->rasterOutput,
+                        *CurrentDevice(),commands,&f->diagnostic,&f->shadow,stage,g->GetTexture(scene.SceneColorHDR))) {
+                    LogFailure(f->diagnostic); throw std::runtime_error("Lighting stage failed");
+                }
+                if (stage == ERasterLightingStage::Indirect) {
+                    ++stats_.rasterLightingPasses;
+                    temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0;
+                }
+            });
+    }
+    void RenderDiffuseIndirect(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle shadow) {
+        AddLightingStage(graph,frame,scene,shadow,ERasterLightingStage::Indirect);
+    }
+    void RenderLights(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene, FRDGTextureHandle shadow) {
+        AddLightingStage(graph,frame,scene,shadow,ERasterLightingStage::Direct);
+    }
     void AddRayEffectsPass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
         FRDGPassParameters ray;
         for (auto handle:scene.GBuffer) ray.accesses.push_back({handle,ERDGAccess::Read});
@@ -329,12 +357,17 @@ private:
             if (rayShadows) shadow={};
             auto scene=AddDepthPrePass(graph,frame);
             scene.SceneColorHDR=graph.RegisterExternalTexture(presentation_.HDRResource(),"SceneColorHDR");
-            scene.LightingAmbient=graph.RegisterExternalTexture(lighting_.EnvironmentAmbientResource(),"LightingAmbient");
-            scene.LightingDirect=graph.RegisterExternalTexture(lighting_.UnshadowedDirectResource(),"LightingDirect");
             AddBasePass(graph,frame,scene);
-            AddRasterLightingPass(graph,frame,scene,shadow);
-            if (hasRayEffects) AddRayEffectsPass(graph,frame,scene);
-            AddCompositePass(graph,frame,scene);
+            if (hasRayEffects) {
+                scene.LightingAmbient=graph.RegisterExternalTexture(lighting_.EnvironmentAmbientResource(),"LightingAmbient");
+                scene.LightingDirect=graph.RegisterExternalTexture(lighting_.UnshadowedDirectResource(),"LightingDirect");
+                AddRasterLightingPass(graph,frame,scene,shadow);
+                AddRayEffectsPass(graph,frame,scene);
+                AddCompositePass(graph,frame,scene);
+            } else {
+                RenderDiffuseIndirect(graph,frame,scene,shadow);
+                RenderLights(graph,frame,scene,shadow);
+            }
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPresentPass(graph,frame,scene.SceneColorHDR,output,false);
             const std::string dump=graph.Dump();

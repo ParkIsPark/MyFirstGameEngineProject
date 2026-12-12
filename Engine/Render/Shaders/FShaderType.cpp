@@ -301,7 +301,7 @@ void main()
     desc.depthTest = true;
     desc.depthWrite = false;
     desc.depthCompare = ERHIDepthCompare::Less;
-    desc.blend = true;
+    desc.blendMode = ERHIBlendMode::AlphaBlend;
     return desc;
 }
 

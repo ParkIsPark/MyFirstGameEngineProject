@@ -154,7 +154,7 @@ static void CheckFinalRendererSourceInvariants()
     Require(operationalDisablesSRGB(rhiDraw) &&
         rasterizerCpp.find("commands.SetPipeline(*depthPipeline_)") != std::string::npos &&
         rasterizerCpp.find("commands.SetPipeline(*opaquePipeline_)") != std::string::npos &&
-        lightingCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
+        lightingCpp.find("commands.SetPipeline(*shader->pipeline)") != std::string::npos &&
         presentationCpp.find("commands.SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("commands->SetPipeline(shader.Pipeline())") != std::string::npos &&
         presentationDraw.find("device_->CreateCommandList()") != std::string::npos &&
