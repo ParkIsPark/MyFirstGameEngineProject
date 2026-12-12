@@ -7631,59 +7631,74 @@ static void CheckPbrReflectionBlend(FSceneRenderFrame& frame, UMesh& cube, Rende
         auto& instance = scene.meshes[i];
         instance.mesh = &cube;
         instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(0, 0, i ? 2.f : -3.f));
-        auto& material = *instance.materialOverride;
+        auto& material = instance.materialOverride.emplace();
         material.baseColor = f0;
         material.metallic = 1.f;
-        material.roughness = i ? 1.f : .25f;
+        material.roughness = 1.f;
         material.emissive = i ? traced : glm::vec3(0.f);
         material.microOcclusion = i ? 0.f : .5f;
     }
     // At normal incidence the GGX integral is symmetric around the normal.
     // Integrate the two Schlick terms independently for the constant sky.
-    glm::vec2 brdf(0.f);
-    constexpr int samples = 4096;
-    for (int i = 0; i < samples; ++i) {
-        const float u = (i + .5f) / samples;
-        const float noH2 = (1.f - u) / (1.f + (.25f * .25f - 1.f) * u);
-        const float noL = 2.f * noH2 - 1.f;
-        const float g = glm::clamp(2.f * noL, 0.f, 1.f);
-        const float grazing = std::pow(1.f - std::sqrt(noH2), 5.f);
-        brdf += glm::vec2(1.f - grazing, grazing) * g / float(samples);
-    }
-    const glm::vec3 iblSpecular = sky * (f0 * brdf.x + brdf.y) * .5f;
-    const glm::vec3 tracedSpecular = traced * f0 * (.75f * .75f * .5f);
+    const auto integrate = [](float roughness) {
+        glm::vec2 brdf(0.f);
+        constexpr int samples = 4096;
+        const float r = std::max(roughness, .045f);
+        for (int i = 0; i < samples; ++i) {
+            const float u = (i + .5f) / samples;
+            const float noH2 = (1.f - u) / (1.f + (r * r - 1.f) * u);
+            const float noL = 2.f * noH2 - 1.f;
+            const float g = glm::clamp(2.f * noL, 0.f, 1.f);
+            const float grazing = std::pow(1.f - std::sqrt(noH2), 5.f);
+            brdf += glm::vec2(1.f - grazing, grazing) * g / float(samples);
+        }
+        return brdf;
+    };
+    const glm::vec3 tracedSpecular = traced * f0 * .5f;
     frame.features = {};
     frame.features.shadows = frame.features.rayTracedShadows = false;
     frame.features.rayTracedGI = frame.features.rayTracedTranslucency = false;
-    render();
-    const auto raster = read();
-    frame.features.rayTracing = true;
-    for (float strength : {0.f, .25f, 1.f}) {
-        frame.quality.reflStrength = strength;
+    auto& primary = *scene.meshes[0].materialOverride;
+    constexpr size_t center = 4 * (120 * 320 + 160);
+    int roughMaxDelta = 0;
+    for (float roughness : {0.f, .25f, .9f}) {
+        primary.roughness = roughness;
+        frame.features.rayTracing = false;
         render();
-        const auto rgba = read();
-        if (strength == 0.f && rgba != raster)
-            throw std::runtime_error("zero reflection strength differs from RT off");
-        const auto mapped = ACESFitted(glm::mix(iblSpecular, tracedSpecular, strength));
-        for (int c = 0; c < 3; ++c) {
-            const float encoded = 1.055f * std::pow(mapped[c], 1.f / 2.4f) - .055f;
-            const int expected = int(std::lround(255.f * encoded));
-            const int actual = rgba[4 * (120 * 320 + 160) + c];
-            if (std::abs(actual - expected) > 1)
-                throw std::runtime_error("PBR reflection blend s=" + std::to_string(strength) +
-                    " channel " + std::to_string(c) + " expected " + std::to_string(expected) +
-                    " got " + std::to_string(actual));
+        const auto raster = read();
+        frame.features.rayTracing = true;
+        const auto brdf = integrate(roughness);
+        const glm::vec3 iblSpecular = sky * (f0 * brdf.x + brdf.y) * .5f;
+        const float smoothness = 1.f - roughness;
+        for (float strength : {0.f, .25f, 1.f}) {
+            frame.quality.reflStrength = strength;
+            render();
+            const auto rgba = read();
+            if (strength == 0.f && rgba != raster)
+                throw std::runtime_error("zero reflection strength differs from RT off");
+            const float blend = strength * smoothness * smoothness;
+            const auto mapped = ACESFitted(glm::mix(iblSpecular, tracedSpecular, blend));
+            for (int c = 0; c < 3; ++c) {
+                const float encoded = 1.055f * std::pow(mapped[c], 1.f / 2.4f) - .055f;
+                const int expected = int(std::lround(255.f * encoded));
+                const int actual = rgba[center + c];
+                if (std::abs(actual - expected) > 1)
+                    throw std::runtime_error("PBR reflection blend r=" + std::to_string(roughness) +
+                        " s=" + std::to_string(strength) + " channel " + std::to_string(c) +
+                        " expected " + std::to_string(expected) + " got " + std::to_string(actual));
+                if (strength == 1.f && roughness == .9f)
+                    roughMaxDelta = (std::max)(roughMaxDelta, std::abs(actual - int(raster[center + c])));
+            }
         }
     }
-    std::printf("[PBR blend] PASS full IBL, 25%% traced, full traced with micro occlusion\n");
+    std::printf("[PBR blend] PASS s=0 matches RT off, r=0 fully traced, "
+                "r=0.9 retains 99%% IBL (max center delta %d/255)\n", roughMaxDelta);
 
     // Black GI replaces a nonzero raster irradiance term on a diffuse-only surface.
-    auto& primary = *scene.meshes[0].materialOverride;
     primary.metallic = primary.microOcclusion = 0.f;
     frame.features.rayTracedReflections = false;
     frame.features.rayTracing = false;
     render();
-    constexpr size_t center = 4 * (120 * 320 + 160);
     const auto diffuse = read();
     frame.features.rayTracing = frame.features.rayTracedGI = true;
     frame.quality.giSamples = 1;

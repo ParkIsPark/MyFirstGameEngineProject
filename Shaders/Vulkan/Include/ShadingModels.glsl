@@ -75,10 +75,15 @@ void CookTorranceBxDF(PbrMaterial material, vec3 N, vec3 L, vec3 V, vec3 inciden
     specular = (BRDF_PI * F * D * G / (4.0 * NoV)) * incident * material.microOcclusion;
 }
 
-vec3 reflectionWeight(PbrMaterial material, float NoV)
+float pbrReflectionBlend(PbrMaterial material, float strength)
 {
     float smoothness = 1.0 - material.roughness;
-    return F_Schlick(material.f0, clamp(NoV, 0.0, 1.0)) * (smoothness * smoothness) * material.microOcclusion;
+    return strength * (smoothness * smoothness);
+}
+
+vec3 pbrMirrorWeight(PbrMaterial material, float NoV)
+{
+    return F_Schlick(material.f0, clamp(NoV, 0.0, 1.0)) * material.microOcclusion;
 }
 
 #if SHADING_PBR

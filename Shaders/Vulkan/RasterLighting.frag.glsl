@@ -157,11 +157,12 @@ void main()
     vec3 indirect = ambientAt(normal, material.ka);
 #endif
 #if SHADING_PBR
-    // RayEffects adds the complementary traced share. Failed frames retain all IBL specular.
-    if (uRayReflectionStrength < 1.0) {
+    // RayEffects adds the complementary mirror share for this material's roughness.
+    float reflectionBlend = pbrReflectionBlend(material, uRayReflectionStrength);
+    if (reflectionBlend < 1.0) {
         vec3 N = normalize(normal);
         vec3 V = normalize(uEye - positionCoverage.xyz);
-        indirect += iblSpecular(material, N, V) * uEnvironmentTint * (1.0 - uRayReflectionStrength);
+        indirect += iblSpecular(material, N, V) * uEnvironmentTint * (1.0 - reflectionBlend);
     }
 #endif
     oSceneColor = vec4(emissiveData.rgb + indirect, 1.0);

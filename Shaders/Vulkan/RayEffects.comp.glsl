@@ -147,10 +147,10 @@ if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
     float kt = (uDoTranslucency != 0) && p1.z > .5 ? 1.0 - clamp(p0.a, 0.0, 1.0) : 0.0;
     vec3 I = normalize(p - uEye), rd = normalize(reflect(I, sn));
 #if SHADING_PBR
-    // Raster contributes (1-s) * IBL specular. This pass adds the weighted traced share.
+    // Raster retains the complementary IBL share. Weight the traced hit or miss once.
     // Only transmission attenuates the remaining direct and diffuse indirect light.
-    vec3 kr = (1.0 - kt) * ((uDoReflections != 0) ?
-        reflectionWeight(primary, dot(sn, -I)) * uReflectionStrength : vec3(0.0));
+    float reflectionBlend = pbrReflectionBlend(primary, uDoReflections != 0 ? uReflectionStrength : 0.0);
+    vec3 kr = (1.0 - kt) * reflectionBlend * pbrMirrorWeight(primary, dot(sn, -I));
     float kl = 1.0 - kt;
     bool traceReflection = any(greaterThan(kr, vec3(0.0)));
 #else

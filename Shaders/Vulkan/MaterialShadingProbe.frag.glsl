@@ -36,7 +36,7 @@ void main()
         int angle = (field - 7) % 3;
         float NoV = angle == 0 ? 1.0 : (angle == 1 ? 0.5 : 0.25);
         if (field >= 10) {
-            oValue = vec4(reflectionWeight(pbr, NoV), 0.0);
+            oValue = vec4(pbrReflectionBlend(pbr, 1.0) * pbrMirrorWeight(pbr, NoV), 0.0);
             return;
         }
         vec3 V = vec3(sqrt(1.0 - NoV * NoV), 0.0, NoV);

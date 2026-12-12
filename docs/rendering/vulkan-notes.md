@@ -108,8 +108,9 @@ the mode and permutation in backendReason. Vulkan bakes an irradiance cubemap
 and a roughness-indexed GGX cubemap when PBR first uses an HDRI or gradient.
 It reuses a BRDF integration LUT across changes to the environment. The maps
 are available with RT off and are sampled by both raster shading and ray hits.
-Reflection Strength blends the split-sum IBL specular and the weighted traced
-reflection. Both terms include micro occlusion. Diffuse GI replaces diffuse
+Reflection Strength blends split-sum IBL specular with the traced mirror
+reflection at a factor of `strength * (1 - roughness)^2`. Both terms include
+micro occlusion. Diffuse GI replaces diffuse
 irradiance when its output is available. A failed ray frame keeps IBL and
 raster shadows.
 
