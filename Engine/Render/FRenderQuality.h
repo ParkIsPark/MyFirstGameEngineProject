@@ -12,7 +12,7 @@ struct FRenderQuality
     int shadingModel = 2;
     FRenderFeatures features;
     int   ssaa            = 1;     // super-sample AA factor (1 or 2)
-    float ambientStrength = 1.0f;  // raster environment-ambient scale
+    float ambientStrength = 1.0f;  // environment ambient scale for raster surfaces and ray hits
     int   giSamples       = 4;     // hemisphere GI rays per pixel (0 = off)
     int   giBounces       = 1;     // 0 = AO/environment visibility; 1..4 = iterative diffuse bounces
     float giStrength      = 1.0f;  // GI brightness multiplier

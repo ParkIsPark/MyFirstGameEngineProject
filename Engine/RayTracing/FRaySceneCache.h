@@ -37,7 +37,7 @@ struct FPackedRayScene
     std::vector<float> tlasInstanceIndices;
     // Eight texels per deterministic material record. Vulkan starts with
     // base color/roughness, metallic/micro-occlusion/AO, and exact identity
-    // bits. GL starts with diffuse/mirror, ambient/shininess, and specular/
+    // bits. GL starts with diffuse/mirror, AO in R and shininess in A, and specular/
     // identity. Both share emissive/atlas layer, UV tiling/wrap, and optics.
     std::vector<glm::vec4> materialTexels;
     // Two texels per dense primary material identity (identity N -> N-1).

@@ -605,7 +605,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 } else {
                     const auto phong = material.Phong();
                     packed_.materialTexels.emplace_back(phong.kd, PhongMirrorFactor(phong));
-                    packed_.materialTexels.emplace_back(phong.ka, phong.shininess);
+                    // The GL hit shader applies AO to the texture-resolved diffuse color.
+                    packed_.materialTexels.emplace_back(material.ao, 0.0f, 0.0f, phong.shininess);
                     packed_.materialTexels.emplace_back(phong.ks * phong.microOcclusion, identity);
                 }
                 packed_.materialTexels.emplace_back(material.emissive,

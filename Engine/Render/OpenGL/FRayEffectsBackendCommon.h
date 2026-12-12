@@ -69,6 +69,7 @@ inline void UploadEffectUniforms(GLuint program, const FRayEffectInputs& inputs,
     glUniform3fv(glGetUniformLocation(program, "uSkyZenith"), 1,
         glm::value_ptr(inputs.scene->environment.zenith));
     glUniform1f(glGetUniformLocation(program, "uSkyExponent"), inputs.scene->environment.exponent);
+    glUniform1f(glGetUniformLocation(program, "uAmbientStrength"), inputs.quality.ambientStrength);
     glUniform1i(glGetUniformLocation(program, "uGISamples"),
         std::clamp(inputs.quality.giSamples, 0, 32));
     glUniform1i(glGetUniformLocation(program, "uGIBounces"),

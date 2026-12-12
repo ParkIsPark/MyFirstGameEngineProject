@@ -5,7 +5,7 @@ layout(std140) uniform RayUniforms {
     int uDoShadows,uDoGI,uDoReflections,uDoTranslucency,uHasSky;
     ivec2 uOutputSize;
     int uInstanceCount,uGISamples,uGIBounces,uShadowSamples,uPrimaryOpticsBase,uPrimaryMaterialCount,uFrameIndex;
-    float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent;
+    float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent,uAmbientStrength;
     vec3 uEye,uEnvironmentTint,uSkyHorizon,uSkyZenith;
     int uLightCount;
     vec3 uLightPositions[16],uLightSources[16];
@@ -55,7 +55,7 @@ float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);retur
 
 vec3 hitLighting(vec3 position, vec3 normal, vec3 view, PhongMaterial phong, vec3 emissive)
 {
-    vec3 radiance = emissive + phong.ka * phong.kd;
+    vec3 radiance = emissive + phong.ka * sky(normal) * (0.5 * uAmbientStrength);
     for (int i = 0; i < min(uLightCount, MAX_LIGHTS); ++i)
     {
         vec3 diffuse, specular;

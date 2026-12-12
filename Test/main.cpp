@@ -3568,7 +3568,7 @@ public:
 
         // One hardware-primary pixel reflects into a known secondary triangle.
         // The literal expected value follows full-layer resampling followed by
-        // hardware sRGB decode/filtering and non-white base-albedo modulation.
+        // hardware sRGB decode/filtering and one application of base color and AO.
         UHardwareGBuffer controlledGBuffer;
         const bool controlledGBufferOK = controlledGBuffer.Resize(
             1, 1, ContextGeneration());
@@ -3606,6 +3606,7 @@ public:
         controlledSurface.FinalizeGeometry();
         Material controlledMaterial;
         controlledMaterial.baseColor = glm::vec3(0.5f, 0.25f, 0.75f);
+        controlledMaterial.ao = 0.55f;
 
         controlledMaterial.texWidth = 3;
         controlledMaterial.texHeight = 2;
@@ -3722,6 +3723,10 @@ public:
         }
         glBindTexture(GL_TEXTURE_2D, 0);
         controlledScene.pointLights.clear();
+        const FRenderEnvironment savedControlledSky = controlledScene.environment;
+        controlledScene.environment.tint = glm::vec3(0.75f, 0.8f, 0.9f);
+        controlledScene.environment.horizon = controlledScene.environment.zenith = glm::vec3(0.6f, 0.7f, 0.8f);
+        controlledInputs.quality.ambientStrength = 1.6f;
         controlledInputs.features.rayTracedShadows = false;
         controlledInputs.features.rayTracedReflections = true;
         FRayEffectOutputs controlledReflection;
@@ -3737,14 +3742,14 @@ public:
                 &controlledPixel[0]);
             glBindTexture(GL_TEXTURE_2D, 0);
         }
-        const glm::vec3 expectedSecondary(
-            0.030380249f * 0.5f, 0.039031982f * 0.25f, 0.026977539f * 0.75f);
+        const glm::vec3 sampledDiffuse(0.030380249f, 0.039031982f, 0.026977539f);
+        const glm::vec3 expectedSecondary = sampledDiffuse * controlledMaterial.ao *
+            controlledScene.environment.horizon * controlledScene.environment.tint * (0.5f * controlledInputs.quality.ambientStrength);
         const glm::vec3 controlledError = glm::abs(
             glm::vec3(controlledPixel) - expectedSecondary);
-        check("secondary textured albedo matches raster GL_LINEAR decode and base color",
+        check("secondary ambient applies textured diffuse, AO and raster sky weighting once",
               controlledReflectionOK && controlledReflection.opticalContributionTarget &&
-              controlledError.x < 0.003f && controlledError.y < 0.003f &&
-              controlledError.z < 0.003f);
+              glm::all(glm::lessThan(controlledError, glm::vec3(0.0004f))));
         check("full mirror optical alpha removes local diffuse contribution",
               controlledReflectionOK && std::fabs(controlledPixel.a) < 0.001f);
         std::printf("visual-probe full-mirror optical=(%.6f,%.6f,%.6f) localWeight=%.6f\n",
@@ -3892,6 +3897,8 @@ public:
                                         GL_RGBA, 4, 1, 1)));
         controlledInputs.environmentTexture = 0;
         glDeleteTextures(1, &controlledHDRITexture);
+        controlledScene.environment = savedControlledSky;
+        controlledInputs.quality.ambientStrength = controlledQuality.ambientStrength;
 
         auto renderControlledPixel = [&](IRayTracingBackend& backend,
                                          const FRayEffectInputs& inputs,

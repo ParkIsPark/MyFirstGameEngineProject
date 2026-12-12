@@ -217,6 +217,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     set("uEye", in.scene->camera.eye); set("uEnvironmentTint", in.scene->environment.tint);
     set("uSkyHorizon", in.scene->environment.horizon); set("uSkyZenith", in.scene->environment.zenith);
     set("uSkyExponent", in.scene->environment.exponent);
+    set("uAmbientStrength", in.quality.ambientStrength);
     set("uGISamples", std::clamp(in.quality.giSamples, 0, 32));
     set("uGIBounces", std::clamp(in.quality.giBounces, 0, 4));
     set("uFrameIndex", TemporalShaderFrameIndex({in.historySignature, in.frameIndex, false, 1}));

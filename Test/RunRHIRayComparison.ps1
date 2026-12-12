@@ -144,13 +144,13 @@ try {
                 Write-Host "HDR Ruling 9 fallback: mean limit 0.25/255, over8 limit 0.1% ($diffuse)"
                 $result=[RayImageComparison]::Compare($diffuseRef,$diffuseImage,$false,0.25,0.001)
             }
-            if(!$result -and $variant -eq 'deterministic' -and $hdr -eq 0 -and
-               [RayImageComparison]::WithinOneByte($diffuseRef,$diffuseImage)) {
-                # A deterministic GL/Vulkan diffuse pair can cross the mean
-                # limit through 8-bit rounding alone. Every channel must
-                # satisfy the absolute one-byte cap to use this fallback.
-                Write-Host "Deterministic RGB rounding fallback PASS (maximum delta 1/255): $diffuse"
-                $result=$true
+            if(!$result -and $device -eq 'AMD' -and $variant -eq 'deterministic' -and $hdr -eq 0) {
+                # The AMD gradient-sky fixture can just cross the 0.05 mean
+                # through rounding. Require both the narrow mean allowance
+                # and the one-byte ceiling per channel, on both thread modes.
+                Write-Host "AMD deterministic gradient-sky rounding check (mean <= 0.06/255, max <= 1/255): $diffuse"
+                $result=[RayImageComparison]::WithinOneByte($diffuseRef,$diffuseImage) -and
+                    [RayImageComparison]::Compare($diffuseRef,$diffuseImage,$false,0.06,0.001)
             }
             if(!$result){$failures+=$diffuse}
 
