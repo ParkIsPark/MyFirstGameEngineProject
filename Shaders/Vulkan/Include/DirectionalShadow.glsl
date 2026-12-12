@@ -13,10 +13,8 @@ float directionalShadow(vec3 position, vec3 normal, vec3 L)
     // Compare at each tap's receiver-plane depth. This keeps the constant
     // bias small even when the ground slopes steeply in light space.
     int size = textureSize(uSunShadow, 0).x;
-    // The Vulkan 2D viewport has negative height.
-    vec2 pixel = (clip.xy * vec2(0.5, -0.5) + 0.5) * float(size);
+    vec2 pixel = (clip.xy * 0.5 + 0.5) * float(size);
     vec2 gradient = (mat3(uSunMatrix) * N).xy * (0.5 * float(size) * uSunTexel);
-    gradient.y = -gradient.y;
     gradient *= uSunTexel * uSunDepthScale / max(cosine, 0.05);
     float bias = max(2.0 / 16777215.0, 0.15 * uSunTexel * uSunDepthScale);
     const ivec2 offsets[5] = ivec2[5](ivec2(0), ivec2(1,0), ivec2(-1,0), ivec2(0,1), ivec2(0,-1));

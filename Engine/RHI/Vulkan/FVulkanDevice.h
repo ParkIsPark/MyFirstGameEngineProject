@@ -25,6 +25,7 @@ public:
     FVulkanDevice();
     ~FVulkanDevice() override;
     glm::mat4 ClipSpaceCorrection() const override;
+    static constexpr bool InvertsViewportY(bool cubeDepth) { return !cubeDepth; }
     FRHITexture* BackbufferTexture() override;
     std::uint64_t GetUITextureHandle(FRHITexture&) override;
     FRHIUIUV UITextureUV() const override;

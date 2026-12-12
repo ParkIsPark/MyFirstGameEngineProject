@@ -7,6 +7,8 @@
 #include "FRenderOutputs.h"
 #include "FRenderMath.h"
 #include "FRenderScene.h"
+#include "FShaderType.h"
+#include "FVulkanDevice.h"
 #include "FRenderTarget.h"
 #include "FDeprecatedWorldRenderExecutor.h"
 #include "FTransform.h"
@@ -149,7 +151,30 @@ void CheckDirectionalLight()
     list = PackRenderLights(scene);
     Require(list.points == 15 && list.count == 16 && list.shadowSun == -1, "combined light cap");
 
+    scene.pointLights.resize(FRenderLightList::Capacity);
+    list = PackRenderLights(scene);
+    Require(list.points == list.Capacity && list.count == list.Capacity && list.shadowSun < 0,
+            "sun displaced a point at the device limit");
+    scene.directionalLights.erase(scene.directionalLights.begin());
+    for (int submitted : {4, 5}) {
+        scene.pointLights.resize(submitted);
+        list = PackRenderLights(scene);
+        const auto checkSlots = [&](auto& params) {
+            list.SetRasterLights(params, 4);
+            Require(params.uPointLightCount == 4 && params.uDirectionalLightBase == submitted &&
+                    params.uDirectionalLightCount == 2 && list.shadowSun == submitted &&
+                    params.uPointLightPositions[params.uDirectionalLightBase] == glm::vec3(0,1,0),
+                    "device point clamp changed the sun offset");
+        };
+        FLightingShader::FParameters deferred;
+        FForwardShader::FParameters forward;
+        checkSlots(deferred);
+        checkSlots(forward);
+    }
+
     scene.camera = FRenderCamera{};
+    FVulkanDevice device;
+    const auto fitSun = [&] { return FitSunShadow(scene, {0,-1,0}, 1024, device.ClipSpaceCorrection()); };
     FRenderMeshInstance caster;
     caster.hasBounds = true;
     caster.boundsMin = {-1,-1,-6}; caster.boundsMax = {1,1,-4};
@@ -157,17 +182,49 @@ void CheckDirectionalLight()
     auto ground = caster;
     ground.boundsMin = {-50,-1,-10}; ground.boundsMax = {50,-1,0};
     scene.meshes.push_back(ground);
-    const auto fit = FitSunShadow(scene, {0,-1,0}, 1024);
+    const auto fit = fitSun();
     for (int i = 0; i < 8; ++i) {
         const auto clip = fit.worldToClip * glm::vec4(i&1 ? 1.f : -1.f, i&2 ? 1.f : -1.f, i&4 ? -4.f : -6.f, 1.f);
         Require(std::abs(clip.x) < 1 && std::abs(clip.y) < 1 && clip.z > 0 && clip.z < 1, "sun caster outside map");
     }
+    scene.meshes.emplace_back();
+    Require(fitSun().worldToClip == fit.worldToClip, "empty placeholder expanded the shadow map");
+    scene.meshes.pop_back();
     scene.camera.eye.x += .25f * fit.texelSize;
-    const auto shifted = FitSunShadow(scene, {0,-1,0}, 1024);
+    const auto shifted = fitSun();
     Require(fit.worldToClip == shifted.worldToClip, "subtexel movement changed the shadow projection");
     scene.camera.eye.x += fit.texelSize;
-    const auto stepped = FitSunShadow(scene, {0,-1,0}, 1024);
+    const auto stepped = fitSun();
     Require(Near(std::abs(stepped.worldToClip[3].x-fit.worldToClip[3].x), 2.f/1024), "sun grid did not advance by one texel");
+
+    // A radial slice must retain its texel size during yaw and dolly.
+    scene.camera.backward = glm::normalize(glm::vec3(.12f,0,1));
+    scene.camera.right = glm::cross(scene.camera.up, scene.camera.backward);
+    const auto yawed = fitSun();
+    scene.camera.eye -= scene.camera.backward * 1.2f;
+    const auto advanced = fitSun();
+    Require(yawed.texelSize == fit.texelSize && advanced.texelSize == fit.texelSize,
+            "camera rotation or forward translation changed shadow scale");
+    const auto fixedCaster = glm::vec4(0,0,-5,1);
+    for (const auto& moved : {yawed, advanced}) {
+        const auto delta = glm::vec2((moved.worldToClip - fit.worldToClip) * fixedCaster) * 512.f;
+        Require(Near(delta.x, std::round(delta.x)) && Near(delta.y, std::round(delta.y)),
+                "static caster drifted between shadow texels");
+    }
+
+    // A caster directly above the target has identical shadow UVs even
+    // though it is entirely outside the camera's top plane.
+    auto hidden = caster;
+    hidden.boundsMin.y += 100.f; hidden.boundsMax.y += 100.f;
+    hidden.rasterVisible = IsRenderMeshVisible(scene.camera, hidden);
+    Require(!hidden.rasterVisible, "fixture caster must be outside the frustum");
+    scene.meshes.push_back(hidden);
+    const auto offscreen = fitSun();
+    const auto receiver = offscreen.worldToClip * fixedCaster;
+    const auto projected = offscreen.worldToClip * glm::vec4(0,100,-5,1);
+    Require(offscreen.texelSize == advanced.texelSize && projected.z > 0 && projected.z < receiver.z &&
+            receiver.z < 1 && std::abs(projected.x) < 1 && std::abs(projected.y) < 1 &&
+            glm::vec2(receiver) == glm::vec2(projected), "offscreen caster cannot shadow visible receiver");
 }
 
 void CheckNormalRouteSourceIsolation()

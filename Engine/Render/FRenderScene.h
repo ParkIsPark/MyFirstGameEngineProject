@@ -140,6 +140,7 @@ struct FRenderScene
     std::vector<FRenderPointLight> pointLights;
     std::vector<FRenderDirectionalLight> directionalLights;
     bool usesDefaultPointLight = false;
+    void EnsurePointLight();
     FRenderEnvironment environment;
     bool showGrid = false;
 };
@@ -153,16 +154,28 @@ struct FRenderLightList
     int points = 0, count = 0;
     int shadowSun = -1;
     int requestedSunShadows = 0;
+
+    template<class Parameters>
+    void SetRasterLights(Parameters& params, int pointLimit) const
+    {
+        params.uPointLightCount = points < pointLimit ? points : pointLimit;
+        // Clamping the point loop never moves the packed sun slots.
+        params.uDirectionalLightBase = points;
+        params.uDirectionalLightCount = count - points;
+        params.uPointLightPositions = positions;
+        params.uPointLightSources = sources;
+    }
 };
 FRenderLightList PackRenderLights(const FRenderScene& scene);
 
 struct FSunShadowFit
 {
-    glm::mat4 worldToClip{1.0f}; // Vulkan depth [0,1], XY [-1,1]
+    glm::mat4 worldToClip{1.0f}; // Native clip coordinates for the depth pass
     float texelSize = 0;
     float depthScale = 0;
 };
-FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int resolution);
+FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int resolution,
+                           const glm::mat4& clipSpaceCorrection);
 
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions = nullptr, int shadingModel = 2);
 FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& camera, const FSceneViewOptions* viewOptions, int shadingModel);

@@ -11,6 +11,7 @@
 #include "UWorld.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
+#include "UDirectionalLightComponent.h"
 #include "EnvironmentLightComponent.h"
 #include "USkyHDRI.h"
 #include "URay.h"
@@ -107,10 +108,15 @@ void URenderer::RasterWorld(UScene& scene, const ACamera& cam, int nx, int ny)
     // Gather the scene's point lights (from the light actors).
     struct PL { glm::vec3 pos; glm::vec3 col; };
     std::vector<PL> lights;
-    for (AActor* a : scene.Actors)
-        if (ALight* L = dynamic_cast<ALight*>(a))
+    bool skippedSun = false;
+    for (AActor* a : scene.Actors) {
+        if (ALight* L = dynamic_cast<ALight*>(a)) {
             if (PointLightComponent* pl = dynamic_cast<PointLightComponent*>(L->lightComp))
                 lights.push_back({ pl->GetWorldLocation(), pl->LightColor * pl->LightIntensity });
+            else if (dynamic_cast<UDirectionalLightComponent*>(L->lightComp)) skippedSun = true;
+        }
+    }
+    if (skippedSun && lights.empty()) lights.push_back({{-4,4,-3}, glm::vec3(1.f)});
 
     // Deferred Lambert diffuse + ambient (Blinn-Phong specular + shadows are the
     // GPU / Hybrid path). Editing a light or material in the editor shows live.

@@ -1355,7 +1355,9 @@ void FVulkanCommandList::BeginRenderPass(const FRHIRenderPassDesc& desc) {
         info.layerCount = 1; info.colorAttachmentCount = static_cast<uint32_t>(colors.size()); info.pColorAttachments = colors.data();
         info.pDepthAttachment = desc.depth.texture ? &depth : nullptr; vkCmdBeginRendering(command, &info);
         const bool cubeDepth=desc.depth.texture && desc.depth.texture->Desc().cube;
-        VkViewport viewport{static_cast<float>(desc.x), static_cast<float>(cubeDepth ? desc.y : desc.y + desc.height), static_cast<float>(desc.width), static_cast<float>(cubeDepth ? desc.height : -desc.height), 0.0f, 1.0f};
+        const bool inverted = FVulkanDevice::InvertsViewportY(cubeDepth);
+        VkViewport viewport{static_cast<float>(desc.x), static_cast<float>(inverted ? desc.y + desc.height : desc.y),
+                            static_cast<float>(desc.width), static_cast<float>(inverted ? -desc.height : desc.height), 0.0f, 1.0f};
         VkRect2D scissor = info.renderArea; vkCmdSetViewport(command, 0, 1, &viewport); vkCmdSetScissor(command, 0, 1, &scissor);
         vkCmdSetCullMode(command, VK_CULL_MODE_NONE); rendering_ = true; defaultTarget_ = false; activePass_ = desc; s.activeCommands = this; return;
     }

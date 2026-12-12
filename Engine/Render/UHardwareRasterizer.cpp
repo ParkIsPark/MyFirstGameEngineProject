@@ -597,11 +597,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
     forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
     forwardParams.uAmbientStrength=quality.ambientStrength;
-    const auto lights = PackRenderLights(scene);
-    forwardParams.uPointLightCount = std::min(pointLightLimit_, lights.points);
-    forwardParams.uDirectionalLightCount = lights.count - lights.points;
-    forwardParams.uPointLightPositions = lights.positions;
-    forwardParams.uPointLightSources = lights.sources;
+    PackRenderLights(scene).SetRasterLights(forwardParams, pointLightLimit_);
     params.uViewProjection = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());

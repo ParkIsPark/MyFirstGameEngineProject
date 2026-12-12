@@ -119,6 +119,7 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uSkyZenith",offsetof(P,uSkyZenith),EShaderParameterType::Vec3},
     {"uSkyExponent",offsetof(P,uSkyExponent),EShaderParameterType::Float},
     {"uAmbientStrength",offsetof(P,uAmbientStrength),EShaderParameterType::Float},
+    {"uDirectionalLightBase",offsetof(P,uDirectionalLightBase),EShaderParameterType::Int,1,true},
     {"uDirectionalLightCount",offsetof(P,uDirectionalLightCount),EShaderParameterType::Int,1,true},
     {"uProjectSun",offsetof(P,uProjectSun),EShaderParameterType::Int,1,true},
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
@@ -244,6 +245,7 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  auto f=FBaseShader::Fields();
  for(auto& e:f) e.offset+=offsetof(FParameters,base);
  f.push_back({"uShadingModel",offsetof(FParameters,uShadingModel),EShaderParameterType::Int});
+ f.push_back({"uDirectionalLightBase",offsetof(FParameters,uDirectionalLightBase),EShaderParameterType::Int,1,true});
  f.push_back({"uDirectionalLightCount",offsetof(FParameters,uDirectionalLightCount),EShaderParameterType::Int,1,true});
  f.push_back({"uPointLightCount",offsetof(FParameters,uPointLightCount),EShaderParameterType::Int});
  f.push_back({"uPointLightPositions",offsetof(FParameters,uPointLightPositions),EShaderParameterType::Vec3Array,16});

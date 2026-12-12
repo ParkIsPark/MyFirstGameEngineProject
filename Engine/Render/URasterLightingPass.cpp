@@ -281,11 +281,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
             ++stats_.overflowWarnings;
         }
     }
-    const auto lights = PackRenderLights(scene);
-    params.uPointLightCount = lightCount;
-    params.uDirectionalLightCount = lights.count - lights.points;
-    params.uPointLightPositions = lights.positions;
-    params.uPointLightSources = lights.sources;
+    PackRenderLights(scene).SetRasterLights(params, pointLightLimit_);
     commands.SetParameters(shader.Pipeline(),&params,shader.Layout());
     commands.Draw(3);
     commands.EndRenderPass();

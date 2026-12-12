@@ -210,14 +210,19 @@ private:
         graph.AddPass("SunShadowDepth", &depth, ERDGPassFlags::None, [this,&frame,&graph,map,index,direction](FRHICommandList& commands) {
             if (frame.RayShadowMask()) return;
             const auto& scene = frame.request.scene;
-            const auto fit = FitSunShadow(scene, direction, frame.request.quality.shadowMapResolution);
+            const auto fit = FitSunShadow(scene, direction, frame.request.quality.shadowMapResolution,
+                                          CurrentDevice()->ClipSpaceCorrection());
             auto& shadow = frame.shadow;
             shadow.uSunShadowIndex = index;
+            // Project into texture space with the same Y orientation as
+            // the actual depth viewport, including receiver-plane gradients.
             shadow.uSunMatrix = fit.worldToClip;
+            if (FVulkanDevice::InvertsViewportY(false))
+                for (int i = 0; i < 4; ++i) shadow.uSunMatrix[i].y *= -1.f;
             shadow.uSunTexel = fit.texelSize;
             shadow.uSunDepthScale = fit.depthScale;
             shadow.uSunShadow = graph.GetTexture(map);
-            if (!rasterizer_.RenderShadowDepth(scene, meshCache_, *shadow.uSunShadow, &shadow.uSunMatrix,
+            if (!rasterizer_.RenderShadowDepth(scene, meshCache_, *shadow.uSunShadow, &fit.worldToClip,
                     frame.generation, *CurrentDevice(), commands, &frame.diagnostic)) {
                 LogFailure(frame.diagnostic);
                 throw std::runtime_error("Directional shadow failed");
@@ -645,7 +650,11 @@ bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITex
     auto target=FRenderTarget::ExternalTexture(output,comparisonDevice_->ContextGeneration());
     FRenderFeatures features=quality.features; features.rayTracing=false;
     const FBackendSelection backend;
-    FWorldRenderRequest request{scene,target,features,quality,output.Desc().width,output.Desc().height,backend,BuildRenderPipelinePlan(features)};
+    FRenderScene fallback;
+    const bool needsFallback = !dynamic_cast<FVulkanDevice*>(comparisonDevice_) &&
+        scene.pointLights.empty() && !scene.directionalLights.empty();
+    if (needsFallback) { fallback = scene; fallback.EnsurePointLight(); }
+    FWorldRenderRequest request{needsFallback ? fallback : scene,target,features,quality,output.Desc().width,output.Desc().height,backend,BuildRenderPipelinePlan(features)};
     const bool success=executor_->Execute(request);
     PublishStats();
     if (!success) error="final comparison rendering failed";
@@ -884,6 +893,11 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
         ? target.ContextGeneration() : frame.expectedContextGeneration;
     if (!executor_ || !target.IsValidForContext(generation)) { finish(false); return; }
     FRenderScene scene = frame.scene;
+    // GL's raster and ray shaders skip suns. Give both paths the usual
+    // no-point fallback without modifying the immutable Vulkan snapshot.
+    auto* device = comparisonDevice_ ? comparisonDevice_ : renderDevice_.get();
+    if (device && !dynamic_cast<FVulkanDevice*>(device) && !scene.directionalLights.empty())
+        scene.EnsurePointLight();
     if (persistentScene) AppendRenderSceneProxies(scene, *persistentScene, frame.hiddenActors);
     stats_.drawCommandRebuilds += scene.drawCommandRebuilds;
     stats_.culledInstances = scene.culledInstances;

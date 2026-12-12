@@ -82,7 +82,7 @@ struct FLightingShader {
         glm::vec3 uSkyZenith{};
         float uSkyExponent{};
         float uAmbientStrength{};
-        int uPointLightCount{}, uDirectionalLightCount{};
+        int uPointLightCount{}, uDirectionalLightBase{}, uDirectionalLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         FRHITexture* uShadowMask{};
@@ -134,7 +134,7 @@ struct FForwardShader {
     struct FParameters {
         FBaseShader::FParameters base;
         int uShadingModel{};
-        int uPointLightCount{}, uDirectionalLightCount{};
+        int uPointLightCount{}, uDirectionalLightBase{}, uDirectionalLightCount{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
         glm::vec3 uEye{};
