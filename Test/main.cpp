@@ -8551,9 +8551,10 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
                 std::cerr << "[Effect PASS] " << name << '\n';
                 return pixels.bytes;
             };
+            constexpr int emitterY = 43; // Mirror row 117 must have no halo.
             const auto emitter = [](float radiance) {
                 return [=](int x, int y) {
-                    const int dx = x - 128, dy = y - 80;
+                    const int dx = x - 128, dy = y - emitterY;
                     return glm::vec3(dx*dx + dy*dy <= 100 ? radiance : 0.f);
                 };
             };
@@ -8563,7 +8564,7 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
             const auto on = render("bloom-on", 257, 161, emitter(8.f));
             int previous = 256;
             for (int r : {12, 16, 24, 40, 64}) {
-                const int index = (80*257 + 128 + r)*4;
+                const int index = (emitterY*257 + 128 + r)*4;
                 std::cerr << "Bloom r=" << r << " value=" << int(on[index]) << '\n';
                 if (off[index] || on[index] >= previous) throw std::runtime_error("Bloom radial profile");
                 previous = on[index];
@@ -8572,9 +8573,24 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
             const auto dim = render("bloom-0.3", 257, 161, emitter(.3f));
             pp.SetExposureBiasEV(2.f);
             const auto boosted = render("bloom-boost", 257, 161, emitter(.3f));
-            const int halo = (80*257 + 140)*4;
+            const int halo = (emitterY*257 + 140)*4;
+            if (on[((160-emitterY)*257 + 140)*4]) throw std::runtime_error("Bloom Y orientation");
             if (bright != boosted || !bright[halo] || dim[halo]) throw std::runtime_error("Bloom threshold exposure");
             render("bloom-tiny", 1, 1, emitter(1.f));
+            pp.Filters = {{Type::Grayscale,Loc::BeforeTonemap,1.f}};
+            const auto red = [=](int x, int y) { return emitter(4.f)(x,y) * glm::vec3(1,0,0); };
+            const auto gray = render("bloom-gray", 257, 161, red);
+            if (!gray[halo] || gray[halo] != gray[halo+1] || gray[halo] != gray[halo+2])
+                throw std::runtime_error("BeforeTonemap grayscale must include the bloom halo");
+            // A grayscale input is unchanged by Grayscale. The materialized
+            // prefix must leave the same +2 EV threshold result on both paths.
+            if (render("bloom-gray-boost", 257, 161, emitter(.3f)) != boosted)
+                throw std::runtime_error("Bloom exposed the filtered scene twice");
+            pp.Filters = {{Type::GaussianBlur,Loc::BeforeTonemap,1.f,1.f},
+                          {Type::Grayscale,Loc::BeforeTonemap,1.f}};
+            const auto suffix = render("bloom-gray-suffix", 257, 161, red);
+            if (!suffix[halo] || suffix[halo] != suffix[halo+1] || suffix[halo] != suffix[halo+2])
+                throw std::runtime_error("Bloom skipped the HDR point suffix");
             pp = {};
             pp.ExposureMethod = EExposureMethod::AutoHistogram;
             pp.SetExposureBiasEV(.5f);

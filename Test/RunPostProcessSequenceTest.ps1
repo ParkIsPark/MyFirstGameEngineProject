@@ -46,6 +46,10 @@ try {
                   $log -notmatch 'EyeAdaptation first=.*transient extracted' -or $log -notmatch 'PreviousExposure first=.*external') {
             throw "Missing Vulkan exposure history: $effectLog"
         }
+        $bloom = [regex]::Match($log,'(?s)\[Effect\] bloom-gray-suffix(.*?)\[Effect PASS\] bloom-gray-suffix').Groups[1].Value
+        if ($bloom -notmatch '(?s)Filter\.GaussianBlur\.V live.*Filter\.Points live.*Bloom\.Setup live.*Tonemap live') {
+            throw "Bloom must follow the complete HDR filter chain: $effectLog"
+        }
         $fxaa = [regex]::Match($log,'(?s)\[Effect\] fxaa-neighbour(.*?)\[Effect PASS\] fxaa-neighbour').Groups[1].Value
         if ($fxaa -notmatch '(?s)PostProcess.Tonemap live.*PostProcess.FXAA live.*PostProcess.Filter.GaussianBlur.H live.*PostProcess.Filter.GaussianBlur.V live') {
             throw "Unexpected FXAA order: $effectLog"

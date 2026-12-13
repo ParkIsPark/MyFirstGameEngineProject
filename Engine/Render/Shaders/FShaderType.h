@@ -167,7 +167,7 @@ struct FPostProcessFilterShader {
 };
 template<> struct TShaderPermutationDomain<FPostProcessFilterShader> {
     static std::vector<const char*> Dimensions() { return {"BIT0","BIT1","BIT2","LONG_LIST"}; }
-    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 16 && id != FPostProcessFilterShader::Points; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 16; }
     static std::vector<FShaderParameterField> Fields(std::uint32_t id);
     static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc);
 };

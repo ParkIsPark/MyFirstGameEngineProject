@@ -568,16 +568,19 @@ private:
         return output;
     }
 
-    FRDGTextureHandle AddBloomPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr) {
+    FRDGTextureHandle AddBloomPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
+                                     bool needsExposure) {
         const auto& pp = frame.request.scene.postProcessSettings;
-        if (frame.request.quality.depthView || !std::isfinite(pp.BloomIntensity) || pp.BloomIntensity <= 0.f) return {};
         int width = frame.request.internalWidth, height = frame.request.internalHeight;
         const float ev = pp.HasExposureBiasEV() ? pp.GetExposureBiasEV() : frame.request.quality.exposureEV;
         const float threshold = std::isfinite(pp.BloomThreshold) ? pp.BloomThreshold : 1.f;
+        const auto eye = needsExposure ? frame.exposure : FRDGTextureHandle{};
+        const float scale = needsExposure ? std::exp2(ev) : 1.f;
         auto input = AddBloomPass(graph, "PostProcess.Bloom.Setup", EBloomStage::Setup, hdr, width, height,
-                                  frame.exposure.IsValid() ? -1.f : std::exp2(ev), threshold, frame.exposure);
+                                  eye.IsValid() ? -1.f : scale, threshold, eye);
         // UE Bloom1..4 sizes are diameters as percentages of each mip width.
-        // Use the corresponding neutral tints divided by our four stages.
+        // UE normalizes by all six quality stages even for a shorter chain.
+        constexpr float tintScale = 1.f / 6.f;
         struct FLevel {
             float size, tint;
             const char *down, *horizontal, *vertical, *up;
@@ -604,7 +607,7 @@ private:
             auto blur = AddGaussianBlurPasses(graph, frame, mip.input, mip.width, mip.height, radius,
                                               level.horizontal, level.vertical);
             sum = !sum.IsValid() ? blur : AddBloomPass(graph, level.up, EBloomStage::Up, blur, mip.width,
-                mip.height, level.tint * .25f, i == 2 ? levels[3].tint * .25f : 1.f, sum);
+                mip.height, level.tint * tintScale, i == 2 ? levels[3].tint * tintScale : 1.f, sum);
         }
         return sum;
     }
@@ -613,7 +616,6 @@ private:
                                  FRDGTextureHandle output) {
         const auto& request = frame.request;
         frame.exposure = AddEyeAdaptationPasses(graph, frame, hdr);
-        frame.bloom = AddBloomPasses(graph, frame, hdr);
         const auto& filters = request.scene.postProcessSettings.Filters;
         const size_t count = request.quality.depthView ? 0 : filters.size();
         using Location = EPostProcessLocation;
@@ -653,6 +655,14 @@ private:
         // kernel must run on each input texel. The remaining prefix and first
         // LDR suffix stay inside Tonemap, on opposite sides of ACES.
         FPostProcessDraw pending;
+        const auto flushPoints = [&] {
+            if (!pending.before.end) return;
+            FPostProcessDraw points;
+            points.kernel = FPostProcessFilterShader::Points;
+            points.before = pending.before;
+            append(points, true, {});
+            pending.before = {};
+        };
         unsigned prefixCount = 0;
         for (size_t i = 0; i < count; ++i) {
             const auto& f = filters[i];
@@ -664,19 +674,20 @@ private:
             } else {
                 // Bound repeated work per tap. A longer prefix runs once
                 // per source pixel at the same HDR extent as the next kernel.
-                if (prefixCount > FPostProcessFilterShader::InlineCount) {
-                    FPostProcessDraw points;
-                    points.kernel = FPostProcessFilterShader::Points;
-                    points.before = pending.before;
-                    append(points, true, {});
-                    pending.before = {};
-                }
+                if (prefixCount > FPostProcessFilterShader::InlineCount) flushPoints();
                 prefixCount = 0;
                 auto draw = neighbour(f);
                 draw.before = pending.before;
                 append(draw, true, {});
                 pending.before = {};
             }
+        }
+        const float intensity = request.scene.postProcessSettings.BloomIntensity;
+        if (!request.quality.depthView && std::isfinite(intensity) && intensity > 0.f) {
+            // Both branches must see the complete HDR chain. Only materialize
+            // its point suffix when Bloom needs that texture before Tonemap.
+            flushPoints();
+            frame.bloom = AddBloomPasses(graph, frame, input, needsExposure);
         }
         for (size_t i = 0; i < count; ++i) {
             const auto& f = filters[i];

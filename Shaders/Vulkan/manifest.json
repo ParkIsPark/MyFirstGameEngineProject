@@ -170,6 +170,7 @@
         { "id": 4, "defines": ["KERNEL=4", "LONG_LIST=0"] },
         { "id": 5, "defines": ["KERNEL=5", "LONG_LIST=0"] },
         { "id": 6, "defines": ["KERNEL=6", "LONG_LIST=0"] },
+        { "id": 7, "defines": ["KERNEL=7", "LONG_LIST=0"] },
         { "id": 8, "defines": ["KERNEL=0", "LONG_LIST=1"] },
         { "id": 9, "defines": ["KERNEL=1", "LONG_LIST=1"] },
         { "id": 10, "defines": ["KERNEL=2", "LONG_LIST=1"] },
