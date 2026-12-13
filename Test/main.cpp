@@ -9033,6 +9033,40 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("green-up plane PNG write failed");
                     std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
                 }
+                auto checkCrease = [&](const auto& save) {
+                    // Positive control for excessive bias. A high step at
+                    // x=0 must shadow the low floor immediately to its right.
+                    const auto& cam = frame.scene.camera;
+                    auto& source = plane->material;
+                    for (int y=0; y<128; ++y) for (int x=0; x<128; ++x)
+                        source.displacementPixels.data[y*128+x] = x < 64 ? 255 : 0;
+                    source.MarkRuntimeDirty();
+                    auto& floor = *frame.scene.meshes[0].materialOverride;
+                    floor.displacementMagnitude = .9f;
+                    floor.runtimeRevision = source.RuntimeRevision();
+                    frame.features.shadows = true;
+                    if (bvhProbe) render(); // settle a level-1 edit preview
+                    render();
+                    const auto step = read();
+                    save("crease.png", step);
+                    frame.features.rayTracing = frame.features.shadows = false;
+                    render();
+                    const auto clear = read();
+                    int strip = 0, occluded = 0;
+                    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+                        const auto ray = cam.right*((x+.5f-160.f)*.104f/320.f)
+                                       + cam.up*((119.5f-y)*.078f/240.f) - cam.backward*.1f;
+                        if (ray.y >= 0) continue;
+                        const auto world = cam.eye + ray*((-.45f-cam.eye.y)/ray.y);
+                        if (world.x < .18f || world.x > .42f || std::abs(world.z) > 1.6f) continue;
+                        ++strip;
+                        const int p = (y*320+x)*4;
+                        if (step[p]+40 < clear[p]) ++occluded;
+                    }
+                    std::printf("[Tessellation crease] samples=%d shadowed=%d\n",strip,occluded);
+                    if (strip < 500 || occluded < 300 || occluded < strip/2)
+                        throw std::runtime_error("relief shadow lost to bias");
+                };
                 if (bvhProbe || mirrorProbe) {
                     const auto root = std::filesystem::u8path(output);
                     auto save = [&](const char* file, const std::vector<uint8_t>& data) {
@@ -9053,26 +9087,63 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if (!stbi_write_png((root/"pair.png").string().c_str(),640,240,4,pair.data(),640*4))
                         throw std::runtime_error("BVH pair write failed");
                     if (bvhProbe) {
-                        // Supersample both shadow paths equally so the per-view TES
-                        // can resolve checker steps at the caster silhouette.
-                        frame.quality.ssaa = 2;
+                        // Compare the sphere's orange pixels at the same camera samples.
+                        frame.features.rayTracing = frame.features.shadows = false;
+                        render();
+                        const auto unshadowed = read();
+                        int holes=0, matched=0;
+                        for (size_t p=0; p<pixels.size(); p+=4) {
+                            if (unshadowed[p]<=unshadowed[p+2]+20 || pixels[p]+40>=unshadowed[p]) continue;
+                            ++holes;
+                            if (ray[p]+40<unshadowed[p]) ++matched;
+                        }
+                        std::printf("[Ray relief] raster=%d matched=%d\n",holes,matched);
+                        const bool control = UVulkanRayTracingBackend::skipBakeForTest;
+                        if (!control && (holes<25 || matched*4<holes*3))
+                            throw std::runtime_error("sphere relief shadow missing");
+
+                        // Keep the camera and shadow map fixed at both sampling rates.
                         frame.quality.shadowMapResolution = 2048;
-                        // Isolate cast shadows. Measure receiver self-shadow separately.
                         frame.scene.meshes[1].rasterVisible = false;
                         frame.scene.visibleMeshIndices.resize(1);
                         frame.scene.meshes[0].castShadow = false;
-                        render();
-                        const auto rt = read();
-                        save("ray-shadow.png",rt);
-                        frame.features.rayTracing = false;
-                        render();
-                        const auto raster = read();
-                        save("raster-shadow.png",raster);
+                        for (int ssaa : {1,2}) {
+                            frame.quality.ssaa = ssaa;
+                            frame.features.shadows = frame.features.rayTracing = true;
+                            render();
+                            const auto rt = read();
+                            save(ssaa==1 ? "ray-shadow-1x.png" : "ray-shadow.png",rt);
+                            frame.features.rayTracing = false;
+                            render();
+                            const auto raster = read();
+                            save(ssaa==1 ? "raster-shadow-1x.png" : "raster-shadow.png",raster);
+                            frame.features.shadows = false;
+                            render();
+                            const auto lit = read();
+                            save(ssaa==1 ? "clear-1x.png" : "clear.png",lit);
+                            auto dark = [&](const auto& data,int p) { return data[p*4]+12 < lit[p*4]; };
+                            auto distant = [&](const auto& data,int x,int y) {
+                                for (int j=std::max(y-2,0); j<=std::min(y+2,239); ++j)
+                                    for (int i=std::max(x-2,0); i<=std::min(x+2,319); ++i)
+                                        if (dark(data,320*j+i)) return false;
+                                return true;
+                            };
+                            int a=0,b=0,both=0,farA=0,farB=0;
+                            for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+                                const int p=320*y+x;
+                                const bool u=dark(raster,p), v=dark(rt,p);
+                                a+=u; b+=v; both+=u && v;
+                                farA+=u && distant(rt,x,y);
+                                farB+=v && distant(raster,x,y);
+                            }
+                            const double iou=double(both)/std::max(1,a+b-both);
+                            std::printf("[Ray shadow] ssaa=%d raster=%d ray=%d IoU=%.6f far=%d/%d\n",
+                                        ssaa,a,b,iou,farA,farB);
+                            const bool pass = ssaa==1 ? iou>=.90 : iou>=.95 && farA*200<=a && farB*200<=b;
+                            if (control ? ssaa==2 && iou>=.95 : !pass)
+                                throw std::runtime_error("BVH shadow silhouette check failed");
+                        }
                         frame.scene.meshes.resize(1);
-                        frame.features.shadows = false;
-                        render();
-                        const auto lit = read();
-                        save("clear.png",lit);
                         // Use the T1 receiver framing at either magnitude. The caster
                         // and receiver had different original height ranges.
                         const float receiverScale = defaultMagnitude ? 4.f/.19f : 1.f;
@@ -9095,22 +9166,11 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         render();
                         const auto receiver = read();
                         save("receiver.png",receiver);
-                        auto dark = [&](const auto& data,int p) { return data[p*4]+12 < lit[p*4]; };
                         auto selfShadow = [&](int p) { return receiver[p*4]+12 < receiverLit[p*4]; };
-                        auto distant = [&](const auto& data,int x,int y) {
-                            for (int j=std::max(y-2,0); j<=std::min(y+2,239); ++j)
-                                for (int i=std::max(x-2,0); i<=std::min(x+2,319); ++i)
-                                    if (dark(data,320*j+i)) return false;
-                            return true;
-                        };
-                        int a=0,b=0,both=0,farA=0,farB=0,totalDark=0,samples=0,tops=0,isolated=0;
+                        int totalDark=0,samples=0,tops=0,isolated=0;
                         const auto& cam = frame.scene.camera;
                         for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
                             const int p=320*y+x;
-                            const bool u=dark(raster,p), v=dark(rt,p);
-                            a+=u; b+=v; both+=u && v;
-                            farA+=u && distant(rt,x,y);
-                            farB+=v && distant(raster,x,y);
                             totalDark+=selfShadow(p);
                             if (!x || !y || x==319 || y==239) continue;
                             const auto d=cam.right*((x+.5f-160.f)*.104f/320.f)
@@ -9129,12 +9189,44 @@ static int RunRaySceneCapture(int argc, char** argv) {
                             if (!selfShadow(p-1) && !selfShadow(p+1) &&
                                 !selfShadow(p-320) && !selfShadow(p+320)) ++isolated;
                         }
-                        const double iou=double(both)/std::max(1,a+b-both);
-                        std::printf("[Ray shadow] raster=%d ray=%d IoU=%.6f far=%d/%d samples=%d tops=%d isolated=%d dark=%d\n",
-                                    a,b,iou,farA,farB,samples,tops,isolated,totalDark);
-                        if (UVulkanRayTracingBackend::skipBakeForTest ? iou>=.95 :
-                            iou<.95 || farA*200>a || farB*200>b || samples<2000 || tops || isolated)
-                            throw std::runtime_error("BVH silhouette or acne check failed");
+                        std::printf("[Ray shadow] samples=%d tops=%d isolated=%d dark=%d\n",
+                                    samples,tops,isolated,totalDark);
+                        if (!control && (samples<2000 || tops || isolated))
+                            throw std::runtime_error("BVH acne check failed");
+                        if (!control && !defaultMagnitude) {
+                            checkCrease(save);
+                            // Unit-scale stage, default magnitude. A 0.4-wide box
+                            // rests on the flat displaced floor, hidden from camera.
+                            auto& source = plane->material;
+                            auto& data = source.displacementPixels.data;
+                            std::fill(data.begin(),data.end(),255);
+                            source.MarkRuntimeDirty();
+                            auto& floor = *frame.scene.meshes[0].materialOverride;
+                            floor.displacementCenter = 1.f;
+                            floor.displacementMagnitude = 4.f;
+                            floor.runtimeRevision = source.RuntimeRevision();
+                            render();
+                            const auto clear = read();
+                            FRenderMeshInstance box;
+                            box.mesh = cube.get();
+                            box.materialOverride = ResolveRenderMaterial(cube->material);
+                            box.materialOverrideIdentity = box.objectIdentity = 2;
+                            box.rasterVisible = false;
+                            box.castShadow = true;
+                            box.modelTransform = glm::scale(glm::translate(glm::mat4(1),glm::vec3(0,.2f,0)),glm::vec3(.25f));
+                            box.normalTransform = glm::mat3(4);
+                            frame.scene.meshes.push_back(box);
+                            frame.features.shadows = frame.features.rayTracing = true;
+                            render();
+                            render();
+                            const auto contact = read();
+                            save("contact.png",contact);
+                            int dark=0;
+                            for (size_t p=0; p<clear.size(); p+=4)
+                                if (contact[p]+40<clear[p]) ++dark;
+                            std::printf("[Ray contact] shadowed=%d\n",dark);
+                            if (dark<100) throw std::runtime_error("box contact lost to bias");
+                        }
                     }
                 }
                 if (tessProbe && !stress && !moving && !bvhProbe && !mirrorProbe) {
@@ -9203,36 +9295,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if (samples<2000 || isolated>2 || darkTops>samples/1000)
                         throw std::runtime_error("displaced checker self-shadow acne");
 
-                    // Positive control for excessive bias. A high step at
-                    // x=0 must shadow the low floor immediately to its right.
-                    auto& source = plane->material;
-                    for (int y=0; y<128; ++y) for (int x=0; x<128; ++x)
-                        source.displacementPixels.data[y*128+x] = x < 64 ? 255 : 0;
-                    source.MarkRuntimeDirty();
-                    auto& floor = *frame.scene.meshes[0].materialOverride;
-                    floor.displacementMagnitude = .9f;
-                    floor.runtimeRevision = source.RuntimeRevision();
-                    frame.features.shadows = true;
-                    render();
-                    const auto step = read();
-                    save("crease.png", step);
-                    frame.features.shadows = false;
-                    render();
-                    const auto clear = read();
-                    int strip = 0, occluded = 0;
-                    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
-                        const auto ray = cam.right*((x+.5f-160.f)*.104f/320.f)
-                                       + cam.up*((119.5f-y)*.078f/240.f) - cam.backward*.1f;
-                        if (ray.y >= 0) continue;
-                        const auto world = cam.eye + ray*((-.45f-cam.eye.y)/ray.y);
-                        if (world.x < .18f || world.x > .42f || std::abs(world.z) > 1.6f) continue;
-                        ++strip;
-                        const int p = (y*320+x)*4;
-                        if (step[p]+40 < clear[p]) ++occluded;
-                    }
-                    std::printf("[Tessellation crease] samples=%d shadowed=%d\n",strip,occluded);
-                    if (strip < 500 || occluded < 300 || occluded < strip/2)
-                        throw std::runtime_error("relief shadow lost to bias");
+                    checkCrease(save);
                 }
                 if (sun && !tessProbe && !app.VulkanDevice()) {
                     frame.scene.directionalLights.clear();

@@ -15,6 +15,10 @@ float edgeWeight(ivec2 center,ivec2 samplePixel){
 }
 void main(){
  ivec2 size=textureSize(uInput,0),p=clamp(ivec2(vec2(vUV.x,1.0-vUV.y)*vec2(size)),ivec2(0),size-1);
+ // Parallel terraces share a normal and identity. Filtering hard visibility
+ // across a step would copy its shadow onto the unoccluded upper surface.
+ vec4 center = texelFetch(uInput,p,0);
+ if (center.a < 0.) { oColor = center; return; }
  vec4 sum=vec4(0);float total=0.;
  if(uAtrous!=0){
   const float k[3]=float[3](.375,.25,.0625);

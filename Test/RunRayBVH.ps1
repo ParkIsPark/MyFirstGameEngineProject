@@ -1,6 +1,7 @@
 param([string[]]$Devices=@('NVIDIA','AMD'), [switch]$ReferencesOnly)
 $ErrorActionPreference='Stop'
-$dir='.superpowers/sdd/batch2-plan7'
+$dir=Join-Path ([IO.Path]::GetTempPath()) 'renderer-ray-bvh'
+Write-Host "BVH capture directory $dir"
 function Capture-BVH($gpu, $name, $options) {
     $dst="$dir/t2-$gpu-$name"
     New-Item -Type Directory -Force -Path $dst | Out-Null
@@ -14,7 +15,7 @@ function Capture-BVH($gpu, $name, $options) {
     if ($code -or $log -notmatch 'validation layer enabled' -or $log -notmatch '\[Ray capture\] PASS validation=0\b' -or $log -notmatch "device=.*$gpu") {
         throw "BVH capture failed ($code) at $dst/run.log"
     }
-    Write-Host "$gpu $name" (($log -split "`n" | Where-Object {$_ -match '^\[Ray (BVH|timing|shadow)\]'}) -join ' ')
+    Write-Host "$gpu $name" (($log -split "`n" | Where-Object {$_ -match '^\[(Ray (BVH|timing|shadow|relief|contact)|Tessellation crease)\]'}) -join ' ')
     return (Get-FileHash "$dst/scene.bin").Hash
 }
 Push-Location (Split-Path $PSScriptRoot)

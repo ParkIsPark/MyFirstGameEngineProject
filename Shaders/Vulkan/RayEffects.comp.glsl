@@ -345,6 +345,30 @@ vec3 glassLighting(vec3 p, vec3 N, vec3 V, PbrMaterial surface, vec3 org,
     return result;
 }
 
+// Raster TES is view-dependent. Find this receiver's baked facet on the
+// camera ray, without moving the start of any visibility interval.
+vec3 shadowOrigin(vec3 p, vec3 gn, uvec2 ids, float ep)
+{
+    vec3 fallback = p + gn * ep;
+    int ins = int(ids.x) - 1;
+    if (ins < 0 || ins >= uInstanceCount || iid(ins).x != ids.x)
+        ins = findIns(ids.x);
+    if (ins < 0 || !icasters(ins)) return fallback;
+    vec3 dir = normalize(p-uEye);
+    float t = 1e20;
+    int tr;
+    vec2 bary;
+    if (!blas(ins,uEye,dir,ep,0u,0u,t,tr,bary) || mid(ins,tr) != ids.y)
+        return fallback;
+    mat3 model = inverse(transpose(mat3(ir0(ins).xyz,ir1(ins).xyz,ir2(ins).xyz)));
+    vec3 a = model * (tp(tr,1)-tp(tr,0));
+    vec3 b = model * (tp(tr,2)-tp(tr,0));
+    vec3 normal = normalize(cross(a,b));
+    if (dot(normal,dir)>0.) normal = -normal;
+    float edge = max(length(a),length(b));
+    return uEye + dir*t + normal*clamp(.015*edge, ep, 2.*ep);
+}
+
 void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(px,uOutputSize)))return;vec2 uv=(vec2(px)+vec2(.5))/vec2(uOutputSize);vec2 fc=vec2(float(px.x)+.5,float(uOutputSize.y-px.y)-.5);if((uDoShadows != 0))imageStore(oShadowMask,px,vec4(0,0,0,1));if((uDoGI != 0))imageStore(oGIRadiance,px,vec4(0));if((uDoReflections != 0)||(uDoTranslucency != 0))imageStore(oOpticalContribution,px,vec4(0,0,0,1));vec4 pc=textureLod(uPositionCoverage,uv,0.0);if(pc.a<=.5)return;vec3 p=pc.xyz;vec4 shadingNormal=textureLod(uShadingNormal,uv,0.0), geometricNormal=textureLod(uGeometricNormal,uv,0.0);
 vec3 sn=normalize(shadingNormal.xyz),gn=normalize(geometricNormal.xyz);
 vec4 baseColorRoughness=textureLod(uBaseColorRoughness,uv,0.0);
@@ -352,12 +376,9 @@ vec2 properties = textureLod(uMaterialProperties,uv,0.0).rg;
 LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,properties.x,
                                  baseColorRoughness.a,geometricNormal.a,shadingNormal.a,properties.y);
 uvec2 ids=textureLod(uIdentity,uv,0.0).rg;
-// Keep the geometric offset small at caster contacts. For hard visibility
-// the baked step can sit above the raster facet, even at a raised check.
 float ep=.0015+.001*length(p-uEye);
-float relief=max(pc.a-1.,0.);
-vec3 org=p+gn*(ep+.01*relief);
-float shadowEp=ep+.30*relief;
+vec3 org=p+gn*ep;
+vec3 shadowOrg = pc.a > 1.0 && uDoShadows != 0 ? shadowOrigin(p,gn,ids,ep) : org;
 float opacity = 1.0;
 vec3 glassRadiance = vec3(0.0);
 if (uDoTranslucency != 0) {
@@ -370,7 +391,7 @@ if (uDoTranslucency != 0) {
             vec3 N = dot(I, sn) < 0.0 ? sn : -sn;
             PbrMaterial glass = PbrMaterial(vec3(0), vec3(glassF0(p1.x)), vec3(0),
                                             baseColorRoughness.a, shadingNormal.a);
-            glassRadiance = glassLighting(p, N, -I, glass, org, shadowEp, ids, fc)
+            glassRadiance = glassLighting(p, N, -I, glass, shadowOrg, ep, ids, fc)
                           + glassRay(p, I, N, ep, ids, p0, p1, org, glass, fc);
             if (opacity == 0.0) {
                 imageStore(oOpticalContribution, px, vec4(glassRadiance, 0.0));
@@ -393,7 +414,7 @@ if (uDoShadows != 0) {
         vec3 contribution = df + ss;
         unshadowed += contribution;
         vec3 d = to / dst;
-        shadowed += contribution * lightVisibility(org, d, shadowEp, dst, ids, fc, l);
+        shadowed += contribution * lightVisibility(shadowOrg, d, ep, dst, ids, fc, l);
     }
     for (int l = uPointLightCount; l < min(uLightCount, MAX_LIGHTS); ++l) {
         vec3 d = uLightPositions[l], df, ss;
@@ -405,13 +426,15 @@ if (uDoShadows != 0) {
             continue;
         }
         // Use the same unbounded interval as secondary scene rays.
-        shadowed += contribution * lightVisibility(org, d, shadowEp, 1e20, ids, fc, l);
+        shadowed += contribution * lightVisibility(shadowOrg, d, ep, 1e20, ids, fc, l);
     }
     vec3 ratio = vec3(1);
     if (unshadowed.r != 0.) ratio.r = shadowed.r / max(unshadowed.r, 1e-5);
     if (unshadowed.g != 0.) ratio.g = shadowed.g / max(unshadowed.g, 1e-5);
     if (unshadowed.b != 0.) ratio.b = shadowed.b / max(unshadowed.b, 1e-5);
-    imageStore(oShadowMask, px, vec4(clamp(ratio, vec3(0), vec3(1)), 1));
+    // The spare alpha flags deterministic relief edges for RayFilter.
+    bool hardRelief = pc.a > 1. && uShadowSoftness == 0.;
+    imageStore(oShadowMask, px, vec4(clamp(ratio, vec3(0), vec3(1)), hardRelief ? -1. : 1.));
 }
 // Each GI bounce receives indirect diffuse with its own AO in PBR mode.
 #if SHADING_PBR
