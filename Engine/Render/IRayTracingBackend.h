@@ -32,6 +32,7 @@ struct FRayEffectInputs
     std::uint64_t historySignature = 0;
     std::uint32_t frameIndex = 0;
     FRayHistoryView previous;
+    std::uint32_t opticsFrameIndex = 0;
     std::uint64_t contextGeneration = 0;
 };
 struct FRayTracingBackendStats : FRaySceneCacheStats

@@ -34,6 +34,7 @@ struct FTemporalFrame
     // at the requested temporal cap and is the only source of averaging weight.
     std::uint32_t accumulatedFrames = 1;
     FRayHistoryView previous;
+    std::uint32_t opticsFrameIndex = 0;
 };
 
 FTemporalFrame AdvanceTemporalFrame(const FTemporalFrame& current,

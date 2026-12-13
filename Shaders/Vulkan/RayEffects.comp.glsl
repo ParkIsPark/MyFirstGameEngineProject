@@ -17,7 +17,7 @@ layout(std140) uniform RayUniforms {
     int uLightCount, uPointLightCount, uSunShadowIndex;
     vec3 uLightPositions[16],uLightSources[16],uLightRadii[16];
     mat4 uPrevViewProj;
-    int uHasPrevGI;
+    int uHasPrevGI, uOpticsFrameIndex;
 };
 #include "RayHistory.glsl"
 uniform sampler2D uPrevGI;
@@ -100,7 +100,12 @@ vec3 hitEmissive(int material, int triangle, vec2 bary)
     return layer < 0.0 ? emission : emission * textureLod(uMaterialAtlas,vec3(hitUV(material,triangle,bary),layer),0.0).rgb;
 }
 
-float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);return fract(sin(dot(x,vec2(127.1,311.7)))*43758.5453);}void basis(vec3 n,out vec3 t,out vec3 b){vec3 u=abs(n.y)<.99?vec3(0,1,0):vec3(1,0,0);t=normalize(cross(u,n));b=cross(n,t);}vec3 hemi(vec3 n,float a,float b){float r=sqrt(a),p=6.2831853*b;vec3 t,bt;basis(n,t,bt);return normalize(t*r*cos(p)+bt*r*sin(p)+n*sqrt(max(0.,1.-a)));}
+float frameHash(vec2 x, int frame) {
+    x += vec2(float(frame)*17.17, float(frame)*43.31);
+    return fract(sin(dot(x,vec2(127.1,311.7)))*43758.5453);
+}
+float h(vec2 x) { return frameHash(x, uFrameIndex); }
+void basis(vec3 n,out vec3 t,out vec3 b){vec3 u=abs(n.y)<.99?vec3(0,1,0):vec3(1,0,0);t=normalize(cross(u,n));b=cross(n,t);}vec3 hemi(vec3 n,float a,float b){float r=sqrt(a),p=6.2831853*b;vec3 t,bt;basis(n,t,bt);return normalize(t*r*cos(p)+bt*r*sin(p)+n*sqrt(max(0.,1.-a)));}
 
 vec3 shadowT(vec3 ro, vec3 rd, float ep, float dst, uint oo, uint om);
 
@@ -215,8 +220,8 @@ vec3 glassFacet(vec3 I, vec3 N, float roughness, vec2 seed, out float alpha)
     vec3 stretch = vec3(roughness, roughness, 1.0);
     vec3 V = normalize(stretch * (transpose(frame) * -I));
     for (int i = 0; i < 4; ++i) {
-        float phi = 2.0 * BRDF_PI * h(seed);
-        float z = 1.0 - (1.0 + V.z) * h(seed.yx + vec2(13.1, 29.7));
+        float phi = 2.0 * BRDF_PI * frameHash(seed, uOpticsFrameIndex);
+        float z = 1.0 - (1.0 + V.z) * frameHash(seed.yx + vec2(13.1, 29.7), uOpticsFrameIndex);
         vec3 cap = vec3(sqrt(max(1.0 - z*z, 0.0)) * vec2(cos(phi), sin(phi)), z);
         vec3 m = frame * (stretch * (V + cap));
         if (dot(m, m) > 1e-12 && dot(I, m) < 0.0 && dot(m, N) > 0.0) {

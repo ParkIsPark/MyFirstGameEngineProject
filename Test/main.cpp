@@ -8651,6 +8651,60 @@ static void CheckRayRejection(FVulkanDevice& device)
 }
 
 template<class Render, class Read>
+static void CheckMovingMirror(FSceneRenderer& renderer, FSceneRenderFrame& frame,
+                              const std::filesystem::path& root, Render render, Read read)
+{
+    // The pane enables optical accumulation for the entire buffer. The red
+    // emitter behind the camera is visible only through the mirror.
+    auto& scene=frame.scene;
+    scene.meshes.resize(3,scene.meshes.front());
+    scene.visibleMeshIndices={0,1,2};
+    scene.pointLights.clear();
+    scene.environment.horizon=scene.environment.zenith=glm::vec3(.05f);
+    scene.camera.eye=glm::vec3(0);
+    scene.materialsByIdentity.clear();
+    const auto box=[&](unsigned i, glm::vec3 position, glm::vec3 scale, FResolvedRenderMaterial m) {
+        auto& item=scene.meshes[i];
+        item.objectIdentity=item.materialOverrideIdentity=i+1;
+        item.materialOverride=m;
+        item.modelTransform=glm::scale(glm::translate(glm::mat4(1),position),scale);
+        item.normalTransform=glm::transpose(glm::inverse(glm::mat3(item.modelTransform)));
+        scene.materialsByIdentity.push_back(m);
+    };
+    FResolvedRenderMaterial mirror, emitter, glass;
+    mirror.metallic=1.f; mirror.roughness=.045f;
+    emitter.emissive={3.f,0,0};
+    glass.rayTracedGlass=true; glass.roughness=.3f; glass.opacity=0;
+    glass.blendMode=EMaterialBlendMode::Translucent;
+    box(0,{0,0,-5},{7,5,.1f},mirror);
+    box(1,{-.7f,0,2},{.6f,1,.5f},emitter);
+    box(2,{1.7f,0,-3},{.45f,1,.15f},glass);
+    frame.features.rayTracedGI=false;
+    frame.features.rayTracedReflections=frame.features.rayTracedTranslucency=true;
+    frame.quality.features=frame.features;
+    frame.quality.ambientStrength=1.f;
+    for (int i=0;i<8;++i) render();
+    auto before=read();
+    const auto passes=renderer.Stats().reconstructionPasses;
+    scene.camera.eye.x=.65f;
+    render();
+    auto moved=read();
+    if (renderer.Stats().reconstructionPasses!=passes+1 || renderer.Stats().temporalFrameIndex!=8)
+        throw std::runtime_error("mirror test did not exercise accumulated optics");
+    ++scene.worldHistoryId;
+    render();
+    auto fresh=read();
+    int changed=0;
+    for (int i=0;i<320*240;++i)
+        if (before[4*i]>180 && before[4*i+1]<80 && fresh[4*i]<120) ++changed;
+    if (changed<100 || moved!=fresh) throw std::runtime_error("first strafe frame retained reflected colour");
+    if (!stbi_write_png((root/"mirror-before.png").string().c_str(),320,240,4,before.data(),320*4) ||
+        !stbi_write_png((root/"mirror-moved.png").string().c_str(),320,240,4,moved.data(),320*4))
+        throw std::runtime_error("mirror capture failed");
+    std::printf("[Ray history] mirror strafe fresh match, vacated red pixels=%d\n",changed);
+}
+
+template<class Render, class Read>
 static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame,
                          const std::filesystem::path& root, Render render, Read read)
 {
@@ -8737,6 +8791,7 @@ static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FScene
     std::printf("[Cornell] offscreen_ibl=%.7f no_ambient=%.7f\n",fallback,dark);
     if (!(fallback>.01 && dark<.001)) throw std::runtime_error("off-screen IBL fallback failed");
     CheckRayRejection(device);
+    CheckMovingMirror(renderer,frame,root,render,read);
     std::puts("[Cornell] PASS convergence, camera, cut, resize, world, off-screen IBL");
 }
 

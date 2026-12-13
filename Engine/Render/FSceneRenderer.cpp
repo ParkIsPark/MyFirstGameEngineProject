@@ -196,6 +196,7 @@ public:
 private:
     FRayHistoryView rayHistory_;
     FRenderCamera previousCamera_;
+    std::uint32_t opticsFrameIndex_ = 0;
     struct FExposureHistory {
         FRHITexture* texture = nullptr;
         std::uint64_t generation = 0, worldId = 0;
@@ -953,6 +954,16 @@ private:
             temporalSequence_.Reset();
         FTemporalFrame temporal = temporalSequence_.Begin(signature, static_cast<std::uint32_t>(request.quality.temporalFrames));
         if (!temporal.reset) temporal.previous = rayHistory_;
+        // Optical rays see a different point when the view changes, even if
+        // the primary surface still matches. Restart only their sample sequence.
+        const auto& camera = request.scene.camera;
+        if (temporal.reset || camera.eye != previousCamera_.eye ||
+            camera.right != previousCamera_.right || camera.up != previousCamera_.up ||
+            camera.backward != previousCamera_.backward)
+            opticsFrameIndex_ = 0;
+        else
+            ++opticsFrameIndex_;
+        temporal.opticsFrameIndex = opticsFrameIndex_;
         stats_.temporalFrameIndex = temporal.frameIndex;
         FRayEffectInputs rayInputs;
         rayInputs.gbuffer = &gbuffer_; rayInputs.scene = &request.scene;
@@ -964,6 +975,7 @@ private:
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
         rayInputs.contextGeneration = frame.generation;
         rayInputs.previous = temporal.previous;
+        rayInputs.opticsFrameIndex = temporal.opticsFrameIndex;
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
         if (rayEffects_.ActiveKind() == ERayBackendKind::None ||

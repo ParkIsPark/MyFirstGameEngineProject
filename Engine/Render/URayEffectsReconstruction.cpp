@@ -116,14 +116,19 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
         commands.Transition(*texture,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead);
     }
     const unsigned write=TemporalHistorySlot(frame),read=1u-write;
-    auto accumulate=[&](FRHITexture& current,FRHITexture& previous,FRHITexture& target) {
+    auto accumulate=[&](FRHITexture& current,FRHITexture& previous,FRHITexture& target, bool optics=false) {
         FRayAccumulateShader::FParameters params; params.uCurrent=&current; params.uHistory=&previous;
         params.uCurrentWeight=TemporalCurrentWeight(frame,quality.temporalFrames); params.uReset=reset ? 1 : 0;
         params.uPositionCoverage = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
         params.uShadingNormal = gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormal);
         params.uIdentity = gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
         const auto& prev = frame.previous;
-        params.uReproject = !reset && prev.depth;
+        params.uReproject = !optics && !reset && prev.depth;
+        if (optics) {
+            params.uReset = reset || frame.opticsFrameIndex == 0;
+            const unsigned cap = static_cast<unsigned>((std::max)(1,quality.temporalFrames));
+            params.uCurrentWeight = 1.f / float(1u + (std::min)(frame.opticsFrameIndex, cap - 1u));
+        }
         params.uPrevViewProj = prev.viewProj;
         params.uPrevDepth = prev.depth ? prev.depth : gbuffer.DepthTexture();
         params.uPrevNormal = prev.normal ? prev.normal : params.uShadingNormal;
@@ -156,7 +161,7 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     if (hasGlass) {
         // The backend already transitions optics for sampling. Accumulate without
         // a spatial filter to preserve sharp silhouettes and smooth reflections.
-        accumulate(*raw.opticalContributionResource, *opticalHistory_[read], *opticalHistory_[write]);
+        accumulate(*raw.opticalContributionResource, *opticalHistory_[read], *opticalHistory_[write], true);
         out.opticalContributionResource = opticalHistory_[write].get();
         out.opticalContributionTarget = FRenderOutputView{out.opticalContributionResource->ResourceId(),width,height,true};
     } else {
