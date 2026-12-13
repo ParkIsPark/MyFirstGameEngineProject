@@ -943,7 +943,7 @@ private:
             if (commands && reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, *CurrentDevice(), *commands, &frame.diagnostic))
                 frame.rayOutputs = reconstructed;
             else {
-                // Only shadows and GI depend on reconstruction. Optics are already shader-readable.
+                // Fall back to a single glass sample. Raw optics are already shader-readable.
                 frame.rayOutputs.shadowMaskResource = nullptr;
                 frame.rayOutputs.shadowMaskTarget.reset();
                 frame.rayOutputs.globalIlluminationResource = nullptr;

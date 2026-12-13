@@ -236,6 +236,8 @@ void FOpenGLStateScope::SetBlendMode(ERHIBlendMode mode, unsigned drawBufferCoun
     if (count > state.savedBlendCount) state.savedBlendCount = count;
 
     FOpenGLBlendState blend{GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
+    if (mode == ERHIBlendMode::PremultipliedAlpha)
+        blend = {GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD, GL_FUNC_ADD};
     if (mode == ERHIBlendMode::Additive)
         blend = {GL_ONE, GL_ONE, GL_ONE, GL_ONE, GL_FUNC_ADD, GL_FUNC_ADD};
     if (mode == ERHIBlendMode::Optical)

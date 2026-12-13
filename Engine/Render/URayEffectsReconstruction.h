@@ -61,6 +61,7 @@ private:
     FRHIDevice* device_ = nullptr;
     std::unique_ptr<FRHITexture> shadowHistory_[2];
     std::unique_ptr<FRHITexture> giHistory_[2];
+    std::unique_ptr<FRHITexture> opticalHistory_[2];
     std::unique_ptr<FRHITexture> scratch_[4];
     int width_ = 0;
     int height_ = 0;

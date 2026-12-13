@@ -70,4 +70,5 @@ struct FRayEffectOutputs
     FRHITexture* shadowMaskResource = nullptr;
     FRHITexture* globalIlluminationResource = nullptr;
     FRHITexture* opticalContributionResource = nullptr;
+    bool accumulateOptics = false; // Stochastic GGX glass only.
 };

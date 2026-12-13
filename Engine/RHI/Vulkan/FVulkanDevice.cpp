@@ -805,7 +805,8 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
         blend[i].blendEnable = desc.blendMode != ERHIBlendMode::None;
         const bool additive = desc.blendMode == ERHIBlendMode::Additive;
         const bool optical = desc.blendMode == ERHIBlendMode::Optical;
-        blend[i].srcColorBlendFactor = additive || optical ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
+        const bool premultiplied = desc.blendMode == ERHIBlendMode::PremultipliedAlpha;
+        blend[i].srcColorBlendFactor = additive || optical || premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         blend[i].dstColorBlendFactor = optical ? VK_BLEND_FACTOR_SRC_ALPHA :
             (additive ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA);
         blend[i].colorBlendOp = VK_BLEND_OP_ADD;

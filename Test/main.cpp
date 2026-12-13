@@ -8261,7 +8261,7 @@ static bool WriteGridHDRI(const std::filesystem::path& path)
 }
 
 // The same three sheets and two opaque objects are viewed from both sides.
-// Use only emissive terms for the CPU oracle, then isolate each shadow map.
+// Test premultiplied emission and Fresnel, then isolate each shadow map.
 template<class Render, class Read>
 static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read)
 {
@@ -8298,7 +8298,9 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
         glm::vec3 composite(0);
         for (int i = -1; i <= 1; ++i) {
             const auto& sheet = *scene.meshes[1 + side*i].materialOverride;
-            composite = glm::mix(composite, sheet.emissive, sheet.opacity);
+            // The center ray is normal to the sheets to within a fraction of a degree.
+            const float alpha = glm::mix(sheet.opacity, 1.f, sheet.Phong().ks.x);
+            composite = sheet.emissive + composite * (1.f - alpha);
         }
         checkPixel(160, composite, "back-to-front alpha");
         checkPixel(side > 0 ? 98 : 222, scene.meshes[side > 0 ? 3 : 4].materialOverride->emissive,
@@ -8330,6 +8332,16 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
                 " translucent receiver lit=" + std::to_string(lit) + " blocked=" + std::to_string(shadowed));
         std::printf("[Translucency] %s lit=%d blocked=%d\n", point ? "point" : "sun", lit, shadowed);
     }
+    // With a head-on point light and black diffuse the specular peak must
+    // survive even at zero opacity, in both shading permutations.
+    sheet.baseColor = glm::vec3(0);
+    sheet.opacity = 0.f;
+    const auto centerRed = [&] { render(); return int(read()[4*(120*320+160)]); };
+    const int highlight = centerRed();
+    sheet.opacity = .8f;
+    if (highlight < 30 || std::abs(highlight - centerRed()) > 1)
+        throw std::runtime_error("translucent highlight depends on opacity");
+    sheet.baseColor = glm::vec3(.8f);
     if (frame.features.rayTracing) {
         // Look through a zero-opacity surface at an opaque receiver. It must
         // neither claim primary depth nor intercept a secondary shadow ray.
@@ -8339,6 +8351,8 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
         blocker.rasterVisible = true;
         blocker.materialOverride->blendMode = EMaterialBlendMode::Translucent;
         blocker.materialOverride->opacity = 0.f;
+        blocker.materialOverride->specular = 0.f;
+        blocker.materialOverride->emissive = glm::vec3(0);
         scene.visibleMeshIndices.push_back(1);
         render();
         const auto through = read();
@@ -8386,13 +8400,16 @@ static int RunRaySceneCapture(int argc, char** argv) {
             frames=static_cast<int>(parsed);
         } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
     }
+    const bool glassProbe = config == "glass-clear" || config == "glass-005" ||
+                            config == "glass-030" || config == "glass-060";
+    const bool materialProbe = glassProbe || config == "specular" || config == "thin";
     const bool alpha = config == "alpha-phong-off" || config == "alpha-phong-on" ||
                        config == "alpha-pbr-off" || config == "alpha-pbr-on";
     const bool sun = config == "sun-phong" || config == "sun-pbr";
     if (tessProbe && !sun) return 2;
     const bool grid = config == "pbr-off" || config == "pbr-on";
-    if((!grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
-        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
+    if((!materialProbe && !grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr|specular|thin|glass-{clear,005,030,060}|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan = RequestedVulkan();
@@ -8413,7 +8430,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.8f)));
-        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,grid ? 96 : 32,grid ? 48 : 16));
+        auto sphere=std::unique_ptr<UMesh>(UMesh::GenerateSphere(.65f,grid || materialProbe ? 96 : 32,grid || materialProbe ? 48 : 16));
         auto plane=std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(greenUpPlane ? 1.f : 8.f)));
         FRenderScene scene; scene.camera.nearDistance=.1f;
         scene.camera.left=-.1f; scene.camera.rightPlane=.1f; scene.camera.bottom=-.075f; scene.camera.top=.075f;
@@ -8447,7 +8464,50 @@ static int RunRaySceneCapture(int argc, char** argv) {
             map.width = map.height = 1; map.channels = 3; map.data = {128,192,255};
         }
         if (normalMap || ormMap || greenUpPlane) normalFixture.MarkRuntimeDirty();
-        if (alpha) {
+        if (materialProbe) {
+            scene.shadingModel = ERenderShadingModel::Pbr;
+            const bool row = config == "specular";
+            const float halfWidth = row ? .050f : .021f;
+            scene.camera.left = -halfWidth; scene.camera.rightPlane = halfWidth;
+            scene.camera.bottom = -.75f * halfWidth; scene.camera.top = .75f * halfWidth;
+            scene.environment.horizon = glm::vec3(.025f,.045f,.085f);
+            scene.environment.zenith = glm::vec3(.22f,.36f,.55f);
+            if (row) {
+                scene.directionalLights = {{{0,0,-1}, glm::vec3(.4f), false}};
+                for (int i = 0; i < 3; ++i) {
+                    FResolvedRenderMaterial m;
+                    m.baseColor = {.04f,.14f,.28f};
+                    m.roughness = .14f; m.specular = .5f*i;
+                    add(sphere.get(), {1.55f*(i-1),0,-5}, m, i+1);
+                }
+            } else {
+                FResolvedRenderMaterial m;
+                m.blendMode = EMaterialBlendMode::Translucent;
+                m.rayTracedGlass = glassProbe;
+                m.baseColor = {.08f,.55f,.75f}; m.transmittanceColor = {.85f,.96f,1.f};
+                m.opacity = glassProbe ? 0.f : .18f;
+                m.roughness = config == "glass-clear" ? .045f : config == "glass-005" ? .05f :
+                              config == "glass-030" ? .3f : config == "glass-060" ? .6f : .12f;
+                if (glassProbe && !IsClosedTriangleMesh(*sphere)) throw std::runtime_error("open glass probe");
+                add(sphere.get(), {0,0,-5}, m, 1);
+                for (int i = -5; i <= 5; ++i) {
+                    FResolvedRenderMaterial stripe;
+                    stripe.baseColor = glm::vec3(0);
+                    stripe.microOcclusion = 0;
+                    stripe.emissive = i%2 ? glm::vec3(.65f,.19f,.035f) : glm::vec3(.012f,.045f,.09f);
+                    add(cube.get(), {.31f*i,0,-7}, stripe, i+7);
+                    auto& item = scene.meshes.back();
+                    item.modelTransform = glm::scale(item.modelTransform, glm::vec3(.19f,2.f,.1f));
+                    item.normalTransform = glm::transpose(glm::inverse(glm::mat3(item.modelTransform)));
+                }
+                // Clear is an unlit smooth-path control, independent of the new direct highlights.
+                if (config != "glass-clear") {
+                    scene.directionalLights = {{glm::normalize(glm::vec3(-1,-.3f,.55f)), glm::vec3(2.5f), false}};
+                    scene.pointLights = {{{-1.6f,1.2f,-5.8f}, glm::vec3(12.f)}};
+                }
+            }
+            for (const auto& item : scene.meshes) scene.materialsByIdentity.push_back(*item.materialOverride);
+        } else if (alpha) {
             scene.shadingModel = config.find("pbr") != std::string::npos ? ERenderShadingModel::Pbr : ERenderShadingModel::Phong;
             scene.camera.eye = {0,6,0}; scene.camera.backward = {0,1,0}; scene.camera.up = {0,0,-1};
             scene.camera.left = -.08f; scene.camera.rightPlane = .08f;
@@ -8608,6 +8668,15 @@ static int RunRaySceneCapture(int argc, char** argv) {
             if(effect=="gi") quality.giSamples=4;
         }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
+        if (materialProbe) {
+            quality.shadingModel = 3;
+            quality.features.rayTracing = quality.features.rayTracedTranslucency = glassProbe;
+            quality.features.rayTracedReflections = false;
+            quality.features.shadows = quality.features.rayTracedShadows = glassProbe;
+            quality.ambientStrength = config == "specular" ? 0.f : .5f;
+            quality.shadowSoftness = 0.f;
+            quality.temporalFrames = std::min(frames, 32);
+        }
         const auto selection=app.RayTracingBackendSelection();
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
         SubmitRenderingCommand("RaySceneCapture",[&] {
@@ -8980,7 +9049,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()); ppm<<"P6\n320 240\n255\n";
             for(std::size_t i=0;i<pixels.size();i+=4) ppm.write(reinterpret_cast<const char*>(pixels.data()+i),3);
             success=bool(bin)&&bool(ppm);
-            if (alpha) success = success && stbi_write_png((root/(config+".png")).string().c_str(),320,240,4,pixels.data(),320*4);
+            if (alpha || materialProbe) success = success && stbi_write_png((root/(config+".png")).string().c_str(),320,240,4,pixels.data(),320*4);
             if (grid) success = success && stbi_write_png((root/"grid.png").string().c_str(),320,240,4,pixels.data(),320*4);
         } else if(success) {success=false; error="invalid readback size";}
         loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();

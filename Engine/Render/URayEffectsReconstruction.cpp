@@ -75,7 +75,8 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     }
     const bool hasShadow=raw.shadowMaskResource || raw.shadowMaskTarget;
     const bool hasGI=raw.globalIlluminationResource || raw.globalIlluminationTarget;
-    if(!hasShadow && !hasGI) {out=raw; if(diagnostic) diagnostic->clear(); return true;}
+    const bool hasGlass = raw.accumulateOptics && raw.opticalContributionResource;
+    if(!hasShadow && !hasGI && !hasGlass) {out=raw; if(diagnostic) diagnostic->clear(); return true;}
     if (failNextReconstructionForTesting_) {
         failNextReconstructionForTesting_ = false;
         if (diagnostic) *diagnostic = "Injected ray reconstruction failure";
@@ -89,6 +90,21 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     TShaderRef<FRayFilterShader> filterShader(*map,0,&error);
     if(!filterShader) {if(diagnostic) *diagnostic=error; return false;}
     FRHITextureDesc externalDesc; externalDesc.width=width; externalDesc.height=height; externalDesc.format=ERHIPixelFormat::RGBA16F;
+    if (hasGlass && !opticalHistory_[0]) {
+        auto desc = externalDesc;
+        desc.renderTarget = true;
+        auto first = device.CreateTexture(desc);
+        auto second = device.CreateTexture(desc);
+        if (!first || !second) {
+            if (diagnostic) *diagnostic = "Glass history texture allocation failed";
+            return false;
+        }
+        opticalHistory_[0] = std::move(first);
+        opticalHistory_[1] = std::move(second);
+        stats_.ownedTextures += 2;
+        stats_.resourceAllocations += 2;
+        historyValid_ = false;
+    }
     auto shadowExternal=hasShadow && !raw.shadowMaskResource ? device.RegisterExternalTexture(externalDesc,raw.shadowMaskTarget->identity) : nullptr;
     auto giExternal=hasGI && !raw.globalIlluminationResource ? device.RegisterExternalTexture(externalDesc,raw.globalIlluminationTarget->identity) : nullptr;
     auto* shadow=raw.shadowMaskResource ? raw.shadowMaskResource : shadowExternal.get();
@@ -101,7 +117,9 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
         FRHIRenderPassDesc desc; desc.width=width; desc.height=height; desc.colors={{&target,load}};
         commands.BeginRenderPass(desc);
     };
-    if(reset) for(FRHITexture* texture:{shadowHistory_[0].get(),shadowHistory_[1].get(),giHistory_[0].get(),giHistory_[1].get()}) {
+    if(reset) for(FRHITexture* texture:{shadowHistory_[0].get(),shadowHistory_[1].get(),giHistory_[0].get(),giHistory_[1].get(),
+            opticalHistory_[0].get(),opticalHistory_[1].get()}) {
+        if (!texture) continue;
         pass(*texture,ERHILoadOp::Clear); commands.EndRenderPass();
         commands.Transition(*texture,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead);
     }
@@ -134,7 +152,16 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
         out.globalIlluminationResource=scratch_[2].get();
         out.globalIlluminationTarget=FRenderOutputView{scratch_[2]->NativeHandle(),width,height,true};
     }
-    out.opticalContributionResource=raw.opticalContributionResource; out.opticalContributionTarget=raw.opticalContributionTarget;
+    if (hasGlass) {
+        // The backend already transitions optics for sampling. Accumulate without
+        // a spatial filter to preserve sharp silhouettes and smooth reflections.
+        accumulate(*raw.opticalContributionResource, *opticalHistory_[read], *opticalHistory_[write]);
+        out.opticalContributionResource = opticalHistory_[write].get();
+        out.opticalContributionTarget = FRenderOutputView{out.opticalContributionResource->ResourceId(),width,height,true};
+    } else {
+        out.opticalContributionResource=raw.opticalContributionResource;
+        out.opticalContributionTarget=raw.opticalContributionTarget;
+    }
     if(!commands.CheckError("Ray reconstruction",error)) {Reset(); if(diagnostic) *diagnostic=error; return false;}
     historyValid_=true; if(diagnostic) diagnostic->clear(); return true;
 }
@@ -146,6 +173,7 @@ void URayEffectsReconstruction::DeleteCurrentResources() noexcept
     const bool active=device_ && device_->IsContextActive() && device_->ContextGeneration()==contextGeneration_;
     for(auto& texture:shadowHistory_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
     for(auto& texture:giHistory_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
+    for(auto& texture:opticalHistory_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
     for(auto& texture:scratch_) if(texture) {texture.reset(); if(active) ++stats_.releasedResources;}
     ForgetCurrentResources();
 }

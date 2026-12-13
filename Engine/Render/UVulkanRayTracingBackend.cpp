@@ -264,6 +264,11 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     if (outputs_[0]) { out.shadowMaskResource = outputs_[0].get(); out.shadowMaskTarget = view(0); }
     if (outputs_[1]) { out.globalIlluminationResource = outputs_[1].get(); out.globalIlluminationTarget = view(1); }
     if (outputs_[2]) { out.opticalContributionResource = outputs_[2].get(); out.opticalContributionTarget = view(2); }
+    const auto& materials = in.scene->materialsByIdentity;
+    out.accumulateOptics = outputs_[2] && in.features.rayTracedTranslucency && in.quality.temporalFrames > 1 &&
+        std::any_of(materials.begin(), materials.end(), [](const FResolvedRenderMaterial& m) {
+            return m.IsGlass() && m.opacity < 1.f && m.roughness > .045f;
+        });
     if (diagnostic) diagnostic->clear();
     return true;
 }

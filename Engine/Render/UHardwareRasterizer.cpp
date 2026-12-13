@@ -96,7 +96,7 @@ void ConfigureTranslucency(FRHIGraphicsPipelineDesc& desc, bool pbr, bool tessel
     desc.depthTest = true;
     desc.depthWrite = false;
     desc.depthCompare = ERHIDepthCompare::Less;
-    desc.blendMode = ERHIBlendMode::AlphaBlend;
+    desc.blendMode = ERHIBlendMode::PremultipliedAlpha;
     desc.frontFace = winding == 1 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
     desc.cullMode = winding == 2 ? ERHICullMode::None : ERHICullMode::Back;
 }

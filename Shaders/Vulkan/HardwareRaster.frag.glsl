@@ -50,7 +50,7 @@ void main()
     vec3 emissive = fsIn.emissiveTilingX.rgb;
     if (fsParams.uHasEmissiveTexture != 0) emissive *= texture(uEmissiveTexture, addressed).rgb;
 #ifdef FORWARD_TRANSLUCENCY
-    oSceneColor = vec4(emissive + shadeTranslucency(baseColor, n, orm), fsIn.metallicMicroOcclusionAOOpacity.w);
+    oSceneColor = shadeTranslucency(baseColor, n, orm) + vec4(emissive, 0.0);
 #else
     // Coverage is alpha > 0.5. Carry the height range above 1 on displaced receivers.
 #ifdef TESSELLATED
