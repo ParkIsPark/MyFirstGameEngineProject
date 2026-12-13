@@ -72,6 +72,18 @@ std::size_t CullVariant(const FRenderMeshInstance& instance, const FResolvedRend
     if (material.twoSided) return 2;
     return glm::determinant(glm::mat3(instance.modelTransform)) < 0.0f ? 1u : 0u;
 }
+const FRHIVertexLayout& PatchVertexLayout()
+{
+    static_assert(offsetof(Vertex, displacementUV) == offsetof(Vertex, uv) + sizeof(glm::vec2));
+    static const FRHIVertexLayout layout{{
+        {0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
+        {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
+        {2,4,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},
+        {6,3,ERHIAttributeType::Float,false,offsetof(Vertex,displacementNormal)},
+        {15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}
+    }, sizeof(Vertex)};
+    return layout;
+}
 struct FDrawItem {
     const FRenderMeshInstance* instance;
     FMeshDrawCommand command;
@@ -127,7 +139,8 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         glm::vec2 tiling = item.instance->uvTiling;
         if (material.source) tiling *= material.source->uvTiling;
         FMeshInstanceData data{};
-        data.model = item.instance->modelTransform;
+        data.model = item.command.bTessellation ? glm::transpose(item.instance->modelTransform)
+                                                : item.instance->modelTransform;
         data.normal = item.instance->normalTransform;
         data.identities = {item.instance->objectIdentity, item.materialIdentity};
         if (pass == EMeshDrawPass::Base || item.command.bTessellation) {
@@ -347,10 +360,12 @@ void UHardwareRasterizer::Shutdown() noexcept
 
 void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const FResolvedRenderMaterial& material,
                                     const FRHIRenderPassDesc& target, const glm::mat4& projection,
-                                    FRHICommandList& commands, const FForwardShader::FParameters* base)
+                                    FRHICommandList& commands, const FForwardShader::FParameters* base,
+                                    const glm::mat4* receiver, glm::ivec2 receiverSize)
 {
     struct FParameters {
         FForwardShader::FParameters draw;
+        glm::mat4 levelProjection;
         glm::vec4 viewport, displacement;
         FRHITexture* height = nullptr;
     } params;
@@ -369,12 +384,14 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
         desc.frontFace = winding == 1 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
         desc.cullMode = winding == 2 ? ERHICullMode::None : ERHICullMode::Back;
         desc.patchControlPoints = 3;
+        desc.vertexLayout = PatchVertexLayout();
+        desc.instanceLayout = MeshInstanceLayout(true);
         desc.tessControlSource = DisplacementShaders::Control;
         desc.tessEvaluationSource = DisplacementShaders::Evaluation;
         // Use one vertex program in every patch pass, including forward and shadow depth.
         auto gl400 = [](const char* source) {
             std::string code = source ? source : "";
-            if (!code.empty()) code.replace(0, code.find('\n'), "#version 400 core");
+            if (!code.empty()) code.replace(0, code.find('\n'), "#version 400 core\n#define TESSELLATED 1");
             return code;
         };
         const auto vertex = gl400(HardwareRasterShaders::Vertex);
@@ -389,6 +406,7 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
         if (depth) fields = FDepthShader::Fields();
         static_assert(offsetof(FParameters, draw) == 0 && offsetof(FForwardShader::FParameters, base) == 0 &&
                       offsetof(FBaseShader::FParameters, uViewProjection) == offsetof(FDepthShader::FParameters, uViewProjection));
+        fields.push_back({"uLevelProjection", offsetof(FParameters, levelProjection), EShaderParameterType::Mat4});
         fields.push_back({"uPatchViewport", offsetof(FParameters, viewport), EShaderParameterType::Vec4});
         fields.push_back({"uDisplacement", offsetof(FParameters, displacement), EShaderParameterType::Vec4});
         fields.push_back({"uDisplacementTexture", offsetof(FParameters, height), EShaderParameterType::Texture});
@@ -405,7 +423,9 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
     const bool vulkan = dynamic_cast<FVulkanDevice*>(device_) != nullptr;
     float sign = winding == 2 ? 0.0f : winding == 1 ? -1.0f : 1.0f;
     if (vulkan && target.depth.texture->Desc().cube) sign = -sign;
-    params.viewport = {float(target.width), float(target.height), sign, vulkan ? 0.0f : 1.0f};
+    params.levelProjection = receiver ? *receiver : projection;
+    if (!receiver) receiverSize = glm::ivec2(target.width, target.height);
+    params.viewport = {float(receiverSize.x), float(receiverSize.y), sign, vulkan ? 0.0f : 1.0f};
     params.displacement = {params.height ? material.displacementMagnitude : 0.0f, material.displacementCenter,
                            source && source->wrapMode == EWrapMode::Repeat ? 1.0f : 0.0f, params.height ? 1.0f : 0.0f};
     commands.SetPipeline(*cached.pipeline);
@@ -540,9 +560,14 @@ std::uint64_t UHardwareRasterizer::ResourceIdentity() const
 
 namespace
 {
-void BindMesh(FRHICommandList& commands, const FMeshRenderData& data)
+void BindMesh(FRHICommandList& commands, const FMeshRenderData& data, FRHIBuffer& instances,
+              std::size_t first, bool patches)
 {
-    commands.SetVertexInput(*data.vertexBuffer, data.layout, data.indexBuffer.get());
+    static const auto triangles = MeshInstanceLayout();
+    static const auto patchInstances = MeshInstanceLayout(true);
+    commands.SetVertexInput(*data.vertexBuffer, patches ? PatchVertexLayout() : data.layout, data.indexBuffer.get());
+    commands.SetInstanceInput(instances, patches ? patchInstances : triangles,
+                              static_cast<std::uint32_t>(first * sizeof(FMeshInstanceData)));
 }
 FRHIRenderPassDesc GeometryPass(UHardwareGBuffer& gbuffer, bool clear)
 {
@@ -630,13 +655,11 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
     try {
         const auto list = MakeDrawList(scene, EMeshDrawPass::Depth, includeTranslucent, device);
         if (!UploadInstances(device, depthInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Depth instance upload failed");
-        const auto layout = MeshInstanceLayout();
         for (const auto& batch : list.batches) {
             const auto& item = list.items[batch.first];
             const auto& resource = cache.Acquire(*item.instance->mesh, generation);
             if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
-            BindMesh(commands, *item.instance->mesh->RenderData());
-            commands.SetInstanceInput(*depthInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+            BindMesh(commands, *item.instance->mesh->RenderData(), *depthInstances_, batch.first, item.command.bTessellation);
             if (item.command.bTessellation) {
                 BindPatch(pass.colors.empty() ? EPatchPass::DepthOnly : EPatchPass::Depth,
                           item.variant, *item.material, pass, params.uViewProjection, commands);
@@ -691,15 +714,13 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     try {
         const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true, device);
         if (!UploadInstances(device, baseInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
-        const auto layout = MeshInstanceLayout();
         for (const auto& batch : list.batches) {
             const auto& item = list.items[batch.first];
             const auto& instance = *item.instance; const auto& material = *item.material;
             forwardParams.uShadingModel = static_cast<int>(instance.shadingModel);
             const auto& resource = cache.Acquire(*instance.mesh, generation);
             if (!resource.indexCount || !instance.mesh->RenderData() || !instance.mesh->RenderData()->vertexBuffer || !instance.mesh->RenderData()->indexBuffer) continue;
-            BindMesh(commands, *instance.mesh->RenderData());
-            commands.SetInstanceInput(*baseInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+            BindMesh(commands, *instance.mesh->RenderData(), *baseInstances_, batch.first, item.command.bTessellation);
             FRHITexture* texture = nullptr; std::string error;
             if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
@@ -739,7 +760,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
 }
 
 bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshCache& cache, FRHITexture& cube,
-                                            const glm::vec3& light, float nearPlane, float farPlane,
+                                            const glm::vec3& light, float nearPlane, float farPlane, glm::ivec2 receiverSize,
                                             std::uint64_t generation, FRHIDevice& device,
                                             FRHICommandList& commands, std::string* diagnostic)
 {
@@ -758,11 +779,11 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     glm::mat4 matrices[6];
     for (unsigned face=0;face<6;++face)
         matrices[face]=projection*glm::lookAt(light,light+directions[face],up[face]);
-    return RenderShadowDepth(scene,cache,cube,matrices,generation,device,commands,diagnostic);
+    return RenderShadowDepth(scene,cache,cube,matrices,receiverSize,generation,device,commands,diagnostic);
 }
 
 bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshCache& cache,
-                                            FRHITexture& target, const glm::mat4* matrices,
+                                            FRHITexture& target, const glm::mat4* matrices, glm::ivec2 receiverSize,
                                             std::uint64_t generation, FRHIDevice& device,
                                             FRHICommandList& commands, std::string* diagnostic)
 {
@@ -777,9 +798,9 @@ bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshC
     }
     cache.SetDevice(&device);
     try {
+        const auto receiver = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
         const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true, device);
         if (!UploadInstances(device, shadowInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
-        const auto layout = MeshInstanceLayout();
         for (unsigned face=0;face<(target.Desc().cube ? 6u : 1u);++face) {
             FRHIRenderPassDesc pass; pass.width=target.Desc().width; pass.height=target.Desc().height;
             pass.depth.texture=&target; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
@@ -789,12 +810,11 @@ bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshC
                 const auto& item = list.items[batch.first];
                 const auto& resource = cache.Acquire(*item.instance->mesh, generation);
                 if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
-                BindMesh(commands, *item.instance->mesh->RenderData());
-                commands.SetInstanceInput(*shadowInstances_, layout, static_cast<std::uint32_t>(batch.first * sizeof(FMeshInstanceData)));
+                BindMesh(commands, *item.instance->mesh->RenderData(), *shadowInstances_, batch.first, item.command.bTessellation);
                 // Only Vulkan cube faces use a positive-height viewport.
                 const auto variant = vulkan && target.Desc().cube && item.variant != 2 ? 1u - item.variant : item.variant;
                 if (item.command.bTessellation) {
-                    BindPatch(EPatchPass::DepthOnly, variant, *item.material, pass, params.uShadowMatrix, commands);
+                    BindPatch(EPatchPass::DepthOnly, variant, *item.material, pass, params.uShadowMatrix, commands, nullptr, &receiver, receiverSize);
                 } else {
                     auto& pipeline = *shadowVariants_[variant];
                     commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());

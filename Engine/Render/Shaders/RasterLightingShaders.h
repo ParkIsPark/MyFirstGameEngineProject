@@ -100,7 +100,8 @@ void main()
     vec4 positionCoverage = texture(uPositionCoverage, uv);
 #if LIGHT_STAGE_SHADOW_PROJECTION
     vec3 normal = texture(uShadingNormal, uv).xyz;
-    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, normalize(normal)) : 1.0;
+    vec3 receiverNormal = positionCoverage.a > 1.5 ? texture(uGeometricNormal, uv).xyz : normalize(normal);
+    float visibility = positionCoverage.a > 0.5 ? pointShadow(positionCoverage.xyz, receiverNormal) : 1.0;
     oSceneColor = vec4(vec3(visibility), 1.0);
 #elif LIGHT_STAGE_INDIRECT
     if (uDepthView)

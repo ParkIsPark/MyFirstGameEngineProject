@@ -90,10 +90,10 @@ public:
                                std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr,
                                const FShadowParameters* shadow = nullptr);
     bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
-                           const glm::vec3& light, float nearPlane, float farPlane,
+                           const glm::vec3& light, float nearPlane, float farPlane, glm::ivec2 receiverSize,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
     bool RenderShadowDepth(const FRenderScene&, UGPUMeshCache&, FRHITexture& target,
-                           const glm::mat4* matrices, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
+                           const glm::mat4* matrices, glm::ivec2 receiverSize, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
                                  FRHITexture& depth, FRHITexture* sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
@@ -133,7 +133,8 @@ private:
     std::array<std::array<FPatchPipeline, 3>, static_cast<std::size_t>(EPatchPass::Count)> patches_{};
     void BindPatch(EPatchPass, std::size_t winding, const FResolvedRenderMaterial&,
                    const FRHIRenderPassDesc&, const glm::mat4&, FRHICommandList&,
-                   const FForwardShader::FParameters* base = nullptr);
+                   const FForwardShader::FParameters* base = nullptr,
+                   const glm::mat4* receiver = nullptr, glm::ivec2 receiverSize = glm::ivec2(0));
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,

@@ -248,7 +248,7 @@ private:
             shadow.uSunDepthScale = fit.depthScale;
             shadow.uSunShadow = graph.GetTexture(map);
             if (!rasterizer_.RenderShadowDepth(scene, meshCache_, *shadow.uSunShadow, &fit.worldToClip,
-                    frame.generation, *CurrentDevice(), commands, &frame.diagnostic)) {
+                    {frame.request.internalWidth, frame.request.internalHeight}, frame.generation, *CurrentDevice(), commands, &frame.diagnostic)) {
                 LogFailure(frame.diagnostic);
                 throw std::runtime_error("Directional shadow failed");
             }
@@ -288,7 +288,7 @@ private:
             f->shadow.uShadowCube=g->GetTexture(cube);
             if (!rasterizer_.RenderPointShadow(f->request.scene,meshCache_,*f->shadow.uShadowCube,
                     f->shadow.uShadowLightPosition,f->shadow.uShadowNear,f->shadow.uShadowFar,
-                    f->generation,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Point shadow failed"); }
+                    {f->request.internalWidth, f->request.internalHeight}, f->generation,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Point shadow failed"); }
         });
         return cube;
     }

@@ -30,7 +30,7 @@
       "name": "TessDepth",
       "stages": ["vert", "tesc", "tese"],
       "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement" },
-      "permutations": [{ "id": 0, "defines": [] }]
+      "permutations": [{ "id": 0, "defines": ["TESSELLATED=1"] }]
     },
     {
       "name": "TessRaster",

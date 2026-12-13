@@ -318,7 +318,7 @@ FRHIGraphicsPipelineDesc FForwardShader::Description() {
    source.replace(position,from.size(),to);
   };
   const std::string diffuse="        diffuseIrradiance += diffuse;";
-  replaceRequired(diffuse,"        float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;\n        diffuseIrradiance += diffuse * visibility;");
+  replaceRequired(diffuse,"        float visibility = i == uShadowLightIndex ? pointShadow(position, shadowNormal) : 1.0;\n        diffuseIrradiance += diffuse * visibility;");
   const std::string specular="        specularRadiance += specular;";
   replaceRequired(specular,"        specularRadiance += specular * visibility;");
   return source;

@@ -47,7 +47,12 @@ void main()
     vec3 orm = fsParams.uHasORMTexture != 0 ? texture(uORMTexture, addressed).rgb : vec3(1.0);
     vec3 emissive = fsIn.emissiveTilingX.rgb;
     if (fsParams.uHasEmissiveTexture != 0) emissive *= texture(uEmissiveTexture, addressed).rgb;
+    // Coverage is alpha > 0.5. Carry the height range above 1 on displaced receivers.
+#ifdef TESSELLATED
+    oPositionCoverage = vec4(fsIn.worldPosition, 1.0 + fsIn.tilingY.y);
+#else
     oPositionCoverage = vec4(fsIn.worldPosition, 1.0);
+#endif
     oGeometricNormal = vec4(normalize(fsIn.geometricNormal), fsIn.metallicMicroOcclusionAOOpacity.z * orm.r);
     oShadingNormal = vec4(n, fsIn.metallicMicroOcclusionAOOpacity.y);
     oBaseColorRoughness = vec4(baseColor, fsIn.baseColorRoughness.a * orm.g);

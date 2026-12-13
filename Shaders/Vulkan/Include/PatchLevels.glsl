@@ -29,6 +29,11 @@ void patchLevels()
         outsidePlane(vec4( 1, 0, 0, 1)) || outsidePlane(vec4(-1, 0, 0, 1)) ||
         outsidePlane(vec4( 0, 1, 0, 1)) || outsidePlane(vec4( 0,-1, 0, 1)) ||
         outsidePlane(vec4( 0, 0, 1, uPatchViewport.w)) || outsidePlane(vec4(0, 0,-1, 1));
+    // Cull and rasterize in the active view, but use the receiver's exact
+    // edge factors and mip footprint even on cube faces and the sun.
+    a = receiverClip(0);
+    b = receiverClip(1);
+    c = receiverClip(2);
     vec3 pixels = vec3(edgePixels(b, c), edgePixels(c, a), edgePixels(a, b));
     vec3 levels = culled ? vec3(0) : clamp(pixels / 8.0f, 1.0f, float(gl_MaxTessGenLevel));
     gl_TessLevelOuter[0] = levels.x;

@@ -45,6 +45,50 @@ FMeshAssetId NextMeshAssetId()
             return current;
     }
 }
+// A single direction and edge height are needed even when a hard edge or
+// texture seam is represented by several independent shading vertices.
+void BuildDisplacementVertices(std::vector<Vertex>& vertices)
+{
+    struct FPosition {
+        float x, y, z;
+        bool operator==(const FPosition& p) const { return x == p.x && y == p.y && z == p.z; }
+    };
+    struct FHash {
+        size_t operator()(const FPosition& p) const {
+            const std::hash<float> hash;
+            return (hash(p.x) * 31u + hash(p.y)) * 31u + hash(p.z);
+        }
+    };
+    struct FWeld {
+        glm::vec3 sum{0}, direction{0};
+        glm::vec2 uv{0};
+    };
+    std::unordered_map<FPosition, FWeld, FHash> groups;
+    groups.reserve(vertices.size());
+    for (const auto& v : vertices) {
+        const FPosition p{v.position.x, v.position.y, v.position.z};
+        auto entry = groups.try_emplace(p);
+        auto& weld = entry.first->second;
+        if (entry.second) weld.uv = v.uv;
+        const float len = glm::length(v.normal);
+        if (len > 1.e-10f) {
+            const auto n = v.normal / len;
+            if (glm::dot(weld.direction, weld.direction) == 0.f) weld.direction = n;
+            weld.sum += n;
+        }
+    }
+    for (auto& entry : groups) {
+        auto& weld = entry.second;
+        const float len = glm::length(weld.sum);
+        if (len > 1.e-6f) weld.direction = weld.sum / len;
+    }
+    for (auto& v : vertices) {
+        const auto group = groups.find({v.position.x, v.position.y, v.position.z});
+        if (group == groups.end()) continue;
+        v.displacementNormal = group->second.direction;
+        v.displacementUV = group->second.uv;
+    }
+}
 } // namespace
 
 UMesh::UMesh()
@@ -91,6 +135,7 @@ void UMesh::MarkGeometryDirty()
     validGeometry_ = !vertices.empty() && !indices.empty() && indices.size() % 3 == 0 &&
         indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
         std::all_of(indices.begin(), indices.end(), [&](std::uint32_t i) { return i < vertices.size(); });
+    if (validGeometry_) BuildDisplacementVertices(vertices);
     bvh.reset();
     ++geometryRevision_;
 }

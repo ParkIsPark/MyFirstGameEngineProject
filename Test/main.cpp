@@ -7481,9 +7481,36 @@ static void CheckTessellationPlane(const FRenderCamera& camera,
         throw std::runtime_error("tessellation silhouette, depth equality or displacement mismatch");
 }
 
+static void CheckDisplacedCube(const glm::mat4& model, const std::vector<std::vector<std::uint8_t>>& data) {
+    // An inner box excludes the moving silhouette, including the most
+    // negative height. Ray-test the box independently of raster coverage.
+    const auto inverse = glm::inverse(model);
+    const glm::vec3 origin(inverse * glm::vec4(0,0,0,1));
+    int interior = 0, cracks = 0, holes = 0;
+    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+        const glm::vec3 ray(inverse * glm::vec4((x+.5f-160.f)*1.3f/320.f,
+                                                (119.5f-y)*.975f/240.f,-1,0));
+        float depth;
+        unsigned id;
+        std::memcpy(&depth, data[8].data()+4*(y*320+x), 4);
+        std::memcpy(&id, data[5].data()+8*(y*320+x), 4);
+        // Equal-depth must match across the entire displaced silhouette.
+        if (depth < 1.f && id != 1) ++holes;
+        // Half-extent 1.25, inward displacement <= 0.2 / minScale(0.85).
+        const auto a = (glm::vec3(-1.f)-origin)/ray;
+        const auto b = (glm::vec3( 1.f)-origin)/ray;
+        const auto lo = glm::min(a,b), hi = glm::max(a,b);
+        if (std::max({lo.x,lo.y,lo.z}) >= std::min({hi.x,hi.y,hi.z})) continue;
+        ++interior;
+        if (depth >= 1.f || id != 1) ++cracks;
+    }
+    std::printf("[Tessellation cube] interior=%d background=%d holes=%d\n",interior,cracks,holes);
+    if (interior < 10000 || cracks || holes) throw std::runtime_error("split-normal cube leaked background");
+}
+
 static int RunRHIGBufferCompare(int argc, char** argv) {
     int sceneNumber = 0; bool threaded = true, mapProbe = false;
-    bool tessProbe = false, mipProbe = false, tessSphere = false, tessMap = false, tessOff = false;
+    bool tessProbe = false, mipProbe = false, tessSphere = false, tessCube = false, tessMap = false, tessOff = false;
     std::string output, deviceName;
     for (int i = 2; i < argc; ++i) {
         const std::string arg(argv[i]);
@@ -7495,6 +7522,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         else if (arg == "--tess-map") mapProbe = tessMap = true;
         else if (arg == "--tess-plane") tessProbe = true;
         else if (arg == "--tess-mip") tessProbe = mipProbe = true;
+        else if (arg == "--tess-cube") tessCube = true;
         else if (arg == "--tess-sphere") tessSphere = true;
         else if (arg == "--thread=0") threaded = false;
         else if (arg == "--thread=1") threaded = true;
@@ -7541,11 +7569,12 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             height.data = {128};
             material.bTessellation = tessMap;
         }
-        if (tessProbe || tessSphere) {
+        if (tessProbe || tessSphere || tessCube) {
             if (sceneNumber != 1 || mapProbe) throw std::runtime_error("use a separate scene 1 tessellation probe");
             if (tessSphere) cube.reset(UMesh::GenerateSphere(1.6f, 16, 10));
+            else if (tessCube) cube.reset(UMesh::GenerateCube(glm::vec3(1.25f)));
             else cube = TessellationPlane();
-            material = CheckerHeight(cube->material, tessSphere ? .4f : .08f, mipProbe ? 1 : 16);
+            material = CheckerHeight(cube->material, tessSphere || tessCube ? .4f : .08f, mipProbe ? 1 : 16);
             if (tessProbe) {
                 scene.camera.eye = {0,1.1f,4};
                 scene.camera.backward = glm::normalize(scene.camera.eye);
@@ -7559,6 +7588,11 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             const float y = sceneNumber == 2 ? (i / 10 - 5) * .07f : 0.0f;
             instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(x, y, -5.0f - i * .015f));
             if (tessProbe) instance.modelTransform = glm::mat4(1);
+            if (tessCube) {
+                auto m = glm::rotate(instance.modelTransform, 27.f, glm::vec3(1,0,0));
+                m = glm::rotate(m, -37.f, glm::vec3(0,1,0));
+                instance.modelTransform = glm::scale(m, glm::vec3(-.85f,1.1f,.95f));
+            }
             if (sceneNumber == 3 && i == 0) instance.modelTransform = glm::scale(instance.modelTransform, glm::vec3(-.7f, .7f, .7f));
             instance.normalTransform = glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
             instance.materialOverride = material;
@@ -7595,6 +7629,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             }
         });
         FlushRenderingCommands();
+        if (success && tessCube) CheckDisplacedCube(scene.meshes.front().modelTransform, attachments);
         if (success && tessProbe) CheckTessellationPlane(scene.camera, attachments, mipProbe);
         if (success && mapProbe) {
             if (!requestedVulkan || sceneNumber != 1) throw std::runtime_error("map probe requires Vulkan scene 1");
@@ -8280,6 +8315,38 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         if (std::abs(int(displaced[p])-int(flatCaster[p])) > 12) ++changed;
                     std::printf("[Tessellation shadow] %s changed=%d\n", tessPoint ? "point" : "sun", changed);
                     if (changed < 80) throw std::runtime_error("missing displaced shadow");
+                    // Remove the sphere. Compare the lit, flat tops of raised
+                    // checks to the same displaced receiver with shadows off.
+                    frame.scene.meshes.resize(1);
+                    render();
+                    const auto receiver = read();
+                    save("receiver.png", receiver);
+                    frame.features.shadows = false;
+                    render();
+                    const auto lit = read();
+                    save("unshadowed.png", lit);
+                    auto dark = [&](int p) { return receiver[p*4]+12 < lit[p*4]; };
+                    int samples=0, darkTops=0, isolated=0;
+                    const auto& cam = frame.scene.camera;
+                    for (int y=1; y<239; ++y) for (int x=1; x<319; ++x) {
+                        const auto ray = cam.right*((x+.5f-160.f)*.104f/320.f)
+                                       + cam.up*((119.5f-y)*.078f/240.f) - cam.backward*.1f;
+                        if (ray.y >= 0) continue;
+                        const auto world = cam.eye + ray*((.095f-cam.eye.y)/ray.y);
+                        const auto cell = glm::vec2((world.x+2.5f)/5.f,(world.z+3.f)/6.f)*8.f;
+                        const auto local = glm::fract(cell);
+                        if (cell.x<0 || cell.y<0 || cell.x>=8 || cell.y>=8 ||
+                            !((int(cell.x)+int(cell.y))&1) || local.x<.2f || local.x>.8f ||
+                            local.y<.2f || local.y>.8f) continue;
+                        ++samples;
+                        const int p=y*320+x;
+                        if (!dark(p)) continue;
+                        ++darkTops;
+                        if (!dark(p-1) && !dark(p+1) && !dark(p-320) && !dark(p+320)) ++isolated;
+                    }
+                    std::printf("[Tessellation acne] samples=%d dark=%d isolated=%d\n",samples,darkTops,isolated);
+                    if (samples<2000 || isolated>2 || darkTops>samples/1000)
+                        throw std::runtime_error("displaced checker self-shadow acne");
                 }
                 if (sun && !tessProbe && !app.VulkanDevice()) {
                     frame.scene.directionalLights.clear();

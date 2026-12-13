@@ -149,9 +149,10 @@ void main()
     if (positionCoverage.a > 0.5) {
         if (uProjectSun != 0)
             visibility = directionalShadow(positionCoverage.xyz, texture(uGeometricNormal, uv).xyz,
-                                           uPointLightPositions[uSunShadowIndex]);
+                                           uPointLightPositions[uSunShadowIndex], positionCoverage.a - 1.0);
         else
-            visibility = pointShadow(positionCoverage.xyz, normalize(normal));
+            visibility = pointShadow(positionCoverage.xyz, positionCoverage.a > 1.0
+                ? texture(uGeometricNormal, uv).xyz : normalize(normal));
     }
     oSceneColor = vec4(vec3(visibility), 1.0);
 #elif LIGHT_STAGE_INDIRECT

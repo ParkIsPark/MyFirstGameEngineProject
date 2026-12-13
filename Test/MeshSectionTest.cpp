@@ -42,6 +42,7 @@ static constexpr int gl_MaxTessGenLevel = 64;
 static vec4 uPatchViewport(320,240,1,0), uDisplacement(0);
 static mat4 uViewProjection(1);
 static vec3 patchPixels;
+static vec4 receiverClip(int vertex) { return gl_in[vertex].gl_Position; }
 static float gl_TessLevelOuter[3], gl_TessLevelInner[1];
 #define precise
 #define TESS_CODE(code) code
@@ -68,6 +69,19 @@ static void Run() {
 }
 int main() {
     PatchLevelTest::Run();
+    std::unique_ptr<UMesh> cube(UMesh::GenerateCube(glm::vec3(1)));
+    assert(cube->vertices.size() == 24);
+    for (const auto& v : cube->vertices) {
+        assert(glm::length(v.displacementNormal - glm::normalize(v.position)) < 1e-5f);
+        int split = 0;
+        for (const auto& other : cube->vertices) {
+            if (v.position != other.position || &v == &other) continue;
+            assert(glm::dot(v.normal, other.normal) == 0.f);
+            assert(v.displacementNormal == other.displacementNormal && v.displacementUV == other.displacementUV);
+            ++split;
+        }
+        assert(split == 2);
+    }
     std::unique_ptr<UMesh> quad(UMesh::GeneratePlane(glm::vec2(2.0f)));
     for (const auto& v : quad->vertices) {
         assert(glm::length(glm::vec3(v.tangent) - glm::vec3(1,0,0)) < 1e-5f);

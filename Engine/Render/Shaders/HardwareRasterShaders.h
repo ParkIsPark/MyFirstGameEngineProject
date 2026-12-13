@@ -6,8 +6,14 @@ inline constexpr const char* Vertex = R"GLSL(#version 330 core
 invariant gl_Position;
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
+#ifdef TESSELLATED
+layout(location = 2) in vec4 aUV;
+layout(location = 3) in mat3x4 aModelRows;
+layout(location = 6) in vec3 aDisplacementNormal;
+#else
 layout(location = 2) in vec2 aUV;
 layout(location = 3) in mat4 aModel;
+#endif
 layout(location = 7) in mat3 aNormalTransform;
 layout(location = 10) in uvec2 aIdentities;
 layout(location = 11) in vec4 aAlbedoShininess;
@@ -15,9 +21,19 @@ layout(location = 12) in vec4 aAmbientMirror;
 layout(location = 13) in vec4 aSpecularTilingX;
 layout(location = 14) in vec4 aEmissiveTilingY;
 uniform mat4 uViewProjection;
-out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY; } vsOut;
+out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY;
+#ifdef TESSELLATED
+    vec3 displacementNormal;
+    vec2 displacementUV;
+#endif
+} vsOut;
 void main()
 {
+#ifdef TESSELLATED
+    mat4 aModel = transpose(mat4(aModelRows[0], aModelRows[1], aModelRows[2], vec4(0,0,0,1)));
+    vsOut.displacementNormal = aNormalTransform * aDisplacementNormal;
+    vsOut.displacementUV = aUV.zw;
+#endif
     vec4 world = aModel * vec4(aPosition, 1.0);
     vsOut.worldPosition = world.xyz;
     vec3 worldNormal = aNormalTransform * aNormal;
@@ -26,7 +42,7 @@ void main()
 #else
     vsOut.shadingNormal = normalize(worldNormal);
 #endif
-    vsOut.uv = aUV;
+    vsOut.uv = aUV.xy;
     vsOut.identities = aIdentities;
     vsOut.albedoShininess = aAlbedoShininess;
     vsOut.ambientMirror = aAmbientMirror;
@@ -65,11 +81,16 @@ uniform vec3 uEye;
 )GLSL";
 
 inline constexpr const char* GeometryAfterPointLight = R"GLSL(
-void directAt(vec3 position, vec3 normal, out vec3 diffuseIrradiance,
+void directAt(vec3 position, vec3 normal, vec3 geometric, out vec3 diffuseIrradiance,
               out vec3 specularRadiance)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(uEye - position);
+#ifdef TESSELLATED
+    vec3 shadowNormal = geometric;
+#else
+    vec3 shadowNormal = N;
+#endif
     diffuseIrradiance = vec3(0.0);
     specularRadiance = vec3(0.0);
     for (int i = 0; i < uPointLightCount; ++i)
@@ -96,7 +117,7 @@ void main()
                        gsIn[2].worldPosition) / 3.0;
     vec3 faceDiffuseIrradiance;
     vec3 faceSpecular;
-    directAt(faceCenter, geometric, faceDiffuseIrradiance, faceSpecular);
+    directAt(faceCenter, geometric, geometric, faceDiffuseIrradiance, faceSpecular);
 #endif
     for (int vertex = 0; vertex < 3; ++vertex)
     {
@@ -112,7 +133,7 @@ void main()
         gsOut.geometricNormal = geometric;
 #ifdef FORWARD_SHADING
         directAt(gsIn[vertex].worldPosition,
-            normalize(gsIn[vertex].shadingNormal),
+            normalize(gsIn[vertex].shadingNormal), geometric,
             gsOut.vertexDiffuseIrradiance, gsOut.vertexSpecular);
         gsOut.faceDiffuseIrradiance = faceDiffuseIrradiance;
         gsOut.faceSpecular = faceSpecular;
@@ -161,7 +182,12 @@ void main()
     }
     vec3 geometric = normalize(fsIn.geometricNormal);
     vec3 shading = normalize(fsIn.shadingNormal);
+    // Covered samples use alpha > 0.5. Tag patch receivers for geometry bias.
+#ifdef TESSELLATED
+    oPositionCoverage = vec4(fsIn.worldPosition, 2.0);
+#else
     oPositionCoverage = vec4(fsIn.worldPosition, 1.0);
+#endif
     oGeometricNormal = vec4(geometric, fsIn.ambientMirror.r);
     oShadingNormal = vec4(shading, fsIn.ambientMirror.g);
     oBaseColorRoughness = vec4(albedo, fsIn.albedoShininess.a);

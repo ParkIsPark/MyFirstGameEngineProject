@@ -2,11 +2,12 @@
 #include "FRenderScene.h"
 #include <cstddef>
 
-FRHIVertexLayout MeshInstanceLayout()
+FRHIVertexLayout MeshInstanceLayout(bool patches)
 {
     FRHIVertexLayout result;
     result.stride = sizeof(FMeshInstanceData);
-    for (unsigned i = 0; i < 4; ++i)
+    // Patch draws store three affine rows to free location 6 on 16-slot GL.
+    for (unsigned i = 0; i < (patches ? 3u : 4u); ++i)
         result.attributes.push_back({3 + i, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, model) + i * sizeof(glm::vec4), 1, false});
     for (unsigned i = 0; i < 3; ++i)
         result.attributes.push_back({7 + i, 3, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, normal) + i * sizeof(glm::vec3), 1, false});

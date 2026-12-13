@@ -56,11 +56,16 @@ float pointShadow(vec3 position, vec3 normal) {
     return visible/5.0;
 }
 
-void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseIrradiance,
+void directAt(vec3 position, vec3 normal, vec3 geometric, PhongMaterial phong, out vec3 diffuseIrradiance,
               out vec3 specularRadiance)
 {
     vec3 N = normalize(normal);
     vec3 V = normalize(gsParams.uEye - position);
+#ifdef TESSELLATED
+    vec3 shadowNormal = geometric;
+#else
+    vec3 shadowNormal = N;
+#endif
     diffuseIrradiance = vec3(0.0);
     specularRadiance = vec3(0.0);
     for (int i = 0; i < gsParams.uPointLightCount; ++i)
@@ -70,7 +75,7 @@ void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseI
         evaluatePointLight(position, N, V, phong,
                                 gsParams.uPointLightPositions[i], gsParams.uPointLightSources[i], false,
                            diffuse, specular);
-        float visibility = i == uShadowLightIndex ? pointShadow(position, N) : 1.0;
+        float visibility = i == uShadowLightIndex ? pointShadow(position, shadowNormal) : 1.0;
         diffuseIrradiance += diffuse * visibility;
         specularRadiance += specular * visibility;
     }
@@ -78,7 +83,11 @@ void directAt(vec3 position, vec3 normal, PhongMaterial phong, out vec3 diffuseI
         vec3 diffuse, specular;
         vec3 L = gsParams.uPointLightPositions[i];
         evaluateDirectionalLight(N, V, phong, L, gsParams.uPointLightSources[i], false, diffuse, specular);
-        float visibility = i == uSunShadowIndex ? directionalShadow(position, N, L) : 1.0;
+#ifdef TESSELLATED
+        float visibility = i == uSunShadowIndex ? directionalShadow(position, shadowNormal, L, gsIn[0].tilingY.y) : 1.0;
+#else
+        float visibility = i == uSunShadowIndex ? directionalShadow(position, N, L, 0.0) : 1.0;
+#endif
         diffuseIrradiance += diffuse * visibility;
         specularRadiance += specular * visibility;
     }
@@ -113,7 +122,7 @@ void main()
     vec3 faceKdDelta = facePhong.kd - phong.kd;
     vec3 faceKaDelta = facePhong.ka - phong.ka;
     facePhong.kd = vec3(1.0);
-    directAt(faceCenter, geometric, facePhong, faceDiffuseIrradiance, faceSpecular);
+    directAt(faceCenter, geometric, geometric, facePhong, faceDiffuseIrradiance, faceSpecular);
     for (int vertex = 0; vertex < 3; ++vertex)
     {
         gl_Position = gl_in[vertex].gl_Position;
@@ -141,7 +150,7 @@ void main()
         gsOut.tiling = vec2(gsIn[0].emissiveTilingX.a, gsIn[0].tilingY.x);
         gsOut.geometricNormal = geometric;
         directAt(gsIn[vertex].worldPosition,
-            vertexNormal, vertexPhong,
+            vertexNormal, geometric, vertexPhong,
             gsOut.vertexDiffuseIrradiance, gsOut.vertexSpecular);
         gsOut.faceDiffuseIrradiance = faceDiffuseIrradiance;
         gsOut.faceSpecular = faceSpecular;

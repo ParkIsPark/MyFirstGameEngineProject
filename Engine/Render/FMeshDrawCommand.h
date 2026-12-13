@@ -20,7 +20,7 @@ struct FMeshInstanceData {
     glm::vec4 emissiveTilingX;
     glm::vec4 tilingY;
 };
-FRHIVertexLayout MeshInstanceLayout();
+FRHIVertexLayout MeshInstanceLayout(bool patches = false);
 
 enum class EMeshDrawPass { Depth, Base, Shadow };
 
