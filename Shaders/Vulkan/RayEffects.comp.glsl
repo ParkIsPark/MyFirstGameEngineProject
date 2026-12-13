@@ -116,13 +116,13 @@ vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface
     // The filtered buffer already includes the hit surface's diffuse response.
     // Remove the display strength so it is applied once, not once per bounce.
     ivec2 pixel;
-    reusedGI = giRay && uHasPrevGI != 0 && uGIStrength > 0.0 &&
+    reusedGI = giRay && uHasPrevGI != 0 && uGIStrength > 0.0 && dot(normal, view) > 0.0 &&
                previousPixel(position, normal, uvec2(iid(instance).x, mid(instance, triangle)), pixel);
     vec3 radiance;
     if (reusedGI) {
         vec4 indirect = texelFetch(uPrevGI, pixel, 0);
-        reusedGI = indirect.a > 0.0;
-        radiance = emissive + indirect.rgb / uGIStrength;
+        reusedGI = finiteRaySample(indirect) && indirect.a > 0.0;
+        if (reusedGI) radiance = emissive + clamp(indirect.rgb / uGIStrength, 0.0, 60000.0);
     }
     if (!reusedGI) {
 #if SHADING_PBR
@@ -467,6 +467,7 @@ vec3 throughput = primary.ka;
 vec3 throughput = primary.kd;
 #endif
 if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
+if (!validRayNormal(n)) break;
 vec3 hp = ro + rd * ht;
 float opaqueShare;
 bool reusedGI;
@@ -481,7 +482,7 @@ through *= surface.ka;
 #else
 through *= surface.kd;
 #endif
-ro=hp+n*ep;rd=hemi(n,h(fc+vec2(float(s*11+bn),.37)),h(fc.yx+vec2(float(s*13),float(bn)+.61)));oo=iid(hi).x;om=mid(hi,tr);}}imageStore(oGIRadiance,px,vec4(g*(uGIStrength/float(uGISamples)),1));}
+ro=hp+n*ep;rd=hemi(n,h(fc+vec2(float(s*11+bn),.37)),h(fc.yx+vec2(float(s*13),float(bn)+.61)));oo=iid(hi).x;om=mid(hi,tr);}}imageStore(oGIRadiance,px,storeGI(g*(uGIStrength/float(uGISamples))));}
 if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
     vec3 I = normalize(p - uEye), rd = normalize(reflect(I, sn));
 #if SHADING_PBR

@@ -123,7 +123,7 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
         params.uShadingNormal = gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormal);
         params.uIdentity = gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
         const auto& prev = frame.previous;
-        params.uReproject = !optics && !reset && prev.depth;
+        params.uReproject = !optics && !reset && prev.HasSurface();
         if (optics) {
             params.uReset = reset || frame.opticsFrameIndex == 0;
             const unsigned cap = static_cast<unsigned>((std::max)(1,quality.temporalFrames));

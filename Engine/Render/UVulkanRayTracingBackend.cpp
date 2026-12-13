@@ -238,7 +238,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader->UniformLocation(name), value); };
     set("uOutputSize", glm::ivec2(in.width, in.height));
     set("uPrevViewProj", prev.viewProj);
-    bool hasPrevGI = prev.filteredGI != nullptr;
+    bool hasPrevGI = prev.HasGI();
 #ifdef ENGINE_TEST_HOOKS
     hasPrevGI &= !disableFeedbackForTest;
 #endif

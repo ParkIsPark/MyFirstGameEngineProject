@@ -14,6 +14,7 @@ void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 current = texelFetch(uCurrent, pixel, 0);
+    if (!finiteRaySample(current)) { oColor = vec4(0.0); return; }
     oColor = current;
     if (uReset != 0 || uCurrentWeight >= 1.0) return;
     ivec2 previous = pixel;
@@ -24,6 +25,6 @@ void main()
                 texelFetch(uIdentity, pixel, 0).rg, previous)) return;
     }
     vec4 history = texelFetch(uHistory, previous, 0);
-    if (current.a < 0.0 || history.a < 0.0) return;
+    if (!finiteRaySample(history) || current.a < 0.0 || history.a < 0.0) return;
     oColor = mix(history, current, uCurrentWeight);
 }

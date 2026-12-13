@@ -21,6 +21,9 @@ struct FRayHistoryView
     FRHITexture* normal = nullptr;
     FRHITexture* identity = nullptr;
     FRHITexture* filteredGI = nullptr;
+
+    bool HasSurface() const { return depth && normal && identity; }
+    bool HasGI() const { return filteredGI && HasSurface(); }
 };
 
 bool IsRayCameraCut(const FRenderCamera& previous, const FRenderCamera& current);

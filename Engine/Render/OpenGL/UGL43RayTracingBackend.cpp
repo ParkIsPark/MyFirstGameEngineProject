@@ -694,7 +694,7 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
 
     glUseProgram(program_);
     const auto& prev = inputs.previous;
-    glUniform1i(glGetUniformLocation(program_, "uHasPrevGI"), prev.filteredGI != nullptr);
+    glUniform1i(glGetUniformLocation(program_, "uHasPrevGI"), prev.HasGI());
     glUniformMatrix4fv(glGetUniformLocation(program_, "uPrevViewProj"), 1, GL_FALSE, glm::value_ptr(prev.viewProj));
     const GLuint textures2D[] = {
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage))->NativeHandle(),
