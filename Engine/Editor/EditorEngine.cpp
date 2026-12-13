@@ -155,6 +155,11 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
     CancelPendingPick();
     FlushRenderingCommands();
     FinalizeShapePreview();
+    // Undo worlds have only weak mesh references until they become active.
+    // Restore before deleting the current world so an unchanged mesh can be reused.
+    for (AActor* actor : w->GetScene().Actors)
+        for (const auto& component : actor->Components())
+            if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
@@ -191,7 +196,7 @@ void EditorEngine::PushUndo()
     if (!editorWorld_) return;
     undoRevisions_.push_back(revision_);
     revision_ = nextRevision_++;
-    undoStack_.push_back(CopyWorld(*editorWorld_));     // lossless in-memory snapshot
+    undoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // parameter-only landscape snapshots
     if (undoStack_.size() > 64) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
     for (UWorld* w : redoStack_) delete w;
     redoStack_.clear(); redoRevisions_.clear();        // a new edit forks the timeline
@@ -206,7 +211,7 @@ void EditorEngine::Undo()
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     redoRevisions_.push_back(revision_);
     revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
-    redoStack_.push_back(CopyWorld(*editorWorld_));     // current -> redo
+    redoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // current -> redo
     UWorld* prev = undoStack_.back(); undoStack_.pop_back();
     SetEditorWorld(prev, worldName_);                   // adopts prev (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
@@ -219,7 +224,7 @@ void EditorEngine::Redo()
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     undoRevisions_.push_back(revision_);
     revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
-    undoStack_.push_back(CopyWorld(*editorWorld_));     // current -> undo
+    undoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // current -> undo
     UWorld* next = redoStack_.back(); redoStack_.pop_back();
     SetEditorWorld(next, worldName_);                   // adopts next (takes ownership)
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
@@ -493,7 +498,7 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
     return destination.release();
 }
 
-UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
+UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapshot)
 {
     auto destination = std::make_unique<UWorld>();
     UWorld* dst = destination.get();
@@ -511,6 +516,8 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics)
     for (AActor* sa : srcActors)
     {
         std::unique_ptr<AActor> da(CloneActor(sa, resetPhysics));
+        if (undoSnapshot) for (const auto& component : da->Components())
+            if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->MakeUndoSnapshot();
         dst->Spawn(da.get());
         dstActors.push_back(da.release());
     }

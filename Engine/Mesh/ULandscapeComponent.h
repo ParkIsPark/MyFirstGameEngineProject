@@ -15,6 +15,11 @@ public:
     void SetHeight(int x, int z, float height);
     void ResizeFromReference(int nx, int nz, int refX, int refZ, const std::vector<float>& heights);
     void ClampSelection();
+    // Undo snapshots retain no mesh ownership; a matching live revision can be reused.
+    void MakeUndoSnapshot();
+    void RestoreUndoSnapshot();
+    std::weak_ptr<UMesh> SnapshotMesh() const { return snapshotMesh_; }
+    bool IsUndoSnapshot() const { return isUndoSnapshot_; }
     int NumX=8, NumZ=8;
     float Spacing=1.f, HeightScale=1.f;
     int SamplesPerSpan=8;
@@ -22,5 +27,8 @@ public:
     int SelectedX=0, SelectedZ=0;
 private:
     std::shared_ptr<UMesh> ownedMesh_;
+    std::weak_ptr<UMesh> snapshotMesh_;
+    std::uint64_t snapshotRevision_ = 0;
+    bool isUndoSnapshot_ = false;
 };
 void RegisterLandscapeComponentType();

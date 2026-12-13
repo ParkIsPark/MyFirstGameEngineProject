@@ -27,8 +27,29 @@ struct FEditorDeletionTestAccess {
    if(editor.undoStack_.size()!=64 || landscape->mesh!=shared) return false;
    for(auto* snapshot:editor.undoStack_) {
        auto* copy=dynamic_cast<ULandscapeComponent*>(snapshot->GetScene().Actors[0]->mesh);
-       if(!copy || copy->mesh!=shared) return false;
+       if(!copy || copy->mesh || !copy->IsUndoSnapshot() || copy->SnapshotMesh().lock().get()!=shared) return false;
    }
+   editor.Undo();
+   auto* restored=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
+   return restored && restored->mesh==shared;
+ }
+ static bool LandscapeHistory() {
+   EditorEngine editor; editor.editorWorld_=new UWorld;
+   auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(4,4); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
+   auto* liveMesh=landscape->mesh;
+   for(int i=1;i<=64;++i) { editor.PushUndo(); landscape->SetHeight(1,1,float(i)); }
+   if (editor.undoStack_.size()!=64 || landscape->mesh!=liveMesh) return false;
+   for(auto* world:editor.undoStack_) {
+       auto* copy=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh);
+       if(!copy || copy->mesh || !copy->IsUndoSnapshot() || copy->SnapshotMesh().lock().get()!=liveMesh) return false;
+   }
+   for(int expected=63;expected>=0;--expected) {
+       editor.Undo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
+       if(!current || !current->mesh || current->Heights[5]!=float(expected)) return false;
+       for(auto* world:editor.undoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
+       for(auto* world:editor.redoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
+   }
+   for(int expected=1;expected<=64;++expected) { editor.Redo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!current || !current->mesh || current->Heights[5]!=float(expected)) return false; }
    return true;
  }
  static bool UndoRestores() {
@@ -81,6 +102,7 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
+ check(FEditorDeletionTestAccess::LandscapeHistory(),"64 landscape edits and complete undo redo");
  UWorld world; auto* a=new AActor; auto* l=new ULandscapeComponent; l->SetHeight(2,2,3); a->SetMesh(l); world.Spawn(a); std::unique_ptr<UWorld> pie(editor.CopyWorld(world,true)); auto* pl=dynamic_cast<ULandscapeComponent*>(pie->GetScene().Actors[0]->mesh); check(pl && pl->mesh==l->mesh && pl->Heights==l->Heights,"PIE clone"); std::unique_ptr<UWorld> round(FWorldSerializer::Load(FWorldSerializer::Save(world))); auto* rl=dynamic_cast<ULandscapeComponent*>(round->GetScene().Actors[0]->mesh); check(rl && rl->Heights==l->Heights,"world factory roundtrip");
  check(FEditorDeletionTestAccess::BoundedSnapshots(),"64 undo snapshots share mesh during cube moves");
  auto start=std::chrono::steady_clock::now(); ULandscapeComponent large; large.SamplesPerSpan=99; large.Resize(64,64); auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(); std::printf("64x64 vertices=%zu build_ms=%lld vertex_bytes=%zu index_bytes=%zu\n",large.mesh->vertices.size(),(long long)ms,large.mesh->vertices.size()*sizeof(Vertex),large.mesh->indices.size()*sizeof(uint32_t)); check(large.mesh->vertices.size()==977u*977u && large.SamplesPerSpan==16,"max grid");

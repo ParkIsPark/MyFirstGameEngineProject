@@ -84,7 +84,7 @@ private:
     // Lossless deep copy (name + transform + mesh[shared] + material + physics +
     // lights + camera + shadingModel). resetPhysics zeroes velocity (for PIE).
 protected:
-    UWorld* CopyWorld(UWorld& src, bool resetPhysics = false);
+    UWorld* CopyWorld(UWorld& src, bool resetPhysics = false, bool undoSnapshot = false);
     AActor* CloneActor(AActor* src, bool resetPhysics = false);  // deep copy one actor
 private:
     UWorld& ActiveWorld() { return (playing_ && pieWorld_) ? *pieWorld_ : *editorWorld_; }

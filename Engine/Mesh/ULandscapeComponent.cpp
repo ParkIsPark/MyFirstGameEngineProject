@@ -32,6 +32,19 @@ ULandscapeComponent::ULandscapeComponent(const ULandscapeComponent& o)
       ownedMesh_(o.ownedMesh_) { mesh=ownedMesh_.get(); }
 void ULandscapeComponent::ClampSelection() { SelectedX=std::clamp(SelectedX,0,std::max(0,NumX-1)); SelectedZ=std::clamp(SelectedZ,0,std::max(0,NumZ-1)); }
 ULandscapeComponent::~ULandscapeComponent() = default;
+void ULandscapeComponent::MakeUndoSnapshot() {
+    snapshotMesh_=ownedMesh_; snapshotRevision_=mesh ? mesh->GeometryRevision() : 0;
+    isUndoSnapshot_=true; mesh=nullptr; ownedMesh_.reset();
+}
+void ULandscapeComponent::RestoreUndoSnapshot() {
+    if (!isUndoSnapshot_) return;
+    auto candidate=snapshotMesh_.lock();
+    isUndoSnapshot_=false; snapshotMesh_.reset();
+    if (candidate && candidate->GeometryRevision()==snapshotRevision_) {
+        ownedMesh_=std::move(candidate); mesh=ownedMesh_.get(); MarkRenderStateDirty();
+    } else { ownedMesh_.reset(); mesh=nullptr; Rebuild(); }
+}
+
 void ULandscapeComponent::Rebuild() {
     NumX=std::clamp(NumX,4,64); NumZ=std::clamp(NumZ,4,64); SamplesPerSpan=std::clamp(SamplesPerSpan,1,16);
     ClampSelection();
