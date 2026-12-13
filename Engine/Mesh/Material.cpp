@@ -67,6 +67,10 @@ void Material::Serialize(FArchive& ar)
     ar.Field("normalTex", normalTexPath);
     ar.Field("ormTex", ormTexPath);
     ar.Field("emissiveTex", emissiveTexPath);
+    ar.Field("displacementTex", displacementTexPath);
+    ar.Field("bTessellation", bTessellation);
+    ar.Field("displacementMagnitude", displacementMagnitude);
+    ar.Field("displacementCenter", displacementCenter);
     int wm = static_cast<int>(wrapMode);
     ar.Field("wrap", wm);
     wrapMode = static_cast<EWrapMode>(wm);     // no-op when saving

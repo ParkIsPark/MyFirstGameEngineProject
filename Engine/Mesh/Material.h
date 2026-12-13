@@ -37,11 +37,14 @@ struct Material
 
     // ---- diffuse texture (P3) ----
     std::string diffuseTexPath;                 // Content-relative; empty = untextured
-    std::string normalTexPath, ormTexPath, emissiveTexPath;
-    FMaterialTexturePixels normalPixels, ormPixels, emissivePixels;
+    std::string normalTexPath, ormTexPath, emissiveTexPath, displacementTexPath;
+    bool bTessellation = false;
+    float displacementMagnitude = 4.0f;
+    float displacementCenter = 0.5f;
+    FMaterialTexturePixels normalPixels, ormPixels, emissivePixels, displacementPixels;
     // Runtime-only source revisions; copied with resident pixel data during clones.
-    std::array<std::string, 4> loadedTexturePaths{};
-    std::array<std::uint64_t, 4> loadedTextureRevisions{};
+    std::array<std::string, 5> loadedTexturePaths{};
+    std::array<std::uint64_t, 5> loadedTextureRevisions{};
     EWrapMode   wrapMode = EWrapMode::Repeat;   // per-material UV addressing
     glm::vec2   uvTiling = glm::vec2(1.0f);     // UV scale before wrap
 

@@ -184,6 +184,10 @@ namespace
         target.normalTexPath = edited.normalTexPath;
         target.ormTexPath = edited.ormTexPath;
         target.emissiveTexPath = edited.emissiveTexPath;
+        target.displacementTexPath = edited.displacementTexPath;
+        target.bTessellation = edited.bTessellation;
+        target.displacementMagnitude = edited.displacementMagnitude;
+        target.displacementCenter = edited.displacementCenter;
         target.emissive = edited.emissive;
         target.diffuseTexPath = edited.diffuseTexPath;
         target.wrapMode = edited.wrapMode;
@@ -212,6 +216,10 @@ FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source)
     draft.normalTexPath = source.normalTexPath;
     draft.ormTexPath = source.ormTexPath;
     draft.emissiveTexPath = source.emissiveTexPath;
+    draft.displacementTexPath = source.displacementTexPath;
+    draft.bTessellation = source.bTessellation;
+    draft.displacementMagnitude = source.displacementMagnitude;
+    draft.displacementCenter = source.displacementCenter;
     draft.emissive = source.emissive;
     draft.diffuseTexPath = source.diffuseTexPath;
     draft.wrapMode = source.wrapMode;

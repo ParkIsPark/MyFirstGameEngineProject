@@ -40,10 +40,10 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $projectDir 'Content\Scripts\Nested\Unreferenced.lua') 'unreferenced body'
     Write-Utf8 (Join-Path $projectDir 'Content\Outside.lua') 'outside body'
     Write-Utf8 (Join-Path $projectDir 'Content\Scripts\Ignore.txt') 'not lua'
-    foreach ($slot in @('base', 'normal', 'orm', 'emissive')) {
+    foreach ($slot in @('base', 'normal', 'orm', 'emissive', 'displacement')) {
         Write-Utf8 (Join-Path $projectDir "Content\Textures\$slot.ppm") "$slot texture marker"
     }
-    Write-Utf8 (Join-Path $projectDir 'Content\Textures\mapped.material') "baseColorTex = Content/Textures/base.ppm`nnormalTex = Content/Textures/normal.ppm`normTex = Content/Textures/orm.ppm`nemissiveTex = Content/Textures/emissive.ppm"
+    Write-Utf8 (Join-Path $projectDir 'Content\Textures\mapped.material') "baseColorTex = Content/Textures/base.ppm`nnormalTex = Content/Textures/normal.ppm`normTex = Content/Textures/orm.ppm`nemissiveTex = Content/Textures/emissive.ppm`ndisplacementTex = Content/Textures/displacement.ppm"
 
     $externalScripts = Join-Path $tempRoot 'External Manifest Payload'
     Write-Utf8 (Join-Path $externalScripts 'Escaped.lua') 'must not package'
@@ -126,10 +126,10 @@ Script = Content/Scripts/Referenced.lua
         if (-not (Test-Path -LiteralPath $material -PathType Leaf)) { return $false }
         $fields = @{}
         foreach ($line in Get-Content -LiteralPath $material) {
-            if ($line -match '^\s*(baseColorTex|normalTex|ormTex|emissiveTex)\s*=\s*(.+?)\s*$') { $fields[$Matches[1]] = $Matches[2] }
+            if ($line -match '^\s*(baseColorTex|normalTex|ormTex|emissiveTex|displacementTex)\s*=\s*(.+?)\s*$') { $fields[$Matches[1]] = $Matches[2] }
         }
-        $expected = @{baseColorTex='Content/Textures/base.ppm'; normalTex='Content/Textures/normal.ppm'; ormTex='Content/Textures/orm.ppm'; emissiveTex='Content/Textures/emissive.ppm'}
-        foreach ($key in @('baseColorTex','normalTex','ormTex','emissiveTex')) {
+        $expected = @{baseColorTex='Content/Textures/base.ppm'; normalTex='Content/Textures/normal.ppm'; ormTex='Content/Textures/orm.ppm'; emissiveTex='Content/Textures/emissive.ppm'; displacementTex='Content/Textures/displacement.ppm'}
+        foreach ($key in @('baseColorTex','normalTex','ormTex','emissiveTex','displacementTex')) {
             if (-not $fields.ContainsKey($key) -or $fields[$key] -cne $expected[$key]) { return $false }
             $source = Join-Path $SourceRoot $fields[$key]
             $output = Join-Path $OutputRoot $fields[$key]

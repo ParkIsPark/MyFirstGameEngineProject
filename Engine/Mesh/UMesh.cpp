@@ -395,7 +395,8 @@ void LoadMeshTexture(Material& material)
     if ((!material.diffuseTexPath.empty() && material.texData.empty()) ||
         (!material.normalTexPath.empty() && material.normalPixels.data.empty()) ||
         (!material.ormTexPath.empty() && material.ormPixels.data.empty()) ||
-        (!material.emissiveTexPath.empty() && material.emissivePixels.data.empty()))
+        (!material.emissiveTexPath.empty() && material.emissivePixels.data.empty()) ||
+        (!material.displacementTexPath.empty() && material.displacementPixels.data.empty()))
         UMaterial::LoadTexture(material);
 }
 }
@@ -487,7 +488,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 4; versions 1, 2 and 3 remain readable)
+// .mesh binary I/O   (magic 'UMSH', version 5; versions 1 through 4 remain readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -500,12 +501,15 @@ namespace
         if (n > (1u << 28)) return false;            // sanity guard
         s.resize(n); if (n) i.read(&s[0], n); return (bool)i;
     }
-    void wrMat(std::ostream& o, const Material& m)
+    void wrMat(std::ostream& o, const Material& m, uint32_t version)
     {
         wr(o, m.baseColor); wr(o, m.metallic); wr(o, m.roughness); wr(o, m.ao); wr(o, m.microOcclusion);
         wr(o, m.emissive); wrStr(o, m.diffuseTexPath);
         wrStr(o, m.normalTexPath); wrStr(o, m.ormTexPath); wrStr(o, m.emissiveTexPath);
         int32_t wm = (int32_t)m.wrapMode; wr(o, wm); wr(o, m.uvTiling);
+        if (version < 5) return;
+        wrStr(o, m.displacementTexPath);
+        wr(o, uint8_t(m.bTessellation)); wr(o, m.displacementMagnitude); wr(o, m.displacementCenter);
     }
     bool rdMat(std::istream& i, Material& m, uint32_t version)
     {
@@ -519,7 +523,14 @@ namespace
         if (!rdStr(i, m.diffuseTexPath)) return false;
         if (version >= 3 && (!rdStr(i, m.normalTexPath) || !rdStr(i, m.ormTexPath) || !rdStr(i, m.emissiveTexPath))) return false;
         int32_t wm = 0; if (!rd(i, wm)) return false; m.wrapMode = (EWrapMode)wm;
-        return rd(i, m.uvTiling);
+        if (!rd(i, m.uvTiling)) return false;
+        if (version >= 5) {
+            uint8_t enabled = 0;
+            if (!rdStr(i, m.displacementTexPath) || !rd(i, enabled) ||
+                !rd(i, m.displacementMagnitude) || !rd(i, m.displacementCenter)) return false;
+            m.bTessellation = enabled != 0;
+        }
+        return true;
     }
 
 }
@@ -530,7 +541,13 @@ bool UMesh::SaveBinary(const char* path) const
     if (!f) return false;
 
     f.write("UMSH", 4);
-    uint32_t version = 4; wr(f, version);
+    const auto needsDisplacement = [](const Material& m) {
+        return m.bTessellation || !m.displacementTexPath.empty() ||
+               m.displacementMagnitude != 4.0f || m.displacementCenter != 0.5f;
+    };
+    const bool extended = materials.empty() ? needsDisplacement(material)
+        : std::any_of(materials.begin(), materials.end(), needsDisplacement);
+    uint32_t version = extended ? 5 : 4; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
     for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); wr(f, v.tangent); }
@@ -541,7 +558,7 @@ bool UMesh::SaveBinary(const char* path) const
     // Normalize to slot representation: at least one slot.
     const std::vector<Material> slots = materials.empty() ? std::vector<Material>{ material } : materials;
     uint32_t sn = (uint32_t)slots.size(); wr(f, sn);
-    for (const Material& m : slots) wrMat(f, m);
+    for (const Material& m : slots) wrMat(f, m, version);
 
     uint32_t tn = (uint32_t)triMaterial.size(); wr(f, tn);
     for (uint32_t t : triMaterial) wr(f, t);
@@ -561,7 +578,7 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || (version != 1 && version != 2 && version != 3 && version != 4)) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version < 1 || version > 5)) return nullptr;
 
     UMesh* m = new UMesh();
 

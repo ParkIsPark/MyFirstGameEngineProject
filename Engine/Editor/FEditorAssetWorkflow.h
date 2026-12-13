@@ -83,7 +83,10 @@ struct FEditorMaterialDraft
     float microOcclusion = 1.0f;
     glm::vec3 emissive = glm::vec3(0.0f);
     std::string diffuseTexPath;
-    std::string normalTexPath, ormTexPath, emissiveTexPath;
+    std::string normalTexPath, ormTexPath, emissiveTexPath, displacementTexPath;
+    bool bTessellation = false;
+    float displacementMagnitude = 4.0f;
+    float displacementCenter = 0.5f;
     EWrapMode wrapMode = EWrapMode::Repeat;
     glm::vec2 uvTiling = glm::vec2(1.0f);
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;

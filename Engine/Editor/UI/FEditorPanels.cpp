@@ -674,6 +674,10 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     textureSlot("Normal Texture", edited.normalTexPath, mapsUnavailable || materialShading == 0);
     textureSlot("ORM Texture", edited.ormTexPath, mapsUnavailable);
     textureSlot("Emissive Texture", edited.emissiveTexPath, mapsUnavailable);
+    if (MatchesDetail("Tessellation")) track(ImGui::Checkbox("Tessellation", &edited.bTessellation));
+    textureSlot("Displacement Texture", edited.displacementTexPath, false);
+    if (MatchesDetail("Displacement Magnitude")) track(ImGui::DragFloat("Displacement Magnitude", &edited.displacementMagnitude, 0.01f));
+    if (MatchesDetail("Displacement Center")) track(ImGui::SliderFloat("Displacement Center", &edited.displacementCenter, 0.0f, 1.0f));
 
     if (componentTarget && activeMaterialUndoTarget_ != componentTarget)
     {

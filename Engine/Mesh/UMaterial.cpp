@@ -127,15 +127,16 @@ std::shared_ptr<const FCachedTexture> FindTexture(const std::string& path, bool&
 
 void LoadTextures(Material& m, bool flushBeforeMutation)
 {
-    const std::array<std::string, 4> paths{m.diffuseTexPath, m.normalTexPath, m.ormTexPath, m.emissiveTexPath};
-    std::array<std::shared_ptr<const FCachedTexture>, 4> entries;
+    const std::array<std::string, 5> paths{m.diffuseTexPath, m.normalTexPath, m.ormTexPath, m.emissiveTexPath, m.displacementTexPath};
+    std::array<std::shared_ptr<const FCachedTexture>, 5> entries;
     bool changed = false, flushed = false;
     for (std::size_t i = 0; i < paths.size(); ++i) {
         entries[i] = FindTexture(paths[i], flushed);
         const auto revision = entries[i] ? entries[i]->revision : 0;
         changed |= m.loadedTexturePaths[i] != paths[i] || m.loadedTextureRevisions[i] != revision;
         const std::size_t residentBytes = i == 0 ? m.texData.size() :
-            i == 1 ? m.normalPixels.data.size() : i == 2 ? m.ormPixels.data.size() : m.emissivePixels.data.size();
+            i == 1 ? m.normalPixels.data.size() : i == 2 ? m.ormPixels.data.size() :
+            i == 3 ? m.emissivePixels.data.size() : m.displacementPixels.data.size();
         if (paths[i].empty()) changed |= residentBytes != 0;
         else if (entries[i]) changed |= residentBytes != entries[i]->pixels.data.size();
         // Explicit editor reload refreshes from the resident cache even if the
@@ -150,7 +151,7 @@ void LoadTextures(Material& m, bool flushBeforeMutation)
     auto pixels = [&](std::size_t i) { return entries[i] ? entries[i]->pixels : FMaterialTexturePixels{}; };
     auto base = pixels(0);
     m.texData = std::move(base.data); m.texWidth = base.width; m.texHeight = base.height; m.texChannels = base.channels;
-    m.normalPixels = pixels(1); m.ormPixels = pixels(2); m.emissivePixels = pixels(3);
+    m.normalPixels = pixels(1); m.ormPixels = pixels(2); m.emissivePixels = pixels(3); m.displacementPixels = pixels(4);
     for (std::size_t i = 0; i < paths.size(); ++i) {
         m.loadedTexturePaths[i] = paths[i];
         m.loadedTextureRevisions[i] = entries[i] ? entries[i]->revision : 0;
