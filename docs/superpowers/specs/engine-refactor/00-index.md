@@ -226,6 +226,7 @@
 | 2026-12-12 | **계획 7~11 구현 시작·실행 순서**(사용자 "계획 등록해놓고 … ㅇㅋ면 엔진 리팩토링 쪽에 실행 땡기라고 해줘"): 작업 브랜치 `refactor/batch2` = `feature/remove-ray-backend-setting`(그리드·Ray Backend 제거, 계획 7·9·10이 전제) + main 계획 문서. 순서 10(L1→L3) → 11(P0~P4) → 9(P1~P7) → 7 → 8. 계획 10을 먼저 하는 이유: RT off 화면 불변 확인이 가능할 때 조명 구조를 바꾸고, 11은 Phong 화면과 G-buffer 배치를 바꾸므로 새 라이트 패스 위에서 함. 11 P5(대기 하늘)는 백로그로 가서 구현 안 함. 계획 8 답: 드래그 먼저, 격자 최대 64×64, 충돌 제외 → 13, 15, 16 | 확정(시작·8 답) / 제 판단(순서) |
 | 2026-12-13 | **계획 11 Specular 속성 추가**(C15 공부 중 사용자 "ㅇㅇ 그렇게 바꿔보자"): 비금속 F0를 0~8%로 미세 조정하는 `specular`(기본 0.5)를 재질에 더함, `F0 = lerp(0.08·Specular, BaseColor, Metallic)`. 강의 p.28("can be overridden by specularLevel", 0%~8% 막대)이 근거. 2026-12-12 줄의 "언리얼식 Specular 없음, 비금속 F0 = 0.04"는 이것으로 대체(기본값은 그대로 0.04). G-buffer 칸 4에 Metallic과 함께 → 16 | 확정 |
 | 2026-12-13 | **계획 11 반투명·유리 PBR**(C15 공부 중 사용자 "ㅇㅇ 그렇게 하자"): 알파 반투명도 ShadingModels/SHADING_PBR 공유, 디퓨즈만 opacity·스페큘러 그대로(premultiplied), opacity' = mix(opacity,1,F). RT 유리는 η→F0 = ((η−1)/(η+1))², 굴절 광선을 GGX로 샘플링(간유리), Metallic 0·transmittanceColor, 표면 하이라이트 CookTorranceBxDF. 강의 밖 판단 → 16 §3.10 | 확정 |
+| 2026-12-13 | **계획 11 RT GI 여러 번 튕김**(C15 공부 중 사용자 승인): RayAccumulate 재투영 누적(prevViewProj·깊이·법선 비교로 버림)을 전제로, GI 광선이 맞은 표면의 간접 항을 IBL 대신 이전 프레임 GI 결과를 재투영해 읽음(화면 밖·불일치면 IBL). 지금 레이 백엔드 유지, Surface Cache·SDF 안 함. 강의 밖 판단 → 16 §3.11 | 확정 |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
 
