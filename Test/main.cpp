@@ -8575,6 +8575,66 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
             const int halo = (80*257 + 140)*4;
             if (bright != boosted || !bright[halo] || dim[halo]) throw std::runtime_error("Bloom threshold exposure");
             render("bloom-tiny", 1, 1, emitter(1.f));
+            pp = {};
+            pp.ExposureMethod = EExposureMethod::AutoHistogram;
+            pp.SetExposureBiasEV(.5f);
+            const auto metered = [](float value) {
+                return [=](int x, int y) {
+                    // Sparse tails must be removed by percentile trimming.
+                    if (y >= 9 && y <= 13 && x >= 3 && x <= 8) return glm::vec3(.004f);
+                    if (y >= 9 && y <= 13 && x >= 28 && x <= 33) return glm::vec3(32.f);
+                    return glm::vec3(value);
+                };
+            };
+            const auto checkExposure = [&](const std::string& name, float value, float ev, int w = 37, int h = 23) {
+                scene.viewTimeSeconds += .25;
+                const auto pixels = render(name, w, h, metered(value));
+                const float linear = value * std::exp2(pp.GetExposureBiasEV() - ev);
+                const float c = ACESFitted(glm::vec3(linear)).x;
+                const int expected = int(std::lround(255.f * (c <= .0031308f ? 12.92f*c : 1.055f*std::pow(c, 1.f/2.4f)-.055f)));
+                const int actual = pixels[(w*h/2)*4];
+                std::cerr << name << " EV=" << ev << " expected=" << expected << " actual=" << actual << '\n';
+                if (std::abs(expected - actual) > 1) throw std::runtime_error("Exposure mismatch: " + name);
+            };
+            // Exact log-bin centers avoid approximating bucket interpolation in the CPU oracle.
+            const float dark = std::exp2(-10.f + 15.f * (30.f/63.f)), brightScene = 1.f;
+            if (vk) {
+                float adapted = std::log2(dark/.18f);
+                checkExposure("exposure-0", dark, adapted);
+                for (int i = 1; i <= 8; ++i) {
+                    const float target = std::log2(brightScene/.18f);
+                    adapted += (target-adapted) * (1.f - std::exp2(-.25f*pp.SpeedUp));
+                    checkExposure("exposure-" + std::to_string(i), brightScene, adapted);
+                }
+                for (int i = 1; i <= 8; ++i) {
+                    const float target = std::log2(dark/.18f);
+                    adapted += (target-adapted) * (1.f - std::exp2(-.25f*pp.SpeedDown));
+                    checkExposure("down-" + std::to_string(i), dark, adapted);
+                }
+                checkExposure("resize", brightScene, std::log2(brightScene/.18f), 1, 1);
+                checkExposure("resize-back", dark, std::log2(dark/.18f));
+                ++scene.worldHistoryId;
+                checkExposure("new-world", brightScene, std::log2(brightScene/.18f));
+                pp.AutoExposureMinEV = 0.f;
+                pp.AutoExposureMaxEV = 1.f;
+                checkExposure("max-clamp", brightScene, 1.f);
+                ++scene.worldHistoryId;
+                checkExposure("min-clamp", dark, 0.f);
+                pp.AutoExposureMinEV = pp.AutoExposureMaxEV = -1.5f;
+                pp.BloomIntensity = 2.f;
+                pp.BloomSize = 8.f;
+                if (render("bloom-auto", 257, 161, emitter(.3f)) != bright)
+                    throw std::runtime_error("Bloom auto exposure mismatch");
+                pp.Filters = {{Type::Threshold,Loc::BeforeTonemap,1.f,.5f},{Type::GaussianBlur,Loc::BeforeTonemap,.5f,4.f}};
+                const auto automatic = render("filter-auto", 37, 23, metered(.2f));
+                pp.ExposureMethod = EExposureMethod::Manual;
+                pp.SetExposureBiasEV(2.f);
+                if (render("filter-manual", 37, 23, metered(.2f)) != automatic)
+                    throw std::runtime_error("Auto exposure HDR filter mismatch");
+            } else {
+                checkExposure("fallback-1", dark, 0.f);
+                checkExposure("fallback-2", brightScene, 0.f);
+            }
             renderer.Shutdown();
         } catch (const std::exception& e) { error = e.what(); }
     });

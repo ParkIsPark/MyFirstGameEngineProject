@@ -10,10 +10,12 @@
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
 #include <cassert>
+#include <atomic>
 #include <stdexcept>
 
 namespace
 {
+    std::atomic<std::uint64_t> nextWorldId{1};
     struct DispatchScope
     {
         bool& active;
@@ -22,7 +24,7 @@ namespace
     };
 }
 
-UWorld::UWorld() = default;
+UWorld::UWorld() : RenderHistoryId(nextWorldId.fetch_add(1, std::memory_order_relaxed)) {}
 
 UWorld::~UWorld() {
     EndPlay();

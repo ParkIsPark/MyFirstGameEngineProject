@@ -233,6 +233,16 @@
       ]
     },
     {
+      "name": "PostProcessHistogram",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "PostProcessEyeAdaptation",
+      "stages": ["comp"],
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "EnvironmentIBL",
       "stages": ["comp"],
       "permutations": [{ "id": 0, "defines": [] }]

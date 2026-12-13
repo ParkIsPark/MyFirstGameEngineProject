@@ -5,15 +5,17 @@
 #include <utility>
 
 namespace {
-bool IsWrite(ERDGAccess a) { return a==ERDGAccess::Write || a==ERDGAccess::DepthWrite; }
+bool IsWrite(ERDGAccess a) { return a==ERDGAccess::Write || a==ERDGAccess::DepthWrite || a==ERDGAccess::ShaderWrite; }
 bool IsRead(ERDGAccess a) { return a==ERDGAccess::Read || a==ERDGAccess::DepthRead; }
 ERHIAccess RHIAccess(ERDGAccess a) {
     switch (a) { case ERDGAccess::Read: return ERHIAccess::ShaderRead; case ERDGAccess::Write: return ERHIAccess::RenderTarget;
+    case ERDGAccess::ShaderWrite: return ERHIAccess::ShaderWrite;
     case ERDGAccess::DepthRead: return ERHIAccess::DepthRead; case ERDGAccess::DepthWrite: return ERHIAccess::DepthWrite; }
     return ERHIAccess::Undefined;
 }
 const char* AccessName(ERDGAccess a) {
     switch(a) { case ERDGAccess::Read:return "Read"; case ERDGAccess::Write:return "Write";
+    case ERDGAccess::ShaderWrite:return "ShaderWrite";
     case ERDGAccess::DepthRead:return "DepthRead"; case ERDGAccess::DepthWrite:return "DepthWrite"; }
     return "Unknown";
 }

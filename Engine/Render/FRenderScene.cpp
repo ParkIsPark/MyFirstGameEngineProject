@@ -14,6 +14,7 @@
 #include "UMeshComponent.h"
 #include "UScene.h"
 #include "UWorld.h"
+#include <chrono>
 #include "FTransform.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -277,6 +278,8 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
 {
     FRenderScene result;
     result.postProcessSettings = world.PostProcessSettings;
+    result.worldHistoryId = world.RenderHistoryId;
+    result.viewTimeSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     result.showGrid = viewOptions && viewOptions->showGrid;
     result.camera.eye = camera.eye;
     result.camera.right = camera.u;

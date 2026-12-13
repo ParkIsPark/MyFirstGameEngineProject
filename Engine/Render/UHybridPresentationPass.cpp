@@ -136,12 +136,14 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         commands->EndRenderPass();
         return true;
     };
-    if (!filter || (!filter->bloom && !filter->kernel && !filter->before.end && !filter->after.end)) {
+    if (!filter || (!filter->eyeAdaptation && !filter->bloom && !filter->kernel && !filter->before.end && !filter->after.end)) {
         if (!draw(shader,&params,FPresentShader::StaticType(),0)) return false;
     } else {
         using S = FPostProcessFilterShader;
         S::FParameters p;
         p.tonemap = params;
+        p.uEyeAdaptation = filter->eyeAdaptation ? filter->eyeAdaptation : &hdrInput;
+        p.uAutoExposure = filter->eyeAdaptation ? 1 : 0;
         p.uBloom = filter->bloom ? filter->bloom : &hdrInput;
         p.uBloomIntensity = filter->bloom ? settings->BloomIntensity : 0.f;
         p.uInputScale = std::exp2(params.uExposureEV);

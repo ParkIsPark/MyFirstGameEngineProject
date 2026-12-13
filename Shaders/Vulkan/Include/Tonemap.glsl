@@ -45,7 +45,11 @@ void main()
     vec3 linearColor = texture(uHDRInput, vec2(vUV.x, 1.0-vUV.y)).rgb;
     vec3 mapped = linearColor;
     if (!(uDepthView != 0 || uCopyOnly != 0)) {
+#ifdef FILTERED_TONEMAP
+        vec3 exposed = linearColor * exposureScale(exp2(uExposureEV));
+#else
         vec3 exposed = linearColor * exp2(uExposureEV);
+#endif
 #ifdef FILTERED_TONEMAP
         exposed = pointFilters(exposed, 0, uSplit.x);
         if (uBloomIntensity > 0.0)

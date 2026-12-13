@@ -11,7 +11,8 @@ void main()
     vec3 c = texture(uHDRInput, uv).rgb;
     if (uStage == 0) {
         // Threshold in the same exposed linear space as Tonemap.
-        c *= uBloomParams.z;
+        // A negative scale selects the current frame's GPU exposure.
+        c *= uBloomParams.z < 0.0 ? texelFetch(uSecondary, ivec2(0), 0).x : uBloomParams.z;
         float luminance = dot(c, vec3(0.2126390059, 0.7151686788, 0.0721923154));
         if (uBloomParams.w > -1.0)
             c *= clamp((luminance - uBloomParams.w) * 0.5, 0.0, 1.0);

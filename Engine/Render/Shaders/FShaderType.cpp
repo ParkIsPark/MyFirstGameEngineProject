@@ -138,6 +138,8 @@ std::vector<FShaderParameterField> TShaderPermutationDomain<FPostProcessFilterSh
         if (kernel == S::Gaussian)
             fields.push_back({"uOriginal",offsetof(P,uOriginal),EShaderParameterType::Texture});
     }
+    fields.push_back({"uEyeAdaptation",offsetof(P,uEyeAdaptation),EShaderParameterType::Texture,1,true});
+    fields.push_back({"uAutoExposure",offsetof(P,uAutoExposure),EShaderParameterType::Int,1,true});
     fields.push_back({"uSplit",offsetof(P,uSplit),EShaderParameterType::IVec2});
     fields.push_back({"uPoints",offsetof(P,uPoints),EShaderParameterType::Vec3Array,
                       ((id & S::LongList) ? S::MaxCount : S::InlineCount) / 4 * 3});

@@ -39,6 +39,13 @@ try {
         $off = [regex]::Match($log,'(?s)\[Effect\] bloom-off(.*?)\[Effect PASS\] bloom-off').Groups[1].Value
         if ($off -notmatch 'PostProcess.Tonemap live' -or $off -match 'PostProcess\.(Bloom|Histogram|EyeAdaptation|FXAA)' -or
             $log -notmatch 'PostProcess.Bloom.Up2 live') { throw "Unexpected effects graph: $effectLog" }
+        if ($backend -eq 'gl') {
+            if ([regex]::Matches($log, 'AutoHistogram requires Vulkan').Count -ne 1 -or
+                $log -match 'PostProcess\.(Histogram|EyeAdaptation)') { throw "Invalid GL AutoHistogram fallback: $effectLog" }
+        } elseif ($log -notmatch 'PostProcess.Histogram live' -or $log -notmatch 'PostProcess.EyeAdaptation live' -or
+                  $log -notmatch 'EyeAdaptation first=.*transient extracted' -or $log -notmatch 'PreviousExposure first=.*external') {
+            throw "Missing Vulkan exposure history: $effectLog"
+        }
         $kernelLog = Join-Path $evidence "$backend-kernels.log"
         $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         try {

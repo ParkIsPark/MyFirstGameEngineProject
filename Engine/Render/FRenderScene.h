@@ -131,6 +131,8 @@ struct FRenderScene
 {
     FRenderCamera camera;
     FPostProcessSettings postProcessSettings;
+    std::uint64_t worldHistoryId = 0;
+    double viewTimeSeconds = 0.0;
     ERenderShadingModel shadingModel = ERenderShadingModel::Phong;
     std::vector<FRenderMeshInstance> meshes;
     // Raster-only visibility; meshes retains the complete ray input.

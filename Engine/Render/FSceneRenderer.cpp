@@ -156,11 +156,30 @@ public:
             try { Init(); } catch (const std::exception& e) { LogFailure(e.what()); return false; }
         }
         FPassContext frame{request, generation};
-        if (UseDeferredGraph(request)) return BuildDeferredGraph(frame);
-        return BuildForwardGraph(frame);
+        if (history_.generation != generation) history_ = {};
+        const bool ok = UseDeferredGraph(request) ? BuildDeferredGraph(frame) : BuildForwardGraph(frame);
+        // Keep the old pin until Execute has finished reading it. The new
+        // extraction is pinned by RDG and is null on failure or Manual.
+        if (history_.texture) pool_.ReleaseExtraction(history_.texture);
+        history_ = {frame.nextExposure, generation, request.scene.worldHistoryId,
+                    request.internalWidth, request.internalHeight, request.target.Width(), request.target.Height(),
+                    request.scene.viewTimeSeconds};
+        return ok;
+    }
+
+    void Shutdown() noexcept override {
+        // FSceneRenderer resets the owning RDG pool before this hook.
+        history_ = {};
     }
 
 private:
+    struct FExposureHistory {
+        FRHITexture* texture = nullptr;
+        std::uint64_t generation = 0, worldId = 0;
+        int width = 0, height = 0, outputWidth = 0, outputHeight = 0;
+        double time = 0;
+    } history_;
+
     struct FPassContext {
         const FWorldRenderRequest& request;
         std::uint64_t generation;
@@ -168,7 +187,8 @@ private:
         FRHICommandList* commands = nullptr;
         FRayEffectOutputs rayOutputs;
         FShadowParameters shadow;
-        FRDGTextureHandle bloom;
+        FRDGTextureHandle bloom, exposure;
+        FRHITexture* nextExposure = nullptr;
 
         FRHITexture* RayShadowMask() const {
             auto* mask = rayOutputs.shadowMaskResource;
@@ -411,15 +431,18 @@ private:
         }
         FRDGPassParameters parameters;
         parameters.accesses.push_back({input, ERDGAccess::Read});
+        const auto eye = draw.applyExposure ? frame.exposure : FRDGTextureHandle{};
+        if (eye.IsValid()) parameters.accesses.push_back({eye, ERDGAccess::Read});
         const auto bloom = !draw.kernel && !copy ? frame.bloom : FRDGTextureHandle{};
         if (bloom.IsValid()) parameters.accesses.push_back({bloom, ERDGAccess::Read});
         if (original.IsValid()) parameters.accesses.push_back({original, ERDGAccess::Read});
         parameters.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
         graph.AddPass(name, &parameters, ERDGPassFlags::NoCommandList,
-            [this, &frame, &graph, input, output, original, bloom, last, draw, copy]() mutable {
+            [this, &frame, &graph, input, output, original, bloom, eye, last, draw, copy]() mutable {
                 auto& source = *graph.GetTexture(input);
                 auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(output), frame.generation);
                 auto& target = last ? frame.request.target : intermediate;
+                if (eye.IsValid()) draw.eyeAdaptation = graph.GetTexture(eye);
                 if (bloom.IsValid()) draw.bloom = graph.GetTexture(bloom);
                 if (original.IsValid()) draw.gaussianOriginal = graph.GetTexture(original);
                 if (!presentation_.Present(source, target, frame.request.quality, source.Desc().width, source.Desc().height,
@@ -441,6 +464,77 @@ private:
         draw.radius = FPostProcessFilterSettings::SafeRadius(radius);
         const auto h = AddPostPass(graph, frame, horizontal, input, {}, width, height, draw);
         return AddPostPass(graph, frame, vertical, h, output, width, height, draw, input);
+    }
+
+    FRDGTextureHandle AddEyeAdaptationPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr) {
+        const auto& request = frame.request;
+        const auto& pp = request.scene.postProcessSettings;
+        if (request.quality.depthView || pp.ExposureMethod != EExposureMethod::AutoHistogram) return {};
+        if (!dynamic_cast<FVulkanDevice*>(CurrentDevice())) {
+            static const bool warned = [] {
+                std::cerr << "[Renderer] AutoHistogram requires Vulkan; using Manual exposure on OpenGL.\n";
+                return true;
+            }();
+            (void)warned;
+            return {};
+        }
+
+        // One row of 16 RGBA texels per tile stores 64 bins.
+        const int groupsX = (request.internalWidth + 31) / 32;
+        const int groupsY = (request.internalHeight + 31) / 32;
+        FRHITextureDesc desc;
+        desc.width = groupsX * 16; desc.height = groupsY;
+        desc.format = ERHIPixelFormat::RGBA32F; desc.storage = true;
+        const auto bins = graph.CreateTexture(desc, "Histogram");
+        FRDGPassParameters histogram;
+        histogram.accesses.push_back({hdr, ERDGAccess::Read});
+        histogram.accesses.push_back({bins, ERDGAccess::ShaderWrite});
+        graph.AddPass("PostProcess.Histogram", &histogram, ERDGPassFlags::None,
+            [this, &graph, hdr, bins, groupsX, groupsY](FRHICommandList& commands) {
+                std::string error;
+                auto* shader = CurrentDevice()->GetOrCreateComputeShader("PostProcessHistogram", 0, error);
+                if (!shader || !commands.SetComputeShader(*shader)) throw std::runtime_error("Histogram shader: " + error);
+                commands.SetTexture(shader->TextureUnit("uScene"), *graph.GetTexture(hdr));
+                if (!commands.SetStorageImage("uHistogram", *graph.GetTexture(bins)) ||
+                    !commands.Dispatch(groupsX, groupsY, 1) || !commands.CheckError("Histogram", error))
+                    throw std::runtime_error("Histogram dispatch failed: " + error);
+            });
+
+        FRDGTextureHandle previous;
+        if (history_.texture && history_.worldId == request.scene.worldHistoryId &&
+            history_.width == request.internalWidth && history_.height == request.internalHeight &&
+            history_.outputWidth == request.target.Width() && history_.outputHeight == request.target.Height())
+            previous = graph.RegisterExternalTexture(history_.texture, "PreviousExposure", ERHIAccess::ShaderRead);
+        desc.width = desc.height = 1;
+        const auto eye = graph.CreateTexture(desc, "EyeAdaptation");
+        graph.QueueTextureExtraction(eye, &frame.nextExposure);
+        FRDGPassParameters adapt;
+        adapt.accesses.push_back({bins, ERDGAccess::Read});
+        if (previous.IsValid()) adapt.accesses.push_back({previous, ERDGAccess::Read});
+        adapt.accesses.push_back({eye, ERDGAccess::ShaderWrite});
+        graph.AddPass("PostProcess.EyeAdaptation", &adapt, ERDGPassFlags::None,
+            [this, &graph, &request, bins, previous, eye](FRHICommandList& commands) {
+                std::string error;
+                auto* shader = CurrentDevice()->GetOrCreateComputeShader("PostProcessEyeAdaptation", 0, error);
+                if (!shader || !commands.SetComputeShader(*shader)) throw std::runtime_error("Eye adaptation shader: " + error);
+                commands.SetTexture(shader->TextureUnit("uHistogram"), *graph.GetTexture(bins));
+                commands.SetTexture(shader->TextureUnit("uHistory"), *graph.GetTexture(previous.IsValid() ? previous : bins));
+                const auto& settings = request.scene.postProcessSettings;
+                const auto finite = [](float value, float fallback) { return std::isfinite(value) ? value : fallback; };
+                const float high = std::clamp(finite(settings.AutoExposureMaxEV, 16.f), -32.f, 32.f);
+                const float low = std::clamp(finite(settings.AutoExposureMinEV, -4.f), -32.f, high);
+                const float up = std::max(0.f, finite(settings.SpeedUp, 3.f));
+                const float down = std::max(0.f, finite(settings.SpeedDown, 1.f));
+                const float bias = settings.HasExposureBiasEV() ? settings.GetExposureBiasEV() : request.quality.exposureEV;
+                const float dt = previous.IsValid() ? static_cast<float>(request.scene.viewTimeSeconds - history_.time) : 0.f;
+                commands.SetUniform(shader->UniformLocation("uRangeSpeed"), glm::vec4(low, high, up, down));
+                commands.SetUniform(shader->UniformLocation("uFrame"), glm::vec3(std::max(0.f, finite(dt, 0.f)),
+                    std::clamp(finite(bias, 0.f), -16.f, 16.f), previous.IsValid() ? 1.f : 0.f));
+                if (!commands.SetStorageImage("uExposure", *graph.GetTexture(eye)) ||
+                    !commands.Dispatch(1, 1, 1) || !commands.CheckError("EyeAdaptation", error))
+                    throw std::runtime_error("Eye adaptation dispatch failed: " + error);
+            });
+        return eye;
     }
 
     enum class EBloomStage { Setup, Down, Up };
@@ -481,7 +575,7 @@ private:
         const float ev = pp.HasExposureBiasEV() ? pp.GetExposureBiasEV() : frame.request.quality.exposureEV;
         const float threshold = std::isfinite(pp.BloomThreshold) ? pp.BloomThreshold : 1.f;
         auto input = AddBloomPass(graph, "PostProcess.Bloom.Setup", EBloomStage::Setup, hdr, width, height,
-                                  std::exp2(ev), threshold);
+                                  frame.exposure.IsValid() ? -1.f : std::exp2(ev), threshold, frame.exposure);
         // UE Bloom1..4 sizes are diameters as percentages of each mip width.
         // Use the corresponding neutral tints divided by our four stages.
         struct FLevel {
@@ -518,6 +612,7 @@ private:
     void AddPostProcessingPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
                                  FRDGTextureHandle output) {
         const auto& request = frame.request;
+        frame.exposure = AddEyeAdaptationPasses(graph, frame, hdr);
         frame.bloom = AddBloomPasses(graph, frame, hdr);
         const auto& filters = request.scene.postProcessSettings.Filters;
         const size_t count = request.quality.depthView ? 0 : filters.size();

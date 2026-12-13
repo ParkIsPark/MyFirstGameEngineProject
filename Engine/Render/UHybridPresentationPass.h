@@ -21,6 +21,7 @@ struct FPostProcessDraw {
     unsigned kernel = 0;
     bool applyExposure = false;
     float weight = 1.0f, radius = 0.0f;
+    FRHITexture* eyeAdaptation = nullptr;
     FRHITexture* bloom = nullptr;
     FRHITexture* gaussianOriginal = nullptr;
 };

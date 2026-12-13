@@ -11,6 +11,7 @@ layout(push_constant) uniform FilterParams {
 #else
     float uBloomIntensity;
 #endif
+    int uAutoExposure;
 #if !LONG_LIST
     vec3 uPoints[6];
 #endif
@@ -18,6 +19,11 @@ layout(push_constant) uniform FilterParams {
 #if LONG_LIST
 layout(std140) uniform PointList { vec3 uPoints[768]; };
 #endif
+uniform sampler2D uEyeAdaptation;
+float exposureScale(float manualScale)
+{
+    return uAutoExposure != 0 ? texelFetch(uEyeAdaptation, ivec2(0), 0).x : manualScale;
+}
 // (Type, Weight, Params) in serialized order. The split is the ACES boundary.
 vec3 pointFilters(vec3 color, int first, int end)
 {
@@ -48,7 +54,7 @@ uniform sampler2D uHDRInput;
 #if KERNEL == 7
 void main()
 {
-    vec3 color = texelFetch(uHDRInput, ivec2(gl_FragCoord.xy), 0).rgb * uInputScale;
+    vec3 color = texelFetch(uHDRInput, ivec2(gl_FragCoord.xy), 0).rgb * exposureScale(uInputScale);
     oColor = vec4(pointFilters(color, 0, uSplit.x), 1.0);
 }
 #else
@@ -62,7 +68,7 @@ vec3 tap(vec2 uv)
 #if KERNEL == 2
     if (uFilter.z > 0.0) return c; // H already applied the prefix.
 #endif
-    return pointFilters(c * uInputScale, 0, uSplit.x);
+    return pointFilters(c * exposureScale(uInputScale), 0, uSplit.x);
 }
 vec3 kernel(vec2 uv, vec2 d, vec3 center)
 {
@@ -135,7 +141,7 @@ void main()
         oColor = vec4(filtered, 1.0);
         return;
     }
-    center = pointFilters(texture(uOriginal, uv).rgb * uInputScale, 0, uSplit.x);
+    center = pointFilters(texture(uOriginal, uv).rgb * exposureScale(uInputScale), 0, uSplit.x);
 #endif
     vec3 color = mix(center, filtered, uFilter.x);
     color = pointFilters(color, uSplit.x, uSplit.y);

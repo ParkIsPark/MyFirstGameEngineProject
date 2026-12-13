@@ -38,6 +38,8 @@ class UWorld
 public:
     UWorld();
     ~UWorld();
+    // Unlike an address, never reused by a replacement world.
+    const std::uint64_t RenderHistoryId;
     void Spawn(AActor* a);     // add an actor (UScene takes ownership / deletes it)
     bool Destroy(AActor* actor);
     // Borrowed for subsequent Play sessions; may only change outside Play.

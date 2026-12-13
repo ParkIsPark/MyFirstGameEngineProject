@@ -144,6 +144,8 @@ struct FPostProcessFilterShader {
     static constexpr unsigned Gaussian = 2, Points = 7, LongList = 8, InlineCount = 8, MaxCount = 1024;
     struct FParameters {
         FPresentShader::FParameters tonemap;
+        FRHITexture* uEyeAdaptation{};
+        int uAutoExposure{};
         FRHITexture* uBloom{};
         float uBloomIntensity{};
         FRHITexture* uOriginal{};

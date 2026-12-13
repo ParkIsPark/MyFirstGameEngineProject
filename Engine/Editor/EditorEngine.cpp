@@ -999,6 +999,19 @@ void EditorEngine::DrawRenderSettings()
                     overridden = true;
                 }
             };
+            int method = static_cast<int>(pp.ExposureMethod);
+            const char* methods[] = {"Manual", "Auto Histogram (Vulkan)"};
+            if (ImGui::Combo("Exposure Method", &method, methods, 2) && !playing_) {
+                PushUndo();
+                pp.ExposureMethod = static_cast<EExposureMethod>(method);
+                pp.bOverride_ExposureMethod = true;
+            }
+            if (pp.ExposureMethod == EExposureMethod::AutoHistogram) {
+                slider("Min EV", pp.AutoExposureMinEV, pp.bOverride_AutoExposureMinEV, -16.f, 24.f);
+                slider("Max EV", pp.AutoExposureMaxEV, pp.bOverride_AutoExposureMaxEV, -16.f, 24.f);
+                slider("Speed Up", pp.SpeedUp, pp.bOverride_SpeedUp, 0.f, 20.f);
+                slider("Speed Down", pp.SpeedDown, pp.bOverride_SpeedDown, 0.f, 20.f);
+            }
             slider("Bloom Intensity", pp.BloomIntensity, pp.bOverride_BloomIntensity, 0.f, 8.f);
             slider("Bloom Threshold", pp.BloomThreshold, pp.bOverride_BloomThreshold, -1.f, 16.f);
             slider("Bloom Size", pp.BloomSize, pp.bOverride_BloomSize, 0.f, 10.f);
