@@ -109,11 +109,10 @@ void ULandscapeComponent::SetHeight(int x,int z,float h) {
     auto old=ownedMesh_;
     std::shared_ptr<UMesh> replacement;
     if(detach) {
-        replacement=std::make_shared<UMesh>(); replacement->material=old->material; replacement->materials=old->materials;
-        replacement->vertices=old->vertices; replacement->indices=old->indices; replacement->triMaterial=old->triMaterial;
+        replacement=UMesh::CloneFinalizedGeometry(*old);
     }
     FlushRenderingCommands();
-    if(detach) { ownedMesh_=std::move(replacement); mesh=ownedMesh_.get(); ownedMesh_->FinalizeGeometryAfterFlush(); }
+    if(detach) { ownedMesh_=std::move(replacement); mesh=ownedMesh_.get(); }
     auto& vertices=ownedMesh_->vertices;
     const int x0=int(kx[x]*SamplesPerSpan), x1=int(kx[x+4]*SamplesPerSpan);
     const int z0=int(kz[z]*SamplesPerSpan), z1=int(kz[z+4]*SamplesPerSpan);

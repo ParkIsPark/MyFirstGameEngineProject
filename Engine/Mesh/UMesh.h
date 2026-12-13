@@ -83,6 +83,8 @@ public:
     // reference image pixel-for-pixel:
     //   vertices = (segH-2)*segW + 2     (default 32x16 -> 450)
     //   triangles = (segH-2)*(segW-1)*2  (default 32x16 -> 868)
+    // A new asset identity with copied finalized topology and no GPU/BVH state.
+    static std::unique_ptr<UMesh> CloneFinalizedGeometry(const UMesh& source);
     static UMesh* GenerateSphere(float radius, int segW = 32, int segH = 16);
     static UMesh* GenerateCube(const glm::vec3& halfExtents);
     static UMesh* GeneratePlane(const glm::vec2& size);

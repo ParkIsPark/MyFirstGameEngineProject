@@ -110,6 +110,17 @@ UMesh::~UMesh()
     if (IsRenderingThreadRunning() && !IsInRenderingThread()) FlushRenderingCommands();
 }
 
+std::unique_ptr<UMesh> UMesh::CloneFinalizedGeometry(const UMesh& source)
+{
+    if (!source.validGeometry_) throw std::logic_error("Cannot clone unfinalized geometry");
+    auto result=std::make_unique<UMesh>();
+    result->vertices=source.vertices; result->indices=source.indices;
+    result->material=source.material; result->materials=source.materials; result->triMaterial=source.triMaterial;
+    result->sections_=source.sections_; result->positionIds_=source.positionIds_;
+    result->validGeometry_=source.validGeometry_;
+    return result;
+}
+
 void UMesh::MarkGeometryDirty()
 {
     FlushRenderingCommands();

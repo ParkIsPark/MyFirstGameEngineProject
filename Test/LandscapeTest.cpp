@@ -145,12 +145,16 @@ int main() {
  UWorld world; auto* a=new AActor; auto* l=new ULandscapeComponent; l->SetHeight(2,2,3); a->SetMesh(l); world.Spawn(a); std::unique_ptr<UWorld> pie(editor.CopyWorld(world,true)); auto* pl=dynamic_cast<ULandscapeComponent*>(pie->GetScene().Actors[0]->mesh); check(pl && pl->mesh==l->mesh && pl->Heights==l->Heights,"PIE clone"); std::unique_ptr<UWorld> round(FWorldSerializer::Load(FWorldSerializer::Save(world))); auto* rl=dynamic_cast<ULandscapeComponent*>(round->GetScene().Actors[0]->mesh); check(rl && rl->Heights==l->Heights,"world factory roundtrip");
  check(FEditorDeletionTestAccess::BoundedSnapshots(),"64 undo snapshots share mesh during cube moves");
  auto start=std::chrono::steady_clock::now(); ULandscapeComponent large; large.SamplesPerSpan=99; large.Resize(64,64); auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(); std::printf("64x64 vertices=%zu build_ms=%lld vertex_bytes=%zu index_bytes=%zu\n",large.mesh->vertices.size(),(long long)ms,large.mesh->vertices.size()*sizeof(Vertex),large.mesh->indices.size()*sizeof(uint32_t)); check(large.mesh->vertices.size()==977u*977u && large.SamplesPerSpan==16,"max grid");
- { auto startPartial=std::chrono::steady_clock::now(); large.SetHeight(32,32,4.f); auto partialMs=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-startPartial).count();
+ { ULandscapeComponent shared(large); auto oldId=large.mesh->AssetId();
+   auto startPartial=std::chrono::steady_clock::now(); large.SetHeight(32,32,4.f); auto partialMs=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-startPartial).count();
+   check(large.mesh->AssetId()!=oldId && shared.mesh->AssetId()==oldId && shared.Heights[32*64+32]==0.f,"partial copy on write");
    check(large.LastUpdatedVertexCount()<=65u*65u,"partial support count");
    ULandscapeComponent reference(large); reference.Rebuild();
    check(large.mesh->vertices.size()==reference.mesh->vertices.size(),"partial vertex count");
    for(size_t i=0;i<large.mesh->vertices.size();++i) { const auto& a=large.mesh->vertices[i]; const auto& b=reference.mesh->vertices[i];
      if(std::memcmp(&a.position,&b.position,sizeof(a.position)) || std::memcmp(&a.normal,&b.normal,sizeof(a.normal)) || std::memcmp(&a.uv,&b.uv,sizeof(a.uv)) || std::memcmp(&a.displacementNormal,&b.displacementNormal,sizeof(a.displacementNormal)) || std::memcmp(&a.displacementUV,&b.displacementUV,sizeof(a.displacementUV)) || std::memcmp(&a.tangent,&b.tangent,sizeof(a.tangent))) { check(false,"partial matches full vertices"); break; } }
-   std::printf("partial drag vertices=%zu ms=%lld\n",large.LastUpdatedVertexCount(),(long long)partialMs); }
+   auto startNext=std::chrono::steady_clock::now(); large.SetHeight(32,32,5.f);
+   auto nextMs=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-startNext).count();
+   std::printf("partial drag vertices=%zu cow_ms=%lld next_ms=%lld\n",large.LastUpdatedVertexCount(),(long long)partialMs,(long long)nextMs); }
  std::printf("LandscapeTest failures=%d\n",failures); return failures?1:0;
 }
