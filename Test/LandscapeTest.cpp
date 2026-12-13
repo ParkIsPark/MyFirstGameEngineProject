@@ -65,11 +65,16 @@ struct FEditorDeletionTestAccess {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Terrain"; auto* landscape=new ULandscapeComponent; actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0;
    ACamera camera; camera.eye={3.5f,7.f,9.f}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
    glm::vec2 point; if(!EditorEngine::ProjectLandscapePoint(*landscape,camera,27,{10,20},{800,600},point) || point.x<10 || point.x>810 || point.y<20 || point.y>620) return false;
-   if(!editor.BeginLandscapeDrag(landscape,27,300,camera,600)) return false;
+   auto pending=std::make_shared<FViewportPickRequest>(); editor.viewportPick_=pending;
+   if(!editor.BeginLandscapeDrag(landscape,27,300,camera,600) || editor.viewportPick_) return false;
    editor.UpdateLandscapeDrag(290); const float moved=landscape->Heights[27];
-   if(moved<=0 || editor.undoStack_.size()!=1) return false;
+   const float distance=glm::length(glm::vec3(3,0,3)-camera.eye);
+   const float expected=20.f*distance*std::tan(glm::radians(camera.fov)*.5f)/600.f;
+   if(std::abs(moved-expected)>1.e-5f || editor.undoStack_.size()!=1) return false;
    editor.UpdateLandscapeDrag(280); if(editor.undoStack_.size()!=1 || landscape->Heights[27]<=moved) return false;
    editor.EndLandscapeDrag(true); if(landscape->Heights[27]!=0 || !editor.undoStack_.empty()) return false;
+   landscape->HeightScale=-1; landscape->Rebuild(); editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(290);
+   if(landscape->Heights[27]>=0) return false; editor.EndLandscapeDrag(true); landscape->HeightScale=1; landscape->Rebuild();
    editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(275); const float committed=landscape->Heights[27]; editor.EndLandscapeDrag(false);
    editor.Undo(); auto* u=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!u || u->Heights[27]!=0 || editor.redoStack_.size()!=1) return false;
    editor.BeginLandscapeDrag(u,27,300,camera,600); editor.UpdateLandscapeDrag(290); editor.EndLandscapeDrag(true);

@@ -1446,11 +1446,12 @@ bool EditorEngine::BeginLandscapeDrag(ULandscapeComponent* landscape, int point,
     int x=point%landscape->NumX,z=point/landscape->NumX;
     const glm::vec3 local(x*landscape->Spacing,landscape->Heights[point]*landscape->HeightScale,z*landscape->Spacing);
     const glm::vec3 world(landscape->GetWorldMatrix()*glm::vec4(local,1));
-    const float scale=glm::length(glm::vec3(landscape->GetWorldMatrix()*glm::vec4(0,landscape->HeightScale,0,0)));
+    const glm::vec3 heightAxis(landscape->GetWorldMatrix()*glm::vec4(0,landscape->HeightScale,0,0));
+    const float scale=glm::length(heightAxis);
     landscape->SelectedX=x; landscape->SelectedZ=z; CancelPendingPick();
     landscapeDrag_=landscape; landscapeDragX_=x; landscapeDragZ_=z;
     landscapeDragStartY_=mouseY; landscapeDragStartHeight_=landscape->Heights[point];
-    landscapeDragUnitsPerPixel_=scale<1.e-6f ? 0.f : 2.f*glm::length(world-camera.eye)*std::tan(glm::radians(camera.fov)*.5f)/(height*scale);
+    landscapeDragUnitsPerPixel_=scale<1.e-6f ? 0.f : (heightAxis.y<0.f ? -1.f : 1.f)*2.f*glm::length(world-camera.eye)*std::tan(glm::radians(camera.fov)*.5f)/(height*scale);
     landscapeDragUndo_=false; return true;
 }
 void EditorEngine::UpdateLandscapeDrag(float mouseY)
