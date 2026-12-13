@@ -1,12 +1,13 @@
 [CmdletBinding()]
-param([switch]$RecordVulkanReferences, [switch]$TessellationOnly, [switch]$GLTessellationOnly)
+param([switch]$RecordVulkanReferences, [switch]$TessellationOnly, [switch]$GLTessellationOnly,
+    [string[]]$TessellationDevices = @('NVIDIA', 'AMD'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
 function Invoke-TessellationSuite([string]$gpu) {
     $backend = if ($gpu -eq 'gl') { 'gl' } else { 'vulkan' }
-    $dir = '.superpowers/sdd/batch2-plan7'
+    $dir = Join-Path ([IO.Path]::GetTempPath()) 'renderer-tessellation-smoke'
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     $prefix = if ($gpu -eq 'gl') { "$dir/gl-auto" } else { "$dir/vulkan-$gpu" }
     $modes = @('original','off','plane','mip','sphere','cube','chart','obj','wall','point-phong')
@@ -29,9 +30,8 @@ function Invoke-TessellationSuite([string]$gpu) {
             $code = $LASTEXITCODE
         } finally { $ErrorActionPreference = $old }
         $log = Get-Content "$stem.log" -Raw
-        if ($mode -eq 'original' -and $code -eq 0 -and $log -match '(?m)^SKIP:') {
-            Write-Host "Tessellation $gpu SKIP (device unavailable)"
-            return
+        if ($log -match '(?m)^SKIP:') {
+            throw "Tessellation $gpu $mode skipped, see $stem.log"
         }
         if ($code -ne 0 -or $log -notmatch 'PASS validation=0' -or
             ($backend -eq 'vulkan' -and $log -notmatch 'validation layer enabled')) {
@@ -55,8 +55,7 @@ try {
     $env:VK_LAYER_VALIDATE_SYNC = '1'
     Invoke-TessellationSuite 'gl'
     if (!$GLTessellationOnly) {
-        Invoke-TessellationSuite 'NVIDIA'
-        Invoke-TessellationSuite 'AMD'
+        foreach ($device in $TessellationDevices) { Invoke-TessellationSuite $device }
     }
 } finally { $env:VK_LAYER_VALIDATE_SYNC = $previousSync }
 if ($GLTessellationOnly -or $TessellationOnly) { return }
