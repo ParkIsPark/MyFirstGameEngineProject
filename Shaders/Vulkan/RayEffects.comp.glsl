@@ -280,7 +280,13 @@ vec4 baseColorRoughness=textureLod(uBaseColorRoughness,uv,0.0);
 vec2 properties = textureLod(uMaterialProperties,uv,0.0).rg;
 LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,properties.x,
                                  baseColorRoughness.a,geometricNormal.a,shadingNormal.a,properties.y);
-uvec2 ids=textureLod(uIdentity,uv,0.0).rg;float ep=.0015+.001*length(p-uEye);vec3 org=p+gn*ep;
+uvec2 ids=textureLod(uIdentity,uv,0.0).rg;
+// Keep the geometric offset small at caster contacts. For hard visibility
+// the baked step can sit above the raster facet, even at a raised check.
+float ep=.0015+.001*length(p-uEye);
+float relief=max(pc.a-1.,0.);
+vec3 org=p+gn*(ep+.01*relief);
+float shadowEp=ep+.30*relief;
 if (uDoTranslucency != 0) {
     vec4 p1 = po(ids.y, 1);
     if (p1.z > 0.5) {
@@ -313,7 +319,7 @@ if (uDoShadows != 0) {
         vec3 contribution = df + ss;
         unshadowed += contribution;
         vec3 d = to / dst;
-        shadowed += contribution * lightVisibility(org, d, ep, dst, ids, fc, l);
+        shadowed += contribution * lightVisibility(org, d, shadowEp, dst, ids, fc, l);
     }
     for (int l = uPointLightCount; l < min(uLightCount, MAX_LIGHTS); ++l) {
         vec3 d = uLightPositions[l], df, ss;
@@ -325,7 +331,7 @@ if (uDoShadows != 0) {
             continue;
         }
         // Use the same unbounded interval as secondary scene rays.
-        shadowed += contribution * lightVisibility(org, d, ep, 1e20, ids, fc, l);
+        shadowed += contribution * lightVisibility(org, d, shadowEp, 1e20, ids, fc, l);
     }
     vec3 ratio = vec3(1);
     if (unshadowed.r != 0.) ratio.r = shadowed.r / max(unshadowed.r, 1e-5);

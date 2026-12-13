@@ -8371,6 +8371,8 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
     bool tessProbe=false, tessPoint=false;
+    bool bvhProbe=false, defaultMagnitude=false, moving=false, mirrorProbe=false;
+    int stress=0;
     bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false, normalMap=false, ormMap=false, lightRight=false, gouraud=false, flat=false, greenUpPlane=false, greenUpRay=false;
     int frames=1;
     for(int i=2;i<argc;++i) {
@@ -8382,6 +8384,12 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--diffuse-only") diffuseOnly=true;
         else if(arg=="--green-up-plane") greenUpPlane=true;
+        else if(arg=="--bvh-shadow") bvhProbe=true;
+        else if(arg=="--bvh-default") defaultMagnitude=true;
+        else if(arg=="--bvh-moving") moving=true;
+        else if(arg=="--bvh-mirror") mirrorProbe=true;
+        else if(arg=="--bvh-cap") stress=1;
+        else if(arg=="--bvh-stress") stress=2;
         else if(arg=="--ray-brute") UVulkanRayTracingBackend::bruteForceForTest=true;
         else if(arg=="--ray-no-bake") UVulkanRayTracingBackend::skipBakeForTest=true;
         else if(arg=="--tess-sun") tessProbe=true;
@@ -8410,6 +8418,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
                        config == "alpha-pbr-off" || config == "alpha-pbr-on";
     const bool sun = config == "sun-phong" || config == "sun-pbr";
     if (tessProbe && !sun) return 2;
+    if ((bvhProbe || moving || mirrorProbe || stress) && !tessProbe) return 2;
+    const float sceneScale = defaultMagnitude ? 4.f/.38f : 1.f;
     const bool grid = config == "pbr-off" || config == "pbr-on";
     if((!materialProbe && !grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
         std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr|specular|thin|glass-{clear,005,030,060}|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
@@ -8627,6 +8637,38 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 scene.pointLights = {{{-3,4,2}, glm::vec3(34.f)}};
             }
         }
+        if (stress) {
+            scene.meshes.clear();
+            scene.visibleMeshIndices.clear();
+            // 8 longitude sectors, 4 rings = 64 patches. The longest
+            // pole-to-ring UV edge reaches the level-64 limit.
+            sphere.reset(UMesh::GenerateSphere(.85f,9,6));
+            auto m = CheckerHeight(sphere->material,.1f);
+            for (int i=0; i<stress; ++i) {
+                m.displacementMagnitude += .01f;
+                add(sphere.get(),{i ? 1.1f : -1.1f,1,0},m,i+1);
+            }
+        }
+        if (mirrorProbe) {
+            auto& mirror = *scene.meshes[0].materialOverride;
+            mirror.metallic = 1.f;
+            mirror.roughness = .045f;
+            mirror.baseColor = glm::vec3(.92f);
+            scene.meshes[1].materialOverride->emissive = {.3f,.065f,.008f};
+        }
+        if (defaultMagnitude) {
+            // Scale the stage with the relief so the caster stays in frame.
+            scene.camera.eye *= sceneScale;
+            for (auto& item : scene.meshes) {
+                item.modelTransform = glm::scale(glm::mat4(1),glm::vec3(sceneScale))*item.modelTransform;
+                item.normalTransform = glm::mat3(1.f/sceneScale);
+                item.materialOverride->displacementMagnitude = 4.f;
+            }
+            for (auto& light : scene.pointLights) {
+                light.worldPosition = glm::vec3(-1.25f,2.5f,.75f)*sceneScale;
+                light.sourceIntensity *= sceneScale*sceneScale;
+            }
+        }
         if (hdr && grid) {
             const auto path = std::filesystem::u8path(output) / "fixture.hdr";
             if (!WriteGridHDRI(path)) throw std::runtime_error("could not write sphere grid HDRI");
@@ -8660,6 +8702,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             quality.shadowSoftness = 0.f;
             quality.shadowMapResolution = 512;
         }
+        if (stress || moving) quality.features.rayTracing = true;
         if (greenUpPlane) { quality.ambientStrength=0.f; quality.features.shadows=false; }
         if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
@@ -8709,10 +8752,29 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if (!result->ok) throw std::runtime_error(result->error.empty() ? "ray readback did not complete" : result->error);
                     return std::move(result->bytes);
                 };
+                auto report = [&](const FWorldRendererStats& r) {
+                    std::printf("[Ray BVH] device=%s blas=%zu triangles=%llu baked=%llu nodes=%llu depth=%llu/%llu "
+                        "bake_ms=%.3f build_ms=%.3f tlas_ms=%.3f upload_ms=%.3f upload_bytes=%llu resident_bytes=%llu "
+                        "uploads=%llu bakes=%llu reuses=%llu tlas=%llu\n",deviceName.c_str(),r.liveRayBLAS,
+                        r.rayResidentBLASTriangles,r.rayResidentBakedTriangles,r.rayResidentBLASNodes,
+                        r.rayMaximumBLASDepth,r.rayTLASDepth,r.rayDisplacementBakeMicroseconds/1000.,
+                        r.rayBLASBuildMicroseconds/1000.,r.rayTLASBuildMicroseconds/1000.,r.rayBLASUploadMicroseconds/1000.,
+                        r.rayBLASUploadBytes,r.rayResidentBLASBytes,r.rayBLASUploads,r.rayDisplacementBakes,
+                        r.rayBLASReuses,r.rayTLASBuilds);
+                };
+                std::uint64_t firstBytes=0;
                 std::vector<double> frameTimes, renderTimes;
                 for(int i=0;i<frames;++i) {
+                    if (moving) frame.scene.meshes[1].modelTransform[3].x += .002f;
                     const auto start = std::chrono::steady_clock::now();
                     render();
+                    if (moving) {
+                        auto r = renderer.Stats();
+                        if (!i) firstBytes = r.rayBLASUploadBytes;
+                        if (!firstBytes || firstBytes != r.rayBLASUploadBytes || r.rayBLASUploads != 1 ||
+                            r.rayDisplacementBakes != 2 || r.rayTLASBuilds != i+1)
+                            throw std::runtime_error("moving instance rebuilt geometry or skipped TLAS");
+                    }
                     if (i >= 5) {
                         frameTimes.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count());
                         renderTimes.push_back(renderer.Stats().renderThreadMs);
@@ -8725,8 +8787,15 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         frameTimes[frameTimes.size()/2], renderTimes[renderTimes.size()/2], frameTimes.size());
                 }
                 const auto stats=renderer.Stats();
+                report(stats);
+                if (stress && (stats.rayResidentBakedTriangles != stress*262144u ||
+                    stats.rayResidentBLASBytes > 100u*1024*1024))
+                    throw std::runtime_error("invalid stress budget");
                 auto* map = device->GlobalShaderMap();
                 if (!frame.features.rayTracing) {
+                    if (stats.rayResourceAllocations || stats.rayBufferUploadCalls || stats.rayTextureUploadCalls ||
+                        stats.rayDisplacementBakes || stats.rayBLASUploadBytes)
+                        throw std::runtime_error("ray work while disabled");
                     if (stats.rayFactoryCalls || stats.rayDispatches || !map ||
                         map->IsComputeCompiled("RayEffects", 0) || map->IsComputeCompiled("RayEffects", 1))
                         throw std::runtime_error("RT-off grid loaded ray shaders");
@@ -8760,7 +8829,111 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("green-up plane PNG write failed");
                     std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
                 }
-                if (tessProbe) {
+                if (bvhProbe || mirrorProbe) {
+                    const auto root = std::filesystem::u8path(output);
+                    auto save = [&](const char* file, const std::vector<uint8_t>& data) {
+                        if (!stbi_write_png((root/file).string().c_str(),320,240,4,data.data(),320*4))
+                            throw std::runtime_error("BVH capture write failed");
+                    };
+                    save("raster.png",pixels);
+                    frame.features.rayTracing = true;
+                    frame.features.rayTracedReflections = mirrorProbe;
+                    render();
+                    report(renderer.Stats());
+                    auto ray = read();
+                    save("ray.png",ray);
+                    std::vector<uint8_t> pair;
+                    for (int y=0; y<240; ++y)
+                        for (auto* data : {&pixels, &ray})
+                            pair.insert(pair.end(),data->begin()+y*1280,data->begin()+(y+1)*1280);
+                    if (!stbi_write_png((root/"pair.png").string().c_str(),640,240,4,pair.data(),640*4))
+                        throw std::runtime_error("BVH pair write failed");
+                    if (bvhProbe) {
+                        // Supersample both shadow paths equally so the per-view TES
+                        // can resolve checker steps at the caster silhouette.
+                        frame.quality.ssaa = 2;
+                        frame.quality.shadowMapResolution = 2048;
+                        // Isolate cast shadows. Measure receiver self-shadow separately.
+                        frame.scene.meshes[1].rasterVisible = false;
+                        frame.scene.visibleMeshIndices.resize(1);
+                        frame.scene.meshes[0].castShadow = false;
+                        render();
+                        const auto rt = read();
+                        save("ray-shadow.png",rt);
+                        frame.features.rayTracing = false;
+                        render();
+                        const auto raster = read();
+                        save("raster-shadow.png",raster);
+                        frame.scene.meshes.resize(1);
+                        frame.features.shadows = false;
+                        render();
+                        const auto lit = read();
+                        save("clear.png",lit);
+                        // Use the T1 receiver framing at either magnitude. The caster
+                        // and receiver had different original height ranges.
+                        const float receiverScale = defaultMagnitude ? 4.f/.19f : 1.f;
+                        if (defaultMagnitude) {
+                            frame.scene.camera.eye *= 2.f;
+                            auto& planeInstance = frame.scene.meshes[0];
+                            planeInstance.modelTransform = glm::scale(glm::mat4(1),glm::vec3(receiverScale));
+                            planeInstance.normalTransform = glm::mat3(1.f/receiverScale);
+                            for (auto& light : frame.scene.pointLights) {
+                                light.worldPosition = glm::vec3(-3,4,2)*receiverScale;
+                                light.sourceIntensity = glm::vec3(34.f*receiverScale*receiverScale);
+                            }
+                        }
+                        frame.quality.ssaa = 1;
+                        render();
+                        const auto receiverLit = read();
+                        save("receiver-clear.png",receiverLit);
+                        frame.features.shadows = frame.features.rayTracing = true;
+                        frame.scene.meshes[0].castShadow = true;
+                        render();
+                        const auto receiver = read();
+                        save("receiver.png",receiver);
+                        auto dark = [&](const auto& data,int p) { return data[p*4]+12 < lit[p*4]; };
+                        auto selfShadow = [&](int p) { return receiver[p*4]+12 < receiverLit[p*4]; };
+                        auto distant = [&](const auto& data,int x,int y) {
+                            for (int j=std::max(y-2,0); j<=std::min(y+2,239); ++j)
+                                for (int i=std::max(x-2,0); i<=std::min(x+2,319); ++i)
+                                    if (dark(data,320*j+i)) return false;
+                            return true;
+                        };
+                        int a=0,b=0,both=0,farA=0,farB=0,totalDark=0,samples=0,tops=0,isolated=0;
+                        const auto& cam = frame.scene.camera;
+                        for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+                            const int p=320*y+x;
+                            const bool u=dark(raster,p), v=dark(rt,p);
+                            a+=u; b+=v; both+=u && v;
+                            farA+=u && distant(rt,x,y);
+                            farB+=v && distant(raster,x,y);
+                            totalDark+=selfShadow(p);
+                            if (!x || !y || x==319 || y==239) continue;
+                            const auto d=cam.right*((x+.5f-160.f)*.104f/320.f)
+                                + cam.up*((119.5f-y)*.078f/240.f)-cam.backward*.1f;
+                            if (d.y>=0) continue;
+                            const float h=.5f*frame.scene.meshes[0].materialOverride->displacementMagnitude;
+                            const auto world=(cam.eye+d*((h-cam.eye.y)/d.y))/receiverScale;
+                            const auto cell=glm::vec2((world.x+2.5f)/5.f,(world.z+3.f)/6.f)*8.f;
+                            const auto local=glm::fract(cell);
+                            if (cell.x<0 || cell.y<0 || cell.x>=8 || cell.y>=8 ||
+                                !((int(cell.x)+int(cell.y))&1) || local.x<.2f || local.x>.8f ||
+                                local.y<.2f || local.y>.8f) continue;
+                            ++samples;
+                            if (!selfShadow(p)) continue;
+                            ++tops;
+                            if (!selfShadow(p-1) && !selfShadow(p+1) &&
+                                !selfShadow(p-320) && !selfShadow(p+320)) ++isolated;
+                        }
+                        const double iou=double(both)/std::max(1,a+b-both);
+                        std::printf("[Ray shadow] raster=%d ray=%d IoU=%.6f far=%d/%d samples=%d tops=%d isolated=%d dark=%d\n",
+                                    a,b,iou,farA,farB,samples,tops,isolated,totalDark);
+                        if (UVulkanRayTracingBackend::skipBakeForTest ? iou>=.95 :
+                            iou<.95 || farA*200>a || farB*200>b || samples<2000 || tops || isolated)
+                            throw std::runtime_error("BVH silhouette or acne check failed");
+                    }
+                }
+                if (tessProbe && !stress && !moving && !bvhProbe && !mirrorProbe) {
                     if (!stats.shadowDrawCalls) throw std::runtime_error("missing tessellated shadow pass");
                     const auto root = std::filesystem::u8path(output);
                     auto save = [&](const char* file, const std::vector<std::uint8_t>& image) {

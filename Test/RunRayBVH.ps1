@@ -35,7 +35,7 @@ try {
                     else { $options+='--frames=4' }
                     $sah=Capture-BVH $gpu $name $options
                     $ref=".superpowers/baseline-p0b/ray/vk-$gpu-$name/scene.bin"
-                    $changed=(Test-Path $ref) -and (Get-FileHash $ref).Hash -ne $sah
+                    $changed=(Get-FileHash -LiteralPath $ref -ErrorAction Stop).Hash -ne $sah
                     if ($changed -or $name -like 'deterministic-*-h0') {
                         $brute=Capture-BVH $gpu "$name-brute" ($options+'--ray-brute')
                         if ($sah -ne $brute) { throw "SAH and brute force differ on $gpu $name" }
@@ -44,6 +44,20 @@ try {
                 }
             }
         }
+        if ($ReferencesOnly) { continue }
+        foreach ($light in 'sun','point') {
+            foreach ($model in 'phong','pbr') {
+                $options=@("--config=sun-$model","--tess-$light",'--bvh-shadow')
+                $null=Capture-BVH $gpu "$light-$model" $options
+                $null=Capture-BVH $gpu "$light-$model-default" ($options+'--bvh-default')
+                $null=Capture-BVH $gpu "$light-$model-control" ($options+'--ray-no-bake')
+            }
+        }
+        $scene=@('--config=sun-pbr','--tess-sun')
+        foreach ($case in 'cap','stress','mirror') {
+            $null=Capture-BVH $gpu $case ($scene+"--bvh-$case")
+        }
+        $null=Capture-BVH $gpu 'moving' ($scene+@('--bvh-moving','--frames=100'))
     }
 } finally {
     $env:VK_LAYER_PATH=$layer
