@@ -8,6 +8,8 @@ float edgeWeight(ivec2 center,ivec2 samplePixel){
  uvec2 ci=texelFetch(uIdentity,center,0).rg,si=texelFetch(uIdentity,samplePixel,0).rg;
  if(ci.x==0u)return all(equal(center,samplePixel))?1.:0.;
  if(any(notEqual(ci,si)))return 0.;
+ // Keep the bypass marker local through both separable shadow passes.
+ if(uAtrous==0 && texelFetch(uInput,samplePixel,0).a<0.)return 0.;
  float cd=texelFetch(uDepth,center,0).r,sd=texelFetch(uDepth,samplePixel,0).r;
  if(abs(sd-cd)>max(.01,.02*abs(cd)))return 0.;
  vec3 cn=normalize(texelFetch(uGeometricNormal,center,0).xyz),sn=normalize(texelFetch(uGeometricNormal,samplePixel,0).xyz);

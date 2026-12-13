@@ -143,6 +143,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     }
     packed_.valid = true;
     packed_.diagnostic.clear();
+    packed_.warnings.clear();
+    std::unordered_set<std::uint64_t> rejected;
     std::unordered_set<std::uint64_t> validated;
     for (const FRenderMeshInstance& instance : scene.meshes)
     {
@@ -176,15 +178,29 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
                 " exceeds the exact 24-bit GL33 traversal-index range";
             return packed_;
         }
-        for (std::uint32_t index : mesh.indices)
-        {
-            if (index >= mesh.vertices.size())
+        // Check source geometry before displacement can consume a NaN. Cache
+        // the verdict by revision just like the BLAS, including failed meshes.
+        auto& checked = geometryChecks_[mesh.AssetId()];
+        if (!checked.initialized || checked.revision != mesh.GeometryRevision()) {
+            bool finite = true;
+            for (std::uint32_t index : mesh.indices)
             {
-                packed_.valid = false;
-                packed_.diagnostic = "Ray mesh " + std::to_string(mesh.AssetId()) +
-                    " contains an out of bounds vertex index";
-                return packed_;
+                if (index >= mesh.vertices.size())
+                {
+                    packed_.valid = false;
+                    packed_.diagnostic = "Ray mesh " + std::to_string(mesh.AssetId()) +
+                        " contains an out of bounds vertex index";
+                    return packed_;
+                }
+                const auto& position = mesh.vertices[index].position;
+                finite &= std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
             }
+            checked = {mesh.GeometryRevision(), true, finite};
+        }
+        if (!checked.finite) {
+            rejected.insert(mesh.AssetId());
+            packed_.warnings.push_back("Skipping ray mesh " + std::to_string(mesh.AssetId()) +
+                                       " with non-finite triangles");
         }
     }
     if (scene.meshes.size() > ExactFloatIntegerLimit)
@@ -194,7 +210,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
             "Ray scene exceeds the exact 24-bit GL33 instance-index range";
         return packed_;
     }
-    packed_.warnings.clear();
+    for (auto it = geometryChecks_.begin(); it != geometryChecks_.end();)
+        if (!validated.count(it->first)) it = geometryChecks_.erase(it); else ++it;
     bakes_.Begin();
     std::set<FBLASKey> used;
     std::vector<FBLASKey> orderedAssets, instanceKeys;
@@ -209,8 +226,9 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         // for a collapsed instance. Omit it from both packing and the TLAS.
         const float det = glm::determinant(glm::mat3(instance.modelTransform));
         if (!std::isfinite(det) || det == 0.f) continue;
-        validInstances.push_back(&instance);
         const std::uint64_t asset = instance.mesh->AssetId();
+        if (rejected.count(asset)) continue;
+        validInstances.push_back(&instance);
         const auto bakeStart = Clock::now();
         const auto* recipe = bakeDisplacement && backend_ == ERHIBackend::Vulkan
             ? bakes_.Resolve(instance) : nullptr;
@@ -253,9 +271,15 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         stats_.blasBuildMicroseconds += Elapsed(buildStart);
         if (bvh.triIndices.size() != size_t(count))
         {
-            packed_.valid = false;
-            packed_.diagnostic = "Ray mesh " + std::to_string(asset) + " has non-finite triangles";
-            return packed_;
+            // A bake can also overflow even when its source positions are finite.
+            rejected.insert(asset);
+            packed_.warnings.push_back("Skipping ray mesh " + std::to_string(asset) +
+                                       " with non-finite triangles");
+            validInstances.pop_back();
+            instanceKeys.pop_back();
+            orderedAssets.pop_back();
+            used.erase(key);
+            continue;
         }
         if (bvh.nodes.size() > ExactFloatIntegerLimit ||
             bvh.triIndices.size() > ExactFloatIntegerLimit)
@@ -713,6 +737,7 @@ void FRaySceneCache::Clear()
 {
     stats_.blasReleases += blas_.size();
     blas_.clear();
+    geometryChecks_.clear();
     packed_ = {};
     blasSetHash_ = 0;
     instanceHash_ = 0;

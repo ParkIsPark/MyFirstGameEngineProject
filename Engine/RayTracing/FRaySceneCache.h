@@ -112,6 +112,11 @@ private:
             return asset != other.asset ? asset < other.asset : bake < other.bake;
         }
     };
+    struct FGeometryCheck {
+        std::uint64_t revision = 0;
+        bool initialized = false, finite = false;
+    };
+    std::map<std::uint64_t, FGeometryCheck> geometryChecks_;
     std::map<FBLASKey, FBLAS> blas_;
     FDisplacementBake bakes_;
     FPackedRayScene packed_;

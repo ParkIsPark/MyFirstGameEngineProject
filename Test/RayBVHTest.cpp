@@ -238,6 +238,25 @@ void Degenerate()
     scene.meshes.push_back(Instance(*mesh,2));
     cache.Prepare(scene,true);
     Require(packed.valid && packed.instanceCount==1 && cache.Stats().displacementBakes==1,"valid neighbour");
+    std::unique_ptr<UMesh> bad(UMesh::GeneratePlane(vec2(1)));
+    scene.meshes.push_back(Instance(*bad,3));
+    scene.meshes.push_back(Instance(*bad,4));
+    cache.Prepare(scene,true);
+    Require(packed.instanceCount==3,"before corrupt revision");
+    auto& x=bad->vertices[bad->indices[1]].position.x;
+    const float saved=x;
+    x=nan;
+    bad->MarkGeometryDirty();
+    for (int i=0;i<2;++i) {
+        cache.Prepare(scene,true);
+        Require(packed.valid && packed.instanceCount==1 && cache.Stats().residentBLAS==1 &&
+                packed.warnings.size()==1 && packed.warnings[0].find("non-finite")!=std::string::npos,
+                "one warning per bad mesh, healthy neighbour still traced");
+    }
+    x=saved;
+    bad->MarkGeometryDirty();
+    cache.Prepare(scene,true);
+    Require(packed.valid && packed.instanceCount==3 && packed.warnings.empty(),"recovered geometry");
     for (const auto& t : packed.triangleTexels)
         for (int i=0; i<4; ++i) Require(std::isfinite(t[i]),"non-finite bake");
 }
