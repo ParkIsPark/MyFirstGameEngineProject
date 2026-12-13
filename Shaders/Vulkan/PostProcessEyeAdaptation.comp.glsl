@@ -41,11 +41,25 @@ void main()
     float ev = retained > 0.0 ? weightedLog / retained - log2(0.18) : uRangeSpeed.x;
     float target = clamp(ev, uRangeSpeed.x, uRangeSpeed.y);
     float adapted = target;
-    if (uFrame.z > 0.0) {
+    // A camera cut or a fixed EV bypasses adaptation. Otherwise changes
+    // to the range affect the target only, so the old EV can ease into it.
+    if (uFrame.z > 0.0 && uRangeSpeed.x < uRangeSpeed.y) {
         float old = texelFetch(uHistory, ivec2(0), 0).y;
-        float speed = target > old ? uRangeSpeed.z : uRangeSpeed.w;
-        float factor = 1.0 - exp2(-uFrame.x * speed);
-        adapted = clamp(mix(old, target, factor), uRangeSpeed.x, uRangeSpeed.y);
+        float delta = target - old;
+        float speed = delta > 0.0 ? uRangeSpeed.z : uRangeSpeed.w;
+        const float transition = 1.5;
+        if (abs(delta) > transition) {
+            adapted = old + sign(delta) * min(abs(delta), uFrame.x * speed);
+        } else if (speed > 0.0) {
+            // UE matches the linear slope at the transition using a 60 Hz step.
+            const float eps = 1.0 / 60.0;
+            float startTime = transition / max(speed, 0.001);
+            float stepFactor = 1.0 - exp2(-eps * speed);
+            float m = eps / (max(stepFactor, 1e-8) * startTime);
+            adapted = old + delta * (1.0 - exp2(-uFrame.x * speed)) * m;
+        } else {
+            adapted = old;
+        }
     }
     imageStore(uExposure, ivec2(0), vec4(exp2(uFrame.y - adapted), adapted, target, 1.0));
 }

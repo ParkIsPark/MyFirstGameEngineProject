@@ -1007,8 +1007,10 @@ void EditorEngine::DrawRenderSettings()
                 pp.bOverride_ExposureMethod = true;
             }
             if (pp.ExposureMethod == EExposureMethod::AutoHistogram) {
-                slider("Min EV", pp.AutoExposureMinEV, pp.bOverride_AutoExposureMinEV, -16.f, 24.f);
-                slider("Max EV", pp.AutoExposureMaxEV, pp.bOverride_AutoExposureMaxEV, -16.f, 24.f);
+                slider("Min EV", pp.AutoExposureMinEV, pp.bOverride_AutoExposureMinEV,
+                       -16.f, std::clamp(pp.AutoExposureMaxEV, -16.f, 24.f));
+                slider("Max EV", pp.AutoExposureMaxEV, pp.bOverride_AutoExposureMaxEV,
+                       std::clamp(pp.AutoExposureMinEV, -16.f, 24.f), 24.f);
                 slider("Speed Up", pp.SpeedUp, pp.bOverride_SpeedUp, 0.f, 20.f);
                 slider("Speed Down", pp.SpeedDown, pp.bOverride_SpeedDown, 0.f, 20.f);
             }

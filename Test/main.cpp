@@ -8615,16 +8615,24 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
             // Exact log-bin centers avoid approximating bucket interpolation in the CPU oracle.
             const float dark = std::exp2(-10.f + 15.f * (30.f/63.f)), brightScene = 1.f;
             if (vk) {
+                const auto advance = [](float old, float target, float speed) {
+                    const double delta = target - old;
+                    if (std::abs(delta) > 1.5)
+                        return old + std::clamp(target - old, -.25f * speed, .25f * speed);
+                    if (!speed) return old;
+                    const double m = (speed / 90.0) / (1.0 - std::exp2(-speed / 60.0));
+                    return static_cast<float>(old + delta * (1.0 - std::exp2(-.25 * speed)) * m);
+                };
                 float adapted = std::log2(dark/.18f);
                 checkExposure("exposure-0", dark, adapted);
                 for (int i = 1; i <= 8; ++i) {
                     const float target = std::log2(brightScene/.18f);
-                    adapted += (target-adapted) * (1.f - std::exp2(-.25f*pp.SpeedUp));
+                    adapted = advance(adapted, target, pp.SpeedUp);
                     checkExposure("exposure-" + std::to_string(i), brightScene, adapted);
                 }
-                for (int i = 1; i <= 8; ++i) {
+                for (int i = 1; i <= 12; ++i) {
                     const float target = std::log2(dark/.18f);
-                    adapted += (target-adapted) * (1.f - std::exp2(-.25f*pp.SpeedDown));
+                    adapted = advance(adapted, target, pp.SpeedDown);
                     checkExposure("down-" + std::to_string(i), dark, adapted);
                 }
                 checkExposure("resize", brightScene, std::log2(brightScene/.18f), 1, 1);
@@ -8633,6 +8641,13 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
                 checkExposure("new-world", brightScene, std::log2(brightScene/.18f));
                 pp.AutoExposureMinEV = 0.f;
                 pp.AutoExposureMaxEV = 1.f;
+                // New limits must not snap history into the new range.
+                const float transition = advance(std::log2(brightScene/.18f), 1.f, pp.SpeedDown);
+                checkExposure("range-change", brightScene, transition);
+                pp.SpeedDown = 0.f;
+                checkExposure("zero-speed", brightScene, transition);
+                pp.SpeedDown = 1.f;
+                ++scene.worldHistoryId;
                 checkExposure("max-clamp", brightScene, 1.f);
                 ++scene.worldHistoryId;
                 checkExposure("min-clamp", dark, 0.f);
