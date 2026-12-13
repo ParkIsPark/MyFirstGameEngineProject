@@ -131,11 +131,21 @@ struct FPresentShader {
     };
     DECLARE_GLOBAL_SHADER(FPresentShader)
 };
+struct FPostProcessBloomShader {
+    struct FParameters {
+        FRHITexture *uHDRInput{}, *uSecondary{};
+        glm::vec4 uBloomParams{};
+        int uStage{};
+    };
+    DECLARE_GLOBAL_SHADER(FPostProcessBloomShader)
+};
 struct FPostProcessFilterShader {
     // Permutation 0 is Tonemap with points. 1..6 follow BoxBlur..Emboss.
     static constexpr unsigned Gaussian = 2, Points = 7, LongList = 8, InlineCount = 8, MaxCount = 1024;
     struct FParameters {
         FPresentShader::FParameters tonemap;
+        FRHITexture* uBloom{};
+        float uBloomIntensity{};
         FRHITexture* uOriginal{};
         glm::vec4 uFilter{};
         glm::ivec2 uSplit{};

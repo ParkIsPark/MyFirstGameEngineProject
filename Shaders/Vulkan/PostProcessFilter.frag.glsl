@@ -8,6 +8,8 @@ layout(push_constant) uniform FilterParams {
     ivec2 uSplit;
 #if KERNEL != 0
     float uInputScale;
+#else
+    float uBloomIntensity;
 #endif
 #if !LONG_LIST
     vec3 uPoints[6];

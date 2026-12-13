@@ -136,12 +136,14 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         commands->EndRenderPass();
         return true;
     };
-    if (!filter || (!filter->kernel && !filter->before.end && !filter->after.end)) {
+    if (!filter || (!filter->bloom && !filter->kernel && !filter->before.end && !filter->after.end)) {
         if (!draw(shader,&params,FPresentShader::StaticType(),0)) return false;
     } else {
         using S = FPostProcessFilterShader;
         S::FParameters p;
         p.tonemap = params;
+        p.uBloom = filter->bloom ? filter->bloom : &hdrInput;
+        p.uBloomIntensity = filter->bloom ? settings->BloomIntensity : 0.f;
         p.uInputScale = std::exp2(params.uExposureEV);
         p.uOriginal = filter->gaussianOriginal ? filter->gaussianOriginal : &hdrInput;
         p.uFilter = glm::vec4(filter->weight,filter->radius,filter->gaussianOriginal ? 1.f : 0.f,encodeOutput ? 1.f : 0.f);

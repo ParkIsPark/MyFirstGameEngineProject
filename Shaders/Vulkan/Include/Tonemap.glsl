@@ -10,6 +10,9 @@ layout(std140) uniform FSParams {
 layout(location=0) in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 uniform sampler2D uHDRInput;
+#ifdef FILTERED_TONEMAP
+uniform sampler2D uBloom;
+#endif
 
 
 vec3 linearToSRGB(vec3 x)
@@ -45,6 +48,8 @@ void main()
         vec3 exposed = linearColor * exp2(uExposureEV);
 #ifdef FILTERED_TONEMAP
         exposed = pointFilters(exposed, 0, uSplit.x);
+        if (uBloomIntensity > 0.0)
+            exposed += texture(uBloom, vec2(vUV.x, 1.0-vUV.y)).rgb * uBloomIntensity;
 #endif
         if (uVignetteIntensity > 0.0) {
             vec2 size = vec2(textureSize(uHDRInput, 0));

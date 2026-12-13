@@ -426,6 +426,7 @@
     <None Include="Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="Shaders\Vulkan\Include\Tonemap.glsl" />
     <None Include="Shaders\Vulkan\PostProcessFilter.frag.glsl" />
+    <None Include="Shaders\Vulkan\PostProcessBloom.frag.glsl" />
     <None Include="Shaders\Vulkan\Reflection.frag.glsl" />
     <None Include="Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
     <None Include="Shaders\Vulkan\IntegrateBRDF.comp.glsl" />

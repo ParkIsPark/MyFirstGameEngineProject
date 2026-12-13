@@ -168,6 +168,7 @@ private:
         FRHICommandList* commands = nullptr;
         FRayEffectOutputs rayOutputs;
         FShadowParameters shadow;
+        FRDGTextureHandle bloom;
 
         FRHITexture* RayShadowMask() const {
             auto* mask = rayOutputs.shadowMaskResource;
@@ -410,13 +411,16 @@ private:
         }
         FRDGPassParameters parameters;
         parameters.accesses.push_back({input, ERDGAccess::Read});
+        const auto bloom = !draw.kernel && !copy ? frame.bloom : FRDGTextureHandle{};
+        if (bloom.IsValid()) parameters.accesses.push_back({bloom, ERDGAccess::Read});
         if (original.IsValid()) parameters.accesses.push_back({original, ERDGAccess::Read});
         parameters.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
         graph.AddPass(name, &parameters, ERDGPassFlags::NoCommandList,
-            [this, &frame, &graph, input, output, original, last, draw, copy]() mutable {
+            [this, &frame, &graph, input, output, original, bloom, last, draw, copy]() mutable {
                 auto& source = *graph.GetTexture(input);
                 auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(output), frame.generation);
                 auto& target = last ? frame.request.target : intermediate;
+                if (bloom.IsValid()) draw.bloom = graph.GetTexture(bloom);
                 if (original.IsValid()) draw.gaussianOriginal = graph.GetTexture(original);
                 if (!presentation_.Present(source, target, frame.request.quality, source.Desc().width, source.Desc().height,
                         &frame.diagnostic, &frame.request.scene.postProcessSettings, copy, last, &draw)) {
@@ -439,9 +443,82 @@ private:
         return AddPostPass(graph, frame, vertical, h, output, width, height, draw, input);
     }
 
+    enum class EBloomStage { Setup, Down, Up };
+    FRDGTextureHandle AddBloomPass(FRDGBuilder& graph, const char* name, EBloomStage stage,
+                                   FRDGTextureHandle input, int width, int height,
+                                   float z = 0, float w = 0, FRDGTextureHandle secondary = {}) {
+        FRHITextureDesc desc;
+        desc.width = width; desc.height = height;
+        desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
+        desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
+        const auto output = graph.CreateTexture(desc, name);
+        FRDGPassParameters pass;
+        pass.accesses.push_back({input, ERDGAccess::Read});
+        if (secondary.IsValid()) pass.accesses.push_back({secondary, ERDGAccess::Read});
+        pass.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
+        graph.AddPass(name, &pass, ERDGPassFlags::Raster,
+            [this, &graph, input, secondary, width, height, stage, z, w](FRHICommandList& commands) {
+                std::string error;
+                TShaderRef<FPostProcessBloomShader> shader(*CurrentDevice()->GlobalShaderMap(), 0, &error);
+                if (!shader) throw std::runtime_error("Bloom shader unavailable: " + error);
+                FPostProcessBloomShader::FParameters params;
+                params.uHDRInput = graph.GetTexture(input);
+                params.uSecondary = secondary.IsValid() ? graph.GetTexture(secondary) : params.uHDRInput;
+                params.uStage = static_cast<int>(stage);
+                params.uBloomParams = glm::vec4(1.f / width, 1.f / height, z, w);
+                commands.SetPipeline(shader.Pipeline());
+                commands.SetParameters(shader.Pipeline(), &params, shader.Layout());
+                commands.Draw(3);
+                if (!commands.CheckError("Bloom", error)) throw std::runtime_error(error);
+            });
+        return output;
+    }
+
+    FRDGTextureHandle AddBloomPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr) {
+        const auto& pp = frame.request.scene.postProcessSettings;
+        if (frame.request.quality.depthView || !std::isfinite(pp.BloomIntensity) || pp.BloomIntensity <= 0.f) return {};
+        int width = frame.request.internalWidth, height = frame.request.internalHeight;
+        const float ev = pp.HasExposureBiasEV() ? pp.GetExposureBiasEV() : frame.request.quality.exposureEV;
+        const float threshold = std::isfinite(pp.BloomThreshold) ? pp.BloomThreshold : 1.f;
+        auto input = AddBloomPass(graph, "PostProcess.Bloom.Setup", EBloomStage::Setup, hdr, width, height,
+                                  std::exp2(ev), threshold);
+        // UE Bloom1..4 sizes are diameters as percentages of each mip width.
+        // Use the corresponding neutral tints divided by our four stages.
+        struct FLevel {
+            float size, tint;
+            const char *down, *horizontal, *vertical, *up;
+        };
+        static constexpr FLevel levels[] = {
+            {0.3f, .3465f, "PostProcess.Bloom.Down2", "PostProcess.Bloom.Blur2.H", "PostProcess.Bloom.Blur2.V", "PostProcess.Bloom.Up2"},
+            {1.f, .138f, "PostProcess.Bloom.Down4", "PostProcess.Bloom.Blur4.H", "PostProcess.Bloom.Blur4.V", "PostProcess.Bloom.Up4"},
+            {2.f, .1176f, "PostProcess.Bloom.Down8", "PostProcess.Bloom.Blur8.H", "PostProcess.Bloom.Blur8.V", "PostProcess.Bloom.Up8"},
+            {10.f, .066f, "PostProcess.Bloom.Down16", "PostProcess.Bloom.Blur16.H", "PostProcess.Bloom.Blur16.V", nullptr}
+        };
+        struct FMip { FRDGTextureHandle input; int width, height; };
+        FMip mips[4];
+        for (int i = 0; i < 4; ++i) {
+            width = (width + 1) / 2;
+            height = (height + 1) / 2;
+            input = AddBloomPass(graph, levels[i].down, EBloomStage::Down, input, width, height);
+            mips[i] = {input, width, height};
+        }
+        FRDGTextureHandle sum;
+        for (int i = 3; i >= 0; --i) {
+            const auto& level = levels[i];
+            const auto& mip = mips[i];
+            const float radius = mip.width * level.size * .005f * pp.BloomSize;
+            auto blur = AddGaussianBlurPasses(graph, frame, mip.input, mip.width, mip.height, radius,
+                                              level.horizontal, level.vertical);
+            sum = !sum.IsValid() ? blur : AddBloomPass(graph, level.up, EBloomStage::Up, blur, mip.width,
+                mip.height, level.tint * .25f, i == 2 ? levels[3].tint * .25f : 1.f, sum);
+        }
+        return sum;
+    }
+
     void AddPostProcessingPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
                                  FRDGTextureHandle output) {
         const auto& request = frame.request;
+        frame.bloom = AddBloomPasses(graph, frame, hdr);
         const auto& filters = request.scene.postProcessSettings.Filters;
         const size_t count = request.quality.depthView ? 0 : filters.size();
         using Location = EPostProcessLocation;

@@ -7,6 +7,9 @@ inline const char* Fragment(bool tonemap) {
     static const std::string common = R"GLSL(#version 330 core
 #define KERNEL (BIT0 + 2 * BIT1 + 4 * BIT2)
 uniform ivec2 uSplit;
+#if KERNEL == 0
+uniform float uBloomIntensity;
+#endif
 #if LONG_LIST
 layout(std140) uniform PointList { vec3 uPoints[768]; };
 #else

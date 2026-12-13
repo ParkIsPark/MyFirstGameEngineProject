@@ -28,6 +28,17 @@ function Capture([string]$backend, [string]$scene, [int]$thread, [bool]$copy, [s
 try {
     $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
     foreach ($backend in @('gl', 'vulkan')) {
+        $effectLog = Join-Path $evidence "$backend-effects.log"
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            & .\bin\Test.exe "--rhi=$backend" --rhi-final-compare --scene=1 --thread=1 "--output-dir=$evidence/$backend-effects" --post-variant=effects *> $effectLog
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $saved }
+        $log = Get-Content -LiteralPath $effectLog -Raw
+        if ($code -ne 0 -or $log -notmatch '\[PostProcess effects\] PASS') { throw "Effect checks failed: $effectLog" }
+        $off = [regex]::Match($log,'(?s)\[Effect\] bloom-off(.*?)\[Effect PASS\] bloom-off').Groups[1].Value
+        if ($off -notmatch 'PostProcess.Tonemap live' -or $off -match 'PostProcess\.(Bloom|Histogram|EyeAdaptation|FXAA)' -or
+            $log -notmatch 'PostProcess.Bloom.Up2 live') { throw "Unexpected effects graph: $effectLog" }
         $kernelLog = Join-Path $evidence "$backend-kernels.log"
         $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         try {

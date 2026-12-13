@@ -150,6 +150,11 @@
       ]
     },
     {
+      "name": "PostProcessBloom",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "PostProcessFilter",
       "stageSources": { "vert": "Present" },
       "permutations": [

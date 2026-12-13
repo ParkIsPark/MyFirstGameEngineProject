@@ -987,6 +987,23 @@ void EditorEngine::DrawRenderSettings()
             }
             changed |= ImGui::SliderFloat("Anisotropy", &rs.anisotropy, 1.0f, 16.0f, "%.0fx");
         }
+        if (editorWorld_ && ImGui::CollapsingHeader("World Post Processing")) {
+            auto& pp = editorWorld_->PostProcessSettings;
+            ImGui::BeginDisabled(playing_);
+            const auto slider = [&](const char* label, float& value, bool& overridden, float lo, float hi) {
+                float next = value;
+                const bool edited = ImGui::SliderFloat(label, &next, lo, hi);
+                if (ImGui::IsItemActivated() && !playing_) PushUndo();
+                if (edited && !playing_) {
+                    value = std::clamp(next, lo, hi);
+                    overridden = true;
+                }
+            };
+            slider("Bloom Intensity", pp.BloomIntensity, pp.bOverride_BloomIntensity, 0.f, 8.f);
+            slider("Bloom Threshold", pp.BloomThreshold, pp.bOverride_BloomThreshold, -1.f, 16.f);
+            slider("Bloom Size", pp.BloomSize, pp.bOverride_BloomSize, 0.f, 10.f);
+            ImGui::EndDisabled();
+        }
         if (editorWorld_ && ImGui::CollapsingHeader("World Filters")) {
             auto& pp = editorWorld_->PostProcessSettings;
             auto& filters = pp.Filters;

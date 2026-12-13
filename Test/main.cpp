@@ -8509,6 +8509,79 @@ static Image Reference(const Image& source, const Filter& f) {
     return result;
 }
 
+// Exercise the production graph and inspect only the final LDR target.
+// Synthetic linear HDR keeps emitter radiance and metering deterministic.
+static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
+    std::string error;
+    std::filesystem::create_directories(folder);
+    SubmitRenderingCommand("PostProcessEffects", [&] {
+        try {
+            auto* vk = app.VulkanDevice();
+            auto gl = vk ? nullptr : CreateRHIDevice(ERHIBackend::OpenGL, app.ContextGeneration(), error);
+            FRHIDevice* device = vk ? static_cast<FRHIDevice*>(vk) : gl.get();
+            if (!device) throw std::runtime_error("Missing effects device");
+            FSceneRenderer renderer(*device);
+            renderer.Init();
+            FRenderScene scene;
+            auto& pp = scene.postProcessSettings;
+            const auto render = [&](const std::string& name, int width, int height, const auto& pixel, bool copy = false) {
+                std::vector<glm::vec4> upload(width * height);
+                for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x)
+                    upload[(vk ? y : height - 1 - y) * width + x] = glm::vec4(pixel(x,y), 1.f);
+                FRHITextureDesc desc;
+                desc.width = width; desc.height = height; desc.renderTarget = true;
+                auto target = device->CreateTexture(desc);
+                desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = false;
+                desc.initialData = upload.data(); desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
+                auto input = device->CreateTexture(desc);
+                if (!input || !target) throw std::runtime_error("Effect texture creation failed");
+                FRenderQuality quality;
+                quality.features.rayTracing = false;
+                std::cerr << "[Effect] " << name << '\n';
+                if (vk && !vk->BeginFrame()) throw std::runtime_error("Effect frame unavailable");
+                const bool ok = renderer.RenderFinalForComparison(scene, *target, quality, error, copy, input.get());
+                if (vk) { vk->PresentRendered(); vk->WaitIdle(); }
+                if (!ok) throw std::runtime_error(error);
+                FRHIReadbackResult pixels;
+                device->ReadbackTexture(*target, [&](FRHIReadbackResult&& r){ pixels = std::move(r); });
+                device->FlushReadbacks();
+                if (!pixels.ok || pixels.bytes.size() != width * height * 4) throw std::runtime_error("Effect readback failed");
+                if (!stbi_write_png((folder / (name + ".png")).string().c_str(), width, height, 4, pixels.bytes.data(), width*4))
+                    throw std::runtime_error("Effect capture failed");
+                std::cerr << "[Effect PASS] " << name << '\n';
+                return pixels.bytes;
+            };
+            const auto emitter = [](float radiance) {
+                return [=](int x, int y) {
+                    const int dx = x - 128, dy = y - 80;
+                    return glm::vec3(dx*dx + dy*dy <= 100 ? radiance : 0.f);
+                };
+            };
+            const auto off = render("bloom-off", 257, 161, emitter(8.f));
+            pp.BloomIntensity = 2.f;
+            pp.BloomSize = 8.f;
+            const auto on = render("bloom-on", 257, 161, emitter(8.f));
+            int previous = 256;
+            for (int r : {12, 16, 24, 40, 64}) {
+                const int index = (80*257 + 128 + r)*4;
+                std::cerr << "Bloom r=" << r << " value=" << int(on[index]) << '\n';
+                if (off[index] || on[index] >= previous) throw std::runtime_error("Bloom radial profile");
+                previous = on[index];
+            }
+            const auto bright = render("bloom-1.2", 257, 161, emitter(1.2f));
+            const auto dim = render("bloom-0.3", 257, 161, emitter(.3f));
+            pp.SetExposureBiasEV(2.f);
+            const auto boosted = render("bloom-boost", 257, 161, emitter(.3f));
+            const int halo = (80*257 + 140)*4;
+            if (bright != boosted || !bright[halo] || dim[halo]) throw std::runtime_error("Bloom threshold exposure");
+            render("bloom-tiny", 1, 1, emitter(1.f));
+            renderer.Shutdown();
+        } catch (const std::exception& e) { error = e.what(); }
+    });
+    FlushRenderingCommands();
+    if (!error.empty()) throw std::runtime_error(error);
+}
+
 static void Run(FVulkanSmokeApp& app) {
     std::string error;
     SubmitRenderingCommand("PostProcessKernels",[&] {
@@ -8658,6 +8731,13 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     try {
         if (loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
         if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
+        if (postVariant == "effects") {
+            PostProcessTest::Effects(app, std::filesystem::u8path(output));
+            loop.Exit(); started=false;
+            if (app.VulkanValidationMessageCount()) throw std::runtime_error("effect validation messages");
+            std::printf("[PostProcess effects] PASS\n");
+            return 0;
+        }
         if (postVariant == "kernels") {
             PostProcessTest::Run(app);
             loop.Exit(); started=false;

@@ -16,6 +16,9 @@ inline constexpr const char* PresentationFragment = R"GLSL(#version 330 core
 in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 uniform sampler2D uHDRInput;
+#ifdef FILTERED_TONEMAP
+uniform sampler2D uBloom;
+#endif
 uniform float uExposureEV;
 uniform bool uDepthView;
 uniform bool uCopyOnly, uEncodeOutput;
@@ -53,6 +56,8 @@ void main()
         vec3 exposed = linearColor * exp2(uExposureEV);
 #ifdef FILTERED_TONEMAP
         exposed = pointFilters(exposed, 0, uSplit.x);
+        if (uBloomIntensity > 0.0)
+            exposed += texture(uBloom, vUV).rgb * uBloomIntensity;
 #endif
         if (uVignetteIntensity > 0.0) {
             vec2 size = vec2(textureSize(uHDRInput, 0));
@@ -75,6 +80,28 @@ void main()
 #endif
     }
     oColor = vec4((uEncodeOutput) ? linearToSRGB(mapped) : mapped, 1.0);
+}
+)GLSL";
+inline constexpr const char* BloomFragment = R"GLSL(#version 330 core
+uniform vec4 uBloomParams;
+uniform int uStage;
+uniform sampler2D uHDRInput, uSecondary;
+layout(location=0) out vec4 oColor;
+void main()
+{
+    vec2 uv = gl_FragCoord.xy * uBloomParams.xy;
+    vec3 c = texture(uHDRInput, uv).rgb;
+    if (uStage == 0) {
+        // Threshold in the same exposed linear space as Tonemap.
+        c *= uBloomParams.z;
+        float luminance = dot(c, vec3(0.2126390059, 0.7151686788, 0.0721923154));
+        if (uBloomParams.w > -1.0)
+            c *= clamp((luminance - uBloomParams.w) * 0.5, 0.0, 1.0);
+    } else if (uStage == 2) {
+        c = c * uBloomParams.z + texture(uSecondary, uv).rgb * uBloomParams.w;
+    }
+    // Stage 1 uses UE's bilinear downsample at the output pixel center.
+    oColor = vec4(c, 1.0);
 }
 )GLSL";
 } // namespace HybridPresentationShaders

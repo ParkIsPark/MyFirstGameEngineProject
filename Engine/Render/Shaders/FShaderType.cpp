@@ -29,6 +29,8 @@ void EnsureBuiltinShaderTypes() {
     (void)editorGridRegistered;
     static const bool filtersRegistered = (RegisterLazyGlobalShader(&FPostProcessFilterShader::StaticType()), true);
     (void)filtersRegistered;
+    static const bool bloomRegistered = (RegisterLazyGlobalShader(&FPostProcessBloomShader::StaticType()), true);
+    (void)bloomRegistered;
 }
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}}; return v; }
 static std::vector<ERHIPixelFormat> GBufferFormats()
@@ -89,6 +91,24 @@ std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameter
 }; }
 IMPLEMENT_GLOBAL_SHADER(FPresentShader, HybridPresentationShaders, Graphics)
 
+FRHIGraphicsPipelineDesc FPostProcessBloomShader::Description() {
+    auto d = FPresentShader::Description();
+    d.shaderName = "PostProcessBloom";
+    d.fragmentSource = HybridPresentationShaders::BloomFragment;
+    d.colorFormats = {ERHIPixelFormat::RGBA32F};
+    return d;
+}
+std::vector<FShaderParameterField> FPostProcessBloomShader::Fields() {
+    using P = FParameters;
+    return {
+        {"uHDRInput", offsetof(P,uHDRInput), EShaderParameterType::Texture},
+        {"uSecondary", offsetof(P,uSecondary), EShaderParameterType::Texture},
+        {"uStage", offsetof(P,uStage), EShaderParameterType::Int},
+        {"uBloomParams", offsetof(P,uBloomParams), EShaderParameterType::Vec4}
+    };
+}
+IMPLEMENT_GLOBAL_SHADER(FPostProcessBloomShader, HybridPresentationShaders, Graphics)
+
 FRHIGraphicsPipelineDesc FPostProcessFilterShader::Description() {
     auto d = FPresentShader::Description();
     d.shaderName = "PostProcessFilter";
@@ -106,8 +126,11 @@ std::vector<FShaderParameterField> TShaderPermutationDomain<FPostProcessFilterSh
     static_assert(offsetof(P,tonemap) == 0, "Tonemap fields share the Present layout");
     const auto kernel = id & 7;
     std::vector<FShaderParameterField> fields;
-    if (!kernel) fields = FPresentShader::Fields();
-    else {
+    if (!kernel) {
+        fields = FPresentShader::Fields();
+        fields.push_back({"uBloom",offsetof(P,uBloom),EShaderParameterType::Texture});
+        fields.push_back({"uBloomIntensity",offsetof(P,uBloomIntensity),EShaderParameterType::Float});
+    } else {
         fields.push_back({"uHDRInput",offsetof(FPresentShader::FParameters,uHDRInput),EShaderParameterType::Texture});
         fields.push_back({"uInputScale",offsetof(P,uInputScale),EShaderParameterType::Float});
         if (kernel != S::Points)

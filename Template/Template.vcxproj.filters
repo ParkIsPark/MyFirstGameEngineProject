@@ -411,6 +411,7 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Tonemap.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessFilter.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessBloom.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Reflection.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
