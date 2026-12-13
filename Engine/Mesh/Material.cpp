@@ -89,6 +89,9 @@ void Material::Serialize(FArchive& ar)
     if (ar.IsLoading() && !ar.HasField("rayTracedGlass"))
         rayTracedGlass = blendMode == EMaterialBlendMode::Translucent && ar.HasField("refraction");
     ar.Field("rayTracedGlass", rayTracedGlass);
+    // Pre-Specular files stored generic roughness even though glass was always smooth.
+    if (ar.IsLoading() && rayTracedGlass && !ar.HasField("specular"))
+        roughness = 0.045f;
     ar.Field("opacity", opacity);
     ar.Field("refraction", refraction);
     ar.Color("transmittanceColor", transmittanceColor);

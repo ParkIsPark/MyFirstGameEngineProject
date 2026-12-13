@@ -65,6 +65,20 @@ int main()
         FLoadArchive zero("ks = 0 0 0\n"); m.Serialize(zero);
         ck("PBR", "explicit zero ks", m.specular == 0.0f);
     }
+    {
+        Material glass;
+        FLoadArchive implicit("blendMode = Translucent\nrefraction = 1.52\nroughness = 0.5\n");
+        glass.Serialize(implicit);
+        ck("PBR", "implicit legacy glass stays smooth", glass.rayTracedGlass && glass.roughness == 0.045f);
+        FLoadArchive explicitGlass("rayTracedGlass = 1\nroughness = 0.6\n");
+        glass.Serialize(explicitGlass);
+        ck("PBR", "pre-Specular glass stays smooth", glass.rayTracedGlass && glass.roughness == 0.045f);
+        glass.roughness = 0.6f;
+        FSaveArchive save; glass.Serialize(save);
+        FLoadArchive reload(save.str());
+        Material frosted; frosted.Serialize(reload);
+        ck("PBR", "frosted glass roundtrip", frosted.rayTracedGlass && frosted.roughness == 0.6f);
+    }
     // T2: USceneComponent round-trip (name + transform)
     {
         USceneComponent a;

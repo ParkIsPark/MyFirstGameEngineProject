@@ -31,6 +31,7 @@ int main()
     edited.baseColor = {0.2f, 0.4f, 0.8f};
     edited.blendMode = EMaterialBlendMode::Translucent;
     edited.opacity = -2.0f;
+    edited.roughness = 0.67f;
     const std::uint64_t priorRevision = component->materialOverride.RuntimeRevision();
     std::string undoState;
     int undoSnapshots = 0;
@@ -63,6 +64,16 @@ int main()
     assert(redoneComponent->materialOverride.blendMode == EMaterialBlendMode::Translucent);
     assert(redoneComponent->materialOverride.opacity == 0.0f);
     assert(sharedMesh->material.baseColor == sharedColor);
+
+    auto glass = MakeEditorMaterialDraft(component->materialOverride);
+    glass.SetRayTracedGlass(true);
+    CommitEditorComponentMaterialEdit(*component, glass, false, [&] {
+        undoState = FWorldSerializer::Save(world);
+    });
+    assert(component->materialOverride.rayTracedGlass && component->materialOverride.roughness == 0.045f);
+    std::unique_ptr<UWorld> beforeGlass(FWorldSerializer::Load(undoState));
+    const auto& previous = beforeGlass->GetScene().Actors.front()->mesh->materialOverride;
+    assert(!previous.rayTracedGlass && previous.roughness == edited.roughness);
 
     // A failed pre-change snapshot leaves both the override flag and value intact.
     FEditorMaterialDraft rejected = MakeEditorMaterialDraft(component->materialOverride);

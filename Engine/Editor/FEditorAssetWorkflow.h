@@ -98,6 +98,12 @@ struct FEditorMaterialDraft
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
     bool twoSided = false;
+
+    void SetRayTracedGlass(bool enabled)
+    {
+        if (enabled && !rayTracedGlass) roughness = 0.045f;
+        rayTracedGlass = enabled;
+    }
 };
 
 FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source);

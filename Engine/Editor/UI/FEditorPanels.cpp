@@ -603,7 +603,12 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     ImGui::BeginDisabled(edited.blendMode != EMaterialBlendMode::Translucent);
     if (MatchesDetail("Opacity")) track(ImGui::SliderFloat("Opacity", &edited.opacity, 0.0f, 1.0f));
     if (edited.blendMode == EMaterialBlendMode::Translucent && MatchesDetail("Ray Traced Glass"))
-        track(ImGui::Checkbox("Ray Traced Glass", &edited.rayTracedGlass));
+    {
+        bool enabled = edited.rayTracedGlass;
+        const bool changed = ImGui::Checkbox("Ray Traced Glass", &enabled);
+        if (changed) edited.SetRayTracedGlass(enabled);
+        track(changed);
+    }
     ImGui::BeginDisabled(!edited.rayTracedGlass);
     if (MatchesDetail("Refraction")) track(ImGui::DragFloat("Refraction", &edited.refraction, 0.01f, 1.0f, 2.42f, "%.2f"));
     if (MatchesDetail("Transmittance Color")) track(ImGui::ColorEdit3("Transmittance Color", &edited.transmittanceColor.x));

@@ -150,6 +150,7 @@ C15 공부 중 사용자 "ㅇㅇ 그렇게 하자"로 넣는다. 강의는 불�
 
 - **알파 반투명(래스터, 계획 7 T4 패스):** 반투명 FS도 `ShadingModels.glsl`과 `SHADING_PBR` 퍼뮤테이션을 그대로 쓴다. 디퓨즈에만 opacity를 곱하고 스페큘러는 깎지 않는다(언리얼 Thin Translucent 셰이딩 모델 방식(`BasePassPixelShader.usf` AccumulateThinTranslucentModel, dual-source 블렌딩)을 dual-source 없이 premultiplied alpha로 근사, 블렌드 src = One, dst = OneMinusSrcAlpha. 언리얼 기본 Translucent는 SrcAlpha라 스페큘러도 깎인다). 비스듬할수록 진하게 `opacity' = mix(opacity, 1, F)`, F는 Schlick(F0). Phong 모드도 같은 규칙(디퓨즈만 opacity, 하이라이트는 그대로).
 - **RT 유리:** 입력은 지금처럼 굴절률 η(`refraction`, 기본 1.52)이고 `F0 = ((η−1)/(η+1))²`(p.19)로 표면 Schlick과 굴절 Fresnel이 같은 값을 쓴다. 유리는 Metallic 0 고정, 색은 `transmittanceColor`(Beer 흡수) 그대로.
+- **유리 기본값:** `specular` 키가 없는 기존 RT 유리를 불러오거나 Details에서 Ray Traced Glass를 켜면 Roughness를 0.045로 설정한다. 실행 취소 시 이전 값으로 돌아간다.
 - **간유리(frosted glass):** 굴절 광선을 보낼 때 그 방향을 GGX 분포 D(p.13)로 샘플링한다. 구현은 Roughness로 GGX 미세면 법선 m을 중요도 샘플링하고 m 기준으로 `refract`(반사도 같은 m 기준). Roughness가 하한(0.045) 근처면 지금의 매끈한 유리와 같다.
 - **유리 표면 직접광 하이라이트:** 점광원·방향광 하이라이트도 불투명과 같은 `CookTorranceBxDF`로 계산한다.
 - 바이트 비교: 기본값(η 1.52, Roughness 최소)의 RT 유리 기준 이미지는 F0 계산이 바뀌므로 다시 찍을 수 있다. 바뀐 경우 차이를 보고하고, 알파 반투명이 없는 장면은 그대로여야 한다.

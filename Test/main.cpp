@@ -81,6 +81,7 @@
 #include "FRayReconstructionShaders.h"
 #include "UGPUMeshCache.h"
 #include "FWorldSerializer.h"
+#include "FArchive.h"
 #include "URenderer.h"
 #include "URasterLightingPass.h"
 #include "UHybridPresentationPass.h"
@@ -8608,7 +8609,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 m.rayTracedGlass = glassProbe;
                 m.baseColor = {.08f,.55f,.75f}; m.transmittanceColor = {.85f,.96f,1.f};
                 m.opacity = glassProbe ? 0.f : .18f;
-                m.roughness = config == "glass-clear" ? .045f : config == "glass-005" ? .05f :
+                if (config == "glass-clear") {
+                    Material legacy;
+                    FLoadArchive load("blendMode = Translucent\nrayTracedGlass = 1\nroughness = 0.5\nopacity = 0\n");
+                    legacy.Serialize(load);
+                    m.rayTracedGlass = legacy.rayTracedGlass;
+                    m.roughness = legacy.roughness;
+                } else m.roughness = config == "glass-005" ? .05f :
                               config == "glass-030" ? .3f : config == "glass-060" ? .6f : .12f;
                 if (glassProbe && !IsClosedTriangleMesh(*sphere)) throw std::runtime_error("open glass probe");
                 add(sphere.get(), {0,0,-5}, m, 1);
