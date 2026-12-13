@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
+#include <set>
 #include <cstring>
 #include <filesystem>
 #include <limits>
@@ -15,6 +17,12 @@
 
 namespace
 {
+using Clock = std::chrono::steady_clock;
+std::uint64_t Elapsed(Clock::time_point start)
+{
+    return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+}
+
 constexpr int GLTexelsPerTriangle = 7;
 constexpr int VulkanTexelsPerTriangle = 10;
 constexpr std::uint64_t ExactFloatIntegerLimit = 16777216ull;
@@ -79,6 +87,9 @@ void HashMaterial(std::uint64_t& hash, const FResolvedRenderMaterial& material,
                   FRaySceneCacheStats& stats)
 {
     HashBytes(hash, &identity, sizeof(identity));
+    HashBytes(hash, &material.bTessellation, sizeof(material.bTessellation));
+    HashBytes(hash, &material.displacementMagnitude, sizeof(material.displacementMagnitude));
+    HashBytes(hash, &material.displacementCenter, sizeof(material.displacementCenter));
     HashBytes(hash, &material.baseColor, sizeof(material.baseColor));
     HashBytes(hash, &material.metallic, sizeof(material.metallic));
     HashBytes(hash, &material.specular, sizeof(material.specular));
@@ -132,9 +143,10 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     }
     packed_.valid = true;
     packed_.diagnostic.clear();
+    std::unordered_set<std::uint64_t> validated;
     for (const FRenderMeshInstance& instance : scene.meshes)
     {
-        if (!instance.mesh) continue;
+        if (!instance.mesh || !validated.insert(instance.mesh->AssetId()).second) continue;
         const UMesh& mesh = *instance.mesh;
         if (mesh.vertices.empty())
         {
@@ -182,7 +194,11 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
             "Ray scene exceeds the exact 24-bit GL33 instance-index range";
         return packed_;
     }
-    std::unordered_set<std::uint64_t> used;
+    packed_.warnings.clear();
+    bakes_.Begin();
+    std::set<FBLASKey> used;
+    std::vector<FBLASKey> orderedAssets, instanceKeys;
+    std::unordered_set<std::uint64_t> reduced;
     std::vector<const FRenderMeshInstance*> validInstances;
     validInstances.reserve(scene.meshes.size());
     bool rebuilt = false;
@@ -191,20 +207,46 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         if (!instance.mesh || instance.mesh->triangleCount() <= 0) continue;
         validInstances.push_back(&instance);
         const std::uint64_t asset = instance.mesh->AssetId();
-        used.insert(asset);
-        auto found = blas_.find(asset);
-        if (found != blas_.end() &&
-            found->second.revision == instance.mesh->GeometryRevision()) continue;
-
+        const auto bakeStart = Clock::now();
+        const auto* recipe = bakeDisplacement && backend_ == ERHIBackend::Vulkan
+            ? bakes_.Resolve(instance) : nullptr;
+        const FBLASKey key{asset, recipe ? recipe->id : 0};
+        instanceKeys.push_back(key);
+        if (!used.insert(key).second) continue;
+        orderedAssets.push_back(key);
+        const bool capped = recipe && !recipe->preview && recipe->level < recipe->wanted;
+        if (capped && reduced.insert(asset).second)
+            packed_.warnings.push_back("Displaced mesh " + std::to_string(asset) +
+                " baked at level " + std::to_string(recipe->level) + " instead of " +
+                std::to_string(recipe->wanted) + " (ray memory cap)");
+        auto found = blas_.find(key);
+        if (found != blas_.end() && found->second.revision == instance.mesh->GeometryRevision())
+        {
+            ++stats_.blasReuses;
+            continue;
+        }
+        FBakedGeometry baked;
+        if (recipe)
+        {
+            baked = bakes_.Bake(instance,*recipe);
+            stats_.displacementBakeMicroseconds += Elapsed(bakeStart);
+            if (recipe->preview) ++stats_.displacementBakePreviews;
+            else ++stats_.displacementBakes;
+            if (capped) ++stats_.displacementBakeReductions;
+        }
+        const auto buildStart = Clock::now();
+        const auto& vertices = recipe ? baked.vertices : instance.mesh->vertices;
+        const auto& indices = recipe ? baked.indices : instance.mesh->indices;
+        const int count = static_cast<int>(indices.size()/3);
         FBLAS built;
         built.revision = instance.mesh->GeometryRevision();
-        built.closed = IsClosedTriangleMesh(*instance.mesh);
+        built.closed = baked.uniform && IsClosedTriangleMesh(*instance.mesh);
         BVH bvh;
         std::vector<glm::vec3> positions;
-        positions.reserve(instance.mesh->vertices.size());
-        for (const auto& v : instance.mesh->vertices) positions.push_back(v.position);
-        bvh.BuildSAH(positions.data(), instance.mesh->indices.data(),
-            instance.mesh->triangleCount(), 4, bruteForce ? 0 : 32);
+        positions.reserve(vertices.size());
+        for (const auto& v : vertices) positions.push_back(v.position);
+        bvh.BuildSAH(positions.data(), indices.data(), count, 4, bruteForce ? 0 : 32);
+        stats_.blasBuildMicroseconds += Elapsed(buildStart);
         if (bvh.nodes.size() > ExactFloatIntegerLimit ||
             bvh.triIndices.size() > ExactFloatIntegerLimit)
         {
@@ -236,23 +278,21 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         for (std::uint32_t triangleIndex : bvh.triIndices)
             built.triangleIndices.push_back(static_cast<float>(triangleIndex));
         built.triangleTexels.reserve(static_cast<std::size_t>(
-            instance.mesh->triangleCount()) * (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle));
-        glm::vec3 minimum(1.0e30f), maximum(-1.0e30f);
-        for (int triangle = 0; triangle < instance.mesh->triangleCount(); ++triangle)
+            count) * (backend_ == ERHIBackend::Vulkan ? VulkanTexelsPerTriangle : GLTexelsPerTriangle));
+        for (int triangle = 0; triangle < count; ++triangle)
         {
-            const Vertex& a = instance.mesh->vertices[instance.mesh->indices[3 * triangle]];
-            const Vertex& b = instance.mesh->vertices[instance.mesh->indices[3 * triangle + 1]];
-            const Vertex& c = instance.mesh->vertices[instance.mesh->indices[3 * triangle + 2]];
+            const Vertex& a = vertices[indices[3 * triangle]];
+            const Vertex& b = vertices[indices[3 * triangle + 1]];
+            const Vertex& c = vertices[indices[3 * triangle + 2]];
             built.triangleTexels.emplace_back(a.position, a.uv.x);
             built.triangleTexels.emplace_back(b.position, b.uv.x);
             built.triangleTexels.emplace_back(c.position, c.uv.x);
             built.triangleTexels.emplace_back(a.normal, a.uv.y);
             built.triangleTexels.emplace_back(b.normal, b.uv.y);
             built.triangleTexels.emplace_back(c.normal, c.uv.y);
-            const std::uint32_t slot = instance.triangleMaterialSlots &&
-                static_cast<std::size_t>(triangle) < instance.triangleMaterialSlotCount
-                ? (*instance.triangleMaterialSlots)[static_cast<std::size_t>(triangle)]
-                : 0u;
+            const auto slot = recipe ? baked.slots[triangle] :
+                (instance.triangleMaterialSlots && size_t(triangle) < instance.triangleMaterialSlotCount
+                    ? (*instance.triangleMaterialSlots)[triangle] : 0u);
             built.triangleTexels.emplace_back(EncodeUInt(slot), 0.0f, 0.0f, 0.0f);
             if (backend_ == ERHIBackend::Vulkan) {
                 built.triangleTexels.push_back(a.tangent);
@@ -260,17 +300,11 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
                 built.triangleTexels.push_back(c.tangent);
             }
         }
-        for (const Vertex& vertex : instance.mesh->vertices)
-        {
-            minimum = glm::min(minimum, vertex.position);
-            maximum = glm::max(maximum, vertex.position);
-        }
-        if (instance.mesh->vertices.empty()) minimum = maximum = glm::vec3(0.0f);
-        built.minimum = minimum;
-        built.maximum = maximum;
+        built.minimum = bvh.nodes.front().bbMin;
+        built.maximum = bvh.nodes.front().bbMax;
         if (found == blas_.end())
         {
-            blas_.emplace(asset, std::move(built));
+            blas_.emplace(key, std::move(built));
             ++stats_.blasBuilds;
         }
         else
@@ -281,6 +315,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         rebuilt = true;
     }
 
+    bakes_.End();
     for (auto it = blas_.begin(); it != blas_.end();)
     {
         if (!used.count(it->first))
@@ -294,31 +329,29 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     stats_.residentBLAS = blas_.size();
 
     std::uint64_t setHash = 1469598103934665603ull;
-    std::vector<std::uint64_t> orderedAssets;
-    for (const FRenderMeshInstance* instance : validInstances)
-        if (std::find(orderedAssets.begin(), orderedAssets.end(),
-                      instance->mesh->AssetId()) == orderedAssets.end())
-            orderedAssets.push_back(instance->mesh->AssetId());
-    for (std::uint64_t asset : orderedAssets)
+    stats_.residentBakedTriangles = 0;
+    for (const auto asset : orderedAssets)
     {
-        HashBytes(setHash, &asset, sizeof(asset));
+        HashBytes(setHash, &asset.asset, sizeof(asset.asset));
+        HashBytes(setHash, &asset.bake, sizeof(asset.bake));
+        if (asset.bake) stats_.residentBakedTriangles += blas_.at(asset).triangleIndices.size();
         const std::uint64_t revision = blas_.at(asset).revision;
         HashBytes(setHash, &revision, sizeof(revision));
     }
     packed_.blasChanged = rebuilt || setHash != blasSetHash_;
     packed_.maximumBLASDepth = 0;
-    for (std::uint64_t asset : orderedAssets)
+    for (const auto asset : orderedAssets)
         packed_.maximumBLASDepth = std::max(
             packed_.maximumBLASDepth, blas_.at(asset).depth);
 
     struct FOffset { int node = 0; int triangle = 0; int index = 0; };
-    std::unordered_map<std::uint64_t, FOffset> offsets;
+    std::map<FBLASKey, FOffset> offsets;
     if (packed_.blasChanged)
     {
         packed_.triangleTexels.clear();
         packed_.blasNodeTexels.clear();
         packed_.blasTriangleIndices.clear();
-        for (std::uint64_t asset : orderedAssets)
+        for (const auto asset : orderedAssets)
         {
             const FBLAS& blas = blas_.at(asset);
             if (packed_.blasNodeTexels.size() / 2u > ExactFloatIntegerLimit ||
@@ -351,7 +384,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     else
     {
         int node = 0, triangle = 0, index = 0;
-        for (std::uint64_t asset : orderedAssets)
+        for (const auto asset : orderedAssets)
         {
             const FBLAS& blas = blas_.at(asset);
             offsets[asset] = {node, triangle, index};
@@ -361,6 +394,12 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         }
     }
 
+    stats_.residentBLASTriangles = packed_.triangleCount;
+    stats_.residentBLASNodes = packed_.blasNodeTexels.size()/2;
+    stats_.residentBLASBytes = (packed_.triangleTexels.size()+packed_.blasNodeTexels.size())*sizeof(glm::vec4)
+        + packed_.blasTriangleIndices.size()*sizeof(float);
+    stats_.maximumBLASDepth = packed_.maximumBLASDepth;
+    std::size_t keyIndex = 0;
     std::uint64_t newInstanceHash = 1469598103934665603ull;
     std::uint64_t newMaterialHash = 1469598103934665603ull;
     std::unordered_set<const Material*> evaluatedMaterialSources;
@@ -371,6 +410,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     for (const FRenderMeshInstance* instance : validInstances)
     {
         const std::uint64_t asset = instance->mesh->AssetId();
+        const auto bake = instanceKeys[keyIndex++].bake;
+        HashBytes(newInstanceHash, &bake, sizeof(bake));
         HashBytes(newInstanceHash, &asset, sizeof(asset));
         HashBytes(newInstanceHash, &instance->modelTransform,
                   sizeof(instance->modelTransform));
@@ -392,13 +433,15 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         newInstanceHash != instanceHash_;
     if (packed_.instancesChanged)
     {
+        const auto tlasStart = Clock::now();
+        keyIndex = 0;
         packed_.instanceTexels.clear();
         packed_.instanceIdentityTexels.clear();
         std::vector<glm::vec3> minima, maxima;
         std::uint32_t materialBase = 0;
         for (const FRenderMeshInstance* instance : validInstances)
         {
-            const std::uint64_t asset = instance->mesh->AssetId();
+            const auto asset = instanceKeys[keyIndex++];
             const FBLAS& blas = blas_.at(asset);
             const FOffset offset = offsets.at(asset);
             const std::uint32_t materialCount = static_cast<std::uint32_t>(
@@ -421,7 +464,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
                 EncodeUInt(overridden));
             packed_.instanceTexels.emplace_back(static_cast<float>(offset.node),
                 static_cast<float>(offset.triangle), static_cast<float>(offset.index),
-                static_cast<float>(instance->mesh->triangleCount()));
+                static_cast<float>(blas.triangleIndices.size()));
             glm::vec3 worldMinimum(1.0e30f), worldMaximum(-1.0e30f);
             for (int corner = 0; corner < 8; ++corner)
             {
@@ -479,6 +522,9 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         packed_.instanceCount = static_cast<int>(validInstances.size());
         packed_.instanceRevision = nextInstanceRevision_++;
         instanceHash_ = newInstanceHash;
+        ++stats_.tlasBuilds;
+        stats_.tlasDepth = packed_.tlasDepth;
+        stats_.tlasBuildMicroseconds += Elapsed(tlasStart);
     }
 
     packed_.materialsChanged = newMaterialHash != materialHash_;
@@ -626,11 +672,11 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         packed_.materialRevision = nextMaterialRevision_++;
         materialHash_ = newMaterialHash;
     }
-    packed_.warnings.clear();
+    keyIndex = 0;
     std::unordered_set<std::string> warningKeys;
     for (const FRenderMeshInstance* instance : validInstances)
     {
-        if (blas_.at(instance->mesh->AssetId()).closed) continue;
+        if (blas_.at(instanceKeys[keyIndex++]).closed) continue;
         for (std::size_t slot = 0; slot < MaterialCount(*instance); ++slot)
         {
             const FResolvedRenderMaterial& material = MaterialAt(*instance, slot);
@@ -655,5 +701,8 @@ void FRaySceneCache::Clear()
     blasSetHash_ = 0;
     instanceHash_ = 0;
     materialHash_ = 0;
-    stats_.residentBLAS = 0;
+    bakes_ = {};
+    stats_.residentBLAS = stats_.residentBakedTriangles = 0;
+    stats_.residentBLASTriangles = stats_.residentBLASNodes = stats_.residentBLASBytes = 0;
+    stats_.maximumBLASDepth = stats_.tlasDepth = 0;
 }

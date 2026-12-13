@@ -85,6 +85,26 @@ void FRayEffectsScheduler::CollectBackendStats() noexcept
     ACCUMULATE(instanceUploads);
     ACCUMULATE(materialUploads);
     ACCUMULATE(outputAllocations);
+    ACCUMULATE(blasBuilds);
+    ACCUMULATE(blasRebuilds);
+    ACCUMULATE(blasReleases);
+    ACCUMULATE(blasReuses);
+    ACCUMULATE(tlasBuilds);
+    ACCUMULATE(displacementBakes);
+    ACCUMULATE(displacementBakePreviews);
+    ACCUMULATE(displacementBakeReductions);
+    ACCUMULATE(blasBuildMicroseconds);
+    ACCUMULATE(displacementBakeMicroseconds);
+    ACCUMULATE(tlasBuildMicroseconds);
+    ACCUMULATE(blasUploadBytes);
+    ACCUMULATE(blasUploadMicroseconds);
+    stats_.residentBakedTriangles = current.residentBakedTriangles;
+    stats_.residentBLASTriangles = current.residentBLASTriangles;
+    stats_.residentBLASNodes = current.residentBLASNodes;
+    stats_.residentBLASBytes = current.residentBLASBytes;
+    stats_.maximumBLASDepth = current.maximumBLASDepth;
+    stats_.tlasDepth = current.tlasDepth;
+    stats_.residentBLAS = current.residentBLAS;
 #undef ACCUMULATE
     observedBackendStats_ = current;
 }

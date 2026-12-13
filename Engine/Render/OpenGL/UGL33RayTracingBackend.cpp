@@ -241,7 +241,7 @@ bool CollectError(const char* operation, std::string* diagnostic)
 
 template <typename T>
 bool UploadTBO(GLenum internalFormat, const std::vector<T>& values,
-               GLuint& buffer, GLuint& texture, FRayTracingBackendStats& stats)
+               GLuint& buffer, GLuint& texture, FRayTracingBackendStats& stats, bool blas = false)
 {
     const T zero{};
     glGenBuffers(1, &buffer);
@@ -251,6 +251,7 @@ bool UploadTBO(GLenum internalFormat, const std::vector<T>& values,
         static_cast<GLsizeiptr>(values.empty() ? sizeof(T) : values.size() * sizeof(T)),
         values.empty() ? &zero : values.data(), GL_STATIC_DRAW);
     ++stats.bufferUploadCalls;
+    if (blas) stats.blasUploadBytes += std::max<size_t>(1,values.size())*sizeof(T);
     glGenTextures(1, &texture);
     stats.resourceAllocations += texture ? 1u : 0u;
     glBindTexture(GL_TEXTURE_BUFFER, texture);
@@ -490,9 +491,9 @@ bool UGL33RayTracingBackend::UploadScene(const FPackedRayScene& packed,
     if (uploadBLAS)
     {
         ++stats.blasUploadAttempts;
-        okay = UploadTBO(GL_RGBA32F, packed.triangleTexels, tb, tt, stats) &&
-            UploadTBO(GL_RGBA32F, packed.blasNodeTexels, nb, nt, stats) &&
-            UploadTBO(GL_R32F, packed.blasTriangleIndices, ib, it, stats);
+        okay = UploadTBO(GL_RGBA32F, packed.triangleTexels, tb, tt, stats, true) &&
+            UploadTBO(GL_RGBA32F, packed.blasNodeTexels, nb, nt, stats, true) &&
+            UploadTBO(GL_R32F, packed.blasTriangleIndices, ib, it, stats, true);
     }
     if (okay && uploadInstances)
     {
@@ -563,7 +564,7 @@ bool UGL33RayTracingBackend::UploadScene(const FPackedRayScene& packed,
         uploadedMaterialRevision_ = packed.materialRevision;
     }
     ++stats_.sceneUploads;
-    stats_.residentBLAS = sceneCache_.Stats().residentBLAS;
+    stats_.CommitCache(sceneCache_.Stats());
     return true;
 }
 
@@ -584,6 +585,7 @@ bool UGL33RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     // active; touching that uncaptured unit would leak bindings on return.
     glActiveTexture(GL_TEXTURE0);
     const FPackedRayScene& packed = sceneCache_.Prepare(*inputs.scene);
+    stats_.ObserveWork(sceneCache_.Stats());
     sceneWarnings_ = packed.warnings;
     if (!packed.valid)
     {
@@ -718,6 +720,7 @@ void UGL33RayTracingBackend::ForgetCurrentResources() noexcept
     stats_.ownedOutputTextures = 0;
     stats_.residentBLAS = 0;
     sceneCache_.Clear();
+    stats_.CommitCache(sceneCache_.Stats());
 }
 
 FOpenGLRayTracingBackendFactory::FOpenGLRayTracingBackendFactory()

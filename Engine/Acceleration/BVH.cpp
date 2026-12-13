@@ -16,25 +16,24 @@ namespace
     {
         return (triV(m, tri, 0) + triV(m, tri, 1) + triV(m, tri, 2)) / 3.0f;
     }
-
-    // Moller-Trumbore in mesh-local space.
 }
 
+// Moller-Trumbore in mesh-local space.
 bool BVH::RayTriangle(const glm::vec3& ro, const glm::vec3& rd,
-                const glm::vec3& v0, const glm::vec3& v1, const glm::vec3& v2,
-                float& t, float& u, float& v)
-    {
-        const glm::vec3 e1 = v1 - v0, e2 = v2 - v0;
-        const glm::vec3 p = glm::cross(rd, e2);
-        const float det = glm::dot(e1, p);
-        if (std::fabs(det) < 1e-8f) return false;
-        const float inv = 1.0f / det;
-        const glm::vec3 s = ro - v0;
-        u = glm::dot(s, p) * inv;            if (u < 0.0f || u > 1.0f) return false;
-        const glm::vec3 q = glm::cross(s, e1);
-        v = glm::dot(rd, q) * inv;           if (v < 0.0f || u + v > 1.0f) return false;
-        t = glm::dot(e2, q) * inv;           return t > 1e-4f;
-    }
+                      const glm::vec3& v0, const glm::vec3& v1, const glm::vec3& v2,
+                      float& t, float& u, float& v)
+{
+    const glm::vec3 e1 = v1 - v0, e2 = v2 - v0;
+    const glm::vec3 p = glm::cross(rd, e2);
+    const float det = glm::dot(e1, p);
+    if (std::fabs(det) < 1e-8f) return false;
+    const float inv = 1.0f / det;
+    const glm::vec3 s = ro - v0;
+    u = glm::dot(s, p) * inv;            if (u < 0.0f || u > 1.0f) return false;
+    const glm::vec3 q = glm::cross(s, e1);
+    v = glm::dot(rd, q) * inv;           if (v < 0.0f || u + v > 1.0f) return false;
+    t = glm::dot(e2, q) * inv;           return t > 1e-4f;
+}
 
 namespace
 {
@@ -128,13 +127,17 @@ struct Box
     glm::vec3 lo{FLT_MAX}, hi{-FLT_MAX};
     void Include(const glm::vec3& a, const glm::vec3& b)
     {
-        lo = glm::min(lo, a);
-        hi = glm::max(hi, b);
+        if (a.x < lo.x) lo.x = a.x;
+        if (a.y < lo.y) lo.y = a.y;
+        if (a.z < lo.z) lo.z = a.z;
+        if (b.x > hi.x) hi.x = b.x;
+        if (b.y > hi.y) hi.y = b.y;
+        if (b.z > hi.z) hi.z = b.z;
     }
     float Area() const
     {
-        const auto d = hi - lo;
-        return d.x*d.y + d.y*d.z + d.z*d.x; // common factor of two cancels
+        const float x = hi.x-lo.x, y = hi.y-lo.y, z = hi.z-lo.z;
+        return x*y + y*z + z*x; // common factor of two cancels
     }
 };
 
@@ -174,14 +177,20 @@ struct SAHBuilder
         float best = FLT_MAX;
         int axis = -1, split = 0;
         auto bin = [&](int a, uint32_t i) {
-            return std::min(BinCount-1, int((center[i][a]-centers.lo[a]) / extent[a] * BinCount));
+            const auto& p = center[i];
+            const float x = a == 0 ? p.x : (a == 1 ? p.y : p.z);
+            const float origin = a == 0 ? centers.lo.x : (a == 1 ? centers.lo.y : centers.lo.z);
+            const float width = a == 0 ? extent.x : (a == 1 ? extent.y : extent.z);
+            const int id = int((x-origin)/width*BinCount);
+            return id < BinCount ? id : BinCount-1;
         };
         if (depth <= depthLimit && area > 0)
         {
             for (int a = 0; a < 3; ++a)
             {
                 if (!(extent[a] > 0)) continue;
-                Bin bins[BinCount], suffix[BinCount];
+                Bin bins[BinCount];
+                float suffix[BinCount];
                 for (auto* it = first; it != last; ++it)
                 {
                     auto& b = bins[bin(a,*it)];
@@ -192,15 +201,15 @@ struct SAHBuilder
                 for (int i = BinCount-1; i > 0; --i)
                 {
                     right.Merge(bins[i]);
-                    suffix[i] = right;
+                    suffix[i] = right.count ? right.Area()*right.count : 0;
                 }
                 Bin left;
                 for (int i = 1; i < BinCount; ++i)
                 {
+                    if (!bins[i-1].count) continue;
                     left.Merge(bins[i-1]);
-                    const auto& r = suffix[i];
-                    if (!left.count || !r.count) continue;
-                    const float cost = 1.f + (left.Area()*left.count + r.Area()*r.count)/area;
+                    if (left.count == count) break;
+                    const float cost = 1.f + (left.Area()*left.count + suffix[i])/area;
                     if (cost < best) { best = cost; axis = a; split = i; }
                 }
             }

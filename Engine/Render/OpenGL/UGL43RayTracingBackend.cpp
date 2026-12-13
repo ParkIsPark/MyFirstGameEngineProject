@@ -263,7 +263,7 @@ bool ByteSize(const std::vector<T>& values, std::size_t& result)
 
 template <typename T>
 bool UploadSSBO(const std::vector<T>& values, std::int64_t maximumBytes,
-                GLuint& buffer, std::string* diagnostic, FRayTracingBackendStats& stats)
+                GLuint& buffer, std::string* diagnostic, FRayTracingBackendStats& stats, bool blas = false)
 {
     std::size_t bytes = 0;
     if (!ByteSize(values, bytes) || bytes > static_cast<std::uint64_t>(maximumBytes) ||
@@ -280,6 +280,7 @@ bool UploadSSBO(const std::vector<T>& values, std::int64_t maximumBytes,
     glBufferData(ShaderStorageBuffer, static_cast<GLsizeiptr>(bytes),
         values.empty() ? &zero : values.data(), GL_STATIC_DRAW);
     ++stats.bufferUploadCalls;
+    if (blas) stats.blasUploadBytes += std::max<size_t>(1,values.size())*sizeof(T);
     return buffer != 0;
 }
 
@@ -571,11 +572,11 @@ bool UGL43RayTracingBackend::UploadScene(const FPackedRayScene& packed,
     {
         ++stats.blasUploadAttempts;
         okay = UploadSSBO(packed.triangleTexels, maxShaderStorageBlockSize_,
-                           triangle, diagnostic, stats) &&
+                           triangle, diagnostic, stats, true) &&
             UploadSSBO(packed.blasNodeTexels, maxShaderStorageBlockSize_,
-                       blasNode, diagnostic, stats) &&
+                       blasNode, diagnostic, stats, true) &&
             UploadSSBO(packed.blasTriangleIndices, maxShaderStorageBlockSize_,
-                       blasIndex, diagnostic, stats);
+                       blasIndex, diagnostic, stats, true);
     }
     if (okay && uploadInstances)
     {
@@ -648,7 +649,7 @@ bool UGL43RayTracingBackend::UploadScene(const FPackedRayScene& packed,
         uploadedMaterialRevision_ = packed.materialRevision;
     }
     ++stats_.sceneUploads;
-    stats_.residentBLAS = sceneCache_.Stats().residentBLAS;
+    stats_.CommitCache(sceneCache_.Stats());
     return true;
 }
 
@@ -666,6 +667,7 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     glActiveTexture(GL_TEXTURE0);
     NormalizePixelUnpackState();
     const FPackedRayScene& packed = sceneCache_.Prepare(*inputs.scene);
+    stats_.ObserveWork(sceneCache_.Stats());
     sceneWarnings_ = packed.warnings;
     if (!packed.valid)
     {
@@ -796,6 +798,7 @@ void UGL43RayTracingBackend::ForgetCurrentResources() noexcept
     stats_.residentBLAS = 0;
     api_.Reset();
     sceneCache_.Clear();
+    stats_.CommitCache(sceneCache_.Stats());
 }
 
 #endif // ENGINE_WITH_GL

@@ -7,6 +7,7 @@
 #include "UHardwareGBuffer.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <type_traits>
 
 namespace {
@@ -98,6 +99,7 @@ bool UVulkanRayTracingBackend::UploadScene(const FPackedRayScene& packed, float 
         using Value = typename std::decay_t<decltype(data)>::value_type;
         const Value zero{};
         ++stats_.bufferUploadCalls;
+        if (index < 3) stats_.blasUploadBytes += std::max<std::size_t>(1,data.size())*sizeof(Value);
         candidate[index] = device_.CreateBuffer(ERHIBufferUsage::Storage,
             data.empty() ? &zero : data.data(), std::max<std::size_t>(1, data.size()) * sizeof(Value));
         if (candidate[index]) ++stats_.resourceAllocations;
@@ -106,7 +108,10 @@ bool UVulkanRayTracingBackend::UploadScene(const FPackedRayScene& packed, float 
     bool okay = true;
     if (blas) {
         ++stats_.blasUploadAttempts;
+        const auto start = std::chrono::steady_clock::now();
         okay = upload(0, packed.triangleTexels) && upload(1, packed.blasNodeTexels) && upload(2, packed.blasTriangleIndices);
+        stats_.blasUploadMicroseconds += std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now()-start).count();
     }
     if (okay && instances) {
         ++stats_.instanceUploadAttempts;
@@ -152,7 +157,7 @@ bool UVulkanRayTracingBackend::UploadScene(const FPackedRayScene& packed, float 
         materialRevision_ = packed.materialRevision; anisotropy_ = anisotropy; ++stats_.materialUploads;
     }
     ++stats_.sceneUploads;
-    stats_.residentBLAS = sceneCache_.Stats().residentBLAS;
+    stats_.CommitCache(sceneCache_.Stats());
     return true;
 }
 
@@ -180,12 +185,13 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
         return false;
     }
     bool bruteForce = false;
-    bool bake = false;
+    bool bake = device_.SupportsTessellation();
 #ifdef ENGINE_TEST_HOOKS
     bruteForce = bruteForceForTest;
     bake &= !skipBakeForTest;
 #endif
     const auto& packed = sceneCache_.Prepare(*in.scene, bake, bruteForce);
+    stats_.ObserveWork(sceneCache_.Stats());
     warnings_ = packed.warnings;
     if (!packed.valid) { if (diagnostic) *diagnostic = packed.diagnostic; return false; }
     if (!ResizeOutputs(in.width, in.height, mask, diagnostic) ||
@@ -289,7 +295,8 @@ void UVulkanRayTracingBackend::ReleaseResources(bool active) noexcept
     width_ = height_ = 0; mask_ = 0;
     blasRevision_ = instanceRevision_ = materialRevision_ = 0;
     stats_.ownedOutputTextures = 0; stats_.residentBLAS = 0;
-    sceneCache_.Clear(); warnings_.clear(); generation_ = 0;
+    sceneCache_.Clear();
+    stats_.CommitCache(sceneCache_.Stats()); warnings_.clear(); generation_ = 0;
 }
 
 void UVulkanRayTracingBackend::Shutdown() noexcept

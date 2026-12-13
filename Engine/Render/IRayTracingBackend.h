@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FGraphicsCapabilities.h"
+#include "FRaySceneCache.h"
 #include "FEnvironmentIBL.h"
 #include "FRenderFeatures.h"
 #include "FRenderOutputs.h"
@@ -31,8 +32,27 @@ struct FRayEffectInputs
     std::uint32_t frameIndex = 0;
     std::uint64_t contextGeneration = 0;
 };
-struct FRayTracingBackendStats
+struct FRayTracingBackendStats : FRaySceneCacheStats
 {
+    // CPU work is observable even if the candidate upload fails.
+    void ObserveWork(const FRaySceneCacheStats& cache)
+    {
+        blasBuilds = cache.blasBuilds;
+        blasRebuilds = cache.blasRebuilds;
+        blasReleases = cache.blasReleases;
+        blasReuses = cache.blasReuses;
+        tlasBuilds = cache.tlasBuilds;
+        displacementBakes = cache.displacementBakes;
+        displacementBakePreviews = cache.displacementBakePreviews;
+        displacementBakeReductions = cache.displacementBakeReductions;
+        blasBuildMicroseconds = cache.blasBuildMicroseconds;
+        displacementBakeMicroseconds = cache.displacementBakeMicroseconds;
+        tlasBuildMicroseconds = cache.tlasBuildMicroseconds;
+    }
+    void CommitCache(const FRaySceneCacheStats& cache)
+    {
+        static_cast<FRaySceneCacheStats&>(*this) = cache;
+    }
     // Actual submitted upload operations/transactions, including failed attempts.
     std::uint64_t sceneUploadAttempts = 0;
     std::uint64_t blasUploadAttempts = 0;
@@ -51,12 +71,12 @@ struct FRayTracingBackendStats
     std::uint64_t memoryBarriers = 0;
     std::uint64_t sceneUploads = 0;
     std::uint64_t blasUploads = 0;
+    std::uint64_t blasUploadBytes = 0, blasUploadMicroseconds = 0;
     std::uint64_t instanceUploads = 0;
     std::uint64_t materialUploads = 0;
     std::uint64_t outputAllocations = 0;
     std::uint64_t releasedResources = 0;
     std::uint64_t abandonedResources = 0;
-    std::size_t residentBLAS = 0;
     std::size_t ownedOutputTextures = 0;
 };
 
@@ -93,7 +113,7 @@ public:
     virtual void Warn(const std::string& warning) = 0;
 };
 
-struct FRayEffectsSchedulerStats
+struct FRayEffectsSchedulerStats : FRaySceneCacheStats
 {
     std::uint64_t releasedResources = 0;
     std::uint64_t sceneUploadAttempts = 0;
@@ -113,6 +133,7 @@ struct FRayEffectsSchedulerStats
     std::uint64_t rayDispatches = 0;
     std::uint64_t memoryBarriers = 0;
     std::uint64_t blasUploads = 0;
+    std::uint64_t blasUploadBytes = 0, blasUploadMicroseconds = 0;
     std::uint64_t instanceUploads = 0;
     std::uint64_t materialUploads = 0;
     std::uint64_t outputAllocations = 0;

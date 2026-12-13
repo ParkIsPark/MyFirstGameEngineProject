@@ -60,6 +60,7 @@ public:
     FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
+    uint32_t WeldedPositionId(uint32_t index) const { return positionIds_[index]; }
     void BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const;
     // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.
     void GenerateTangents();

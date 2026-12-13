@@ -2,6 +2,7 @@
 
 #include "../RHI/RHIDefinitions.h"
 #include <glm/glm.hpp>
+#include "FDisplacementBake.h"
 
 #include <cstdint>
 #include <string>
@@ -65,7 +66,12 @@ struct FRaySceneCacheStats
     std::uint64_t blasBuilds = 0;
     std::uint64_t blasRebuilds = 0;
     std::uint64_t blasReleases = 0;
-    std::size_t residentBLAS = 0;
+    std::uint64_t blasReuses = 0, tlasBuilds = 0;
+    std::uint64_t displacementBakes = 0, displacementBakePreviews = 0, displacementBakeReductions = 0;
+    std::uint64_t blasBuildMicroseconds = 0, displacementBakeMicroseconds = 0, tlasBuildMicroseconds = 0;
+    std::size_t residentBLAS = 0, residentBakedTriangles = 0;
+    std::size_t residentBLASTriangles = 0, residentBLASNodes = 0, residentBLASBytes = 0;
+    int maximumBLASDepth = 0, tlasDepth = 0;
     // Cumulative unique-source metadata checks. Texture payload bytes are
     // deliberately never scanned while building steady-frame signatures.
     std::uint64_t materialTextureMetadataEvaluations = 0;
@@ -73,7 +79,7 @@ struct FRaySceneCacheStats
 };
 
 // CPU-side deterministic two-level acceleration packing for the ray backends.
-// BLAS entries are keyed by stable mesh asset id + geometry revision; instance
+// BLAS entries are keyed by asset and bake id, validated by geometry revision; instance
 // transforms and the TLAS are independently repacked when their hash changes.
 class FRaySceneCache
 {
@@ -97,7 +103,17 @@ private:
         glm::vec3 minimum = glm::vec3(0.0f);
         glm::vec3 maximum = glm::vec3(0.0f);
     };
-    std::unordered_map<std::uint64_t, FBLAS> blas_;
+    struct FBLASKey
+    {
+        std::uint64_t asset;
+        std::uint32_t bake;
+        bool operator<(const FBLASKey& other) const
+        {
+            return asset != other.asset ? asset < other.asset : bake < other.bake;
+        }
+    };
+    std::map<FBLASKey, FBLAS> blas_;
+    FDisplacementBake bakes_;
     FPackedRayScene packed_;
     std::uint64_t blasSetHash_ = 0;
     std::uint64_t instanceHash_ = 0;

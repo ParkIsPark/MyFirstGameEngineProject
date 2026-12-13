@@ -102,6 +102,7 @@
     <ClCompile Include="Engine\Render\OpenGL\UGL33RayTracingBackend.cpp" />
     <ClCompile Include="Engine\Render\OpenGL\UGL43RayTracingBackend.cpp" />
     <ClCompile Include="Engine\Render\UVulkanRayTracingBackend.cpp" />
+    <ClCompile Include="Engine\RayTracing\FDisplacementBake.cpp" />
     <ClCompile Include="Engine\RayTracing\FRaySceneCache.cpp" />
     <ClCompile Include="Engine\Render\UHardwareRasterizer.cpp" />
     <ClCompile Include="Engine\Render\FRenderTarget.cpp" />
@@ -277,6 +278,7 @@
     <ClInclude Include="Engine\Render\OpenGL\UGL33RayTracingBackend.h" />
     <ClInclude Include="Engine\Render\OpenGL\UGL43RayTracingBackend.h" />
     <ClInclude Include="Engine\Render\UVulkanRayTracingBackend.h" />
+    <ClInclude Include="Engine\RayTracing\FDisplacementBake.h" />
     <ClInclude Include="Engine\RayTracing\FRaySceneCache.h" />
     <ClInclude Include="Engine\Render\UHardwareRasterizer.h" />
     <ClInclude Include="Engine\Render\Shaders\HardwareRasterShaders.h" />
