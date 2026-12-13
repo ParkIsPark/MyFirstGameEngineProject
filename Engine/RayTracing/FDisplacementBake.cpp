@@ -57,7 +57,7 @@ void Measure(const FRenderMeshInstance& instance, FDisplacementBake::FRecipe& re
 
 bool Slot::operator==(const Slot& s) const
 {
-    return pixels == s.pixels && sourceRevision == s.sourceRevision &&
+    return pixels == s.pixels && contentRevision == s.contentRevision &&
         width == s.width && height == s.height && repeat == s.repeat &&
         !std::memcmp(&magnitude,&s.magnitude,sizeof(float)) &&
         !std::memcmp(&center,&s.center,sizeof(float)) &&
@@ -72,6 +72,24 @@ bool FDisplacementBakeKey::Matches(const FDisplacementBakeKey& other) const
         for (int j = 0; j < 3; ++j)
             if (std::abs(metric[i][j]-other.metric[i][j]) > tolerance) return false;
     return true;
+}
+
+void FDisplacementBake::FHeightMap::Refresh(const FMaterialTexturePixels& p, std::uint64_t revision)
+{
+    used = true;
+    if (!levels.empty() && checkedRevision == revision) return;
+    checkedRevision = revision;
+    // RuntimeRevision includes shading-only edits. Compare the exact sampled
+    // red channel once on dirtiness, reusing mip zero as the comparison copy.
+    if (!levels.empty() && levels.front().width == p.width && levels.front().height == p.height)
+    {
+        const auto& red = levels.front().red;
+        size_t i = 0;
+        while (i < red.size() && red[i] == p.data[i*p.channels]) ++i;
+        if (i == red.size()) return;
+    }
+    levels = MakePyramid(p);
+    contentRevision = revision;
 }
 
 void FDisplacementBake::Begin()
@@ -93,12 +111,31 @@ const FDisplacementBake::FRecipe* FDisplacementBake::Resolve(const FRenderMeshIn
         return nullptr;
     const glm::mat3 linear(instance.modelTransform);
     key.metric = glm::transpose(linear)*linear;
+    const float determinant = glm::determinant(key.metric);
+    if (!(determinant > 1e-12f) || !std::isfinite(determinant)) return nullptr;
+
+    // Material identities assigned during extraction also shift. Each
+    // displacementPixels member has the lifetime of its source material.
+    const auto component = instance.componentIdentity ? instance.componentIdentity : instance.owner;
+    PreviewKey identity{component,{}};
+    for (auto& slot : key.slots)
+    {
+        if (component) identity.second.push_back(reinterpret_cast<std::uintptr_t>(slot.pixels));
+        if (!slot.pixels) continue;
+        auto& map = maps_[slot.pixels];
+        map.Refresh(*slot.pixels,slot.contentRevision);
+        slot.contentRevision = map.contentRevision;
+    }
     const auto asset = instance.mesh->AssetId();
-    const auto prev = previous_.find(instance.objectIdentity);
+    const auto prev = previous_.find(identity);
     const auto matches = [&](const FRecipe& r){ return r.asset == asset && r.key.Matches(key); };
-    const bool preview = prev != previous_.end() && !matches(recipes_[prev->second]);
+    // A full resident bake also serves an instance being edited to that key.
     auto it = std::find_if(recipes_.begin(),recipes_.end(),
-        [&](const FRecipe& r){ return r.preview == preview && matches(r); });
+        [&](const FRecipe& r){ return !r.preview && matches(r); });
+    const bool preview = it == recipes_.end() && prev != previous_.end() && !matches(recipes_[prev->second]);
+    if (preview)
+        it = std::find_if(recipes_.begin(),recipes_.end(),
+            [&](const FRecipe& r){ return r.preview && matches(r); });
     if (it == recipes_.end())
     {
         recipes_.emplace_back();
@@ -121,7 +158,7 @@ const FDisplacementBake::FRecipe* FDisplacementBake::Resolve(const FRenderMeshIn
         if (level > 1) remaining_ -= it->Count();
         it->used = true;
     }
-    current_[instance.objectIdentity] = it->id;
+    if (component) current_[std::move(identity)] = it->id;
     return &*it;
 }
 
@@ -135,12 +172,8 @@ void FDisplacementBake::End()
     for (const auto& item : current_) previous_[item.first] = index.at(item.second);
     for (auto it = maps_.begin(); it != maps_.end();)
     {
-        bool used = false;
-        for (const auto& r : recipes_)
-            for (const auto& s : r.key.slots)
-                used |= s.pixels == it->first.first && s.sourceRevision == it->first.second;
-        if (!used) it = maps_.erase(it);
-        else ++it;
+        if (!it->second.used) it = maps_.erase(it);
+        else { it->second.used = false; ++it; }
     }
 }
 
@@ -226,8 +259,7 @@ FBakedGeometry FDisplacementBake::Bake(const FRenderMeshInstance& instance, cons
         if (!first) first = &slot;
         if (!(slot == *first)) out.uniform = false;
         index = canonical[index];
-        auto& levels = maps_[{slot.pixels,slot.sourceRevision}];
-        if (levels.empty()) levels = MakePyramid(*slot.pixels);
+        const auto& levels = maps_.at(slot.pixels).levels;
         auto height = [&](glm::vec2 uv, float lod) {
             uv *= slot.tiling;
             uv = slot.repeat ? glm::fract(uv) : glm::clamp(uv,0.f,1.f);

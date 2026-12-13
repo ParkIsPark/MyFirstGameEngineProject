@@ -14,7 +14,7 @@ struct FDisplacementBakeKey
     struct FSlot
     {
         const FMaterialTexturePixels* pixels = nullptr;
-        std::uint64_t sourceRevision = 0;
+        std::uint64_t contentRevision = 0;
         int width = 0, height = 0;
         float magnitude = 0, center = 0;
         bool repeat = false;
@@ -62,9 +62,17 @@ private:
     };
     using Pyramid = std::vector<FMip>;
     static Pyramid MakePyramid(const FMaterialTexturePixels& pixels);
-    std::map<std::pair<const FMaterialTexturePixels*, std::uint64_t>, Pyramid> maps_;
+    struct FHeightMap
+    {
+        Pyramid levels;
+        std::uint64_t checkedRevision = 0, contentRevision = 0;
+        bool used = false;
+        void Refresh(const FMaterialTexturePixels& pixels, std::uint64_t revision);
+    };
+    std::unordered_map<const FMaterialTexturePixels*, FHeightMap> maps_;
     std::vector<FRecipe> recipes_;
-    std::unordered_map<std::uint32_t, std::uint32_t> previous_, current_;
+    using PreviewKey = std::pair<std::uintptr_t, std::vector<std::uintptr_t>>;
+    std::map<PreviewKey, std::uint32_t> previous_, current_;
     std::uint32_t nextId_ = 1;
     int remaining_ = Total;
 };

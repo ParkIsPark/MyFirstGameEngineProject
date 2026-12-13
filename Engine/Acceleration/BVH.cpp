@@ -122,6 +122,11 @@ namespace
 {
 constexpr int BinCount = 16;
 
+bool Finite(const glm::vec3& p)
+{
+    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z);
+}
+
 struct Box
 {
     glm::vec3 lo{FLT_MAX}, hi{-FLT_MAX};
@@ -181,14 +186,15 @@ struct SAHBuilder
             const float x = a == 0 ? p.x : (a == 1 ? p.y : p.z);
             const float origin = a == 0 ? centers.lo.x : (a == 1 ? centers.lo.y : centers.lo.z);
             const float width = a == 0 ? extent.x : (a == 1 ? extent.y : extent.z);
-            const int id = int((x-origin)/width*BinCount);
-            return id < BinCount ? id : BinCount-1;
+            const float id = (x-origin)/width*BinCount;
+            // Clamp before conversion, including unordered values.
+            return !(id > 0) ? 0 : id >= BinCount ? BinCount-1 : int(id);
         };
         if (depth <= depthLimit && area > 0)
         {
             for (int a = 0; a < 3; ++a)
             {
-                if (!(extent[a] > 0)) continue;
+                if (!(extent[a] > 0) || !std::isfinite(extent[a])) continue;
                 Bin bins[BinCount];
                 float suffix[BinCount];
                 for (auto* it = first; it != last; ++it)
@@ -247,6 +253,13 @@ void BVH::BuildSAH(const glm::vec3* positions, const uint32_t* indices, int coun
         const auto& a = positions[indices[3*i]];
         const auto& b = positions[indices[3*i+1]];
         const auto& c = positions[indices[3*i+2]];
+        // min/max can hide a NaN in a later operand.
+        if (!Finite(a) || !Finite(b) || !Finite(c))
+        {
+            lo[i] = glm::vec3(FLT_MAX);
+            hi[i] = glm::vec3(-FLT_MAX);
+            continue;
+        }
         lo[i] = glm::min(a, glm::min(b,c));
         hi[i] = glm::max(a, glm::max(b,c));
     }
@@ -261,12 +274,18 @@ void BVH::BuildSAHFromBounds(const glm::vec3* minima, const glm::vec3* maxima,
     if (!count) return;
     nodes.reserve(count);
     std::vector<glm::vec3> centers(count);
+    int valid = 0;
     for (int i = 0; i < count; ++i)
     {
-        centers[i] = (minima[i]+maxima[i])*.5f;
-        triIndices[i] = i;
+        const auto& a = minima[i];
+        const auto& b = maxima[i];
+        if (!Finite(a) || !Finite(b) || a.x>b.x || a.y>b.y || a.z>b.z) continue;
+        centers[i] = a*.5f + b*.5f;
+        if (Finite(centers[i])) triIndices[valid++] = i;
     }
-    SAHBuilder{*this, minima, maxima, centers.data(), maxLeafSize, sahDepthLimit}.Build(0,count,1);
+    triIndices.resize(valid);
+    if (!valid) return;
+    SAHBuilder{*this, minima, maxima, centers.data(), maxLeafSize, sahDepthLimit}.Build(0,valid,1);
 }
 
 template<class VertexAt>

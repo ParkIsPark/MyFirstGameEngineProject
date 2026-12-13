@@ -113,6 +113,7 @@ struct FRenderMeshInstance
     std::uint32_t objectIdentity = 0;
     std::uintptr_t owner = 0; // opaque game-thread identity; never dereferenced on render thread
     std::vector<FMeshDrawCommand> drawCommands;
+    std::uintptr_t componentIdentity = 0; // opaque, stable across extraction order changes
 };
 
 struct FRenderPointLight

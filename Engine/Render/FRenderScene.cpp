@@ -308,6 +308,7 @@ bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::ma
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
 {
     FRenderMeshInstance instance;
+    instance.componentIdentity = reinterpret_cast<std::uintptr_t>(&component);
     instance.mesh = component.mesh;
     instance.maxDrawDistance = component.MaxDrawDistance;
     instance.castShadow = component.bCastShadow;

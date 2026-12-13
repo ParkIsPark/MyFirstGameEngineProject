@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <random>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -114,6 +115,7 @@ FRenderMeshInstance Instance(UMesh& mesh, unsigned id, int dimension=0)
     instance.mesh=&mesh;
     instance.materialOverride=ResolveRenderMaterial(source);
     instance.objectIdentity=instance.materialOverrideIdentity=id;
+    instance.componentIdentity=id;
     return instance;
 }
 
@@ -195,7 +197,7 @@ void TotalBudget()
     FDisplacementBake baker;
     baker.Begin();
     for (unsigned i=1; i<=3; ++i) {
-        item.objectIdentity=i;
+        item.componentIdentity=item.objectIdentity=i;
         item.materialOverride->displacementCenter=.1f*i;
         auto* recipe=baker.Resolve(item);
         Require(recipe && recipe->level==(i<=2 ? 64 : 1),"total cap");
@@ -206,12 +208,78 @@ void TotalBudget()
     baker.End();
 }
 
+void Degenerate()
+{
+    const float nan=std::numeric_limits<float>::quiet_NaN();
+    const vec3 positions[]={{0,0,0},{1,0,0},{0,1,0},{nan,1,0}};
+    const uint32_t indices[]={0,1,3, 0,1,2, 0,3,2, 3,1,2};
+    BVH b;
+    b.BuildSAH(positions,indices,4);
+    Require(b.nodes.size()==1 && b.triIndices==std::vector<uint32_t>{1},"NaN primitive");
+    vec3 bounds[]={{nan,0,0},{INFINITY,0,0},{FLT_MAX,0,0},{0,0,0},{-FLT_MAX,0,0}};
+    b.BuildSAHFromBounds(bounds,bounds,5,2);
+    std::sort(b.triIndices.begin(),b.triIndices.end());
+    Require(b.triIndices==std::vector<uint32_t>{2,3,4},"non-finite bounds");
+    b.BuildSAHFromBounds(bounds,bounds,2);
+    Require(b.nodes.empty() && b.triIndices.empty(),"invalid-only tree");
+
+    std::unique_ptr<UMesh> mesh(UMesh::GeneratePlane(vec2(1)));
+    auto a=Instance(*mesh,1,4);
+    a.modelTransform=glm::scale(glm::mat4(1),vec3(1,0,1));
+    FDisplacementBake baker;
+    baker.Begin();
+    Require(!baker.Resolve(a),"singular recipe");
+    FRenderScene scene;
+    scene.meshes={a};
+    FRaySceneCache cache;
+    const auto& packed=cache.Prepare(scene,true);
+    Require(packed.valid && !packed.instanceCount && packed.triangleTexels.empty() &&
+        !cache.Stats().displacementBakes,"singular bake");
+    scene.meshes.push_back(Instance(*mesh,2));
+    cache.Prepare(scene,true);
+    Require(packed.valid && packed.instanceCount==1 && cache.Stats().displacementBakes==1,"valid neighbour");
+    for (const auto& t : packed.triangleTexels)
+        for (int i=0; i<4; ++i) Require(std::isfinite(t[i]),"non-finite bake");
+}
+
+void ExtractionOrder()
+{
+    std::unique_ptr<UMesh> mesh(UMesh::GenerateCube(vec3(1)));
+    auto a=Instance(*mesh,1,4), b=a, earlier=a;
+    b.componentIdentity=2;
+    earlier.componentIdentity=3;
+    b.modelTransform=glm::scale(glm::mat4(1),vec3(2));
+    earlier.modelTransform=glm::scale(glm::mat4(1),vec3(3));
+    FRenderScene scene;
+    FRaySceneCache cache;
+    auto check=[&](int bakes) {
+        unsigned id=0;
+        for (auto& item : scene.meshes) item.objectIdentity=++id;
+        const auto& p=cache.Prepare(scene,true);
+        const auto& s=cache.Stats();
+        Require(p.valid && !s.displacementBakePreviews && s.displacementBakes==bakes &&
+                s.blasBuilds==bakes && !s.blasRebuilds,"order changed bake");
+    };
+    scene.meshes={a,b};
+    check(2);
+    scene.meshes={earlier,a,b};
+    check(3); check(3);
+    scene.meshes={a,b};
+    check(3); check(3);
+    scene.meshes[1].modelTransform=a.modelTransform;
+    check(3);
+    // A real edit must still preview if the edited component changes index.
+    scene.meshes={earlier,a,b};
+    cache.Prepare(scene,true);
+    Require(cache.Stats().displacementBakePreviews==1,"lost preview on reordering");
+}
+
 void Reuse()
 {
     std::unique_ptr<UMesh> cube(UMesh::GenerateCube(vec3(1)));
     FRenderScene scene;
     auto a=Instance(*cube,1,4), b=a;
-    b.objectIdentity=2;
+    b.componentIdentity=b.objectIdentity=2;
     scene.meshes={a,b};
     FRaySceneCache cache;
     const auto& s=cache.Stats();
@@ -228,9 +296,12 @@ void Reuse()
     prepare();
     Require(p.instancesChanged && !p.blasChanged && !p.materialsChanged &&
         s.blasReuses==1 && s.tlasBuilds==2 && s.displacementBakes==1,"transform reuse");
-    scene.meshes[0].materialOverride->baseColor.x=.123f;
+    cube->material.baseColor.x=.123f;
+    cube->material.MarkRuntimeDirty();
+    for (auto& item : scene.meshes) item.materialOverride=ResolveRenderMaterial(cube->material);
     prepare();
-    Require(p.materialsChanged && !p.instancesChanged && !p.blasChanged,"base colour");
+    Require(p.materialsChanged && !p.instancesChanged && !p.blasChanged &&
+        s.displacementBakes==1 && !s.displacementBakePreviews,"base colour");
     auto change=[&] {
         for (auto& item : scene.meshes) item.materialOverride->displacementMagnitude+=.01f;
         prepare();
@@ -381,6 +452,8 @@ int main()
         Shape();
         MixedSlots();
         TotalBudget();
+        Degenerate();
+        ExtractionOrder();
         Reuse();
         std::puts("RayBVHTest PASS");
         return 0;

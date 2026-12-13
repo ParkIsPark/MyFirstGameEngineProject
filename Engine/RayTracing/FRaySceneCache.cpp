@@ -205,6 +205,10 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     for (const FRenderMeshInstance& instance : scene.meshes)
     {
         if (!instance.mesh || instance.mesh->triangleCount() <= 0) continue;
+        // Neither the local ray nor the displacement metric has an inverse
+        // for a collapsed instance. Omit it from both packing and the TLAS.
+        const float det = glm::determinant(glm::mat3(instance.modelTransform));
+        if (!std::isfinite(det) || det == 0.f) continue;
         validInstances.push_back(&instance);
         const std::uint64_t asset = instance.mesh->AssetId();
         const auto bakeStart = Clock::now();
@@ -247,6 +251,12 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         for (const auto& v : vertices) positions.push_back(v.position);
         bvh.BuildSAH(positions.data(), indices.data(), count, 4, bruteForce ? 0 : 32);
         stats_.blasBuildMicroseconds += Elapsed(buildStart);
+        if (bvh.triIndices.size() != size_t(count))
+        {
+            packed_.valid = false;
+            packed_.diagnostic = "Ray mesh " + std::to_string(asset) + " has non-finite triangles";
+            return packed_;
+        }
         if (bvh.nodes.size() > ExactFloatIntegerLimit ||
             bvh.triIndices.size() > ExactFloatIntegerLimit)
         {
@@ -489,6 +499,12 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
             static_cast<int>(minima.size()), 2, bruteForce ? 0 : 10);
         const auto& nodes = tlas.nodes;
         const auto& order = tlas.triIndices;
+        if (order.size() != validInstances.size())
+        {
+            packed_.valid = false;
+            packed_.diagnostic = "Ray scene contains invalid instance bounds";
+            return packed_;
+        }
         if (nodes.size() > ExactFloatIntegerLimit || order.size() > ExactFloatIntegerLimit)
         {
             packed_.valid = false;
