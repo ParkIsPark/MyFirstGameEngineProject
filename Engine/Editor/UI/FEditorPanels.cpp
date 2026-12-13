@@ -730,17 +730,17 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     if (auto* landscape = dynamic_cast<ULandscapeComponent*>(&mc)) {
         ImGui::SeparatorText("Landscape");
         int nx=landscape->NumX, nz=landscape->NumZ;
-        if (ImGui::DragInt("Grid X", &nx, 1, 4, 64)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->Resize(nx,nz); }
-        if (ImGui::DragInt("Grid Z", &nz, 1, 4, 64)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->Resize(nx,nz); }
+        { bool changed=ImGui::DragInt("Grid X", &nx, 1, 4, 64); SnapshotDetailsEditStart(); if (changed) { landscape->Resize(nx,nz); } }
+        { bool changed=ImGui::DragInt("Grid Z", &nz, 1, 4, 64); SnapshotDetailsEditStart(); if (changed) { landscape->Resize(nx,nz); } }
         float spacing=landscape->Spacing, scale=landscape->HeightScale;
         int samples=landscape->SamplesPerSpan;
-        if (ImGui::DragFloat("Spacing", &spacing, .05f, .01f, 1000.f)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->Spacing=spacing; landscape->Rebuild(); }
-        if (ImGui::DragInt("Samples per span", &samples, 1, 1, 32)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->SamplesPerSpan=samples; landscape->Rebuild(); }
-        if (ImGui::DragFloat("Height scale", &scale, .05f)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->HeightScale=scale; landscape->Rebuild(); }
+        { bool changed=ImGui::DragFloat("Spacing", &spacing, .05f, .01f, 1000.f); SnapshotDetailsEditStart(); if (changed) { landscape->Spacing=spacing; landscape->Rebuild(); } }
+        { bool changed=ImGui::DragInt("Samples per span", &samples, 1, 1, 32); SnapshotDetailsEditStart(); if (changed) { landscape->SamplesPerSpan=samples; landscape->Rebuild(); } }
+        { bool changed=ImGui::DragFloat("Height scale", &scale, .05f); SnapshotDetailsEditStart(); if (changed) { landscape->HeightScale=scale; landscape->Rebuild(); } }
         ImGui::SliderInt("Point X", &landscape->SelectedX, 0, landscape->NumX-1);
         ImGui::SliderInt("Point Z", &landscape->SelectedZ, 0, landscape->NumZ-1);
         float height=landscape->Heights[landscape->SelectedZ*landscape->NumX+landscape->SelectedX];
-        if (ImGui::DragFloat("Point height", &height, .05f)) { if(ImGui::IsItemActivated()) PushUndo(); landscape->SetHeight(landscape->SelectedX,landscape->SelectedZ,height); }
+        { bool changed=ImGui::DragFloat("Point height", &height, .05f); SnapshotDetailsEditStart(); if (changed) { landscape->SetHeight(landscape->SelectedX,landscape->SelectedZ,height); } }
     }
     if(!gDetailsFilter.IsActive()) ImGui::SeparatorText("Mesh Component");
     const std::string ref = mc.meshRef.empty()
@@ -829,7 +829,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     glm::vec3 mscl=mc.relScale;
     if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&mscl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeScale(mscl); }
 
-    if(MatchesDetail("Mesh Asset")) {
+    if(!dynamic_cast<ULandscapeComponent*>(&mc) && MatchesDetail("Mesh Asset")) {
     ImGui::Button(mc.mesh ? "Replace Mesh  (drop asset / click)"
                            : "Assign Mesh  (drop asset / click)", ImVec2(-1, 0));
     if (ImGui::BeginDragDropTarget())

@@ -16,10 +16,10 @@ std::vector<float> Knots(int count) {
     for (int i=0;i<count+4;++i) k[i]=float(std::max(0,std::min(spans,i-3)));
     return k;
 }
-struct Sample { int first; std::vector<float> b,d; };
+struct Sample { int first; std::vector<float> b,d; float coordinate=0.f, derivative=0.f; };
 std::vector<Sample> Samples(int count,int samples) {
     const int spans=count-3, total=spans*samples; auto knots=Knots(count); std::vector<Sample> out(total+1);
-    for(int i=0;i<=total;++i) { float u=float(i)/samples; int span=BSplineBasis::FindSpan(knots,count,3,u); out[i].first=span-3; BSplineBasis::ComputeBasisDerivs(knots,span,u,3,out[i].b,out[i].d); }
+    for(int i=0;i<=total;++i) { float u=float(i)/samples; int span=BSplineBasis::FindSpan(knots,count,3,u); out[i].first=span-3; BSplineBasis::ComputeBasisDerivs(knots,span,u,3,out[i].b,out[i].d); for(int j=0;j<4;++j) { out[i].coordinate+=(span-3+j)*out[i].b[j]; out[i].derivative+=(span-3+j)*out[i].d[j]; } }
     return out;
 }
 }
@@ -43,8 +43,8 @@ void ULandscapeComponent::Rebuild() {
             h+=xs[x].b[a]*zs[z].b[b]*H; du+=xs[x].d[a]*zs[z].b[b]*H; dw+=xs[x].b[a]*zs[z].d[b]*H;
         }
         float fx=float(x)/(width-1), fz=float(z)/(depth-1);
-        glm::vec3 normal=glm::normalize(glm::vec3(-HeightScale*du*(NumX-3)/((NumX-1)*Spacing),1.f,-HeightScale*dw*(NumZ-3)/((NumZ-1)*Spacing)));
-        v.emplace_back(glm::vec3(fx*(NumX-1)*Spacing,HeightScale*h,fz*(NumZ-1)*Spacing),normal,glm::vec2(fx,fz));
+        glm::vec3 normal=glm::normalize(glm::vec3(-HeightScale*du/(xs[x].derivative*Spacing),1.f,-HeightScale*dw/(zs[z].derivative*Spacing)));
+        v.emplace_back(glm::vec3(xs[x].coordinate*Spacing,HeightScale*h,zs[z].coordinate*Spacing),normal,glm::vec2(fx,fz));
     }
     for(int z=0;z<depth-1;++z) for(int x=0;x<width-1;++x) { unsigned a=z*width+x,b=a+1,c=a+width,d=c+1; indices.insert(indices.end(),{a,c,b,b,c,d}); }
     ownedMesh_->FinalizeGeometry(); MarkRenderStateDirty();
