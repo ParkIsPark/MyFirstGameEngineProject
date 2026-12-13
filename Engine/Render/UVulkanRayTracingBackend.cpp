@@ -224,6 +224,12 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     texture("uBaseColorRoughness", in.gbuffer->TextureResource(EHardwareGBufferSemantic::BaseColorRoughness));
     texture("uMaterialProperties", in.gbuffer->TextureResource(EHardwareGBufferSemantic::MaterialProperties));
     texture("uIdentity", in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
+    const auto& prev = in.previous;
+    // Bind valid descriptors even on a reset, without allocating dummy images.
+    texture("uPrevGI", prev.filteredGI ? prev.filteredGI : in.gbuffer->TextureResource(EHardwareGBufferSemantic::PositionCoverage));
+    texture("uPrevDepth", prev.depth ? prev.depth : in.gbuffer->DepthTexture());
+    texture("uPrevNormal", prev.normal ? prev.normal : in.gbuffer->TextureResource(EHardwareGBufferSemantic::ShadingNormal));
+    texture("uPrevIdentity", prev.identity ? prev.identity : in.gbuffer->TextureResource(EHardwareGBufferSemantic::Identity));
     texture("uSky", in.environmentResource);
     texture("uIrradiance", in.ibl.irradiance);
     texture("uPrefilteredEnvironment", in.ibl.prefiltered);
@@ -231,6 +237,8 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     texture("uMaterialAtlas", atlas_.get());
     auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader->UniformLocation(name), value); };
     set("uOutputSize", glm::ivec2(in.width, in.height));
+    set("uPrevViewProj", prev.viewProj);
+    set("uHasPrevGI", int(prev.filteredGI != nullptr));
     set("uDoShadows", int(bool(mask & Shadow))); set("uDoGI", int(bool(mask & GI)));
     set("uDoReflections", int(in.features.rayTracedReflections && in.quality.reflStrength > 0));
     set("uDoTranslucency", int(in.features.rayTracedTranslucency));

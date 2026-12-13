@@ -22,7 +22,7 @@ namespace
 using RayEffectsBackendCommon::ShadowBit;
 using RayEffectsBackendCommon::GIBit;
 using RayEffectsBackendCommon::ReflectionBit;
-constexpr int UsedTextureUnits = 8;
+constexpr int UsedTextureUnits = 12;
 constexpr int UsedSSBOBindings = 8;
 constexpr int UsedImageUnits = 3;
 constexpr int MaxShaderLights = 16;
@@ -438,7 +438,7 @@ bool UGL43RayTracingBackend::Init(std::uint64_t contextGeneration,
     glUseProgram(program_);
     const char* names[] = {"uPositionCoverage", "uGeometricNormal",
         "uShadingNormal", "uBaseColorRoughness", "uMaterialProperties",
-        "uIdentity", "uSky", "uMaterialAtlas"};
+        "uIdentity", "uSky", "uPrevGI", "uPrevDepth", "uPrevNormal", "uPrevIdentity", "uMaterialAtlas"};
     for (int unit = 0; unit < UsedTextureUnits; ++unit)
         glUniform1i(glGetUniformLocation(program_, names[unit]), unit);
     if (!CollectError("GL43 ray-effects sampler setup", diagnostic))
@@ -693,6 +693,9 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
     }
 
     glUseProgram(program_);
+    const auto& prev = inputs.previous;
+    glUniform1i(glGetUniformLocation(program_, "uHasPrevGI"), prev.filteredGI != nullptr);
+    glUniformMatrix4fv(glGetUniformLocation(program_, "uPrevViewProj"), 1, GL_FALSE, glm::value_ptr(prev.viewProj));
     const GLuint textures2D[] = {
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::PositionCoverage))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::GeometricNormal))->NativeHandle(),
@@ -701,8 +704,12 @@ bool UGL43RayTracingBackend::RenderEffects(const FRayEffectInputs& inputs,
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::MaterialProperties))->NativeHandle(),
         inputs.gbuffer->ColorTexture(static_cast<unsigned>(EHardwareGBufferSemantic::Identity))->NativeHandle(),
         inputs.environmentTexture,
+        prev.filteredGI ? prev.filteredGI->NativeHandle() : 0u,
+        prev.depth ? prev.depth->NativeHandle() : 0u,
+        prev.normal ? prev.normal->NativeHandle() : 0u,
+        prev.identity ? prev.identity->NativeHandle() : 0u,
     };
-    for (int unit = 0; unit < 7; ++unit)
+    for (int unit = 0; unit < UsedTextureUnits - 1; ++unit)
     {
         glActiveTexture(GL_TEXTURE0 + unit);
         glBindTexture(GL_TEXTURE_2D, textures2D[unit]);

@@ -2,6 +2,7 @@
 
 #include "HardwareRasterShaders.h"
 #include "RayEffectsComputeShaders.h"
+#include "RayEffectsReconstructionShaders.h"
 #include "RayEffectsFragmentShaders.h"
 #include "RasterLightingShaders.h"
 
@@ -88,6 +89,6 @@ inline std::string BuildRayEffectsFragmentShader()
 inline std::string BuildRayEffectsComputeShader()
 {
     return std::string(RayEffectsComputeShaders::EffectsBeforePointLight) +
-        PointLightFunctions() + RayEffectsComputeShaders::EffectsAfterPointLight;
+        RayEffectsReconstructionShaders::History + PointLightFunctions() + RayEffectsComputeShaders::EffectsAfterPointLight;
 }
 }

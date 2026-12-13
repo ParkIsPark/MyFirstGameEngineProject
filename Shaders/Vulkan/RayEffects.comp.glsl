@@ -16,7 +16,11 @@ layout(std140) uniform RayUniforms {
     vec3 uEye,uEnvironmentTint,uSkyHorizon,uSkyZenith;
     int uLightCount, uPointLightCount, uSunShadowIndex;
     vec3 uLightPositions[16],uLightSources[16],uLightRadii[16];
+    mat4 uPrevViewProj;
+    int uHasPrevGI;
 };
+#include "RayHistory.glsl"
+uniform sampler2D uPrevGI;
 layout(local_size_x=8,local_size_y=8,local_size_z=1)in;
 layout(rgba16f)uniform writeonly image2D oShadowMask;
 layout(rgba16f)uniform writeonly image2D oGIRadiance;
@@ -101,20 +105,34 @@ float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);retur
 vec3 shadowT(vec3 ro, vec3 rd, float ep, float dst, uint oo, uint om);
 
 vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive,
-                 int instance, int triangle, float epsilon, out float opaqueShare)
+                 int instance, int triangle, float epsilon, bool giRay,
+                 out float opaqueShare, out bool reusedGI)
 {
-#if SHADING_PBR
-    vec3 ambient;
-    if (uHasIBL != 0) {
-        ambient = uEnvironmentTint * (iblDiffuse(surface, normal) + iblSpecular(surface, normal, view));
-    } else {
-        ambient = surface.ka * sky(normal) + sky(reflect(-view, normal)) *
-            unfilteredSkySpecularWeight(surface, dot(normal, view));
+    // The filtered buffer already includes the hit surface's diffuse response.
+    // Remove the display strength so it is applied once, not once per bounce.
+    ivec2 pixel;
+    reusedGI = giRay && uHasPrevGI != 0 && uGIStrength > 0.0 &&
+               previousPixel(position, normal, uvec2(iid(instance).x, mid(instance, triangle)), pixel);
+    vec3 radiance;
+    if (reusedGI) {
+        vec4 indirect = texelFetch(uPrevGI, pixel, 0);
+        reusedGI = indirect.a > 0.0;
+        radiance = emissive + indirect.rgb / uGIStrength;
     }
-    vec3 radiance = emissive + ambient * uAmbientStrength;
+    if (!reusedGI) {
+#if SHADING_PBR
+        vec3 ambient;
+        if (uHasIBL != 0) {
+            ambient = uEnvironmentTint * (iblDiffuse(surface, normal) + iblSpecular(surface, normal, view));
+        } else {
+            ambient = surface.ka * sky(normal) + sky(reflect(-view, normal)) *
+                unfilteredSkySpecularWeight(surface, dot(normal, view));
+        }
+        radiance = emissive + ambient * uAmbientStrength;
 #else
-    vec3 radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
+        radiance = emissive + surface.ka * sky(normal) * (0.5 * uAmbientStrength);
 #endif
+    }
     for (int i = 0; i < min(uPointLightCount, MAX_LIGHTS); ++i) {
         vec3 diffuse, specular;
         evaluatePointLight(position, normal, view, surface,
@@ -166,9 +184,10 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
         return sky(direction);
     int material = mi(instance, triangle);
     float opaqueShare;
+    bool unused;
     return hitLighting(origin + direction * distance, hitNormal(instance, triangle, bary),
                        normalize(-direction), hitMaterial(material, triangle, bary),
-                       hitEmissive(material, triangle, bary), instance, triangle, epsilon, opaqueShare);
+                       hitEmissive(material, triangle, bary), instance, triangle, epsilon, false, opaqueShare, unused);
 }
 
 vec3 beer(vec3 color, float referenceDistance, float distance)
@@ -445,7 +464,12 @@ vec3 throughput = primary.kd;
 if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
 vec3 hp = ro + rd * ht;
 float opaqueShare;
-g += through * hitLighting(hp, n, normalize(-rd), surface, hitEmissive(material,tr,ba), hi, tr, ep, opaqueShare);
+bool reusedGI;
+g += through * hitLighting(hp, n, normalize(-rd), surface, hitEmissive(material,tr,ba), hi, tr, ep,
+                           true, opaqueShare, reusedGI);
+// A valid history estimates the entire remaining path. Continue the explicit
+// trace only on misses, up to the authored ray budget (zero still means AO).
+if (reusedGI) break;
 through *= opaqueShare;
 #if SHADING_PBR
 through *= surface.ka;
