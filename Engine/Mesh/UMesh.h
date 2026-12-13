@@ -14,6 +14,15 @@ class UGPUMeshCache;
 
 using FMeshAssetId = std::uint64_t;
 
+// Generated only on the first patch draw of a geometry revision. An override
+// belongs to the edge opposite this control point (next UV, previous UV).
+struct FPatchVertex
+{
+    Vertex vertex;
+    float overrideEdge = 0;
+    glm::vec4 edgeUV{};
+};
+
 struct FMeshSection
 {
     std::uint32_t firstIndex = 0;
@@ -51,6 +60,7 @@ public:
     FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
+    void BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const;
     // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.
     void GenerateTangents();
 
@@ -117,5 +127,6 @@ private:
     const FMeshAssetId assetId_;
     std::uint64_t geometryRevision_ = 1;
     std::vector<FMeshSection> sections_;
+    std::vector<uint32_t> positionIds_;
     bool validGeometry_ = false;
 };

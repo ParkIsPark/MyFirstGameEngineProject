@@ -40,9 +40,15 @@ using namespace glm;
 static struct { vec4 gl_Position; } gl_in[3];
 static constexpr int gl_MaxTessGenLevel = 64;
 static vec4 uPatchViewport(320,240,1,0), uDisplacement(0);
-static mat4 uViewProjection(1);
+static mat4 uViewProjection(1), uLevelProjection(1);
+static vec4 uLevelEye(0,0,0,.1f);
+static vec3 positions[3];
+static vec3 receiverPosition(int i) { return positions[i]; }
 static vec3 patchPixels;
-static vec4 receiverClip(int vertex) { return gl_in[vertex].gl_Position; }
+static bool behindCamera = false;
+static vec4 receiverClip(int vertex) {
+    return behindCamera ? vec4(positions[vertex],-positions[vertex].z) : gl_in[vertex].gl_Position;
+}
 static float gl_TessLevelOuter[3], gl_TessLevelInner[1];
 #define precise
 #define TESS_CODE(code) code
@@ -59,6 +65,27 @@ static void Run() {
     std::swap(gl_in[0], gl_in[1]);
     patchLevels();
     assert(gl_TessLevelInner[0] == 0.f); // Back-facing.
+    uDisplacement = vec4(.5f,.5f,0,1);
+    patchLevels();
+    assert(gl_TessLevelInner[0] > 0.f); // A displaced wall can face the eye.
+    uDisplacement = vec4(0);
+    positions[0] = vec3(0,0,1);
+    positions[1] = vec3(2,0,1);
+    const vec4 behind(0,0,0,-1);
+    const float close = edgePixels(behind, behind, 0, 1);
+    assert(close == 8.f * 8.f && close == edgePixels(behind, behind, 1, 0));
+    // The same triangle is front-facing in light space but behind the eye.
+    positions[2] = vec3(0,2,1);
+    behindCamera = true;
+    std::swap(gl_in[0], gl_in[1]);
+    patchLevels();
+    assert(gl_TessLevelInner[0] == 8.f);
+    std::swap(gl_in[0], gl_in[1]);
+    behindCamera = false;
+    positions[0].z = positions[1].z = 100;
+    assert(edgePixels(behind, behind, 0, 1) < close);
+    positions[0] = vec3(0);
+    assert(edgePixels(vec4(0), vec4(1), 0, 1) == 16.f * 8.f);
     gl_in[2].gl_Position = vec4(0,-2,.5f,1);
     patchLevels();
     assert(gl_TessLevelOuter[2] == shared && gl_TessLevelInner[0] > shared);
@@ -92,6 +119,15 @@ int main() {
     for (int row = 0; row < 12; ++row)
         assert(glm::length(glm::vec3(sphere->vertices[row * 28].tangent) -
                            glm::vec3(sphere->vertices[row * 28 + 27].tangent)) < 1e-5f);
+    std::vector<FPatchVertex> points;
+    std::vector<uint32_t> elements;
+    sphere->BuildPatchGeometry(points, elements);
+    for (int row = 0; row < 12; ++row) {
+        const auto& first = points[row * 28].vertex;
+        const auto& last = points[row * 28 + 27].vertex;
+        assert(first.position == last.position && first.displacementNormal == last.displacementNormal);
+        assert(first.displacementUV == last.displacementUV && first.uv.x == 0 && last.uv.x == 1);
+    }
     const Material defaults;
     for (const char* name : {"Cube.mesh", "Plane.mesh", "Sphere.mesh"}) {
         const auto asset = std::filesystem::path("Engine/Content/BasicShapes") / name;

@@ -24,6 +24,8 @@ void FMeshReleaseQueue::Enqueue(FMeshRenderData& data)
     item->resource = data.resource;
     item->vertices = std::move(data.vertexBuffer);
     item->indices = std::move(data.indexBuffer);
+    item->patchVertices = std::move(data.patchVertices);
+    item->patchIndices = std::move(data.patchIndices);
     data.resource = {};
     data.contextGeneration = 0;
     data.uploadedRevision = 0;

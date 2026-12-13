@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 struct FRenderScene;
+struct FRenderCamera;
 struct FCompiledGlobalShader;
 struct FRenderQuality;
 struct FRenderMeshInstance;
@@ -131,7 +132,7 @@ private:
         FShaderParameterLayout layout;
     };
     std::array<std::array<FPatchPipeline, 3>, static_cast<std::size_t>(EPatchPass::Count)> patches_{};
-    void BindPatch(EPatchPass, std::size_t winding, const FResolvedRenderMaterial&,
+    void BindPatch(const FRenderCamera&, EPatchPass, std::size_t winding, const FResolvedRenderMaterial&,
                    const FRHIRenderPassDesc&, const glm::mat4&, FRHICommandList&,
                    const FForwardShader::FParameters* base = nullptr,
                    const glm::mat4* receiver = nullptr, glm::ivec2 receiverSize = glm::ivec2(0));
@@ -149,6 +150,7 @@ private:
     bool ResolveAdditionalTexture(const FMaterialTexturePixels&, std::uint64_t, bool, float,
                                   FRHITexture*&, FRHIDevice&, FRHICommandList&, std::string&);
     void ReleaseUnusedMaterialTextures() noexcept;
+    void ReleaseUnusedAdditionalTextures() noexcept;
     void ClearMaterialTextures() noexcept;
     std::unique_ptr<FRHIDevice> ownedDevice_;
     FRHIDevice* device_ = nullptr;

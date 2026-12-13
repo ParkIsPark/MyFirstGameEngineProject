@@ -6,11 +6,13 @@ FRHIVertexLayout MeshInstanceLayout(bool patches)
 {
     FRHIVertexLayout result;
     result.stride = sizeof(FMeshInstanceData);
-    // Patch draws store three affine rows to free location 6 on 16-slot GL.
-    for (unsigned i = 0; i < (patches ? 3u : 4u); ++i)
+    for (unsigned i = 0; i < 4; ++i)
         result.attributes.push_back({3 + i, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, model) + i * sizeof(glm::vec4), 1, false});
-    for (unsigned i = 0; i < 3; ++i)
-        result.attributes.push_back({7 + i, 3, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, normal) + i * sizeof(glm::vec3), 1, false});
+    // Patch shaders derive the normal matrix to fit the edge chart on 16-slot GL.
+    if (!patches) {
+        for (unsigned i = 0; i < 3; ++i)
+            result.attributes.push_back({7 + i, 3, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, normal) + i * sizeof(glm::vec3), 1, false});
+    }
     result.attributes.push_back({10, 2, ERHIAttributeType::UnsignedInt, false, offsetof(FMeshInstanceData, identities), 1, true});
     result.attributes.push_back({11, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, baseColorRoughness), 1, false});
     result.attributes.push_back({12, 4, ERHIAttributeType::Float, false, offsetof(FMeshInstanceData, metallicMicroOcclusionAOOpacity), 1, false});

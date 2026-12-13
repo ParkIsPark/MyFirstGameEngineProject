@@ -74,14 +74,17 @@ std::size_t CullVariant(const FRenderMeshInstance& instance, const FResolvedRend
 }
 const FRHIVertexLayout& PatchVertexLayout()
 {
+    static_assert(offsetof(FPatchVertex, vertex) == 0);
+    static_assert(offsetof(FPatchVertex, overrideEdge) == offsetof(Vertex, displacementNormal) + sizeof(glm::vec3));
     static_assert(offsetof(Vertex, displacementUV) == offsetof(Vertex, uv) + sizeof(glm::vec2));
     static const FRHIVertexLayout layout{{
         {0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},
         {1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},
         {2,4,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},
-        {6,3,ERHIAttributeType::Float,false,offsetof(Vertex,displacementNormal)},
+        {7,4,ERHIAttributeType::Float,false,offsetof(Vertex,displacementNormal)},
+        {8,4,ERHIAttributeType::Float,false,offsetof(FPatchVertex,edgeUV)},
         {15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}
-    }, sizeof(Vertex)};
+    }, sizeof(FPatchVertex)};
     return layout;
 }
 struct FDrawItem {
@@ -139,8 +142,7 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         glm::vec2 tiling = item.instance->uvTiling;
         if (material.source) tiling *= material.source->uvTiling;
         FMeshInstanceData data{};
-        data.model = item.command.bTessellation ? glm::transpose(item.instance->modelTransform)
-                                                : item.instance->modelTransform;
+        data.model = item.instance->modelTransform;
         data.normal = item.instance->normalTransform;
         data.identities = {item.instance->objectIdentity, item.materialIdentity};
         if (pass == EMeshDrawPass::Base || item.command.bTessellation) {
@@ -254,6 +256,7 @@ bool FRHIMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, const
         !device_->UpdateBuffer(*data.indexBuffer,upload.indices,upload.indexCount*sizeof(std::uint32_t))) {
         diagnostic="GPU mesh buffer reupload failed"; return false;
     }
+    data.patchVertices.reset(); data.patchIndices.reset();
     diagnostic.clear(); return true;
 }
 void FRHIMeshUploadAdapter::Destroy(FGPUMeshResource& resource) noexcept
@@ -358,7 +361,7 @@ void UHardwareRasterizer::Shutdown() noexcept
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
 
-void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const FResolvedRenderMaterial& material,
+void UHardwareRasterizer::BindPatch(const FRenderCamera& camera, EPatchPass pass, std::size_t winding, const FResolvedRenderMaterial& material,
                                     const FRHIRenderPassDesc& target, const glm::mat4& projection,
                                     FRHICommandList& commands, const FForwardShader::FParameters* base,
                                     const glm::mat4* receiver, glm::ivec2 receiverSize)
@@ -366,7 +369,7 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
     struct FParameters {
         FForwardShader::FParameters draw;
         glm::mat4 levelProjection;
-        glm::vec4 viewport, displacement;
+        glm::vec4 viewport, displacement, levelEye;
         FRHITexture* height = nullptr;
     } params;
     auto& cached = patches_[static_cast<std::size_t>(pass)][winding];
@@ -407,6 +410,7 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
         static_assert(offsetof(FParameters, draw) == 0 && offsetof(FForwardShader::FParameters, base) == 0 &&
                       offsetof(FBaseShader::FParameters, uViewProjection) == offsetof(FDepthShader::FParameters, uViewProjection));
         fields.push_back({"uLevelProjection", offsetof(FParameters, levelProjection), EShaderParameterType::Mat4});
+        fields.push_back({"uLevelEye", offsetof(FParameters, levelEye), EShaderParameterType::Vec4});
         fields.push_back({"uPatchViewport", offsetof(FParameters, viewport), EShaderParameterType::Vec4});
         fields.push_back({"uDisplacement", offsetof(FParameters, displacement), EShaderParameterType::Vec4});
         fields.push_back({"uDisplacementTexture", offsetof(FParameters, height), EShaderParameterType::Texture});
@@ -424,6 +428,7 @@ void UHardwareRasterizer::BindPatch(EPatchPass pass, std::size_t winding, const 
     float sign = winding == 2 ? 0.0f : winding == 1 ? -1.0f : 1.0f;
     if (vulkan && target.depth.texture->Desc().cube) sign = -sign;
     params.levelProjection = receiver ? *receiver : projection;
+    params.levelEye = glm::vec4(camera.eye, std::max(camera.nearDistance, 0.0001f));
     if (!receiver) receiverSize = glm::ivec2(target.width, target.height);
     params.viewport = {float(receiverSize.x), float(receiverSize.y), sign, vulkan ? 0.0f : 1.0f};
     params.displacement = {params.height ? material.displacementMagnitude : 0.0f, material.displacementCenter,
@@ -519,13 +524,16 @@ bool UHardwareRasterizer::ResolveAdditionalTexture(const FMaterialTexturePixels&
     texture = additionalTextures_[&pixels].texture.get(); ++materialTextureUploads_; return true;
 }
 
-void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
+void UHardwareRasterizer::ReleaseUnusedAdditionalTextures() noexcept
 {
     for (auto it=additionalTextures_.begin(); it!=additionalTextures_.end();) {
         if (it->second.lastUsedFrame == materialTextureFrame_) { ++it; continue; }
         if (it->second.texture && device_ && device_->IsContextActive()) ++releasedResources_;
         it = additionalTextures_.erase(it);
     }
+}
+void UHardwareRasterizer::ReleaseUnusedMaterialTextures() noexcept
+{
     for(auto it=materialTextures_.begin();it!=materialTextures_.end();) {
         if(it->second.lastUsedFrame==materialTextureFrame_) { ++it; continue; }
         if(it->second.texture && device_ && device_->IsContextActive()) ++releasedResources_;
@@ -560,12 +568,24 @@ std::uint64_t UHardwareRasterizer::ResourceIdentity() const
 
 namespace
 {
-void BindMesh(FRHICommandList& commands, const FMeshRenderData& data, FRHIBuffer& instances,
+void BindMesh(FRHIDevice& device, FRHICommandList& commands, const UMesh& mesh, FRHIBuffer& instances,
               std::size_t first, bool patches)
 {
     static const auto triangles = MeshInstanceLayout();
     static const auto patchInstances = MeshInstanceLayout(true);
-    commands.SetVertexInput(*data.vertexBuffer, patches ? PatchVertexLayout() : data.layout, data.indexBuffer.get());
+    auto& data = *mesh.RenderData();
+    if (patches && !data.patchVertices) {
+        std::vector<FPatchVertex> points;
+        std::vector<uint32_t> elements;
+        mesh.BuildPatchGeometry(points, elements);
+        auto vb = device.CreateBuffer(ERHIBufferUsage::Vertex, points.data(), points.size() * sizeof(FPatchVertex));
+        auto ib = device.CreateBuffer(ERHIBufferUsage::Index, elements.data(), elements.size() * sizeof(uint32_t));
+        if (!vb || !ib) throw std::runtime_error("Patch mesh upload failed");
+        data.patchVertices = std::move(vb);
+        data.patchIndices = std::move(ib);
+    }
+    if (patches) commands.SetVertexInput(*data.patchVertices, PatchVertexLayout(), data.patchIndices.get());
+    else commands.SetVertexInput(*data.vertexBuffer, data.layout, data.indexBuffer.get());
     commands.SetInstanceInput(instances, patches ? patchInstances : triangles,
                               static_cast<std::uint32_t>(first * sizeof(FMeshInstanceData)));
 }
@@ -659,9 +679,9 @@ bool UHardwareRasterizer::RenderDepthToPass(const FRenderScene& scene, UGPUMeshC
             const auto& item = list.items[batch.first];
             const auto& resource = cache.Acquire(*item.instance->mesh, generation);
             if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
-            BindMesh(commands, *item.instance->mesh->RenderData(), *depthInstances_, batch.first, item.command.bTessellation);
+            BindMesh(device, commands, *item.instance->mesh, *depthInstances_, batch.first, item.command.bTessellation);
             if (item.command.bTessellation) {
-                BindPatch(pass.colors.empty() ? EPatchPass::DepthOnly : EPatchPass::Depth,
+                BindPatch(scene.camera, pass.colors.empty() ? EPatchPass::DepthOnly : EPatchPass::Depth,
                           item.variant, *item.material, pass, params.uViewProjection, commands);
             } else {
                 auto& variants = pass.colors.empty() ? forwardDepthVariants_ : depthVariants_;
@@ -699,6 +719,10 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     commands.BeginRenderPass(pass); FEndPass end{commands};
     if (forward) commands.SetPipeline(*forwardOpaquePipeline_);
     else commands.SetPipeline(*opaquePipeline_);
+    // Height maps are also touched outside BasePass. Close the previous
+    // epoch here, after its deferred shadows and before advancing the stamp.
+    // Forward shadows and the current prepass can also refresh that stamp.
+    ReleaseUnusedAdditionalTextures();
     ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
     if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
     FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; forwardParams.uEye=scene.camera.eye;
@@ -720,7 +744,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             forwardParams.uShadingModel = static_cast<int>(instance.shadingModel);
             const auto& resource = cache.Acquire(*instance.mesh, generation);
             if (!resource.indexCount || !instance.mesh->RenderData() || !instance.mesh->RenderData()->vertexBuffer || !instance.mesh->RenderData()->indexBuffer) continue;
-            BindMesh(commands, *instance.mesh->RenderData(), *baseInstances_, batch.first, item.command.bTessellation);
+            BindMesh(device, commands, *instance.mesh, *baseInstances_, batch.first, item.command.bTessellation);
             FRHITexture* texture = nullptr; std::string error;
             if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
@@ -742,7 +766,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
                 const auto patchPass = forward
                     ? (item.command.translucent ? EPatchPass::ForwardTranslucent : EPatchPass::Forward)
                     : (item.command.translucent ? EPatchPass::Translucent : EPatchPass::Base);
-                BindPatch(patchPass, item.variant, material, pass, params.uViewProjection, commands, &forwardParams);
+                BindPatch(scene.camera, patchPass, item.variant, material, pass, params.uViewProjection, commands, &forwardParams);
             } else {
                 const bool opaque = !item.command.translucent;
                 auto& variants = forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
@@ -810,11 +834,11 @@ bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshC
                 const auto& item = list.items[batch.first];
                 const auto& resource = cache.Acquire(*item.instance->mesh, generation);
                 if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
-                BindMesh(commands, *item.instance->mesh->RenderData(), *shadowInstances_, batch.first, item.command.bTessellation);
+                BindMesh(device, commands, *item.instance->mesh, *shadowInstances_, batch.first, item.command.bTessellation);
                 // Only Vulkan cube faces use a positive-height viewport.
                 const auto variant = vulkan && target.Desc().cube && item.variant != 2 ? 1u - item.variant : item.variant;
                 if (item.command.bTessellation) {
-                    BindPatch(EPatchPass::DepthOnly, variant, *item.material, pass, params.uShadowMatrix, commands, nullptr, &receiver, receiverSize);
+                    BindPatch(scene.camera, EPatchPass::DepthOnly, variant, *item.material, pass, params.uShadowMatrix, commands, nullptr, &receiver, receiverSize);
                 } else {
                     auto& pipeline = *shadowVariants_[variant];
                     commands.SetPipeline(pipeline); commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back); commands.SetParameters(pipeline, &params, shader.Layout());

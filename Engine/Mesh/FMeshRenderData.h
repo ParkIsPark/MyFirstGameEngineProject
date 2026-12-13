@@ -11,6 +11,7 @@ class FMeshReleaseQueue;
 struct FMeshRenderData
 {
     std::unique_ptr<FRHIBuffer> vertexBuffer, indexBuffer;
+    std::unique_ptr<FRHIBuffer> patchVertices, patchIndices;
     FRHIVertexLayout layout;
     std::size_t indexCount = 0;
     std::uint64_t uploadedRevision = 0;
@@ -38,7 +39,7 @@ public:
 private:
     struct FPending {
         FGPUMeshResource resource;
-        std::unique_ptr<FRHIBuffer> vertices, indices;
+        std::unique_ptr<FRHIBuffer> vertices, indices, patchVertices, patchIndices;
     };
     IMeshGPUUploadAdapter& adapter_;
     FMeshGPUCacheStats& stats_;

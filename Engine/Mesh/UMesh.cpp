@@ -47,7 +47,7 @@ FMeshAssetId NextMeshAssetId()
 }
 // A single direction and edge height are needed even when a hard edge or
 // texture seam is represented by several independent shading vertices.
-void BuildDisplacementVertices(std::vector<Vertex>& vertices)
+void BuildDisplacementVertices(std::vector<Vertex>& vertices, std::vector<uint32_t>& ids)
 {
     struct FPosition {
         float x, y, z;
@@ -61,15 +61,26 @@ void BuildDisplacementVertices(std::vector<Vertex>& vertices)
     };
     struct FWeld {
         glm::vec3 sum{0}, direction{0};
-        glm::vec2 uv{0};
+        uint32_t first = 0;
     };
     std::unordered_map<FPosition, FWeld, FHash> groups;
     groups.reserve(vertices.size());
-    for (const auto& v : vertices) {
-        const FPosition p{v.position.x, v.position.y, v.position.z};
+    ids.resize(vertices.size());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        const auto& v = vertices[i];
+        FPosition p{v.position.x, v.position.y, v.position.z};
+        // The duplicate longitude in GenerateSphere has sin(2*pi) roundoff.
+        // Collapse it only onto a matching u=0 vertex, leaving the ordinary
+        // vertex stream and the serialized order/positions bit-for-bit intact.
+        if (v.uv.x == 1.f && std::abs(p.z) <= 2.f * std::numeric_limits<float>::epsilon() * std::abs(p.x)) {
+            const auto seam = groups.find({p.x, p.y, 0.f});
+            if (seam != groups.end() && vertices[seam->second.first].uv == glm::vec2(0, v.uv.y))
+                p.z = 0.f;
+        }
         auto entry = groups.try_emplace(p);
         auto& weld = entry.first->second;
-        if (entry.second) weld.uv = v.uv;
+        if (entry.second) weld.first = static_cast<uint32_t>(i);
+        ids[i] = weld.first;
         const float len = glm::length(v.normal);
         if (len > 1.e-10f) {
             const auto n = v.normal / len;
@@ -81,12 +92,11 @@ void BuildDisplacementVertices(std::vector<Vertex>& vertices)
         auto& weld = entry.second;
         const float len = glm::length(weld.sum);
         if (len > 1.e-6f) weld.direction = weld.sum / len;
+        vertices[weld.first].displacementNormal = weld.direction;
     }
-    for (auto& v : vertices) {
-        const auto group = groups.find({v.position.x, v.position.y, v.position.z});
-        if (group == groups.end()) continue;
-        v.displacementNormal = group->second.direction;
-        v.displacementUV = group->second.uv;
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        vertices[i].displacementNormal = vertices[ids[i]].displacementNormal;
+        vertices[i].displacementUV = vertices[ids[i]].uv;
     }
 }
 } // namespace
@@ -135,9 +145,49 @@ void UMesh::MarkGeometryDirty()
     validGeometry_ = !vertices.empty() && !indices.empty() && indices.size() % 3 == 0 &&
         indices.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max()) &&
         std::all_of(indices.begin(), indices.end(), [&](std::uint32_t i) { return i < vertices.size(); });
-    if (validGeometry_) BuildDisplacementVertices(vertices);
+    if (validGeometry_) BuildDisplacementVertices(vertices, positionIds_);
+    else positionIds_.clear();
     bvh.reset();
     ++geometryRevision_;
+}
+
+void UMesh::BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const
+{
+    if (!validGeometry_ || positionIds_.size() != vertices.size())
+        throw std::logic_error("Displacement needs finalized geometry");
+    points.clear();
+    points.reserve(vertices.size());
+    elements = indices;
+    bool split = false;
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        points.push_back({vertices[i]});
+        points.back().vertex.position = vertices[positionIds_[i]].position;
+        split |= positionIds_[i] != i;
+    }
+    if (!split) return;
+
+    // Never interpolate corner representatives from unrelated UV charts.
+    // The first incident face supplies BOTH endpoints of each welded edge.
+    // Matching faces (including internal diagonals) retain their local UVs.
+    std::unordered_map<uint64_t, glm::vec4> charts;
+    for (size_t t = 0; t < indices.size(); t += 3) {
+        for (int e = 0; e < 3; ++e) {
+            const auto a = indices[t + (e + 1) % 3], b = indices[t + (e + 2) % 3];
+            const auto i = positionIds_[a], j = positionIds_[b];
+            const uint64_t key = (uint64_t(std::min(i,j)) << 32) | std::max(i,j);
+            const glm::vec4 local(vertices[a].uv, vertices[b].uv);
+            const auto flip = [](glm::vec4 uv) { return glm::vec4(uv.z, uv.w, uv.x, uv.y); };
+            const auto& chart = charts.try_emplace(key, i < j ? local : flip(local)).first->second;
+            const auto pair = i < j ? chart : flip(chart);
+            if (pair == local) continue;
+            // Split only the control point carrying a different edge chart.
+            auto copy = points[indices[t + e]];
+            copy.overrideEdge = 1.f;
+            copy.edgeUV = pair;
+            elements[t + e] = static_cast<uint32_t>(points.size());
+            points.push_back(copy);
+        }
+    }
 }
 
 void UMesh::FinalizeGeometry()

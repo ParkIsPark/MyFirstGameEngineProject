@@ -1,7 +1,4 @@
 #version 450
-#ifdef TESSELLATED
-uniform sampler2D uDisplacementTexture;
-#endif
 layout(location = 0) in GS_OUT {
     vec3 worldPosition;
     vec3 shadingNormal;

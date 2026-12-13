@@ -8,30 +8,44 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 #ifdef TESSELLATED
 layout(location = 2) in vec4 aUV;
-layout(location = 3) in mat3x4 aModelRows;
-layout(location = 6) in vec3 aDisplacementNormal;
+layout(location = 7) in vec4 aDisplacementNormal;
+layout(location = 8) in vec4 aEdgeUV;
 #else
 layout(location = 2) in vec2 aUV;
-layout(location = 3) in mat4 aModel;
-#endif
 layout(location = 7) in mat3 aNormalTransform;
+#endif
+layout(location = 3) in mat4 aModel;
 layout(location = 10) in uvec2 aIdentities;
 layout(location = 11) in vec4 aAlbedoShininess;
 layout(location = 12) in vec4 aAmbientMirror;
 layout(location = 13) in vec4 aSpecularTilingX;
 layout(location = 14) in vec4 aEmissiveTilingY;
 uniform mat4 uViewProjection;
-out VS_OUT { vec3 worldPosition; vec3 shadingNormal; vec2 uv; flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY;
+out VS_OUT {
 #ifdef TESSELLATED
-    vec3 displacementNormal;
-    vec2 displacementUV;
+    invariant vec3 worldPosition;
+#else
+    vec3 worldPosition;
+#endif
+    vec3 shadingNormal;
+#ifdef TESSELLATED
+    invariant vec2 uv;
+#else
+    vec2 uv;
+#endif
+    flat uvec2 identities; flat vec4 albedoShininess; flat vec4 ambientMirror; flat vec4 specularTilingX; flat vec4 emissiveTilingY;
+#ifdef TESSELLATED
+    invariant vec4 displacementNormal;
+    invariant vec2 displacementUV;
+    invariant vec4 edgeUV;
 #endif
 } vsOut;
 void main()
 {
 #ifdef TESSELLATED
-    mat4 aModel = transpose(mat4(aModelRows[0], aModelRows[1], aModelRows[2], vec4(0,0,0,1)));
-    vsOut.displacementNormal = aNormalTransform * aDisplacementNormal;
+    mat3 aNormalTransform = transpose(inverse(mat3(aModel)));
+    vsOut.displacementNormal = vec4(aNormalTransform * aDisplacementNormal.xyz, aDisplacementNormal.w);
+    vsOut.edgeUV = aEdgeUV;
     vsOut.displacementUV = aUV.zw;
 #endif
     vec4 world = aModel * vec4(aPosition, 1.0);
