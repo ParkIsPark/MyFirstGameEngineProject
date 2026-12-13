@@ -17,9 +17,9 @@
 | 항목 | 내용 | 상태 |
 |---|---|---|
 | 보류 해제 | PBR을 계획에 넣는다(2026-12-02 "미승인" → 2026-12-08 계획) | 확정 |
-| 재질 데이터 | PBR 속성 **한 벌만** 저장, 강의 p.25–29의 재질 속성을 따른다(사용자 확정 2026-12-12): BaseColor(Albedo), Metallic, Roughness, Normal, AO, Micro Occlusion + 기존 Emissive. 언리얼식 Specular 속성은 두지 않는다 | 확정 |
+| 재질 데이터 | PBR 속성 **한 벌만** 저장, 강의 p.25–29의 재질 속성을 따른다(사용자 확정 2026-12-12): BaseColor(Albedo), Metallic, Roughness, Normal, AO, Micro Occlusion + 기존 Emissive + Specular(float 0..1, 기본 0.5). 처음엔 Specular를 두지 않았으나 2026-12-13 C15 공부 중 사용자 결정으로 언리얼식 Specular를 넣음(강의 C15 p.28 specularLevel, 비금속 F0 0~8%) | 확정 |
 | 셰이딩 모드 | Flat / Gouraud / Phong(Blinn-Phong 유지) / **PBR** | 확정 |
-| Phong 모드 변환 | `kd = BaseColor·(1−M)`, `ks = F0 = lerp(0.04, BaseColor, M)`(강의 p.27 비금속 0.04), `shininess = 2/r² − 2`(r = Roughness 그대로, 강의 p.12), `ka × AO`. Normal·Emissive는 그대로 | 확정 |
+| Phong 모드 변환 | `kd = BaseColor·(1−M)`, `ks = F0 = lerp(0.08·Specular, BaseColor, M)`(강의 p.27·p.28, Specular 기본 0.5면 비금속 0.04), `shininess = 2/r² − 2`(r = Roughness 그대로, 강의 p.12), `ka × AO`. Normal·Emissive는 그대로 | 확정 |
 | PBR 모드 | Lambert diffuse + Cook-Torrance specular(F·D·G)에 같은 값을 그대로 넣음 | 확정 |
 | 모드 선택 방식 | 셰이더 퍼뮤테이션(이미 Composite `GI_ON`에 쓴 방식)과 맞춘다 | 확정 |
 | 식 | 강의 식 그대로: D = GGX(p.13), G = Cook-Torrance V자 홈(p.15), F = Schlick(p.19), 합성 `F·D·G / 4(n·l)(n·v)`(p.21), r = Roughness 그대로(α = R² 관례 안 씀). 언리얼 Smith·α=R²는 쓰지 않는다(사용자 "우리는 강의자료에 나온 식대로 가자", 2026-12-12) | 확정 |
@@ -77,7 +77,7 @@
 | Phong 인자 | 식 | 상태 |
 |---|---|---|
 | kd | `BaseColor·(1−M)` | 확정 |
-| ks | `F0 = lerp(0.04, BaseColor, M)` | 확정(강의 p.27) |
+| ks | `F0 = lerp(0.08·Specular, BaseColor, M)` | 확정(강의 p.27·p.28, 2026-12-13 Specular 추가) |
 | shininess | `2/r² − 2`, r = Roughness 그대로(강의 p.12), 결과를 [1, 8192]로 자름 | 확정(사용자 2026-12-12 "강의자료 식대로", 자르기는 제 판단) |
 | ka | `ka = kd × AO` (강의 p.26 AO. 지금은 재질마다 상수 0.2이고 albedo와 무관) | 제 판단(2026-12-12 등록 지시로 추천안 채택) |
 | km (RT 반사 가중) | `km = F0 × (1−Roughness)²` (매끈한 금속이 거울, 강의 p.27·p.33. 거친 면은 0) | 제 판단(2026-12-12 등록 지시로 추천안 채택) |
@@ -131,7 +131,7 @@
 ### 3.8 저장·임포트
 
 - `.material`·월드 재질 블록은 새 키(`baseColor, metallic, roughness, ao, microOcclusion, emissive`, 텍스처 경로들)로 저장한다. 2026-12-02 "예전 형식 호환은 챙기지 않는다"를 따르되, 9묶음 `.mesh v1` 때처럼 **사용자 Content 보호용으로 읽기만** 예전 키를 받는다(제 판단): `kd/ks/shininess`가 있고 새 키가 없으면 아래 역변환을 한 번 적용. 저장은 항상 새 키.
-- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있고(채널 차 > 0.1) `lum(ks) > 0.25`면(구현 2026-12-12: "또는"이면 어두운 색 스페큘러도 금속이 돼서 "그리고"로 정함) `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.**
+- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있고(채널 차 > 0.1) `lum(ks) > 0.25`면(구현 2026-12-12: "또는"이면 어두운 색 스페큘러도 금속이 돼서 "그리고"로 정함) `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.** (2026-12-13 Specular 추가 뒤: 비금속이면 `Specular = clamp(lum(ks)/0.08, 0, 1)`로 ks를 일부 살린다.)
 - 코드에 박힌 예시 재질(`EditorEngine.cpp:297` ks 0.4, `:1076` ks 0.3 등)은 PBR 값으로 직접 고쳐 쓴다(역변환에 맡기지 않음).
 - 교육용 CPU 렌더러(`URasterizer`·`UMeshRayTracer`·`UHybridPass`, Deprecated 회귀용)도 같은 `ToPhong` 변환값을 쓴다. 예전 Phong 값을 그대로 쓰는 예외 경로는 만들지 않는다.
 - MTL(`Kd/Ks/Ns`, `map_Kd`)과 FBX(Assimp diffuse/specular/shininess)는 이 역변환을 쓴다. Assimp가 PBR 키(`AI_MATKEY_BASE_COLOR`, `METALLIC_FACTOR`, `ROUGHNESS_FACTOR`, glTF)를 주면 그것을 먼저 쓴다(제 판단).
