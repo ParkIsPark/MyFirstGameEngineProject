@@ -113,6 +113,11 @@ UMesh::~UMesh()
 void UMesh::MarkGeometryDirty()
 {
     FlushRenderingCommands();
+    MarkGeometryDirtyAfterFlush();
+}
+
+void UMesh::MarkGeometryDirtyAfterFlush()
+{
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
     const std::size_t triangles = indices.size() / 3;
@@ -193,6 +198,11 @@ void UMesh::BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<ui
 void UMesh::FinalizeGeometry()
 {
     MarkGeometryDirty();
+}
+
+void UMesh::FinalizeGeometryAfterFlush()
+{
+    MarkGeometryDirtyAfterFlush();
 }
 
 // Accumulate UV derivatives in index order, then orthogonalize against the normal.

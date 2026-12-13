@@ -60,6 +60,8 @@ public:
     FMeshRenderData* RenderData() const { return renderData_.get(); }
     void MarkGeometryDirty();
     void FinalizeGeometry();
+    // Caller must first drain all rendering commands before mutating geometry.
+    void FinalizeGeometryAfterFlush();
     uint32_t WeldedPositionId(uint32_t index) const { return positionIds_[index]; }
     void BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const;
     // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.
@@ -123,6 +125,7 @@ public:
     static void InvalidateResolved(const std::string& ref);
 
 private:
+    void MarkGeometryDirtyAfterFlush();
     friend class UGPUMeshCache;
     mutable std::unique_ptr<FMeshRenderData> renderData_;
     const FMeshAssetId assetId_;

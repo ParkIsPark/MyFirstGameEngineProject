@@ -8,8 +8,8 @@
 #include <iomanip>
 #include <sstream>
 
-void RegisterLandscapeComponentType() { FComponentFactory::Register("LandscapeComponent", []()->UActorComponent* { return new ULandscapeComponent; }); }
-REGISTER_COMPONENT("LandscapeComponent", ULandscapeComponent)
+void RegisterLandscapeComponentType() { FComponentFactory::Register("LandscapeComponent", []()->UActorComponent* { return new ULandscapeComponent(true); }); }
+namespace { struct FLandscapeRegistration { FLandscapeRegistration() { RegisterLandscapeComponentType(); } } landscapeRegistration; }
 namespace {
 std::vector<float> Knots(int count) {
     const int spans=count-3; std::vector<float> k(count+4);
@@ -23,17 +23,30 @@ std::vector<Sample> Samples(int count,int samples) {
     return out;
 }
 }
-ULandscapeComponent::ULandscapeComponent() : ownedMesh_(std::make_unique<UMesh>()) { mesh=ownedMesh_.get(); Rebuild(); }
-ULandscapeComponent::ULandscapeComponent(const ULandscapeComponent& o) : UMeshComponent(o), NumX(o.NumX), NumZ(o.NumZ), Spacing(o.Spacing), HeightScale(o.HeightScale), SamplesPerSpan(o.SamplesPerSpan), Heights(o.Heights), SelectedX(o.SelectedX), SelectedZ(o.SelectedZ), ownedMesh_(std::make_unique<UMesh>()) { mesh=ownedMesh_.get(); Rebuild(); }
+ULandscapeComponent::ULandscapeComponent(bool deferBuild) {
+    if (!deferBuild) { ownedMesh_=std::make_shared<UMesh>(); mesh=ownedMesh_.get(); Rebuild(); }
+}
+ULandscapeComponent::ULandscapeComponent(const ULandscapeComponent& o)
+    : UMeshComponent(o), NumX(o.NumX), NumZ(o.NumZ), Spacing(o.Spacing), HeightScale(o.HeightScale),
+      SamplesPerSpan(o.SamplesPerSpan), Heights(o.Heights), SelectedX(o.SelectedX), SelectedZ(o.SelectedZ),
+      ownedMesh_(o.ownedMesh_) { mesh=ownedMesh_.get(); }
+void ULandscapeComponent::ClampSelection() { SelectedX=std::clamp(SelectedX,0,std::max(0,NumX-1)); SelectedZ=std::clamp(SelectedZ,0,std::max(0,NumZ-1)); }
 ULandscapeComponent::~ULandscapeComponent() = default;
 void ULandscapeComponent::Rebuild() {
-    NumX=std::clamp(NumX,4,64); NumZ=std::clamp(NumZ,4,64); SamplesPerSpan=std::clamp(SamplesPerSpan,1,32);
+    NumX=std::clamp(NumX,4,64); NumZ=std::clamp(NumZ,4,64); SamplesPerSpan=std::clamp(SamplesPerSpan,1,16);
+    ClampSelection();
     if (!std::isfinite(Spacing) || Spacing<=0.f) Spacing=1.f;
     if (!std::isfinite(HeightScale)) HeightScale=1.f;
     Heights.resize(size_t(NumX)*NumZ,0.f);
     auto xs=Samples(NumX,SamplesPerSpan), zs=Samples(NumZ,SamplesPerSpan);
     const int width=int(xs.size()), depth=int(zs.size());
+    if (!ownedMesh_ || ownedMesh_.use_count()!=1) {
+        auto replacement=std::make_shared<UMesh>();
+        if (ownedMesh_) { replacement->material=ownedMesh_->material; replacement->materials=ownedMesh_->materials; }
+        ownedMesh_=std::move(replacement);
+    }
     FlushRenderingCommands();
+    mesh=ownedMesh_.get();
     auto& v=ownedMesh_->vertices; auto& indices=ownedMesh_->indices;
     v.clear(); indices.clear(); v.reserve(size_t(width)*depth); indices.reserve(size_t(width-1)*(depth-1)*6);
     for(int z=0;z<depth;++z) for(int x=0;x<width;++x) {
@@ -47,13 +60,19 @@ void ULandscapeComponent::Rebuild() {
         v.emplace_back(glm::vec3(xs[x].coordinate*Spacing,HeightScale*h,zs[z].coordinate*Spacing),normal,glm::vec2(fx,fz));
     }
     for(int z=0;z<depth-1;++z) for(int x=0;x<width-1;++x) { unsigned a=z*width+x,b=a+1,c=a+width,d=c+1; indices.insert(indices.end(),{a,c,b,b,c,d}); }
-    ownedMesh_->FinalizeGeometry(); MarkRenderStateDirty();
+    ownedMesh_->FinalizeGeometryAfterFlush(); MarkRenderStateDirty();
 }
 void ULandscapeComponent::SetHeight(int x,int z,float h) { if(x<0||x>=NumX||z<0||z>=NumZ||!std::isfinite(h)||Heights[z*NumX+x]==h)return; Heights[z*NumX+x]=h; Rebuild(); }
 void ULandscapeComponent::Resize(int nx,int nz) {
-    nx=std::clamp(nx,4,64); nz=std::clamp(nz,4,64); if(nx==NumX&&nz==NumZ)return;
-    std::vector<float> h(size_t(nx)*nz,0.f); for(int z=0;z<std::min(nz,NumZ);++z) for(int x=0;x<std::min(nx,NumX);++x) h[z*nx+x]=Heights[z*NumX+x];
-    NumX=nx; NumZ=nz; Heights=std::move(h); SelectedX=std::min(SelectedX,nx-1); SelectedZ=std::min(SelectedZ,nz-1); Rebuild();
+    nx=std::clamp(nx,4,64); nz=std::clamp(nz,4,64); if(nx==NumX&&nz==NumZ) { ClampSelection(); return; }
+    ResizeFromReference(nx,nz,NumX,NumZ,Heights);
+}
+void ULandscapeComponent::ResizeFromReference(int nx,int nz,int refX,int refZ,const std::vector<float>& source) {
+    nx=std::clamp(nx,4,64); nz=std::clamp(nz,4,64);
+    std::vector<float> h(size_t(nx)*nz,0.f);
+    for(int z=0;z<std::min(nz,refZ);++z) for(int x=0;x<std::min(nx,refX);++x)
+        if(size_t(z)*refX+x<source.size()) h[z*nx+x]=source[z*refX+x];
+    NumX=nx; NumZ=nz; Heights=std::move(h); ClampSelection(); Rebuild();
 }
 void ULandscapeComponent::Serialize(FArchive& ar) {
     UMeshComponent::Serialize(ar); ar.Field("NumX",NumX); ar.Field("NumZ",NumZ); ar.Field("Spacing",Spacing); ar.Field("SamplesPerSpan",SamplesPerSpan); ar.Field("HeightScale",HeightScale);
