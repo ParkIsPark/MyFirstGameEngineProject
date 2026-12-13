@@ -583,7 +583,7 @@ UMesh* UMesh::MergeWithSlots(const std::vector<UMesh*>& parts)
 }
 
 // ---------------------------------------------------------------------------
-// .mesh binary I/O   (magic 'UMSH', version 5; versions 1 through 4 remain readable)
+// .mesh binary I/O   (magic 'UMSH', version 6; versions 1 through 5 remain readable)
 // ---------------------------------------------------------------------------
 namespace
 {
@@ -605,6 +605,7 @@ namespace
         if (version < 5) return;
         wrStr(o, m.displacementTexPath);
         wr(o, uint8_t(m.bTessellation)); wr(o, m.displacementMagnitude); wr(o, m.displacementCenter);
+        if (version >= 6) wr(o, m.specular);
     }
     bool rdMat(std::istream& i, Material& m, uint32_t version)
     {
@@ -624,6 +625,7 @@ namespace
             if (!rdStr(i, m.displacementTexPath) || !rd(i, enabled) ||
                 !rd(i, m.displacementMagnitude) || !rd(i, m.displacementCenter)) return false;
             m.bTessellation = enabled != 0;
+            if (version >= 6 && !rd(i, m.specular)) return false;
         }
         return true;
     }
@@ -642,7 +644,10 @@ bool UMesh::SaveBinary(const char* path) const
     };
     const bool extended = materials.empty() ? needsDisplacement(material)
         : std::any_of(materials.begin(), materials.end(), needsDisplacement);
-    uint32_t version = extended ? 5 : 4; wr(f, version);
+    const auto hasSpecular = [](const Material& m) { return m.specular != 0.5f; };
+    const bool storeSpecular = materials.empty() ? hasSpecular(material)
+        : std::any_of(materials.begin(), materials.end(), hasSpecular);
+    uint32_t version = storeSpecular ? 6 : extended ? 5 : 4; wr(f, version);
 
     uint32_t vn = (uint32_t)vertices.size(); wr(f, vn);
     for (const Vertex& v : vertices) { wr(f, v.position); wr(f, v.normal); wr(f, v.uv); wr(f, v.tangent); }
@@ -673,7 +678,7 @@ UMesh* UMesh::LoadBinary(const char* path)
 
     char magic[4] = {};
     if (!f.read(magic, 4) || std::memcmp(magic, "UMSH", 4) != 0) return nullptr;
-    uint32_t version = 0; if (!rd(f, version) || (version < 1 || version > 5)) return nullptr;
+    uint32_t version = 0; if (!rd(f, version) || (version < 1 || version > 6)) return nullptr;
 
     UMesh* m = new UMesh();
 

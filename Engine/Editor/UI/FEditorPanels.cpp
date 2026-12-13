@@ -625,6 +625,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
 
     if (MatchesDetail("Base Color")) track(ImGui::ColorEdit3("Base Color", &edited.baseColor.x));
     if (MatchesDetail("Metallic")) track(ImGui::SliderFloat("Metallic", &edited.metallic, 0.0f, 1.0f));
+    if (MatchesDetail("Specular")) track(ImGui::SliderFloat("Specular", &edited.specular, 0.0f, 1.0f));
     if (MatchesDetail("Roughness")) track(ImGui::SliderFloat("Roughness", &edited.roughness, 0.0f, 1.0f));
     if (MatchesDetail("AO")) track(ImGui::SliderFloat("AO", &edited.ao, 0.0f, 1.0f));
     if (MatchesDetail("Micro Occlusion")) track(ImGui::SliderFloat("Micro Occlusion", &edited.microOcclusion, 0.0f, 1.0f));

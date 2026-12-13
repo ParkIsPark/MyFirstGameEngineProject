@@ -138,6 +138,7 @@ void HashMaterial(std::uint64_t& hash, const FResolvedRenderMaterial& material,
     HashBytes(hash, &identity, sizeof(identity));
     HashBytes(hash, &material.baseColor, sizeof(material.baseColor));
     HashBytes(hash, &material.metallic, sizeof(material.metallic));
+    HashBytes(hash, &material.specular, sizeof(material.specular));
     HashBytes(hash, &material.roughness, sizeof(material.roughness));
     HashBytes(hash, &material.ao, sizeof(material.ao));
     HashBytes(hash, &material.microOcclusion, sizeof(material.microOcclusion));
@@ -644,7 +645,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 const float identity = EncodeUInt(MaterialIdentityAt(*instance, slot));
                 if (backend_ == ERHIBackend::Vulkan) {
                     packed_.materialTexels.emplace_back(material.baseColor, material.roughness);
-                    packed_.materialTexels.emplace_back(material.metallic, material.microOcclusion, material.ao, 0.0f);
+                    packed_.materialTexels.emplace_back(material.metallic, material.microOcclusion, material.ao, material.specular);
                     packed_.materialTexels.emplace_back(0.0f, 0.0f, 0.0f, identity);
                 } else {
                     const auto phong = material.Phong();

@@ -12,20 +12,20 @@ struct FPhongMaterial
 };
 
 inline FPhongMaterial ToPhong(const glm::vec3& baseColor, float metallic, float roughness,
-                             float ao, float microOcclusion)
+                             float ao, float microOcclusion, float specular)
 {
     const float metal = glm::clamp(metallic, 0.0f, 1.0f);
     const float authoredRoughness = glm::clamp(roughness, 0.0f, 1.0f);
     const float rough = std::max(authoredRoughness, 0.045f);
     const glm::vec3 kd = baseColor * (1.0f - metal);
-    const glm::vec3 f0 = glm::mix(glm::vec3(0.04f), baseColor, metal);
+    const glm::vec3 f0 = glm::mix(glm::vec3(0.08f * glm::clamp(specular, 0.0f, 1.0f)), baseColor, metal);
     return {kd, f0, glm::clamp(2.0f / (rough * rough) - 2.0f, 1.0f, 8192.0f),
             kd * ao, f0 * ((1.0f - authoredRoughness) * (1.0f - authoredRoughness)), microOcclusion};
 }
 
 inline FPhongMaterial ToPhong(const Material& m)
 {
-    return ToPhong(m.baseColor, m.metallic, m.roughness, m.ao, m.microOcclusion);
+    return ToPhong(m.baseColor, m.metallic, m.roughness, m.ao, m.microOcclusion, m.specular);
 }
 
 inline float PhongMirrorFactor(const FPhongMaterial& phong)
@@ -45,4 +45,5 @@ inline void FromPhong(Material& m, const glm::vec3& kd, const glm::vec3& ks,
     if (std::max(km.x, std::max(km.y, km.z)) > 0.0f)
         m.roughness = std::min(m.roughness, 0.25f * (1.0f - glm::clamp(mirror, 0.0f, 1.0f)));
     if (mirror > 0.5f) { m.metallic = 1.0f; m.baseColor = km; }
+    m.specular = m.metallic > 0.0f ? 0.5f : glm::clamp(lum(ks) / 0.08f, 0.0f, 1.0f);
 }

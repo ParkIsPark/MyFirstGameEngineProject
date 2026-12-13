@@ -85,7 +85,7 @@ namespace
         if (!f.is_open()) return;
 
         std::string line, cur;
-        glm::vec3 kd(1.0f), ks(0.0f); float ns = 0.0f;
+        glm::vec3 kd(1.0f), ks(0.04f); float ns = 0.0f;
         auto finish = [&]() { if (!cur.empty()) FromPhong(out[cur], kd, ks, ns); };
         while (std::getline(f, line))
         {
@@ -93,7 +93,7 @@ namespace
             std::istringstream iss(line);
             std::string tag; iss >> tag;
 
-            if (tag == "newmtl") { finish(); iss >> cur; out[cur] = Material(); kd = glm::vec3(1.0f); ks = glm::vec3(0.0f); ns = 0.0f; }
+            if (tag == "newmtl") { finish(); iss >> cur; out[cur] = Material(); kd = glm::vec3(1.0f); ks = glm::vec3(0.04f); ns = 0.0f; }
             else if (cur.empty()) continue;
             else if (tag == "Ka") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; (void)c; }
             else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }

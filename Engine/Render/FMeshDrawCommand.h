@@ -18,7 +18,7 @@ struct FMeshInstanceData {
     glm::vec4 baseColorRoughness;
     glm::vec4 metallicMicroOcclusionAOOpacity;
     glm::vec4 emissiveTilingX;
-    glm::vec4 tilingY;
+    glm::vec4 tilingY; // Vulkan: tiling Y, displacement height (TES), specular, unused.
 };
 FRHIVertexLayout MeshInstanceLayout(bool patches = false);
 

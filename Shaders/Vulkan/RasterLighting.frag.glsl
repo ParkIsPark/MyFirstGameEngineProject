@@ -56,10 +56,10 @@ const int SHADOW_RAY = 2;
 LightingMaterial readMaterial(vec2 uv)
 {
     vec4 baseColorRoughness = texture(uBaseColorRoughness, uv);
-    float metallic = texture(uMaterialProperties, uv).r;
+    vec2 properties = texture(uMaterialProperties, uv).rg;
     float ao = texture(uGeometricNormal, uv).a;
     float microOcclusion = texture(uShadingNormal, uv).a;
-    return makeLightingMaterial(baseColorRoughness.rgb, metallic, baseColorRoughness.a, ao, microOcclusion);
+    return makeLightingMaterial(baseColorRoughness.rgb, properties.x, baseColorRoughness.a, ao, microOcclusion, properties.y);
 }
 
 #include "RasterEnvironment.glsl"

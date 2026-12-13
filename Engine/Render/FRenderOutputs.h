@@ -35,6 +35,7 @@ struct FLogicalGBufferSample
     glm::vec3 shadingNormal = glm::vec3(0.0f, 0.0f, 1.0f);
     glm::vec3 baseColor = glm::vec3(0.8f);
     float metallic = 0.0f;
+    float specular = 0.5f;
     float roughness = 0.5f;
     float ao = 1.0f;
     float microOcclusion = 1.0f;

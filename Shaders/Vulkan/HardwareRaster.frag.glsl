@@ -61,7 +61,7 @@ void main()
     oGeometricNormal = vec4(normalize(fsIn.geometricNormal), fsIn.metallicMicroOcclusionAOOpacity.z * orm.r);
     oShadingNormal = vec4(n, fsIn.metallicMicroOcclusionAOOpacity.y);
     oBaseColorRoughness = vec4(baseColor, fsIn.baseColorRoughness.a * orm.g);
-    oMaterialProperties = vec4(fsIn.metallicMicroOcclusionAOOpacity.x * orm.b, 0.0, 0.0, 0.0);
+    oMaterialProperties = vec4(fsIn.metallicMicroOcclusionAOOpacity.x * orm.b, fsIn.tilingY.z, 0.0, 0.0);
     oIdentity = fsIn.identities;
     oPrecomputedLighting = vec4(0.0);
     oEmissive = vec4(emissive, 0.0);

@@ -203,10 +203,15 @@ int main() {
     assert(extended && !extended->materials[0].bTessellation && extended->materials[1].bTessellation &&
            extended->materials[1].displacementTexPath == mapped.displacementTexPath &&
            extended->materials[1].displacementMagnitude == 2 && extended->materials[1].displacementCenter == 0.25f);
+    loaded->materials[1].specular = 0.25f;
+    assert(loaded->SaveBinary(v2.string().c_str()));
+    std::unique_ptr<UMesh> withSpecular(UMesh::LoadBinary(v2.string().c_str()));
+    assert(withSpecular && withSpecular->materials[0].specular == 0.5f &&
+           withSpecular->materials[1].specular == 0.25f && withSpecular->materials[1].bTessellation);
     bytes[bytes.size()-12]=0; // second section firstIndex becomes invalid
     { std::ofstream out(broken,std::ios::binary); out.write(bytes.data(),bytes.size()); }
     assert(!UMesh::LoadBinary(broken.string().c_str()));
     std::filesystem::remove(image); std::filesystem::remove(materialPath);
     std::filesystem::remove(v1); std::filesystem::remove(v2); std::filesystem::remove(v3); std::filesystem::remove(broken); std::filesystem::remove(root);
-    std::cout << "Mesh sections: stable order, v1/v4/v5 round trips and tessellation levels PASS\n";
+    std::cout << "Mesh sections: stable order, v1/v4/v5/v6 round trips and tessellation levels PASS\n";
 }

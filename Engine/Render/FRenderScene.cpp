@@ -43,6 +43,7 @@ FResolvedRenderMaterial ResolveRenderMaterial(const Material& material)
     result.source = &material;
     result.baseColor = material.baseColor;
     result.metallic = material.metallic;
+    result.specular = material.specular;
     result.roughness = material.roughness;
     result.ao = material.ao;
     result.microOcclusion = material.microOcclusion;

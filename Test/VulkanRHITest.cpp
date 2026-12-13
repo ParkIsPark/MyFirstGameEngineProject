@@ -321,7 +321,7 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
     desc.colorFormats = {ERHIPixelFormat::RGBA32F};
     auto* pipeline = device.GetOrCreatePipeline(desc, error);
     FRHITextureDesc targetDesc;
-    targetDesc.width = 8;
+    targetDesc.width = 24;
     targetDesc.height = 16;
     targetDesc.format = ERHIPixelFormat::RGBA32F;
     targetDesc.renderTarget = true;
@@ -349,10 +349,12 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
     if (!ReadAsync(device, *target, bytes, error) ||
         bytes.size() != targetDesc.width * targetDesc.height * 4 * sizeof(float)) return false;
     const float roughness[] = {0.045f, 0.3f, 0.5f, 1.0f};
-    for (int column = 0; column < 8; ++column) {
+    static_assert(0.08f * 0.5f == 0.04f);
+    for (int column = 0; column < targetDesc.width; ++column) {
         Material material;
+        material.specular = float(column / 8) * 0.5f;
         material.baseColor = {0.6f, 0.2f, 0.8f};
-        material.roughness = roughness[column / 2];
+        material.roughness = roughness[(column % 8) / 2];
         material.metallic = static_cast<float>(column % 2);
         material.ao = 0.35f;
         material.microOcclusion = 0.62f;
@@ -378,12 +380,15 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
             {(phong.kd + peak) * (.25f * 225.f / 256.f), 0.f}};
         for (int row = 0; row < targetDesc.height; ++row) {
             float values[4];
-            std::memcpy(values, bytes.data() + (row * 8 + column) * sizeof(values), sizeof(values));
+            std::memcpy(values, bytes.data() + (row * targetDesc.width + column) * sizeof(values), sizeof(values));
             for (int channel = 0; channel < 4; ++channel) {
                 const float want = expected[row][channel];
-                if (!(std::abs(values[channel] - want) <= 2e-5f * std::max(1.0f, std::abs(want)))) {
+                // Check the default dielectric bit-for-bit on both CPU and GPU.
+                const bool exact = row == 1 && channel < 3 && material.metallic == 0 && material.specular == 0.5f;
+                if ((exact && (want != 0.04f || values[channel] != 0.04f)) ||
+                    !(std::abs(values[channel] - want) <= 2e-5f * std::max(1.0f, std::abs(want)))) {
                     error = "Roughness " + std::to_string(material.roughness) + ", metallic " +
-                        std::to_string(material.metallic) + ", row " + std::to_string(row) + ", channel " +
+                        std::to_string(material.metallic) + ", specular " + std::to_string(material.specular) + ", row " + std::to_string(row) + ", channel " +
                         std::to_string(channel) + ": got " + std::to_string(values[channel]) +
                         ", expected " + std::to_string(want);
                     return false;
@@ -391,7 +396,7 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
             }
         }
     }
-    std::cout << "Material shading GLSL vs C++: PASS (8 PBR inputs, peak and off-peak Phong, BRDF guards, 3 Cook-Torrance angles and RGB reflection weights)\n";
+    std::cout << "Material shading GLSL vs C++: PASS (24 PBR inputs, exact default F0, peak and off-peak Phong, BRDF guards, 3 Cook-Torrance angles and RGB reflection weights)\n";
     return true;
 }
 struct FEditorDeletionTestAccess {
@@ -972,6 +977,7 @@ int main() {
         instance.metallicMicroOcclusionAOOpacity = {0.75f, 0.4f, 0.67f, 1.0f};
         instance.emissiveTilingX = {0.5f, 1.5f, 2.0f, 1.0f};
         instance.tilingY.x = 1.0f;
+        instance.tilingY.z = 0.37f;
         auto verticesBuffer = device.CreateBuffer(ERHIBufferUsage::Vertex, triangle, sizeof(triangle));
         auto indicesBuffer = device.CreateBuffer(ERHIBufferUsage::Index, indices, sizeof(indices));
         auto instanceBuffer = device.CreateBuffer(ERHIBufferUsage::Instance, &instance, sizeof(instance));
@@ -1000,7 +1006,7 @@ int main() {
         std::memcpy(ids, identity.data() + center * sizeof(ids), sizeof(ids));
         assert(ids[0] == 38 && ids[1] == 5);
         const glm::vec4 expected[] = {{0.0f, 0.0f, 1.0f, 0.67f}, {0.0f, 0.0f, 1.0f, 0.4f},
-            {64.0f/255.0f, 128.0f/255.0f, 192.0f/255.0f, 0.3f}, {0.75f, 0.0f, 0.0f, 0.0f}};
+            {64.0f/255.0f, 128.0f/255.0f, 192.0f/255.0f, 0.3f}, {0.75f, 0.37f, 0.0f, 0.0f}};
         for (unsigned attachment = 1; attachment <= 4; ++attachment) {
             std::vector<std::uint8_t> bytes;
             assert(ReadAsync(device, *colors[attachment], bytes, error));

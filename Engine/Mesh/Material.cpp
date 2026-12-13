@@ -34,6 +34,7 @@ void Material::MarkRuntimeDirty()
 
 void Material::SanitizeOptics()
 {
+    specular = glm::clamp(specular, 0.0f, 1.0f);
     opacity = glm::clamp(opacity, 0.0f, 1.0f);
     refraction = glm::clamp(refraction, 1.0f, 2.42f);
     transmittanceColor = glm::clamp(
@@ -46,11 +47,12 @@ void Material::SanitizeOptics()
 // CPU/GL texture data stays runtime-only.
 void Material::Serialize(FArchive& ar)
 {
+    if (ar.IsLoading()) specular = 0.5f;
     if (ar.IsLoading() && !ar.HasField("baseColor") && !ar.HasField("metallic") &&
         !ar.HasField("roughness") && (ar.HasField("kd") || ar.HasField("ks") ||
         ar.HasField("shininess") || ar.HasField("km")))
     {
-        glm::vec3 kd(1.0f), ks(0.0f), km(0.0f), ka(0.2f);
+        glm::vec3 kd(1.0f), ks(0.04f), km(0.0f), ka(0.2f);
         float ns = 0.0f;
         ar.Color("kd", kd); ar.Color("ks", ks); ar.Color("ka", ka);
         ar.Field("shininess", ns); ar.Color("km", km);
@@ -58,6 +60,7 @@ void Material::Serialize(FArchive& ar)
     }
     ar.Color("baseColor", baseColor);
     ar.Field("metallic", metallic);
+    ar.Field("specular", specular);
     ar.Field("roughness", roughness);
     ar.Field("ao", ao);
     ar.Field("microOcclusion", microOcclusion);

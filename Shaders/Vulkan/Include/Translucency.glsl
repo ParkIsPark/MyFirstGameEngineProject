@@ -32,7 +32,7 @@ vec3 shadeTranslucency(vec3 baseColor, vec3 N, vec3 orm)
     float heightRange = fsIn.tilingY.y;
     vec3 properties = fsIn.metallicMicroOcclusionAOOpacity.xyz;
     LightingMaterial material = makeLightingMaterial(baseColor, properties.x * orm.b,
-        fsIn.baseColorRoughness.a * orm.g, properties.z * orm.r, properties.y);
+        fsIn.baseColorRoughness.a * orm.g, properties.z * orm.r, properties.y, fsIn.tilingY.z);
 #if SHADING_PBR
     vec3 diffuse = uHasIBL != 0 ? iblDiffuse(material, N) : skyColor(N) * material.ka;
     vec3 specular = uHasIBL != 0 ? iblSpecular(material, N, V) :

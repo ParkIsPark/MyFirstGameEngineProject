@@ -15,7 +15,7 @@ enum class EHardwareGBufferSemantic : unsigned
     GeometricNormal = 1,
     ShadingNormal = 2,
     BaseColorRoughness = 3,
-    // Vulkan uses R for metallic. GL uses RGB for specular and A for mirror.
+    // Vulkan uses RG for metallic and specular. GL uses RGB for specular and A for mirror.
     MaterialProperties = 4,
     Identity = 5,
     PrecomputedLighting = 6,

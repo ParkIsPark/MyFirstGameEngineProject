@@ -31,13 +31,18 @@ namespace
             if (hasRoughness) out.roughness = glm::clamp(static_cast<float>(roughness), 0.0f, 1.0f);
         } else {
             aiColor3D c;
-            glm::vec3 kd(1.0f), ks(0.0f);
+            glm::vec3 kd(1.0f), ks(0.04f);
             ai_real shininess = 0.0f;
             if (am->Get(AI_MATKEY_COLOR_DIFFUSE, c) == AI_SUCCESS) kd = glm::vec3(c.r, c.g, c.b);
             if (am->Get(AI_MATKEY_COLOR_SPECULAR, c) == AI_SUCCESS) ks = glm::vec3(c.r, c.g, c.b);
             am->Get(AI_MATKEY_SHININESS, shininess);
             FromPhong(out, kd, ks, static_cast<float>(shininess));
         }
+        // Prefer the authored scalar over an inferred dielectric level.
+        ai_real specular;
+        if (out.metallic < 1.0f && (am->Get(AI_MATKEY_SPECULAR_FACTOR, specular) == AI_SUCCESS ||
+            am->Get("$raw.SpecularFactor", 0, 0, specular) == AI_SUCCESS))
+            out.specular = glm::clamp(static_cast<float>(specular), 0.0f, 1.0f);
         aiColor3D emissive;
         if (am->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS) {
             ai_real intensity = 1.0f;

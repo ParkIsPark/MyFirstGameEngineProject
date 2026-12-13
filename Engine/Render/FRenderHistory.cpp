@@ -58,7 +58,7 @@ std::uint64_t FileStamp(const std::string& path)
 void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
 {
     hash.Vector(material.baseColor); hash.Vector(material.emissive);
-    hash.Float(material.metallic); hash.Float(material.roughness);
+    hash.Float(material.metallic); hash.Float(material.specular); hash.Float(material.roughness);
     hash.Float(material.ao); hash.Float(material.microOcclusion);
     hash.Scalar(material.rayTracedGlass); hash.Scalar(material.blendMode); hash.Float(material.opacity);
     hash.Float(material.refraction); hash.Vector(material.transmittanceColor);

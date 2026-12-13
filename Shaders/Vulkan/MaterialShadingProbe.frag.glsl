@@ -8,9 +8,11 @@ layout(location = 0) out vec4 oValue;
 void main()
 {
     const float roughness[4] = float[4](0.045, 0.3, 0.5, 1.0);
-    int sampleIndex = int(vUV.x * 8.0);
+    int column = int(vUV.x * 24.0);
+    int sampleIndex = column % 8;
+    float level = float(column / 8) * 0.5;
     PhongMaterial phong = pbrToPhong(vec3(0.6, 0.2, 0.8), float(sampleIndex % 2),
-                                    roughness[sampleIndex / 2], 0.35, 0.62);
+                                    roughness[sampleIndex / 2], 0.35, 0.62, level);
     int field = int(gl_FragCoord.y);
     if (field == 0) oValue = vec4(phong.kd, phong.shininess);
     else if (field == 1) oValue = vec4(phong.ks, phong.microOcclusion);
@@ -37,7 +39,7 @@ void main()
         oValue = vec4(diffuse + specular, 0.0);
     } else {
         PbrMaterial pbr = makePbrMaterial(vec3(0.6, 0.2, 0.8), float(sampleIndex % 2),
-                                          roughness[sampleIndex / 2], 0.35, 0.62);
+                                          roughness[sampleIndex / 2], 0.35, 0.62, level);
         vec3 N = vec3(0.0, 0.0, 1.0);
         int angle = (field - 7) % 3;
         float NoV = angle == 0 ? 1.0 : (angle == 1 ? 0.5 : 0.25);

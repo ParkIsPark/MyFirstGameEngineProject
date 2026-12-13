@@ -12,14 +12,19 @@ struct PhongMaterial {
     float microOcclusion;
 };
 
+vec3 materialF0(vec3 baseColor, float metal, float specular)
+{
+    return mix(vec3(0.08 * clamp(specular, 0.0, 1.0)), baseColor, metal);
+}
+
 PhongMaterial pbrToPhong(vec3 baseColor, float metallic, float roughness,
-                         float ao, float microOcclusion)
+                         float ao, float microOcclusion, float specular)
 {
     float metal = clamp(metallic, 0.0, 1.0);
     float authoredRoughness = clamp(roughness, 0.0, 1.0);
     float rough = max(authoredRoughness, BRDF_MIN_ROUGHNESS);
     vec3 kd = baseColor * (1.0 - metal);
-    vec3 f0 = mix(vec3(0.04), baseColor, metal);
+    vec3 f0 = materialF0(baseColor, metal, specular);
     float smoothness = 1.0 - authoredRoughness;
     return PhongMaterial(kd, f0, clamp(2.0 / (rough * rough) - 2.0, 1.0, 8192.0),
                          kd * ao, f0 * (smoothness * smoothness), microOcclusion);
@@ -48,11 +53,11 @@ struct PbrMaterial {
 };
 
 PbrMaterial makePbrMaterial(vec3 baseColor, float metallic, float roughness,
-                            float ao, float microOcclusion)
+                            float ao, float microOcclusion, float specular)
 {
     float metal = clamp(metallic, 0.0, 1.0);
     vec3 kd = baseColor * (1.0 - metal);
-    return PbrMaterial(kd, mix(vec3(0.04), baseColor, metal), kd * ao,
+    return PbrMaterial(kd, materialF0(baseColor, metal, specular), kd * ao,
                        clamp(roughness, 0.0, 1.0), microOcclusion);
 }
 

@@ -37,7 +37,7 @@ int main()
     // T1: Material round-trip
     {
         Material m;
-        m.baseColor = {0.8f, 0.3f, 0.3f}; m.metallic = 0.2f; m.ao = 0.7f;
+        m.baseColor = {0.8f, 0.3f, 0.3f}; m.metallic = 0.2f; m.specular = 0.75f; m.ao = 0.7f;
         m.roughness = 0.4f; m.microOcclusion = 0.6f; m.emissive = {0.2f, 0.0f, 0.0f};
         m.blendMode = EMaterialBlendMode::Translucent;
         m.opacity = 0.25f;
@@ -48,12 +48,22 @@ int main()
         FSaveArchive sa; m.Serialize(sa);
         Material n; FLoadArchive la(sa.str()); n.Serialize(la);
         ck("T1", "Material round-trip",
-           veq(n.baseColor, m.baseColor) && n.metallic == m.metallic && n.ao == m.ao &&
+           veq(n.baseColor, m.baseColor) && n.metallic == m.metallic && n.specular == m.specular && n.ao == m.ao &&
            n.roughness == m.roughness && n.microOcclusion == m.microOcclusion && veq(n.emissive, m.emissive) &&
            n.blendMode == EMaterialBlendMode::Translucent && std::fabs(n.opacity - 0.25f) < 1e-4f &&
            std::fabs(n.refraction - 1.33f) < 1e-4f && veq(n.transmittanceColor, {0.8f, 0.6f, 0.4f}) &&
            std::fabs(n.transmittanceDistance - 2.5f) < 1e-4f && !n.castRayTracedShadows &&
            sa.str().find("blendMode = Translucent") != std::string::npos);
+    }
+    {
+        Material m;
+        m.specular = 0.25f;
+        FLoadArchive missing("roughness = 0.4\n"); m.Serialize(missing);
+        ck("PBR", "missing specular restores default", m.specular == 0.5f && ToPhong(m).ks.x == 0.04f);
+        FLoadArchive legacy("ks = 0.02 0.02 0.02\n"); m.Serialize(legacy);
+        ck("PBR", "legacy dielectric ks", std::fabs(m.specular - 0.25f) < 1e-6f);
+        FLoadArchive zero("ks = 0 0 0\n"); m.Serialize(zero);
+        ck("PBR", "explicit zero ks", m.specular == 0.0f);
     }
     // T2: USceneComponent round-trip (name + transform)
     {
@@ -151,12 +161,13 @@ int main()
         FromPhong(diffuse, {0.2f,0.4f,0.6f}, glm::vec3(0.4f), 48.0f);
         FromPhong(metal, glm::vec3(0.1f), {0.8f,0.4f,0.2f}, 48.0f);
         FromPhong(mirror, glm::vec3(0.1f), glm::vec3(0.0f), 48.0f, glm::vec3(0.8f));
-        ck("PBR", "FromPhong diffuse, metal, mirror", diffuse.metallic == 0 && veq(diffuse.baseColor, {0.2f,0.4f,0.6f}) &&
+        ck("PBR", "FromPhong diffuse, metal, mirror", diffuse.specular == 1 && metal.specular == 0.5f && mirror.specular == 0.5f &&
+            diffuse.metallic == 0 && veq(diffuse.baseColor, {0.2f,0.4f,0.6f}) &&
             std::fabs(diffuse.roughness - 0.2f) < 1e-5f && metal.metallic == 1 && veq(metal.baseColor, {0.8f,0.4f,0.2f}) &&
             mirror.metallic == 1 && veq(mirror.baseColor, glm::vec3(0.8f)) && std::fabs(mirror.roughness - 0.05f) < 1e-5f);
         Material legacy; FLoadArchive old("kd = 0.1 0.2 0.3\nks = 0.1 0.1 0.1\nshininess = 48\n"); legacy.Serialize(old);
         FSaveArchive saved; legacy.Serialize(saved); Material again; FLoadArchive read(saved.str()); again.Serialize(read);
-        ck("PBR", "legacy load and new save", veq(again.baseColor, {0.1f,0.2f,0.3f}) && std::fabs(again.roughness - 0.2f) < 1e-5f &&
+        ck("PBR", "legacy load and new save", again.specular == 1 && veq(again.baseColor, {0.1f,0.2f,0.3f}) && std::fabs(again.roughness - 0.2f) < 1e-5f &&
             saved.str().find("baseColor =") != std::string::npos && saved.str().find("kd =") == std::string::npos && saved.str().find("shininess =") == std::string::npos);
     }
 

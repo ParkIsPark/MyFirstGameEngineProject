@@ -154,7 +154,7 @@ int main()
         ok = ok && UMaterial::Save(newPath, *old);
         std::ifstream saved(newPath); std::stringstream text; text << saved.rdbuf(); saved.close();
         Material* restored = UMaterial::Resolve(newPath);
-        ok = ok && restored && veq(restored->baseColor, old->baseColor) &&
+        ok = ok && restored && restored->specular == 1.f && text.str().find("specular =") != std::string::npos && veq(restored->baseColor, old->baseColor) &&
              text.str().find("baseColor =") != std::string::npos && text.str().find("kd =") == std::string::npos;
         ck("T11", "legacy .material file loads and saves PBR", ok);
         std::remove(oldPath); std::remove(newPath);

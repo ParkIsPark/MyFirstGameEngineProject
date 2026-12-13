@@ -178,6 +178,7 @@ namespace
         FlushRenderingCommands();
         target.baseColor = edited.baseColor;
         target.metallic = edited.metallic;
+        target.specular = edited.specular;
         target.roughness = edited.roughness;
         target.ao = edited.ao;
         target.microOcclusion = edited.microOcclusion;
@@ -211,6 +212,7 @@ FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source)
     FEditorMaterialDraft draft;
     draft.baseColor = source.baseColor;
     draft.metallic = source.metallic;
+    draft.specular = source.specular;
     draft.roughness = source.roughness;
     draft.ao = source.ao;
     draft.microOcclusion = source.microOcclusion;

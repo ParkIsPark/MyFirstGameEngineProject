@@ -80,7 +80,7 @@ LightingMaterial hitMaterial(int material, int triangle, vec2 bary)
         vec3 orm = textureLod(uMaterialAtlas,vec3(hitUV(material,triangle,bary),layer),0.0).rgb;
         pbr.z *= orm.r; roughness *= orm.g; pbr.x *= orm.b;
     }
-    return makeLightingMaterial(sampleBaseColor(material,triangle,bary),pbr.x,roughness,pbr.z,pbr.y);
+    return makeLightingMaterial(sampleBaseColor(material,triangle,bary),pbr.x,roughness,pbr.z,pbr.y,pbr.w);
 }
 vec3 hitEmissive(int material, int triangle, vec2 bary)
 {
@@ -166,8 +166,9 @@ vec3 lightVisibility(vec3 org, vec3 d, float ep, float dst, uvec2 ids, vec2 fc, 
 void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(px,uOutputSize)))return;vec2 uv=(vec2(px)+vec2(.5))/vec2(uOutputSize);vec2 fc=vec2(float(px.x)+.5,float(uOutputSize.y-px.y)-.5);if((uDoShadows != 0))imageStore(oShadowMask,px,vec4(0,0,0,1));if((uDoGI != 0))imageStore(oGIRadiance,px,vec4(0));if((uDoReflections != 0)||(uDoTranslucency != 0))imageStore(oOpticalContribution,px,vec4(0,0,0,1));vec4 pc=textureLod(uPositionCoverage,uv,0.0);if(pc.a<=.5)return;vec3 p=pc.xyz;vec4 shadingNormal=textureLod(uShadingNormal,uv,0.0), geometricNormal=textureLod(uGeometricNormal,uv,0.0);
 vec3 sn=normalize(shadingNormal.xyz),gn=normalize(geometricNormal.xyz);
 vec4 baseColorRoughness=textureLod(uBaseColorRoughness,uv,0.0);
-LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,textureLod(uMaterialProperties,uv,0.0).r,
-                                 baseColorRoughness.a,geometricNormal.a,shadingNormal.a);
+vec2 properties = textureLod(uMaterialProperties,uv,0.0).rg;
+LightingMaterial primary=makeLightingMaterial(baseColorRoughness.rgb,properties.x,
+                                 baseColorRoughness.a,geometricNormal.a,shadingNormal.a,properties.y);
 uvec2 ids=textureLod(uIdentity,uv,0.0).rg;float ep=.0015+.001*length(p-uEye);vec3 org=p+gn*ep;
 if (uDoShadows != 0) {
     vec3 unshadowed = vec3(0), shadowed = vec3(0), v = normalize(uEye - p);

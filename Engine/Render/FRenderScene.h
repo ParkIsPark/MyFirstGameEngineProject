@@ -45,6 +45,7 @@ struct FResolvedRenderMaterial
     const Material* source = nullptr;
     glm::vec3 baseColor = glm::vec3(0.8f);
     float metallic = 0.0f;
+    float specular = 0.5f;
     float roughness = 0.5f;
     float ao = 1.0f;
     float microOcclusion = 1.0f;
@@ -66,7 +67,7 @@ struct FResolvedRenderMaterial
     bool IsAlphaBlended() const {
         return blendMode == EMaterialBlendMode::Translucent && !rayTracedGlass && opacity < 1.0f;
     }
-    FPhongMaterial Phong() const { return ToPhong(baseColor, metallic, roughness, ao, microOcclusion); }
+    FPhongMaterial Phong() const { return ToPhong(baseColor, metallic, roughness, ao, microOcclusion, specular); }
 };
 
 FResolvedRenderMaterial ResolveRenderMaterial(const Material& material);

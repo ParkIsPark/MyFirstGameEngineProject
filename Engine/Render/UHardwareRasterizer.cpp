@@ -174,7 +174,7 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
                 data.baseColorRoughness = {material.baseColor, material.roughness};
                 data.metallicMicroOcclusionAOOpacity = {material.metallic, material.microOcclusion, material.ao, material.opacity};
                 data.emissiveTilingX = {material.emissive, tiling.x};
-                data.tilingY = {tiling.y, 0.0f, 0.0f, 0.0f};
+                data.tilingY = {tiling.y, 0.0f, material.specular, 0.0f};
             } else {
                 const auto phong = material.Phong();
                 data.baseColorRoughness = {phong.kd, phong.shininess};

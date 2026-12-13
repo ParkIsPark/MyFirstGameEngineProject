@@ -40,7 +40,7 @@ namespace
         if (!f) return;
         const std::string dir = dirOf(path);
         std::string line; bool seen = false;
-        glm::vec3 kd(1.0f), ks(0.0f), ka(0.2f); float ns = 0.0f;
+        glm::vec3 kd(1.0f), ks(0.04f), ka(0.2f); float ns = 0.0f;
         while (std::getline(f, line))
         {
             std::istringstream ss(line);

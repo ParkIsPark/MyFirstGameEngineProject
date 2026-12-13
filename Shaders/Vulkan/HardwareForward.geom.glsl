@@ -101,7 +101,7 @@ PhongMaterial phongAt(vec2 uv, vec4 base, vec4 pbr) {
         vec3 orm = textureLod(uORMTexture, mapUV(uv), 0.0).rgb;
         pbr.z *= orm.r; base.a *= orm.g; pbr.x *= orm.b;
     }
-    return pbrToPhong(base.rgb, pbr.x, base.a, pbr.z, pbr.y);
+    return pbrToPhong(base.rgb, pbr.x, base.a, pbr.z, pbr.y, gsIn[0].tilingY.z);
 }
 void main()
 {
@@ -116,7 +116,7 @@ void main()
     vec3 faceSpecular;
     vec4 pbr = gsIn[0].metallicMicroOcclusionAOOpacity;
     vec4 baseColorRoughness = gsIn[0].baseColorRoughness;
-    PhongMaterial phong = pbrToPhong(baseColorRoughness.rgb, pbr.x, baseColorRoughness.a, pbr.z, pbr.y);
+    PhongMaterial phong = pbrToPhong(baseColorRoughness.rgb, pbr.x, baseColorRoughness.a, pbr.z, pbr.y, gsIn[0].tilingY.z);
     vec3 kd = phong.kd;
     PhongMaterial facePhong = phongAt((gsIn[0].uv + gsIn[1].uv + gsIn[2].uv) / 3.0, baseColorRoughness, pbr);
     vec3 faceKdDelta = facePhong.kd - phong.kd;
