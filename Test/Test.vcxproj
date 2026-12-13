@@ -91,6 +91,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\ULandscapeComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.cpp" />
@@ -283,6 +284,8 @@
     <ClInclude Include="$(EngineRootDir)Engine\Player\UPlayerCharacter.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Player\UPlayerController.h" />
     <!-- Engine: Mesh headers -->
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\BSplineBasis.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Mesh\ULandscapeComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.h"></ClInclude>
     <!-- Engine: Render headers -->
     <ClInclude Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.h" />

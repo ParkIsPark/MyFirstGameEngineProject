@@ -31,6 +31,7 @@
 #include "UMesh.h"
 #include "UMaterial.h"
 #include "UMeshComponent.h"
+#include "../Mesh/ULandscapeComponent.h"
 #include "AActor.h"
 #include "../World/APostProcessVolume.h"
 #include "ACamera.h"
@@ -270,6 +271,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
     {
         a = new ALight(new EnvironmentLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
     }
+    else if (t == "Landscape") { a = new AActor(); a->SetMesh(new ULandscapeComponent()); }
     else if (t == "Cube" || t == "Sphere" || t == "Plane")
     {
         const char* ref = t == "Cube" ? "/Engine/BasicShapes/Cube.mesh" :
@@ -452,6 +454,7 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
         std::unique_ptr<UActorComponent> copy;
         if (auto* c = dynamic_cast<UPostProcessComponent*>(source.get())) copy = std::make_unique<UPostProcessComponent>(*c);
         else if (auto* c = dynamic_cast<UScriptComponent*>(source.get())) copy = std::make_unique<UScriptComponent>(*c);
+        else if (auto* c = dynamic_cast<ULandscapeComponent*>(source.get())) copy = std::make_unique<ULandscapeComponent>(*c);
         else if (auto* c = dynamic_cast<UMeshComponent*>(source.get())) copy = std::make_unique<UMeshComponent>(*c);
         else if (auto* c = dynamic_cast<UDirectionalLightComponent*>(source.get())) copy = std::make_unique<UDirectionalLightComponent>(*c);
         else if (auto* c = dynamic_cast<PointLightComponent*>(source.get())) copy = std::make_unique<PointLightComponent>(*c);

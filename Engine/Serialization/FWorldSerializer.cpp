@@ -1,3 +1,4 @@
+#include "../Mesh/ULandscapeComponent.h"
 #include "FWorldSerializer.h"
 #include "FArchive.h"
 
@@ -231,6 +232,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
 {
     // A direct symbol reference forces the concrete script component TU from a
     // static Engine.lib before factory lookup.
+    RegisterLandscapeComponentType();
     RegisterScriptComponentType();
     RegisterPostProcessVolumeTypes();
     UWorld* world = new UWorld();

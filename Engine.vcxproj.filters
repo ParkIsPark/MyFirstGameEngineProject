@@ -117,6 +117,7 @@
     <ClCompile Include="Engine\Mesh\FMeshRenderData.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMaterial.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <ClCompile Include="Engine\Mesh\UMeshComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
+    <ClCompile Include="Engine\Mesh\ULandscapeComponent.cpp"><Filter>Engine\Mesh</Filter></ClCompile>
     <!-- Rasterizer -->
     <ClCompile Include="Engine\Rasterizer\FTransform.cpp"><Filter>Engine\Rasterizer</Filter></ClCompile>
     <ClCompile Include="Engine\Render\OpenGL\URasterizer.cpp"><Filter>Engine\Render\OpenGL</Filter></ClCompile>
@@ -282,6 +283,8 @@
     <ClInclude Include="Engine\Mesh\FMeshRenderData.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMaterial.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <ClInclude Include="Engine\Mesh\UMeshComponent.h"><Filter>Engine\Mesh</Filter></ClInclude>
+    <ClInclude Include="Engine\Mesh\BSplineBasis.h"><Filter>Engine\Mesh</Filter></ClInclude>
+    <ClInclude Include="Engine\Mesh\ULandscapeComponent.h"><Filter>Engine\Mesh</Filter></ClInclude>
     <!-- Rasterizer -->
     <ClInclude Include="Engine\Rasterizer\UFrameBuffer.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
     <ClInclude Include="Engine\Rasterizer\FTransform.h"><Filter>Engine\Rasterizer</Filter></ClInclude>
