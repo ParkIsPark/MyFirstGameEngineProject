@@ -113,8 +113,10 @@ inline const std::string FXAAFragment = std::string(R"GLSL(#version 330 core
 uniform int uEncodeOutput;
 layout(location=0) out vec4 oColor;
 uniform sampler2D uHDRInput;
+)GLSL") + DisplayConversion + R"GLSL(
 vec3 sampleColor(vec2 uv) { return textureLod(uHDRInput, uv, 0.0).rgb; }
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+// Contrast thresholds are perceptual. Keep interpolation in linear LDR.
+float luma(vec3 c) { return dot(linearToSRGB(c), vec3(0.299, 0.587, 0.114)); }
 
 // FXAA 3.11 console path. Estimate the tangent from the four pixel
 // corners, then reject the wide sample if it leaves the local luma range.
@@ -141,7 +143,6 @@ vec3 resolveEdge(vec2 uv, vec2 pixel)
     float result = luma(wide);
     return result < lo || result > hi ? inner : wide;
 }
-)GLSL") + DisplayConversion + R"GLSL(
 void main()
 {
     vec2 pixel = 1.0 / vec2(textureSize(uHDRInput, 0));

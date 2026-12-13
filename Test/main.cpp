@@ -8673,21 +8673,33 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
             const auto edge = render("fxaa-off", 97, 59, diagonal);
             pp.bFXAA = true;
             const auto aa = render("fxaa-on", 97, 59, diagonal);
-            const auto energy = [&](const auto& image) {
+            const auto energy = [&](const auto& image, const auto& original) {
                 int sum = 0;
                 for (int y = 1; y < 59; ++y) for (int x = 1; x < 97; ++x) {
                     const int i = 4*(y*97+x);
                     const int dx = image[i] - image[i-4], dy = image[i] - image[i-4*97];
                     sum += dx*dx + dy*dy;
-                    if (std::abs(3*x - 5*y + 2) > 40 && image[i] != edge[i])
+                    if (std::abs(3*x - 5*y + 2) > 40 && image[i] != original[i])
                         throw std::runtime_error("FXAA changed a flat region");
                 }
                 return sum;
             };
-            const int initial = energy(edge), filtered = energy(aa);
+            const int initial = energy(edge, edge), filtered = energy(aa, edge);
             std::cerr << "FXAA gradient energy " << initial << " -> " << filtered << '\n';
             if (filtered >= initial) throw std::runtime_error("FXAA did not soften diagonal");
             if (render("fxaa-copy", 97, 59, diagonal, true) != aa) throw std::runtime_error("FXAA display conversion");
+            // ACES maps these to ~0.020 and ~0.044. Linear contrast alone
+            // would skip this edge at the 0.05 console minimum.
+            const auto darkEdge = [](int x, int y) {
+                return glm::vec3(3*x >= 5*y - 2 ? .05f : .03f);
+            };
+            pp.bFXAA = false;
+            const auto darkOff = render("fxaa-dark-off", 97, 59, darkEdge);
+            pp.bFXAA = true;
+            const auto darkOn = render("fxaa-dark-on", 97, 59, darkEdge);
+            const int darkInitial = energy(darkOff, darkOff), darkFiltered = energy(darkOn, darkOff);
+            std::cerr << "FXAA dark gradient energy " << darkInitial << " -> " << darkFiltered << '\n';
+            if (darkFiltered >= darkInitial) throw std::runtime_error("FXAA skipped dark diagonal");
             pp.Filters = {{Type::GaussianBlur,Loc::AfterTonemap,1.f,1.f}};
             if (render("fxaa-neighbour", 97, 59, diagonal) != aa) throw std::runtime_error("FXAA handoff to near-identity blur");
             pp.BloomIntensity = 1.f;
