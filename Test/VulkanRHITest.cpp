@@ -14,6 +14,13 @@
 #include "FConsoleManager.h"
 #include "FEnvironmentIBL.h"
 #include "FRenderScene.h"
+#include "FSceneRenderer.h"
+#include "UWorld.h"
+#include "UScene.h"
+#include "AActor.h"
+#include "ACamera.h"
+#include "UMesh.h"
+#include "UMeshComponent.h"
 #include "../Engine/Mesh/MaterialShading.h"
 #include "imgui.h"
 #include <GL/glew.h>
@@ -383,6 +390,56 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
     std::cout << "Material shading GLSL vs C++: PASS (8 PBR inputs, peak and off-peak Phong, BRDF guards, 3 Cook-Torrance angles and RGB reflection weights)\n";
     return true;
 }
+static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk) {
+    constexpr int width=65, height=49;
+    if (!vk) std::cout << "GL picking renderer=" << reinterpret_cast<const char*>(glGetString(GL_RENDERER)) << '\n';
+    UWorld world;
+    auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
+    for (int i=0;i<2;++i) {
+        auto* actor=new AActor(); auto* component=new UMeshComponent(); component->mesh=mesh.get();
+        actor->SetMesh(component); actor->SetActorLocation(i ? glm::vec3(1.4f,0,-2.f) : glm::vec3(0,0,0)); world.Spawn(actor);
+    }
+    auto& camera=world.GetCamera(); camera.eye={0,0,5}; camera.SetOrientation(0,0); camera.SetFOV(60.f,float(width)/height);
+    FSceneRenderer renderer(device); renderer.Init();
+    auto target=FRenderTarget::TextureViewport(device,width,height,device.ContextGeneration());
+    FRenderFeatures features; features.shadows=false; FRenderQuality quality; FBackendSelection backend;
+    const int xs[]={0,12,32,46,52,64}, ys[]={0,9,24,39,48};
+    const auto before=device.ReadbackStats();
+    bool sawBackground=false, sawFirst=false, sawSecond=false;
+    for(int y:ys) for(int x:xs) {
+        auto pick=std::make_shared<FViewportPickRequest>();
+        // The viewport is offset inside the window, with logical-to-pixel scale represented by these ratios.
+        const float imageX=173.f, imageY=91.f, scale=1.5f;
+        const float mouseX=imageX+(x+.5f)*scale, mouseY=imageY+(y+.5f)*scale;
+        pick->x=(mouseX-imageX)/(width*scale); pick->y=(mouseY-imageY)/(height*scale);
+        pick->worldId=world.RenderHistoryId;
+        renderer.QueuePick(pick);
+        if(vk) assert(vk->BeginFrame());
+        assert(renderer.Render(world,camera,target,features,quality,backend));
+        if(vk) vk->PresentRendered();
+        device.FlushReadbacks();
+        assert(pick->ready.load(std::memory_order_acquire) && pick->ok);
+        URay ray; ray.origin=camera.eye;
+        const float sx=camera.l+(camera.r-camera.l)*(x+.5f)/width;
+        const float sy=camera.b+(camera.t-camera.b)*(height-y-.5f)/height;
+        ray.direction=glm::normalize(-camera.d*camera.w+sx*camera.u+sy*camera.v);
+        float best=1e30f; std::uintptr_t expected=0;
+        for(auto* actor:world.GetScene().Actors) {
+            float t,u,v; int tri;
+            if(actor->mesh->intersect(ray,t,tri,u,v) && t<best) { best=t; expected=reinterpret_cast<std::uintptr_t>(actor); }
+        }
+        sawBackground |= expected==0;
+        sawFirst |= expected==reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[0]);
+        sawSecond |= expected==reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[1]);
+        if(pick->owner!=expected) { std::cerr << "pick mismatch " << x << "," << y << " gpu=" << pick->owner << " cpu=" << expected << '\n'; std::abort(); }
+    }
+    const auto after=device.ReadbackStats();
+    assert(sawBackground && sawFirst && sawSecond);
+    assert(after.regionRequests-before.regionRequests==30 && after.fullTextureRequests==before.fullTextureRequests);
+    target.Release(); renderer.Shutdown();
+    std::cout << (vk ? "Vulkan" : "GL") << " picking grid, odd viewport, offset and empty corners: PASS\n";
+}
+
 static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
     const std::uint8_t rows[]={255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,255,
         255,255,255,255, 0,0,255,255, 0,255,0,255, 255,0,0,255};
@@ -391,6 +448,15 @@ static void CheckReadbackOrder(FRHIDevice& device, bool gl) {
     if(gl) { std::memcpy(input,rows+16,16); std::memcpy(input+16,rows,16); }
     FRHITextureDesc desc; desc.width=4; desc.height=2; desc.initialData=input;
     auto texture=device.CreateTexture(desc); assert(texture);
+    const auto beforeRegion=device.ReadbackStats();
+    int regionCalls=0; FRHIReadbackResult region;
+    assert(device.ReadbackTextureRegion(*texture,1,0,2,2,[&](FRHIReadbackResult&& r) { ++regionCalls; region=std::move(r); }));
+    device.FlushReadbacks();
+    const std::uint8_t expectedRegion[]={0,255,0,255, 0,0,255,255, 0,0,255,255, 0,255,0,255};
+    assert(regionCalls==1 && region.ok && region.bytes.size()==sizeof(expectedRegion) &&
+           std::memcmp(region.bytes.data(),expectedRegion,sizeof(expectedRegion))==0);
+    const auto afterRegion=device.ReadbackStats();
+    assert(afterRegion.regionRequests==beforeRegion.regionRequests+1 && afterRegion.fullTextureRequests==beforeRegion.fullTextureRequests);
     int calls=0; FRHIReadbackResult result;
     assert(device.ReadbackTexture(*texture,[&](FRHIReadbackResult&& r){ ++calls; result=std::move(r); }));
     assert(calls==0); texture.reset(); device.FlushReadbacks();
@@ -636,6 +702,7 @@ int main() {
     CheckVulkanBackbuffer(device);
     CheckReadbackOrder(device,false);
     CheckReadbackFrames(device);
+    CheckPicking(device,&device);
     {
         ImGui::CreateContext();
         ImGui::GetIO().IniFilename = nullptr;
@@ -847,7 +914,7 @@ int main() {
     GLFWwindow* glWindow=glfwCreateWindow(16,16,"GL readback order",nullptr,nullptr); assert(glWindow);
     glfwMakeContextCurrent(glWindow); glewExperimental=GL_TRUE; assert(glewInit()==GLEW_OK); glGetError();
     SetActiveRenderTargetContextGeneration(1);
-    { FOpenGLDevice gl(1); CheckReadbackOrder(gl,true); CheckGLBackbuffer(gl); }
+    { FOpenGLDevice gl(1); CheckReadbackOrder(gl,true); CheckGLBackbuffer(gl); CheckPicking(gl,nullptr); }
     SetActiveRenderTargetContextGeneration(0); glfwDestroyWindow(glWindow);
     glfwTerminate(); volkFinalize();
     std::cout << "Vulkan RHI interface and active-frame upload retirement: PASS\n";

@@ -38,7 +38,9 @@ public:
     static std::uint64_t ContiguousCompletedPrefix(std::uint64_t completed, std::uint64_t submitted, const std::vector<std::uint64_t>& incomplete);
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
+    bool ReadbackTextureRegion(FRHITexture&, int, int, int, int, FRHIReadbackCallback) override;
     bool ReadbackTextureMip(FRHITexture&, std::uint32_t mip, FRHIReadbackCallback);
+    bool ReadbackTextureMipRegion(FRHITexture&, std::uint32_t mip, int, int, int, int, FRHIReadbackCallback);
     bool RequestBackbufferReadback(FRHIReadbackCallback) override;
     void PumpReadbacks() override;
     void FlushReadbacks() override;

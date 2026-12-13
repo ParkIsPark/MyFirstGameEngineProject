@@ -24,6 +24,7 @@
 #include "RenderCommand.h"
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include <cassert>
+#include <cstring>
 
 #include <algorithm>
 #include <array>
@@ -318,7 +319,30 @@ private:
         // The translucent BasePass variant writes depth.
         base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
-        graph.AddPass("BasePass",&base,ERDGPassFlags::None,[this,f](FRHICommandList& commands) { f->commands=&commands; if(!RunBasePass(*f)) throw std::runtime_error("BasePass failed"); });
+        graph.AddPass("BasePass",&base,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
+            f->commands=&commands; if(!RunBasePass(*f)) throw std::runtime_error("BasePass failed");
+            auto pick=f->request.pick;
+            if (!pick) return;
+            std::vector<std::uintptr_t> owners(1,0);
+            for (const auto& mesh : f->request.scene.meshes) {
+                if (owners.size() <= mesh.objectIdentity) owners.resize(static_cast<size_t>(mesh.objectIdentity)+1);
+                owners[mesh.objectIdentity]=mesh.owner;
+            }
+            const int width=f->request.internalWidth, height=f->request.internalHeight;
+            const int x=(std::min)(width-1,(std::max)(0,static_cast<int>(pick->x*width)));
+            const int y=(std::min)(height-1,(std::max)(0,static_cast<int>(pick->y*height)));
+            auto* identity=gbuffer_.TextureResource(EHardwareGBufferSemantic::Identity);
+            if (!identity) { pick->ready.store(true,std::memory_order_release); return; }
+            pick->submitted.store(true,std::memory_order_release);
+            CurrentDevice()->ReadbackTextureRegion(*identity,x,y,1,1,[pick,owners=std::move(owners)](FRHIReadbackResult&& result) {
+                std::uint32_t id=0;
+                if (result.ok && result.bytes.size()>=sizeof(id)) {
+                    std::memcpy(&id,result.bytes.data(),sizeof(id));
+                    pick->ok=true; pick->owner=id<owners.size() ? owners[id] : 0;
+                }
+                pick->ready.store(true,std::memory_order_release);
+            });
+        });
     }
     static FRDGPassParameters LightingInputs(const FSceneTextures& scene) {
         FRDGPassParameters params;
@@ -1193,6 +1217,7 @@ FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera&
     frame.target = inputs.target; frame.features = inputs.features; frame.quality = inputs.quality;
     if (inputs.target) { frame.targetWidth = inputs.target->Width(); frame.targetHeight = inputs.target->Height(); }
     frame.backendSelection = inputs.backendSelection;
+    frame.pick = std::move(nextPick_);
     frame.expectedContextGeneration = inputs.expectedContextGeneration ? inputs.expectedContextGeneration :
         (inputs.target ? inputs.target->ContextGeneration() : 0);
     frame.developerRoute = inputs.developerRoute;
@@ -1204,7 +1229,12 @@ FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera&
 void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSceneRenderFrame& frame)
 {
     assert(IsInRenderingThread());
-    const auto finish = [&](bool result) { if (frame.result) *frame.result = result; PublishStats(); };
+    const auto finish = [&](bool result) {
+        if (!result && frame.pick && !frame.pick->submitted.load(std::memory_order_acquire))
+            frame.pick->ready.store(true,std::memory_order_release);
+        if (frame.result) *frame.result = result;
+        PublishStats();
+    };
     if (!frame.target) { finish(false); return; }
     FRenderTarget& target = *frame.target;
     const auto& quality = frame.quality; const auto& backendSelection = frame.backendSelection;
@@ -1236,7 +1266,12 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     stats_.outputWidth = frame.targetWidth; stats_.outputHeight = frame.targetHeight;
     stats_.internalWidth = internalSize.width; stats_.internalHeight = internalSize.height;
     FWorldRenderRequest request{scene, target, normalized, sanitizedQuality, internalSize.width, internalSize.height, backendSelection, passPlan};
-    finish(executor_->Execute(request));
+    request.pick = frame.pick;
+    const bool rendered=executor_->Execute(request);
+    if ((!rendered || !IsDeferredShading(scene.shadingModel) || quality.depthView) && frame.pick &&
+        !frame.pick->submitted.load(std::memory_order_acquire))
+        frame.pick->ready.store(true,std::memory_order_release);
+    finish(rendered);
 }
 
 bool FSceneRenderer::Render(UWorld& world, const ACamera& camera, FRenderTarget& target,

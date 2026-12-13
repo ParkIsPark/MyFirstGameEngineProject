@@ -20,6 +20,12 @@ public:
     virtual glm::mat4 ClipSpaceCorrection() const = 0;
     virtual std::unique_ptr<FRHICommandList> CreateCommandList() = 0;
     virtual bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) = 0;
+    // Region coordinates and returned rows are top-first.
+    virtual bool ReadbackTextureRegion(FRHITexture&, int, int, int, int, FRHIReadbackCallback callback) {
+        FRHIReadbackResult result; result.error = "Region readback unavailable";
+        if (callback) callback(std::move(result));
+        return false;
+    }
     virtual bool RequestBackbufferReadback(FRHIReadbackCallback) = 0;
     virtual void PumpReadbacks() = 0;
     virtual void FlushReadbacks() = 0;

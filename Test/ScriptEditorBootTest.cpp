@@ -37,6 +37,26 @@ struct EditorAdapter : BootAdapter<EditorEngine> {
 
 // Exercise the production deletion and snapshot path without an ImGui/GL boot.
 struct FEditorDeletionTestAccess {
+    template<class Check> static void CheckViewportPick(Check check) {
+        EditorEngine editor; editor.editorWorld_=new UWorld;
+        auto* actor=new AActor(); editor.editorWorld_->Spawn(actor);
+        auto* other=new AActor(); editor.editorWorld_->Spawn(other); editor.selected_=0;
+        auto hit=std::make_shared<FViewportPickRequest>(); hit->worldId=editor.editorWorld_->RenderHistoryId;
+        hit->ok=true; hit->owner=reinterpret_cast<std::uintptr_t>(other); hit->ready.store(true);
+        editor.viewportPick_=hit; editor.ApplyViewportPick();
+        check(editor.selected_==1, "pick selects the matching actor");
+        auto empty=std::make_shared<FViewportPickRequest>(); empty->worldId=editor.editorWorld_->RenderHistoryId;
+        empty->ok=true; empty->ready.store(true); editor.viewportPick_=empty; editor.ApplyViewportPick();
+        check(editor.selected_==-1, "background pick clears selection");
+        auto stale=std::make_shared<FViewportPickRequest>(); stale->worldId=editor.editorWorld_->RenderHistoryId;
+        stale->ok=true; stale->owner=0; stale->ready.store(true); editor.viewportPick_=stale;
+        editor.SetEditorWorld(new UWorld,"New"); editor.selected_=7; editor.ApplyViewportPick();
+        check(editor.selected_==7 && !editor.viewportPick_, "stale pick after world switch is ignored");
+        auto queued=std::make_shared<FViewportPickRequest>();
+        editor.worldRenderer_.QueuePick(queued);
+        check(editor.worldRenderer_.CancelQueuedPick(queued) && !editor.worldRenderer_.CancelQueuedPick(queued),
+              "a queued pick can be cancelled exactly once before switching renderer");
+    }
     template<class Check> static void CheckRenderOverrideHistory(Check check) {
         EditorEngine editor; editor.editorWorld_=new UWorld;
         editor.editorWorld_->GetScene().renderOverrides.rayTracing=true;
@@ -163,6 +183,7 @@ int main() {
     FWorldSerializer::SaveToFile(source, (root / "Content/Startup.world").string().c_str());
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
+    FEditorDeletionTestAccess::CheckViewportPick(check);
     FEditorDeletionTestAccess::CheckPostProcessHistory(check);
     FEditorDeletionTestAccess::CheckVolumeTieOrder(check);
     FEditorDeletionTestAccess::CheckParentDeletion(check);

@@ -204,13 +204,62 @@ static bool ReadOpenGLTexture(FRHITexture& texture, std::uint64_t generation, st
     error.clear(); return true;
 }
 bool FOpenGLDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback callback) {
-    assert(IsInRenderingThread()); ++readbackStats_.requests;
+    assert(IsInRenderingThread()); ++readbackStats_.requests; ++readbackStats_.fullTextureRequests;
     FRHIReadbackResult result; const auto& d=texture.Desc();
     result.width=d.width; result.height=d.height; result.layers=d.cube ? 6u : 1u; result.format=d.format;
     result.ok=ReadOpenGLTexture(texture,generation_,result.bytes,result.error);
     if (result.ok) ++readbackStats_.copies;
     readbacks_.emplace_back(std::move(callback),std::move(result)); readbackStats_.pending=readbacks_.size()+backbufferReadbacks_.size();
     return readbacks_.back().second.ok;
+}
+bool FOpenGLDevice::ReadbackTextureRegion(FRHITexture& texture, int x, int y, int width, int height, FRHIReadbackCallback callback) {
+    assert(IsInRenderingThread()); ++readbackStats_.requests; ++readbackStats_.regionRequests;
+    FRHIReadbackResult result; const auto& d=texture.Desc();
+    result.width=width > 0 ? width : 0; result.height=height > 0 ? height : 0; result.format=d.format;
+    auto* t=dynamic_cast<FTexture*>(&texture);
+    auto* external=dynamic_cast<FOpenGLExternalTexture*>(&texture);
+    if ((!t && !external) || !Current(generation_) || (t && t->generation != generation_) || !texture.NativeHandle() ||
+        d.cube || d.arrayLayers || x<0 || y<0 || width<=0 || height<=0 || x>d.width-width || y>d.height-height) {
+        result.error="invalid GL texture or readback region";
+    } else {
+        const auto fmt=Format(d.format); GLenum type=fmt.type;
+        size_t channels=4, component=1;
+        switch(d.format) {
+        case ERHIPixelFormat::R8: channels=1; break;
+        case ERHIPixelFormat::RGB8: channels=3; break;
+        case ERHIPixelFormat::RGB16F: channels=3; component=2; type=GL_HALF_FLOAT; break;
+        case ERHIPixelFormat::RGBA16F: component=2; type=GL_HALF_FLOAT; break;
+        case ERHIPixelFormat::RGBA32F: component=4; break;
+        case ERHIPixelFormat::RG32UI: channels=2; component=4; break;
+        case ERHIPixelFormat::Depth24: channels=1; component=4; type=GL_FLOAT; break;
+        default: break;
+        }
+        const size_t stride=static_cast<size_t>(width)*channels*component;
+        GLint framebuffer=0, pixelBuffer=0; GLuint temporary=0;
+        const GLenum names[]={GL_PACK_ALIGNMENT,GL_PACK_ROW_LENGTH,GL_PACK_IMAGE_HEIGHT,GL_PACK_SKIP_PIXELS,GL_PACK_SKIP_ROWS,GL_PACK_SKIP_IMAGES,GL_PACK_SWAP_BYTES,GL_PACK_LSB_FIRST};
+        GLint values[8]{};
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&framebuffer); glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&pixelBuffer);
+        for(unsigned i=0;i<8;++i) glGetIntegerv(names[i],&values[i]);
+        DrainGLErrors(); glGenFramebuffers(1,&temporary); glBindFramebuffer(GL_READ_FRAMEBUFFER,temporary);
+        const bool depth=d.format==ERHIPixelFormat::Depth24;
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER,depth ? GL_DEPTH_ATTACHMENT : GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,texture.NativeHandle(),0);
+        glReadBuffer(depth ? GL_NONE : GL_COLOR_ATTACHMENT0);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,0); glPixelStorei(GL_PACK_ALIGNMENT,1); for(unsigned i=1;i<8;++i) glPixelStorei(names[i],0);
+        if(glCheckFramebufferStatus(GL_READ_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE) {
+            result.bytes.resize(stride*height);
+            glReadPixels(x,d.height-y-height,width,height,fmt.external,type,result.bytes.data());
+            if(glGetError()==GL_NO_ERROR) {
+                for(int row=0;row<height/2;++row) for(size_t col=0;col<stride;++col)
+                    std::swap(result.bytes[static_cast<size_t>(row)*stride+col],result.bytes[static_cast<size_t>(height-1-row)*stride+col]);
+                result.ok=true; ++readbackStats_.copies;
+            }
+        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,framebuffer); glDeleteFramebuffers(1,&temporary);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER,pixelBuffer); for(unsigned i=0;i<8;++i) glPixelStorei(names[i],values[i]);
+        if(!result.ok) { DrainGLErrors(); result.bytes.clear(); result.error="GL region readback failed"; }
+    }
+    const bool ok=result.ok; readbacks_.emplace_back(std::move(callback),std::move(result));
+    readbackStats_.pending=readbacks_.size()+backbufferReadbacks_.size(); return ok;
 }
 bool FOpenGLDevice::RequestBackbufferReadback(FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());

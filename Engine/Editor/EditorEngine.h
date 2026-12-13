@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include "FUIApplication.h"
 #include "UWorld.h"
+#include "ACamera.h"
 #include "FRenderQuality.h"
 #include "FSceneRenderer.h"
 #include "FViewportClient.h"
@@ -123,6 +124,8 @@ private:
     void SetActorParent(AActor* child, AActor* parent);
     void UpdateEditorCamera(int w, int h);   // RMB-fly + WASD (when viewport active)
     void PickActor(int w, int h);            // left-click ray pick
+    void PickActorAt(const ACamera& camera, int px, int py, int w, int h);
+    void ApplyViewportPick();
     void FocusActor(int idx);                // frame the editor camera on an actor
     // Draw green collision-shape wireframes over the viewport (Unreal-style).
     void DrawColliders(const ACamera& cam, float imgX, float imgY, int w, int h);
@@ -195,6 +198,9 @@ private:
     ACamera renderedCamera_;
     UWorld* renderedWorld_ = nullptr;
     FRenderTarget viewportTarget_;
+    std::shared_ptr<FViewportPickRequest> viewportPick_;
+    ACamera pickCamera_;
+    int pickX_ = 0, pickY_ = 0, pickWidth_ = 0, pickHeight_ = 0;
 
     std::vector<std::string> actorNames_;   // parallel to scene.Actors
 

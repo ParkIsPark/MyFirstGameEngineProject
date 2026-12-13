@@ -48,6 +48,7 @@ public:
     std::uint64_t GetUITextureHandle(FRHITexture& texture) override { return texture.NativeHandle(); }
     std::unique_ptr<FRHICommandList> CreateCommandList() override;
     bool ReadbackTexture(FRHITexture&, FRHIReadbackCallback) override;
+    bool ReadbackTextureRegion(FRHITexture&, int, int, int, int, FRHIReadbackCallback) override;
     bool RequestBackbufferReadback(FRHIReadbackCallback) override;
     void PumpReadbacks() override;
     void FlushReadbacks() override;

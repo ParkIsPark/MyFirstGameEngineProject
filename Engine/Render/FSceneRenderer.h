@@ -8,6 +8,7 @@
 #include "FRenderTarget.h"
 
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <unordered_set>
@@ -28,6 +29,15 @@ class FTemporalSequence;
 class UWorld;
 struct FSceneViewOptions;
 
+struct FViewportPickRequest {
+    float x = 0, y = 0;
+    std::uint64_t worldId = 0;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> submitted{false};
+    bool ok = false;
+    std::uintptr_t owner = 0;
+};
+
 struct FWorldRenderRequest
 {
     const FRenderScene& scene;
@@ -42,6 +52,7 @@ struct FWorldRenderRequest
     bool testPostProcessCopy = false;
     FRHITexture* testPostProcessInput = nullptr;
 #endif
+    std::shared_ptr<FViewportPickRequest> pick;
 };
 
 struct FWorldRendererStats
@@ -170,6 +181,7 @@ struct FSceneRenderFrame {
     std::vector<std::shared_ptr<Material>> ownedOverrides;
     ELegacyRendererOverride developerRoute = ELegacyRendererOverride::None;
     std::shared_ptr<bool> result;
+    std::shared_ptr<FViewportPickRequest> pick;
 };
 
 class FSceneRenderer
@@ -199,6 +211,11 @@ public:
     std::uint64_t ComparisonGeometryUploads() const;
     FSceneRenderFrame BuildFrame(const UWorld& world, const ACamera& camera, const FSceneRenderFrameInputs& inputs);
     void RenderFrame_RenderThread(FScene* scene, const FSceneRenderFrame& frame);
+    void QueuePick(std::shared_ptr<FViewportPickRequest> pick) { nextPick_ = std::move(pick); }
+    bool CancelQueuedPick(const std::shared_ptr<FViewportPickRequest>& pick) {
+        if (!pick || nextPick_ != pick) return false;
+        nextPick_.reset(); return true;
+    }
 
     bool Render(UWorld& world,
                 const ACamera& camera,
@@ -213,6 +230,7 @@ public:
     std::uint64_t GetUITextureHandle(FRHITexture& texture) const;
 
 private:
+    std::shared_ptr<FViewportPickRequest> nextPick_;
     std::unique_ptr<IWorldRenderExecutor> executor_;
     std::unique_ptr<FRHIDevice> renderDevice_;
     FRHIDevice* comparisonDevice_ = nullptr;

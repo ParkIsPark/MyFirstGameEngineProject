@@ -29,6 +29,7 @@ using FRHIReadbackCallback = std::function<void(FRHIReadbackResult&&)>;
 struct FRHIReadbackStats {
     std::uint64_t requests=0, stagingAllocations=0, copies=0, completed=0, failed=0, pending=0;
     std::uint64_t immediateSubmissions=0;
+    std::uint64_t fullTextureRequests=0, regionRequests=0;
 };
 
 struct FRHITextureDesc

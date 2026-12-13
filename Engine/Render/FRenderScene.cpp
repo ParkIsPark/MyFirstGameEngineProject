@@ -342,7 +342,9 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
             const glm::mat4 transform = component->GetWorldMatrix();
             const glm::mat3 model3(transform);
             const float determinant = glm::determinant(model3);
-            AppendMesh(result, MakeRenderMeshSnapshot(*component), transform,
+            auto snapshot = MakeRenderMeshSnapshot(*component);
+            snapshot.owner = reinterpret_cast<std::uintptr_t>(actor);
+            AppendMesh(result, std::move(snapshot), transform,
                 std::abs(determinant) > 0.000001f ? glm::transpose(glm::inverse(model3)) : glm::mat3(1.0f), nullptr, static_cast<std::uint32_t>(result.meshes.size()), materialIdentities, nextMaterialIdentity, nextObjectIdentity, shading);
         }
 
@@ -397,9 +399,12 @@ void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::un
     nextObject += static_cast<std::uint32_t>(result.meshes.size());
     for (std::size_t i = 0; i < scene.Proxies.size(); ++i) {
         auto* proxy = static_cast<FMeshSceneProxy*>(scene.Proxies[i]);
-        if (!hiddenActors.count(proxy->Owner))
-            AppendMesh(result, proxy->Snapshot, scene.PrimitiveTransforms[i], scene.NormalTransforms[i], proxy,
+        if (!hiddenActors.count(proxy->Owner)) {
+            auto snapshot = proxy->Snapshot;
+            snapshot.owner = proxy->Owner;
+            AppendMesh(result, std::move(snapshot), scene.PrimitiveTransforms[i], scene.NormalTransforms[i], proxy,
                        static_cast<std::uint32_t>(i), identities, nextMaterial, nextObject, result.shadingModel);
+        }
     }
 }
 FRenderScene ExtractRenderScene(const UWorld& world, const ACamera& camera, const FSceneViewOptions* options, int shadingModel)

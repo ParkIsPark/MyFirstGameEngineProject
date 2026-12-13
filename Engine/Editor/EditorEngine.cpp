@@ -1339,8 +1339,30 @@ void EditorEngine::FinalizeShapePreview()
 
 
 
+void EditorEngine::ApplyViewportPick()
+{
+    if (viewportPick_ && viewportPick_->ready.load(std::memory_order_acquire)) {
+        if (editorWorld_ && !playing_ && viewportPick_->worldId == editorWorld_->RenderHistoryId) {
+            if (viewportPick_->ok) {
+                selected_ = -1;
+                const auto& actors=editorWorld_->GetScene().Actors;
+                for (int i=0;i<static_cast<int>(actors.size());++i)
+                    if (reinterpret_cast<std::uintptr_t>(actors[i])==viewportPick_->owner && viewportPick_->owner) { selected_=i; break; }
+            } else PickActorAt(pickCamera_,pickX_,pickY_,pickWidth_,pickHeight_);
+        }
+        viewportPick_.reset();
+    }
+}
+
 void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 {
+    if (developerOverride_.ActiveOverride()!=ELegacyRendererOverride::None && viewportPick_) {
+        renderer.CancelQueuedPick(viewportPick_);
+        if (editorWorld_ && !playing_ && viewportPick_->worldId==editorWorld_->RenderHistoryId)
+            PickActorAt(pickCamera_,pickX_,pickY_,pickWidth_,pickHeight_);
+        viewportPick_.reset();
+    }
+    ApplyViewportPick();
     if (viewportWidth_ <= 0 || viewportHeight_ <= 0) { viewportShown_ = false; return; }
     const int w = viewportWidth_, h = viewportHeight_;
     // Apply the editor fly-camera to the active world's camera for this render.
@@ -1562,8 +1584,18 @@ void EditorEngine::DrawViewport()
 
         if (flying_ && !playing_)
             UpdateEditorCamera(w, h);
-        else if (!playing_ && !overlayBlocked && !gizmoBusy && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
-            PickActor(w, h);
+        else if (!playing_ && !overlayBlocked && !gizmoBusy && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            const auto mouse=ImGui::GetIO().MousePos;
+            const float fx=(mouse.x-imageMin.x)/avail.x, fy=(mouse.y-imageMin.y)/avail.y;
+            if ((resolvedViewport.shadingModel==2 || resolvedViewport.shadingModel==3) && !depthView_ &&
+                developerOverride_.ActiveOverride()==ELegacyRendererOverride::None) {
+                auto pick=std::make_shared<FViewportPickRequest>();
+                pick->x=fx; pick->y=fy; pick->worldId=world.RenderHistoryId;
+                pickCamera_=cam; pickWidth_=w; pickHeight_=h;
+                pickX_=static_cast<int>(fx*w); pickY_=h-1-static_cast<int>(fy*h);
+                viewportPick_=pick; worldRenderer_.QueuePick(std::move(pick));
+            } else { worldRenderer_.CancelQueuedPick(viewportPick_); viewportPick_.reset(); PickActor(w,h); }
+        }
 
         // Mouse wheel over the viewport: dolly the camera along its forward axis
         // (zoom in/out). Shift = faster. -w is forward (ACamera convention).
@@ -1608,10 +1640,19 @@ void EditorEngine::PickActor(int w, int h)
     const float fx = (mp.x - mn.x) / (float)w;          // 0..1 left->right
     const float fy = (mp.y - mn.y) / (float)h;          // 0..1 top->bottom
     const int px = (int)(fx * w);
-    const int py = (int)((1.0f - fy) * h);              // FBO/ray origin = bottom-left
+    const int py = h - 1 - (int)(fy * h);               // FBO/ray origin = bottom-left
 
-    const ACamera& cam = renderedCamera_;
-    const URay ray = cam.generateRay(px, py, w, h);
+    PickActorAt(renderedCamera_,px,py,w,h);
+}
+
+void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h)
+{
+    // SetFOV already includes aspect in l/r; generateRay applies it again.
+    URay ray;
+    ray.origin=cam.eye;
+    const float sx=cam.l+(cam.r-cam.l)*(px+0.5f)/w;
+    const float sy=cam.b+(cam.t-cam.b)*(py+0.5f)/h;
+    ray.direction=glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
 
     auto& actors = ActiveWorld().GetScene().Actors;
     float best = 1e30f; int bestIdx = -1;
@@ -1623,7 +1664,7 @@ void EditorEngine::PickActor(int w, int h)
         float t, u, v; int tri;
         if (mc->intersect(ray, t, tri, u, v) && t < best) { best = t; bestIdx = i; }
     }
-    if (bestIdx >= 0) selected_ = bestIdx;
+    selected_ = bestIdx;
 }
 
 void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)

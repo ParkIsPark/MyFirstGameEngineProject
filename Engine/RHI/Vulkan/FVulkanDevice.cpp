@@ -308,6 +308,17 @@ bool FVulkanDevice::ReadbackTexture(FRHITexture& texture, FRHIReadbackCallback c
     return ReadbackTextureMip(texture, 0, std::move(callback));
 }
 bool FVulkanDevice::ReadbackTextureMip(FRHITexture& texture, std::uint32_t mip, FRHIReadbackCallback callback) {
+    ++state_->readbackStats.fullTextureRequests;
+    const auto& desc = texture.Desc();
+    return ReadbackTextureMipRegion(texture, mip, 0, 0,
+        mip < 31 ? (std::max)(1, desc.width >> mip) : 1,
+        mip < 31 ? (std::max)(1, desc.height >> mip) : 1, std::move(callback));
+}
+bool FVulkanDevice::ReadbackTextureRegion(FRHITexture& texture, int x, int y, int width, int height, FRHIReadbackCallback callback) {
+    ++state_->readbackStats.regionRequests;
+    return ReadbackTextureMipRegion(texture, 0, x, y, width, height, std::move(callback));
+}
+bool FVulkanDevice::ReadbackTextureMipRegion(FRHITexture& texture, std::uint32_t mip, int x, int y, int width, int height, FRHIReadbackCallback callback) {
     assert(IsInRenderingThread());
     auto& s=*state_; ++s.readbackStats.requests;
     FState::FReadback item; item.callback=std::move(callback);
@@ -325,8 +336,10 @@ bool FVulkanDevice::ReadbackTextureMip(FRHITexture& texture, std::uint32_t mip, 
     if(!s.device || !image || !image->IsValidFor(s.bufferOwner) || image->layout==VK_IMAGE_LAYOUT_UNDEFINED)
         return fail("Vulkan readback requires an initialized texture");
     if (mip >= image->mipLevels) return fail("Vulkan readback mip out of range");
-    item.result.width = (std::max)(1, desc.width >> mip);
-    item.result.height = (std::max)(1, desc.height >> mip);
+    const int mipWidth = (std::max)(1, desc.width >> mip), mipHeight = (std::max)(1, desc.height >> mip);
+    if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > mipWidth - width || y > mipHeight - height)
+        return fail("Vulkan readback region out of range");
+    item.result.width = width; item.result.height = height;
     const size_t stride=desc.format==ERHIPixelFormat::R8 ? 1 : desc.format==ERHIPixelFormat::RGBA32F ? 16 :
         desc.format==ERHIPixelFormat::RGB16F || desc.format==ERHIPixelFormat::RGBA16F || desc.format==ERHIPixelFormat::RG32UI ? 8 : 4;
     item.size=static_cast<size_t>(item.result.width)*item.result.height*item.result.layers*stride;
@@ -353,6 +366,7 @@ bool FVulkanDevice::ReadbackTextureMip(FRHITexture& texture, std::uint32_t mip, 
     const auto previous=image->layout;
     TransitionImage(command,image->handles_.image,aspect,mip,1,previous,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.result.layers);
     VkBufferImageCopy copy{}; copy.imageSubresource={aspect,mip,0,item.result.layers};
+    copy.imageOffset={x,y,0};
     copy.imageExtent={item.result.width,item.result.height,1};
     vkCmdCopyImageToBuffer(command,image->handles_.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,item.staging.buffer,1,&copy);
     TransitionImage(command,image->handles_.image,aspect,mip,1,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,previous,item.result.layers);
