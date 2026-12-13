@@ -4,6 +4,9 @@
 #include "FWorldSerializer.h"
 #include "FArchive.h"
 #include "UBoxComponent.h"
+#include "USphereComponent.h"
+#include "UMeshComponent.h"
+#include "UMesh.h"
 #include <cassert>
 #include <cmath>
 #include <memory>
@@ -13,6 +16,9 @@ int main() {
     std::unique_ptr<AActor> createdActor(FActorFactory::Create("PostProcessVolume"));
     std::unique_ptr<UActorComponent> createdComponent(FComponentFactory::Create("PostProcessComponent"));
     assert(dynamic_cast<APostProcessVolume*>(createdActor.get()) && dynamic_cast<UPostProcessComponent*>(createdComponent.get()));
+    assert(!static_cast<APostProcessVolume*>(createdActor.get())->bUnbound);
+    assert(static_cast<UPostProcessComponent*>(createdComponent.get())->bUnbound);
+    assert(Near(static_cast<APostProcessVolume*>(createdActor.get())->BlendRadius, 1.f));
     UWorld world;
     auto* volume = new APostProcessVolume(); volume->name = "volume";
     volume->HalfExtents = glm::vec3(1.f); volume->BlendRadius = 4.f;
@@ -41,9 +47,12 @@ int main() {
     assert(sample(0.f).Filters.size() == 1 && Near(sample(0.f).Filters[0].Weight, .92f) && Near(sample(0.f).Filters[0].Params, 1.2f));
     higher->BlendWeight = .5f; assert(Near(sample(0.f).Saturation, .375f));
     assert(Near(sample(0.f).Filters[0].Weight, .86f));
+    higher->Settings.Filters.push_back({EPostProcessFilter::Grayscale, EPostProcessLocation::BeforeTonemap, .8f, 0.f});
+    assert(sample(0.f).Filters.size() == 2);
+    higher->Settings.Filters.pop_back();
     auto* actor = new AActor(); actor->name = "component";
     auto* box = new UBoxComponent(); box->halfExtents = glm::vec3(1.f); actor->SetPhysics(box);
-    auto& pp = actor->AddComponent<UPostProcessComponent>(); pp.AttachTo(box); pp.Priority = 20.f;
+    auto& pp = actor->AddComponent<UPostProcessComponent>(); pp.AttachTo(box); pp.bUnbound = false; pp.Priority = 20.f;
     pp.Settings.bOverride_Contrast = true; pp.Settings.Contrast = 2.f; world.Spawn(actor);
     assert(Near(sample(0.f).Contrast, 2.f));
     auto saved = FWorldSerializer::Save(world);
@@ -52,7 +61,9 @@ int main() {
     auto* restored = dynamic_cast<APostProcessVolume*>(loaded->GetScene().Actors[0]);
     assert(restored && restored->bUnbound && restored->Settings.bOverride_Filters);
     assert(Near(restored->Settings.Filters.at(0).Weight, .8f));
-    assert(!restored->Settings.bOverride_ExposureBiasEV && Near(restored->Settings.GetExposureBiasEV(), 4.f));
+    assert(!restored->Settings.bOverride_ExposureBiasEV && Near(restored->Settings.GetExposureBiasEV(), 0.f));
+    assert(saved.find("ExposureBiasEV = 4") == std::string::npos);
+    assert(saved.find("\nExposureBiasEV = 0\n") != std::string::npos);
     auto* restoredComponent = loaded->GetScene().Actors[2]->FindComponent<UPostProcessComponent>();
     assert(restoredComponent && dynamic_cast<UBoxComponent*>(restoredComponent->attachParent));
     UWorld tied;
@@ -63,6 +74,39 @@ int main() {
     auto* unbound = new APostProcessVolume(); unbound->name = "unbound"; unbound->bUnbound = true;
     unbound->Settings.bOverride_Contrast = true; unbound->Settings.Contrast = 4.f; tied.Spawn(unbound);
     assert(Near(BlendPostProcessVolumes(tied, glm::vec3(0.f), 0.f).Contrast, 3.f));
+    UWorld edge;
+    auto* edgeVol = new APostProcessVolume(); edgeVol->BlendRadius = .5f;
+    edgeVol->Settings.bOverride_ExposureMethod = true; edgeVol->Settings.ExposureMethod = EExposureMethod::AutoHistogram;
+    edgeVol->Settings.bOverride_bFXAA = true; edgeVol->Settings.bFXAA = true;
+    edgeVol->Settings.bOverride_Saturation = true; edgeVol->Settings.Saturation = 0.f;
+    edge.Spawn(edgeVol);
+    auto insideEdge = edge.ResolvePostProcessSettings({1.25f, 0.f, 0.f}, 0.f);
+    auto beyondEdge = edge.ResolvePostProcessSettings({1.51f, 0.f, 0.f}, 0.f);
+    assert(insideEdge.ExposureMethod == EExposureMethod::AutoHistogram && insideEdge.bFXAA && Near(insideEdge.Saturation, 0.f));
+    assert(beyondEdge.ExposureMethod == EExposureMethod::Manual && !beyondEdge.bFXAA && Near(beyondEdge.Saturation, 1.f));
+    edgeVol->BlendRadius = 2.f;
+    auto smallWeight = edge.ResolvePostProcessSettings({2.99f, 0.f, 0.f}, 0.f);
+    assert(smallWeight.ExposureMethod == EExposureMethod::AutoHistogram && smallWeight.bFXAA);
+    UWorld sphereWorld;
+    auto* sphereActor = new AActor(); auto* sphere = new USphereComponent(); sphere->radius = 1.f;
+    sphereActor->SetPhysics(sphere); sphereActor->SetActorScale({1.f, 1.f, 3.f});
+    auto& spherePP = sphereActor->AddComponent<UPostProcessComponent>(); spherePP.AttachTo(sphere);
+    spherePP.bUnbound = false; spherePP.BlendRadius = 1.f;
+    spherePP.Settings.bOverride_Contrast = true; spherePP.Settings.Contrast = 2.f; sphereWorld.Spawn(sphereActor);
+    assert(Near(sphereWorld.ResolvePostProcessSettings({1.5f, 0.f, 0.f}, 0.f).Contrast, 1.5f));
+    assert(Near(sphereWorld.ResolvePostProcessSettings({2.1f, 0.f, 0.f}, 0.f).Contrast, 1.f));
+    UWorld meshWorld; auto* meshActor = new AActor(); auto* mesh = new UMeshComponent();
+    mesh->mesh = UMesh::Resolve("Cube 1 1 1"); assert(mesh->mesh); meshActor->SetMesh(mesh);
+    auto& meshPP = meshActor->AddComponent<UPostProcessComponent>(); meshPP.AttachTo(mesh); meshPP.bUnbound = false;
+    meshPP.BlendRadius = 2.f; meshPP.Settings.bOverride_Contrast = true; meshPP.Settings.Contrast = 3.f; meshWorld.Spawn(meshActor);
+    assert(Near(meshWorld.ResolvePostProcessSettings({0.f, 0.f, 0.f}, 0.f).Contrast, 3.f));
+    assert(Near(meshWorld.ResolvePostProcessSettings({2.f, 0.f, 0.f}, 0.f).Contrast, 3.f));
+    assert(Near(meshWorld.ResolvePostProcessSettings({3.f, 0.f, 0.f}, 0.f).Contrast, 3.f));
+    assert(Near(meshWorld.ResolvePostProcessSettings({4.f, 0.f, 0.f}, 0.f).Contrast, 1.f));
+    UWorld noShape; auto* empty = new AActor(); auto& globalPP = empty->AddComponent<UPostProcessComponent>();
+    globalPP.AttachTo(empty->RootComponent); globalPP.bUnbound = false; globalPP.Settings.bOverride_Contrast = true;
+    globalPP.Settings.Contrast = 2.f; noShape.Spawn(empty);
+    assert(Near(noShape.ResolvePostProcessSettings({100.f, 0.f, 0.f}, 0.f).Contrast, 2.f));
     UWorld dynamic;
     auto* dynamicActor = new AActor(); dynamic.Spawn(dynamicActor);
     assert(dynamic.PostProcessVolumes().empty());
@@ -87,6 +131,7 @@ int main() {
     child->Settings.bOverride_Saturation = true; child->Settings.Saturation = 0.f; sheared.Spawn(child);
     glm::vec3 boundary = glm::vec3(child->RootComponent->GetWorldMatrix() * glm::vec4(1.f, -1.f, 0.f, 1.f));
     assert(Near(BlendPostProcessVolumes(sheared, boundary, 0.f).Saturation, 0.f));
+    assert(Near(BlendPostProcessVolumes(sheared, boundary + glm::vec3(0.f, 0.f, 1.5f), 0.f).Saturation, 1.f));
     auto result = BlendPostProcessVolumes(*loaded, glm::vec3(0.f), 0.f);
     assert(Near(result.Saturation, .375f) && Near(result.Contrast, 2.f));
 }

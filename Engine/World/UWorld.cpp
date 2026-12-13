@@ -143,12 +143,14 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 
 void UWorld::RegisterPostProcessVolume(FPostProcessVolumeProperties* volume)
 {
+    assert(IsInGameThread());
     if (volume && std::find(postProcessVolumes_.begin(), postProcessVolumes_.end(), volume) == postProcessVolumes_.end())
         postProcessVolumes_.push_back(volume);
 }
 
 void UWorld::UnregisterPostProcessVolume(FPostProcessVolumeProperties* volume)
 {
+    assert(IsInGameThread());
     auto it = std::find(postProcessVolumes_.begin(), postProcessVolumes_.end(), volume);
     if (it != postProcessVolumes_.end()) postProcessVolumes_.erase(it);
 }

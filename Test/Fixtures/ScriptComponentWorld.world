@@ -17,6 +17,7 @@ RayTracedTranslucency = 1
 
 [PostProcess]
 ExposureMethod = 0
+ExposureBiasEV = 0
 bOverride_ExposureMethod = 0
 bOverride_ExposureBiasEV = 0
 AutoExposureMinEV = -4

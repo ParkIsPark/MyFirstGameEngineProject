@@ -49,6 +49,7 @@ struct FEditorDeletionTestAccess {
     template<class Check> static void CheckPostProcessHistory(Check check) {
         EditorEngine editor; editor.editorWorld_ = new UWorld;
         auto* volume = new APostProcessVolume(); volume->name = "Volume";
+        volume->HalfExtents = {2.f, 3.f, 4.f}; volume->Priority = 7.f; volume->BlendRadius = 5.f;
         volume->Settings.bOverride_Saturation = true; volume->Settings.Saturation = .25f;
         volume->Settings.bOverride_Filters = true;
         volume->Settings.Filters.push_back({EPostProcessFilter::Grayscale, EPostProcessLocation::AfterTonemap, .7f, 0.f});
@@ -62,6 +63,7 @@ struct FEditorDeletionTestAccess {
         auto* pv = dynamic_cast<APostProcessVolume*>(pie->GetScene().Actors[0]);
         auto* pc = pie->GetScene().Actors[1]->FindComponent<UPostProcessComponent>();
         check(pv && pv->Settings.Saturation == .25f && pv->Settings.Filters.size() == 1 &&
+              pv->HalfExtents == glm::vec3(2.f, 3.f, 4.f) && pv->Priority == 7.f && pv->BlendRadius == 5.f &&
               pc && pc->Settings.Contrast == 1.5f && pc->attachParent == pie->GetScene().Actors[1]->physics,
               "PIE copy preserves volume and component settings and attachment");
         editor.PushUndo(); volume->Settings.Saturation = 0.f;
@@ -72,6 +74,25 @@ struct FEditorDeletionTestAccess {
         editor.Redo();
         pv = dynamic_cast<APostProcessVolume*>(editor.editorWorld_->GetScene().Actors[0]);
         check(pv && pv->Settings.Saturation == 0.f, "Redo restores volume edit");
+    }
+    template<class Check> static void CheckVolumeTieOrder(Check check) {
+        EditorEngine editor; editor.editorWorld_ = new UWorld;
+        auto* first = new AActor(); first->name = "Cube"; editor.editorWorld_->Spawn(first);
+        auto* second = new AActor(); second->name = "Cube"; editor.editorWorld_->Spawn(second);
+        auto& laterActor = second->AddComponent<UPostProcessComponent>(); laterActor.bUnbound = true;
+        laterActor.Settings.bOverride_Contrast = true; laterActor.Settings.Contrast = 3.f;
+        auto& earlierActor = first->AddComponent<UPostProcessComponent>(); earlierActor.bUnbound = true;
+        earlierActor.Settings.bOverride_Contrast = true; earlierActor.Settings.Contrast = 2.f;
+        auto resolve = [](UWorld& world) { return world.ResolvePostProcessSettings({}, 0.f).Contrast; };
+        check(resolve(*editor.editorWorld_) == 3.f, "equal-name volumes use saved actor order in editor");
+        std::unique_ptr<UWorld> pie(editor.CopyWorld(*editor.editorWorld_, true));
+        check(resolve(*pie) == 3.f, "equal-name volumes retain winner in PIE");
+        const std::string saved = FWorldSerializer::Save(*editor.editorWorld_);
+        std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved));
+        check(loaded && resolve(*loaded) == 3.f, "equal-name volumes retain winner after save/load");
+        editor.RebuildActorNames(); editor.PushUndo(); earlierActor.Settings.Contrast = 4.f;
+        editor.Undo();
+        check(resolve(*editor.editorWorld_) == 3.f, "equal-name volumes retain winner after Undo");
     }
     template<class Check> static void CheckParentDeletion(Check check) {
         EditorEngine editor;
@@ -143,6 +164,7 @@ int main() {
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
     FEditorDeletionTestAccess::CheckPostProcessHistory(check);
+    FEditorDeletionTestAccess::CheckVolumeTieOrder(check);
     FEditorDeletionTestAccess::CheckParentDeletion(check);
     FEditorDeletionTestAccess::CheckRenderOverrideHistory(check);
     {

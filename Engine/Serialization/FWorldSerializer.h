@@ -20,7 +20,7 @@ struct FPostProcessSettings;
 // ---------------------------------------------------------------------------
 namespace FWorldSerializer
 {
-    void SerializePostProcess(FArchive& ar, FPostProcessSettings& settings);
+    void SerializePostProcess(FArchive& ar, FPostProcessSettings& settings, bool worldDefault = false);
     using FWarningSink = std::function<void(std::string_view)>;
 
     std::string Save(UWorld& world);

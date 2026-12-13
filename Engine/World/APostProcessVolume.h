@@ -5,7 +5,7 @@
 struct FPostProcessVolumeProperties {
     virtual ~FPostProcessVolumeProperties() = default;
     FPostProcessSettings Settings;
-    float Priority = 0.f, BlendRadius = 100.f, BlendWeight = 1.f;
+    float Priority = 0.f, BlendRadius = 1.f, BlendWeight = 1.f;
     bool bUnbound = false, bEnabled = true;
     void Serialize(FArchive& ar);
 };
@@ -19,6 +19,7 @@ public:
 
 class UPostProcessComponent : public USceneComponent, public FPostProcessVolumeProperties {
 public:
+    UPostProcessComponent() { bUnbound = true; }
     std::string_view TypeName() const override { return "PostProcessComponent"; }
     void Serialize(FArchive& ar) override;
 };

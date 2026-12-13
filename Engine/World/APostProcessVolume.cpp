@@ -2,6 +2,10 @@
 #include "UWorld.h"
 #include "../Physics/UBoxComponent.h"
 #include "../Physics/USphereComponent.h"
+#include "../Physics/UPrimitiveComponent.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
+#include <unordered_map>
 #include "../Serialization/FWorldSerializer.h"
 #include "FArchive.h"
 #include <algorithm>
@@ -29,7 +33,7 @@ void RegisterPostProcessVolumeTypes() {
 }
 
 namespace {
-struct Entry { const FPostProcessVolumeProperties* volume; const USceneComponent* shape; glm::vec3 extents; float sphere; const AActor* owner; size_t ordinal; };
+struct Entry { const FPostProcessVolumeProperties* volume; const USceneComponent* shape; glm::vec3 extents; float sphere; const AActor* owner; size_t ordinal; size_t actorIndex; const UPrimitiveComponent* primitive; };
 float DistanceBox(const glm::vec3& point, const glm::mat4& m, glm::vec3 extents) {
     // A parent with nonuniform scale and a rotated child can shear the world box.
     // Minimize distance over each face, edge and vertex of the transformed box.
@@ -87,13 +91,20 @@ float Weight(const Entry& e, const glm::vec3& eye) {
     if (!v.bEnabled || !std::isfinite(v.BlendWeight)) return 0.f;
     float weight = std::clamp(v.BlendWeight, 0.f, 1.f);
     if (v.bUnbound || !e.shape) return weight;
+    float radius = std::isfinite(v.BlendRadius) ? std::max(0.f, v.BlendRadius) : 0.f;
     float distance;
     if (e.sphere > 0.f) {
         const auto& m = e.shape->GetWorldMatrix();
-        float scale = std::max({glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2]))});
+        float scale = std::min({glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2]))});
         distance = std::max(0.f, glm::length(eye - glm::vec3(m[3])) - e.sphere * scale);
+    } else if (e.primitive) {
+        glm::vec3 lo, hi; e.primitive->GetWorldBounds(lo, hi);
+        // Unreal's primitive with no collision shape uses its expanded bounds
+        // as a broad-phase gate, then reports zero distance within that gate.
+        if (glm::any(glm::lessThan(eye, lo - glm::vec3(radius))) ||
+            glm::any(glm::greaterThan(eye, hi + glm::vec3(radius)))) return 0.f;
+        distance = 0.f;
     } else distance = DistanceBox(eye, e.shape->GetWorldMatrix(), e.extents);
-    float radius = std::isfinite(v.BlendRadius) ? std::max(0.f, v.BlendRadius) : 0.f;
     if (distance > radius) return 0.f;
     if (radius >= 1.f) weight *= 1.f - distance / radius;
     return weight;
@@ -128,23 +139,29 @@ void Apply(FPostProcessSettings& dst, const FPostProcessSettings& src, float w, 
 }
 }
 FPostProcessSettings BlendPostProcessVolumes(const UWorld& world, const glm::vec3& eye, float projectExposure) {
+    assert(IsInGameThread());
     FPostProcessSettings result = world.PostProcessSettings;
+    if (world.PostProcessVolumes().empty()) return result;
+    std::unordered_map<const AActor*, size_t> actorIndices;
+    const auto& actors = world.GetScene().Actors;
+    for (size_t i = 0; i < actors.size(); ++i) actorIndices.emplace(actors[i], i);
     std::vector<Entry> entries;
     for (const auto* registered : world.PostProcessVolumes()) {
         if (const auto* volume = dynamic_cast<const APostProcessVolume*>(registered))
-            entries.push_back({volume, volume->RootComponent, volume->HalfExtents, 0.f, volume, 0});
+            entries.push_back({volume, volume->RootComponent, volume->HalfExtents, 0.f, volume, 0, actorIndices.at(volume), nullptr});
         else if (const auto* component = dynamic_cast<const UPostProcessComponent*>(registered)) {
             if (!component->IsEnabled()) continue;
             const auto* box = dynamic_cast<const UBoxComponent*>(component->attachParent);
             const auto* sphere = dynamic_cast<const USphereComponent*>(component->attachParent);
+            const auto* primitive = !box && !sphere ? dynamic_cast<const UPrimitiveComponent*>(component->attachParent) : nullptr;
             const AActor* owner = component->GetOwner();
             size_t ordinal = 1;
             if (owner) for (const auto& candidate : owner->Components()) {
                 if (candidate.get() == component) break;
                 ++ordinal;
             }
-            entries.push_back({component, box ? static_cast<const USceneComponent*>(box) : sphere ? static_cast<const USceneComponent*>(sphere) : nullptr,
-                               box ? box->halfExtents : glm::vec3(0.f), sphere ? sphere->radius : 0.f, owner, ordinal});
+            entries.push_back({component, box ? static_cast<const USceneComponent*>(box) : sphere ? static_cast<const USceneComponent*>(sphere) : primitive,
+                               box ? box->halfExtents : glm::vec3(0.f), sphere ? sphere->radius : 0.f, owner, ordinal, actorIndices.at(owner), primitive});
         }
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
@@ -155,6 +172,11 @@ FPostProcessSettings BlendPostProcessVolumes(const UWorld& world, const glm::vec
         if (au != bu) return au;
         const auto size = [](const Entry& e) {
             if (!e.shape) return 0.f;
+            if (e.primitive) {
+                glm::vec3 lo, hi; e.primitive->GetWorldBounds(lo, hi);
+                const glm::vec3 dimensions = hi - lo;
+                return dimensions.x * dimensions.y * dimensions.z;
+            }
             const auto& m = e.shape->GetWorldMatrix();
             glm::vec3 extent;
             if (e.sphere > 0.f) {
@@ -167,9 +189,7 @@ FPostProcessSettings BlendPostProcessVolumes(const UWorld& world, const glm::vec
         };
         const float as = au ? 0.f : size(a), bs = bu ? 0.f : size(b);
         if (as != bs) return as > bs;
-        const std::string_view an = a.owner ? std::string_view(a.owner->name) : std::string_view();
-        const std::string_view bn = b.owner ? std::string_view(b.owner->name) : std::string_view();
-        if (an != bn) return an < bn;
+        if (a.actorIndex != b.actorIndex) return a.actorIndex < b.actorIndex;
         return a.ordinal < b.ordinal;
     });
     for (const auto& entry : entries) { float w = Weight(entry, eye); if (w > 0.f) Apply(result, entry.volume->Settings, w, projectExposure); }
@@ -177,5 +197,6 @@ FPostProcessSettings BlendPostProcessVolumes(const UWorld& world, const glm::vec
 }
 
 FPostProcessSettings UWorld::ResolvePostProcessSettings(const glm::vec3& eye, float projectExposure) const {
+    assert(IsInGameThread());
     return BlendPostProcessVolumes(*this, eye, projectExposure);
 }

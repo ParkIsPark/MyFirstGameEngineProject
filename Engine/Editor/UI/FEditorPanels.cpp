@@ -1069,6 +1069,7 @@ void EditorEngine::DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& vo
         bool changed = ImGui::DragFloat(label, &next, .02f, low, high);
         if (ImGui::IsItemActivated()) PushUndo();
         if (changed) target = std::clamp(next, low, high);
+        return changed;
     };
     number("Priority", volume.Priority, -10000.f, 10000.f);
     number("Blend Radius", volume.BlendRadius, 0.f, 10000.f);
@@ -1096,16 +1097,18 @@ void EditorEngine::DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& vo
 #undef PP_FLOAT
     checkbox("Override FXAA", pp.bOverride_bFXAA); checkbox("FXAA", pp.bFXAA);
     checkbox("Override Filters", pp.bOverride_Filters);
-    if (ImGui::Button("Add Filter")) { PushUndo(); pp.Filters.emplace_back(); }
+    if (ImGui::Button("Add Filter")) { PushUndo(); pp.Filters.emplace_back(); pp.bOverride_Filters = true; }
     const char* names[] = {"Negative", "Grayscale", "Threshold", "Posterize", "Box Blur", "Gaussian Blur", "Median", "Sharpen", "Sobel Edge", "Emboss"};
     const char* locations[] = {"Before Tonemap", "After Tonemap"};
     for (size_t i = 0; i < pp.Filters.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
-        if (ImGui::Button("Remove Filter")) { PushUndo(); pp.Filters.erase(pp.Filters.begin() + i); ImGui::PopID(); break; }
+        if (ImGui::Button("Remove Filter")) { PushUndo(); pp.Filters.erase(pp.Filters.begin() + i); pp.bOverride_Filters = true; ImGui::PopID(); break; }
         auto& f = pp.Filters[i]; int type = static_cast<int>(f.Type), location = static_cast<int>(f.Location);
-        if (ImGui::Combo("Type", &type, names, 10)) { PushUndo(); f.Type = static_cast<EPostProcessFilter>(type); }
-        if (ImGui::Combo("Location", &location, locations, 2)) { PushUndo(); f.Location = static_cast<EPostProcessLocation>(location); }
-        number("Weight", f.Weight, 0.f, 1.f); number("Parameters", f.Params, 0.f, 256.f);
+        if (ImGui::Combo("Type", &type, names, 10)) { PushUndo(); f.Type = static_cast<EPostProcessFilter>(type); pp.bOverride_Filters = true; }
+        if (ImGui::Combo("Location", &location, locations, 2)) { PushUndo(); f.Location = static_cast<EPostProcessLocation>(location); pp.bOverride_Filters = true; }
+        const bool weightEdited = number("Weight", f.Weight, 0.f, 1.f);
+        const bool paramsEdited = number("Parameters", f.Params, 0.f, 256.f);
+        if (weightEdited || paramsEdited) pp.bOverride_Filters = true;
         ImGui::PopID();
     }
 }
