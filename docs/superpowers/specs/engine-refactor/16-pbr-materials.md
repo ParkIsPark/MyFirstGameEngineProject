@@ -17,9 +17,9 @@
 | 항목 | 내용 | 상태 |
 |---|---|---|
 | 보류 해제 | PBR을 계획에 넣는다(2026-12-02 "미승인" → 2026-12-08 계획) | 확정 |
-| 재질 데이터 | PBR 속성 **한 벌만** 저장, 강의 p.25–29의 재질 속성을 따른다(사용자 확정 2026-12-12): BaseColor(Albedo), Metallic, Roughness, Normal, AO, Micro Occlusion + 기존 Emissive. 언리얼식 Specular 속성은 두지 않는다 | 확정 |
+| 재질 데이터 | PBR 속성 **한 벌만** 저장, 강의 p.25–29의 재질 속성을 따른다(사용자 확정 2026-12-12): BaseColor(Albedo), Metallic, Roughness, Normal, AO, Micro Occlusion + 기존 Emissive. 여기에 **Specular**(비금속 F0 미세 조정, 강의 p.28 "can be overridden by specularLevel"·"Range in shader 0%~8%")를 더한다(사용자 2026-12-13 "ㅇㅇ 그렇게 바꿔보자") | 확정 |
 | 셰이딩 모드 | Flat / Gouraud / Phong(Blinn-Phong 유지) / **PBR** | 확정 |
-| Phong 모드 변환 | `kd = BaseColor·(1−M)`, `ks = F0 = lerp(0.04, BaseColor, M)`(강의 p.27 비금속 0.04), `shininess = 2/r² − 2`(r = Roughness 그대로, 강의 p.12), `ka × AO`. Normal·Emissive는 그대로 | 확정 |
+| Phong 모드 변환 | `kd = BaseColor·(1−M)`, `ks = F0 = lerp(0.08·Specular, BaseColor, M)`(Specular 기본 0.5 → 비금속 0.04, 강의 p.27·p.28), `shininess = 2/r² − 2`(r = Roughness 그대로, 강의 p.12), `ka × AO`. Normal·Emissive는 그대로 | 확정 |
 | PBR 모드 | Lambert diffuse + Cook-Torrance specular(F·D·G)에 같은 값을 그대로 넣음 | 확정 |
 | 모드 선택 방식 | 셰이더 퍼뮤테이션(이미 Composite `GI_ON`에 쓴 방식)과 맞춘다 | 확정 |
 | 식 | 강의 식 그대로: D = GGX(p.13), G = Cook-Torrance V자 홈(p.15), F = Schlick(p.19), 합성 `F·D·G / 4(n·l)(n·v)`(p.21), r = Roughness 그대로(α = R² 관례 안 씀). 언리얼 Smith·α=R²는 쓰지 않는다(사용자 "우리는 강의자료에 나온 식대로 가자", 2026-12-12) | 확정 |
@@ -53,6 +53,7 @@
 | `baseColor` | vec3 (선형) | 0.8 | 기존 `kd` 자리. 디퓨즈 텍스처는 BaseColor 텍스처가 됨(sRGB→선형) |
 | `metallic` | float 0..1 | 0 | |
 | `roughness` | float 0..1 | 0.5 | 셰이딩 때 하한 0.045로 자름(제 판단, `RGBA16F`인 RasterLighting 출력(`FShaderType.cpp:40`)에서 D가 넘치지 않게. G-buffer 칸 0~4는 `RGBA32F`라 문제없음) |
+| `specular` | float 0..1 | 0.5 | 비금속 F0 = 0.08·Specular(0~8%, 기본 4%, 강의 p.28 막대). 금속(Metallic=1)에는 영향 없음 |
 | `ao` | float 0..1 | 1 | 텍스처 없을 때 상수 |
 | `microOcclusion` | float 0..1 | 1 | 강의 p.29. 작은 틈에서 반사광까지 가리는 값, 스페큘러에 곱함(디퓨즈 AO와 구분). 텍스처 없을 때 상수 |
 | `emissive` | vec3 | 0 | 그대로 |
@@ -77,7 +78,7 @@
 | Phong 인자 | 식 | 상태 |
 |---|---|---|
 | kd | `BaseColor·(1−M)` | 확정 |
-| ks | `F0 = lerp(0.04, BaseColor, M)` | 확정(강의 p.27) |
+| ks | `F0 = lerp(0.08·Specular, BaseColor, M)` | 확정(강의 p.27·p.28, 2026-12-13) |
 | shininess | `2/r² − 2`, r = Roughness 그대로(강의 p.12), 결과를 [1, 8192]로 자름 | 확정(사용자 2026-12-12 "강의자료 식대로", 자르기는 제 판단) |
 | ka | `ka = kd × AO` (강의 p.26 AO. 지금은 재질마다 상수 0.2이고 albedo와 무관) | 제 판단(2026-12-12 등록 지시로 추천안 채택) |
 | km (RT 반사 가중) | `km = F0 × (1−Roughness)²` (매끈한 금속이 거울, 강의 p.27·p.33. 거친 면은 0) | 제 판단(2026-12-12 등록 지시로 추천안 채택) |
@@ -114,7 +115,7 @@
 | 1 | GeometricNormal.xyz + ka.r | GeometricNormal.xyz + **AO** |
 | 2 | ShadingNormal.xyz + 모델 | ShadingNormal.xyz(노멀맵 적용 뒤) + **MicroOcclusion** |
 | 3 | Albedo.rgb + shininess | **BaseColor.rgb + Roughness** |
-| 4 | Specular.rgb + mirror | **Metallic** + (빈 칸 3: 반투명 등 이후용) |
+| 4 | Specular.rgb + mirror | **Metallic + Specular** + (빈 칸 2: 반투명 등 이후용) |
 | 5 | Identity | 그대로 |
 | 6 | PrecomputedLighting + ka.g | 그대로(포워드 잔재가 남아 있으면 구현 계획에서 정리), ka.g 제거 |
 | 7 | Emissive.rgb + ka.b | Emissive.rgb + 빈 칸 |
@@ -123,15 +124,15 @@
 
 ### 3.7 인스턴스 속성과 레이 백엔드
 
-- 인스턴스 속성 location 11~14의 vec4 4개를 `{BaseColor, Roughness}`, `{Metallic, MicroOcclusion, AO, opacity?}`, `{Emissive, TilingX}`, `{TilingY, …}`로 다시 채운다. 지금 16 float → PBR 12 float로 오히려 준다. location 15는 노멀맵 단계의 tangent 정점 속성 자리로 남긴다(정점 속성 16개 한도 안).
+- 인스턴스 속성 location 11~14의 vec4 4개를 `{BaseColor, Roughness}`, `{Metallic, MicroOcclusion, AO, opacity?}`, `{Emissive, TilingX}`, `{TilingY, Specular, …}`로 다시 채운다. 지금 16 float → PBR 13 float로 오히려 준다. location 15는 노멀맵 단계의 tangent 정점 속성 자리로 남긴다(정점 속성 16개 한도 안).
 - 레이 백엔드(`FRaySceneCache` 패킹, `RayEffects.comp`): 재질 패킹을 PBR 속성으로 바꾸고, 히트 지점 셰이딩은 `SHADING_PBR` 퍼뮤테이션으로 래스터와 같은 식을 쓴다. 이유: 2026-12-07 점광원 섀도 결정과 같은 논리로, 레이와 래스터가 다른 식을 쓰면 GI·반사가 화면과 어긋난다(제 판단).
 - RT 반사: PBR 모드에서 반사 가중치 = `F_Schlick(N·V, F0)·(1−Roughness)²`, 반사 방향은 지금처럼 거울 방향 하나(거친 면 글로시 샘플링은 이후). Phong 모드는 §3.3의 km.
 - GL 레이 백엔드(Deprecated, `Engine/Render/OpenGL/`)는 PBR 모드를 지원하지 않는다. GL에서 PBR을 고르면 경고 후 Phong으로 보인다(제 판단: GL은 진단용 비교 기준이라 새 기능을 넣지 않음). Phong 변환은 GL에도 넣는다(§3.2).
 
 ### 3.8 저장·임포트
 
-- `.material`·월드 재질 블록은 새 키(`baseColor, metallic, roughness, ao, microOcclusion, emissive`, 텍스처 경로들)로 저장한다. 2026-12-02 "예전 형식 호환은 챙기지 않는다"를 따르되, 9묶음 `.mesh v1` 때처럼 **사용자 Content 보호용으로 읽기만** 예전 키를 받는다(제 판단): `kd/ks/shininess`가 있고 새 키가 없으면 아래 역변환을 한 번 적용. 저장은 항상 새 키.
-- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있고(채널 차 > 0.1) `lum(ks) > 0.25`면(구현 2026-12-12: "또는"이면 어두운 색 스페큘러도 금속이 돼서 "그리고"로 정함) `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.**
+- `.material`·월드 재질 블록은 새 키(`baseColor, metallic, roughness, specular, ao, microOcclusion, emissive`, 텍스처 경로들)로 저장한다. 2026-12-02 "예전 형식 호환은 챙기지 않는다"를 따르되, 9묶음 `.mesh v1` 때처럼 **사용자 Content 보호용으로 읽기만** 예전 키를 받는다(제 판단): `kd/ks/shininess`가 있고 새 키가 없으면 아래 역변환을 한 번 적용. 저장은 항상 새 키.
+- 역변환(Phong → PBR, 임포터와 예전 키 읽기에 같은 함수, 제 판단): `Roughness = sqrt(2/(Ns+2))`(shininess 식 2/r²−2의 역). 금속 추정: ks에 색이 있고(채널 차 > 0.1) `lum(ks) > 0.25`면(구현 2026-12-12: "또는"이면 어두운 색 스페큘러도 금속이 돼서 "그리고"로 정함) `Metallic = 1, BaseColor = ks`, 아니면 `Metallic = 0, BaseColor = kd, Specular = clamp(lum(ks)/0.08, 0, 1)`. 거울 추정: `km > 0`이면 `Roughness = min(Roughness, 0.25·(1−lum(km)))`, 그리고 `lum(km) > 0.5`면 `Metallic = 1, BaseColor = km`. `ka`는 버림. 금속·거울은 대략 살지만, 비금속은 F0가 0.04 고정이라 예전 ks 0.5 같은 값이 표현되지 않는다 → **Phong 화면이 지금과 달라진다.**
 - 코드에 박힌 예시 재질(`EditorEngine.cpp:297` ks 0.4, `:1076` ks 0.3 등)은 PBR 값으로 직접 고쳐 쓴다(역변환에 맡기지 않음).
 - 교육용 CPU 렌더러(`URasterizer`·`UMeshRayTracer`·`UHybridPass`, Deprecated 회귀용)도 같은 `ToPhong` 변환값을 쓴다. 예전 Phong 값을 그대로 쓰는 예외 경로는 만들지 않는다.
 - MTL(`Kd/Ks/Ns`, `map_Kd`)과 FBX(Assimp diffuse/specular/shininess)는 이 역변환을 쓴다. Assimp가 PBR 키(`AI_MATKEY_BASE_COLOR`, `METALLIC_FACTOR`, `ROUGHNESS_FACTOR`, glTF)를 주면 그것을 먼저 쓴다(제 판단).
@@ -139,7 +140,7 @@
 
 ### 3.9 에디터
 
-- Details 재질 섹션: BaseColor(색), Metallic·Roughness·AO·MicroOcclusion(0..1 슬라이더), Emissive(색 + 세기), 텍스처 슬롯(BaseColor부터, 나머지는 단계별). ka·kd·ks·shininess·Legacy Mirror 슬라이더는 지운다.
+- Details 재질 섹션: BaseColor(색), Metallic·Roughness·Specular·AO·MicroOcclusion(0..1 슬라이더), Emissive(색 + 세기), 텍스처 슬롯(BaseColor부터, 나머지는 단계별). ka·kd·ks·shininess·Legacy Mirror 슬라이더는 지운다.
 - 툴바 PBR 버튼 활성(§3.5). 셰이딩 모드에 따라 Details에서 쓰이지 않는 값은 회색으로(언리얼이 셰이딩 모델에 안 쓰는 입력을 끄는 것과 같음, 예: Flat·Gouraud에서 Normal 맵).
 - Figma 시안(11 문서)의 Details 섹션 규칙을 따른다.
 
