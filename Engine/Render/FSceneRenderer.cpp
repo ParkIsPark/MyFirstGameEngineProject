@@ -418,9 +418,8 @@ private:
                 auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(output), frame.generation);
                 auto& target = last ? frame.request.target : intermediate;
                 if (original.IsValid()) draw.gaussianOriginal = graph.GetTexture(original);
-                const bool filtered = draw.kernel || draw.before.end || draw.after.end;
                 if (!presentation_.Present(source, target, frame.request.quality, source.Desc().width, source.Desc().height,
-                        &frame.diagnostic, &frame.request.scene.postProcessSettings, copy, last, filtered ? &draw : nullptr)) {
+                        &frame.diagnostic, &frame.request.scene.postProcessSettings, copy, last, &draw)) {
                     LogFailure(frame.diagnostic);
                     throw std::runtime_error("Post-processing pass failed");
                 }
@@ -435,7 +434,7 @@ private:
                                           int width, int height, float radius, const char* horizontal, const char* vertical,
                                           FPostProcessDraw draw = {}, FRDGTextureHandle output = {}) {
         draw.kernel = FPostProcessFilterShader::Gaussian;
-        draw.radius = std::clamp(radius, 0.0001f, 127.f);
+        draw.radius = FPostProcessFilterSettings::SafeRadius(radius);
         const auto h = AddPostPass(graph, frame, horizontal, input, {}, width, height, draw);
         return AddPostPass(graph, frame, vertical, h, output, width, height, draw, input);
     }
@@ -448,17 +447,23 @@ private:
         using Location = EPostProcessLocation;
         static constexpr const char* names[] = {
             "PostProcess.Tonemap", "PostProcess.Filter.BoxBlur", nullptr, "PostProcess.Filter.Median",
-            "PostProcess.Filter.Sharpen", "PostProcess.Filter.SobelEdge", "PostProcess.Filter.Emboss"
+            "PostProcess.Filter.Sharpen", "PostProcess.Filter.SobelEdge", "PostProcess.Filter.Emboss",
+            "PostProcess.Filter.Points"
         };
         const auto neighbour = [](const FPostProcessFilterSettings& f) {
             FPostProcessDraw draw;
             draw.kernel = 1 + static_cast<unsigned>(f.Type) - static_cast<unsigned>(EPostProcessFilter::BoxBlur);
             draw.weight = std::min(f.Weight, 1.f);
-            draw.radius = f.Params;
+            draw.radius = f.SafeParams();
             return draw;
         };
         auto input = hdr;
+        bool needsExposure = true;
         const auto append = [&](FPostProcessDraw draw, bool before, FRDGTextureHandle destination) {
+            // Apply exposure exactly once, either on the first HDR read or
+            // in Tonemap. Gaussian V also scales its original for the mix.
+            draw.applyExposure = needsExposure;
+            needsExposure = false;
             const int width = before ? request.internalWidth : request.target.Width();
             const int height = before ? request.internalHeight : request.target.Height();
             if (draw.kernel == FPostProcessFilterShader::Gaussian)
@@ -471,13 +476,25 @@ private:
         // kernel must run on each input texel. The remaining prefix and first
         // LDR suffix stay inside Tonemap, on opposite sides of ACES.
         FPostProcessDraw pending;
+        unsigned prefixCount = 0;
         for (size_t i = 0; i < count; ++i) {
             const auto& f = filters[i];
-            if (f.Location != Location::BeforeTonemap || !(f.Weight > 0)) continue;
+            if (f.Location != Location::BeforeTonemap || !f.Enabled()) continue;
             if (f.Type < EPostProcessFilter::BoxBlur) {
                 if (!pending.before.end) pending.before.begin = i;
                 pending.before.end = i + 1;
+                ++prefixCount;
             } else {
+                // Bound repeated work per tap. A longer prefix runs once
+                // per source pixel at the same HDR extent as the next kernel.
+                if (prefixCount > FPostProcessFilterShader::InlineCount) {
+                    FPostProcessDraw points;
+                    points.kernel = FPostProcessFilterShader::Points;
+                    points.before = pending.before;
+                    append(points, true, {});
+                    pending.before = {};
+                }
+                prefixCount = 0;
                 auto draw = neighbour(f);
                 draw.before = pending.before;
                 append(draw, true, {});
@@ -486,7 +503,7 @@ private:
         }
         for (size_t i = 0; i < count; ++i) {
             const auto& f = filters[i];
-            if (f.Location != Location::AfterTonemap || !(f.Weight > 0)) continue;
+            if (f.Location != Location::AfterTonemap || !f.Enabled()) continue;
             if (f.Type < EPostProcessFilter::BoxBlur) {
                 if (!pending.after.end) pending.after.begin = i;
                 pending.after.end = i + 1;

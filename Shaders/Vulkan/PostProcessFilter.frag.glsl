@@ -2,10 +2,13 @@
 // Eight point operations plus the split and kernel constants fit in 128 bytes.
 // Longer runs use a std140 array, preserving the world format's 1024 entries.
 layout(push_constant) uniform FilterParams {
-#if KERNEL != 0
+#if KERNEL != 0 && KERNEL != 7
     vec4 uFilter;
 #endif
     ivec2 uSplit;
+#if KERNEL != 0
+    float uInputScale;
+#endif
 #if !LONG_LIST
     vec3 uPoints[6];
 #endif
@@ -40,6 +43,13 @@ vec3 pointFilters(vec3 color, int first, int end)
 #else
 layout(location = 0) out vec4 oColor;
 uniform sampler2D uHDRInput;
+#if KERNEL == 7
+void main()
+{
+    vec3 color = texelFetch(uHDRInput, ivec2(gl_FragCoord.xy), 0).rgb * uInputScale;
+    oColor = vec4(pointFilters(color, 0, uSplit.x), 1.0);
+}
+#else
 #if KERNEL == 2
 uniform sampler2D uOriginal;
 #endif
@@ -50,7 +60,7 @@ vec3 tap(vec2 uv)
 #if KERNEL == 2
     if (uFilter.z > 0.0) return c; // H already applied the prefix.
 #endif
-    return pointFilters(c, 0, uSplit.x);
+    return pointFilters(c * uInputScale, 0, uSplit.x);
 }
 vec3 kernel(vec2 uv, vec2 d, vec3 center)
 {
@@ -123,10 +133,11 @@ void main()
         oColor = vec4(filtered, 1.0);
         return;
     }
-    center = pointFilters(texture(uOriginal, uv).rgb, 0, uSplit.x);
+    center = pointFilters(texture(uOriginal, uv).rgb * uInputScale, 0, uSplit.x);
 #endif
     vec3 color = mix(center, filtered, uFilter.x);
     color = pointFilters(color, uSplit.x, uSplit.y);
     oColor = vec4(uFilter.w > 0.0 ? linearToSRGB(color) : color, 1.0);
 }
+#endif
 #endif

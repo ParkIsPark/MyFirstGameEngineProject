@@ -8524,6 +8524,7 @@ static void Run(FVulkanSmokeApp& app) {
             for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
                 const int i=y*W+x;
                 hdr[i]=glm::vec3((i*17)%43,(x*x+y*5)%29,(i*7)%23)/32.f;
+                if (std::abs(x-W/2)<=1 && std::abs(y-H/2)<=1) hdr[i]=glm::vec3(.2f);
                 upload[(vk ? y : H-1-y)*W+x]=glm::vec4(hdr[i],1.f);
             }
             FRHITextureDesc desc;
@@ -8533,15 +8534,24 @@ static void Run(FVulkanSmokeApp& app) {
             desc.initialData=upload.data(); desc.minFilter=desc.magFilter=ERHITextureFilter::Linear;
             auto input=device->CreateTexture(desc);
             if (!input || !target) throw std::runtime_error("kernel texture creation failed");
-            const auto check = [&](const char* name,const std::vector<Filter>& stack) {
+            const auto check = [&](const char* name,const std::vector<Filter>& stack,float ev=0.f,
+                                   float vignette=0.f,const std::vector<Filter>* expectedStack=nullptr) {
                 FRenderScene scene;
                 scene.postProcessSettings.Filters=stack;
+                scene.postProcessSettings.SetExposureBiasEV(ev);
+                scene.postProcessSettings.VignetteIntensity=vignette;
                 FRenderQuality quality;
                 quality.features.rayTracing=false;
                 auto ref=hdr;
-                for (const auto& f:stack) if (f.Location==Loc::BeforeTonemap && f.Weight>0) ref=Reference(ref,f);
-                for (auto& c:ref) c=ACESFitted(c);
-                for (const auto& f:stack) if (f.Location==Loc::AfterTonemap && f.Weight>0) ref=Reference(ref,f);
+                const auto& expectedFilters = expectedStack ? *expectedStack : stack;
+                for (auto& c:ref) c*=std::exp2(ev);
+                for (const auto& f:expectedFilters) if (f.Location==Loc::BeforeTonemap && f.Weight>0) ref=Reference(ref,f);
+                for (int i=0; i<W*H; ++i) {
+                    const float dx=2*(i%W)+1-W, dy=2*(i/W)+1-H;
+                    const float denom=1.f+2.f*vignette*vignette*(dx*dx+dy*dy)/(W*W+H*H);
+                    ref[i]=ACESFitted(ref[i]/(denom*denom));
+                }
+                for (const auto& f:expectedFilters) if (f.Location==Loc::AfterTonemap && f.Weight>0) ref=Reference(ref,f);
                 std::cerr << "[Kernel] " << name << '\n';
                 if (vk && !vk->BeginFrame()) throw std::runtime_error("kernel frame unavailable");
                 bool ok=renderer.RenderFinalForComparison(scene,*target,quality,error,false,input.get());
@@ -8562,6 +8572,7 @@ static void Run(FVulkanSmokeApp& app) {
                         " channel="+std::to_string(c)+" expected="+std::to_string(expected)+" actual="+std::to_string(actual));
                 }
                 std::cerr << "[Kernel PASS] " << name << " maxLSB=" << worst << '\n';
+                return pixels.bytes[(W*H/2)*4];
             };
             constexpr auto before=Loc::BeforeTonemap, after=Loc::AfterTonemap;
             const char* names[]={"Negative","Grayscale","Threshold","Posterize","BoxBlur","GaussianBlur","Median","Sharpen","SobelEdge","Emboss"};
@@ -8580,6 +8591,35 @@ static void Run(FVulkanSmokeApp& app) {
             longList[3]={Type::Posterize,after,.75f,5};
             longList[1023]={Type::Threshold,after,.75f,.42f};
             check("long",longList);
+            // The central 3x3 has luma 0.2, crossing 0.5 only after +2 EV.
+            const Filter threshold{Type::Threshold,before,1,.5f};
+            const auto solo=check("EV2Threshold",{threshold},2.f);
+            const auto blurred=check("EV2ThresholdBox",{threshold,{Type::BoxBlur,before,1}},2.f);
+            if (solo!=blurred || solo<200) throw std::runtime_error("Threshold exposure depends on the next pass");
+            check("EV2Vignette",{threshold},2.f,1.f);
+            check("EV2Gaussian",{{Type::Negative,before,.25f},{Type::GaussianBlur,before,.5f,5.5f},
+                {Type::Median,before,.3f},{Type::Grayscale,before,.4f}},2.f,.7f);
+
+            std::vector<Filter> prefix(9,{Type::Grayscale,before,.1f});
+            prefix.back()=threshold;
+            prefix.push_back({Type::GaussianBlur,before,.5f,4.5f});
+            check("prefix",prefix,2.f);
+            // Exercise each long neighbour permutation with a suffix that
+            // runs once per output pixel, including Gaussian H and V.
+            for (int i=4;i<10;++i) {
+                std::vector<Filter> suffix={{static_cast<Type>(i),after,.6f,6.f}};
+                suffix.insert(suffix.end(),9,{Type::Grayscale,after,.1f});
+                suffix.back()={Type::Negative,after,.25f};
+                check("suffix",suffix);
+            }
+            const float nan=std::numeric_limits<float>::quiet_NaN();
+            const float inf=std::numeric_limits<float>::infinity();
+            const std::vector<Filter> safe={{Type::GaussianBlur,before,1.f,.00001f},
+                {Type::Threshold,before,.3f,.5f},{Type::Posterize,after,.3f,1.f}};
+            check("nonfinite",{{Type::GaussianBlur,before,1.f,nan},{Type::Threshold,before,.3f,inf},
+                {Type::Negative,before,inf},{Type::Posterize,after,.3f,-inf},{Type::BoxBlur,after,nan}},0,0,&safe);
+            const std::vector<Filter> capped={{Type::GaussianBlur,after,1.f,31.f}};
+            check("radius",{{Type::GaussianBlur,after,1.f,127.f}},0,0,&capped);
             renderer.Shutdown();
         } catch (const std::exception& e) { error=e.what(); }
     });

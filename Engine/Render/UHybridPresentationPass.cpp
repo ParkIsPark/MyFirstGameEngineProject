@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <cmath>
 
 FInternalRenderSize ResolveInternalRenderSize(
     int outputWidth, int outputHeight, int ssaa, int maxTextureSize)
@@ -110,15 +111,22 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         params.uContrast=settings->Contrast; params.uSaturation=settings->Saturation;
         params.uVignetteIntensity=settings->VignetteIntensity;
     }
+    if (filter && !filter->applyExposure) params.uExposureEV = 0.f;
     const auto draw = [&](auto& shader, const void* parameters, const FShaderType& type, unsigned id) {
         FRHIGraphicsPipeline* pipeline = &shader.Pipeline();
         // GL programs are format-independent. Vulkan PSOs include the attachment format.
         if (target && target->Desc().format != ERHIPixelFormat::RGBA8 && dynamic_cast<FVulkanDevice*>(device_)) {
-            auto desc = type.description();
-            desc.permutationId = id;
-            desc.colorFormats = {target->Desc().format};
-            pipeline = device_->GetOrCreatePipeline(desc,error);
-            if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
+            // Slot zero is Present. The remaining slots are filter permutations.
+            const auto key = std::make_pair(target->Desc().format, &type == &FPresentShader::StaticType() ? 0u : id + 1);
+            auto& cached = formatPipelines_[key];
+            if (!cached) {
+                auto desc = type.description();
+                desc.permutationId = id;
+                desc.colorFormats = {target->Desc().format};
+                cached = device_->GetOrCreatePipeline(desc,error);
+                if (!cached) { if (diagnostic) *diagnostic=error; return false; }
+            }
+            pipeline = cached;
         }
         commands->BeginRenderPass(pass);
         if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
@@ -128,19 +136,20 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         commands->EndRenderPass();
         return true;
     };
-    if (!filter) {
+    if (!filter || (!filter->kernel && !filter->before.end && !filter->after.end)) {
         if (!draw(shader,&params,FPresentShader::StaticType(),0)) return false;
     } else {
         using S = FPostProcessFilterShader;
         S::FParameters p;
         p.tonemap = params;
+        p.uInputScale = std::exp2(params.uExposureEV);
         p.uOriginal = filter->gaussianOriginal ? filter->gaussianOriginal : &hdrInput;
         p.uFilter = glm::vec4(filter->weight,filter->radius,filter->gaussianOriginal ? 1.f : 0.f,encodeOutput ? 1.f : 0.f);
         int count = 0;
         const auto pack = [&](FPostProcessDraw::FRun run, EPostProcessLocation location) {
             for (size_t i = run.begin; i < run.end; ++i) {
                 const auto& f = settings->Filters[i];
-                if (f.Location != location || !(f.Weight > 0)) continue;
+                if (f.Location != location || !f.Enabled()) continue;
                 if (count == S::MaxCount) {
                     if (diagnostic) *diagnostic="Too many point filters";
                     return false;
@@ -148,8 +157,9 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
                 auto* group = &p.uPoints[count / 4 * 3];
                 const int lane = count++ % 4;
                 const float weight = std::min(1.f,f.Weight);
-                if (lane < 3) { group[0][lane] = weight; group[1][lane] = f.Params; }
-                else { group[2].x = weight; group[2].y = f.Params; }
+                const float param = f.SafeParams();
+                if (lane < 3) { group[0][lane] = weight; group[1][lane] = param; }
+                else { group[2].x = weight; group[2].y = param; }
                 group[2].z += static_cast<float>(static_cast<unsigned>(f.Type) << (2 * lane));
             }
             return true;
@@ -196,6 +206,7 @@ std::uint64_t UHybridPresentationPass::ResourceIdentity() const
 void UHybridPresentationPass::ForgetCurrentResources() noexcept
 {
     hdrTexture_.reset();
+    formatPipelines_.clear();
     device_ = nullptr;
     width_ = height_ = 0;
     contextGeneration_ = 0;

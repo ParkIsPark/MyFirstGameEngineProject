@@ -43,6 +43,9 @@ void main()
     vec3 mapped = linearColor;
     if (!(uDepthView != 0 || uCopyOnly != 0)) {
         vec3 exposed = linearColor * exp2(uExposureEV);
+#ifdef FILTERED_TONEMAP
+        exposed = pointFilters(exposed, 0, uSplit.x);
+#endif
         if (uVignetteIntensity > 0.0) {
             vec2 size = vec2(textureSize(uHDRInput, 0));
             float aspect = size.y / size.x;
@@ -51,9 +54,6 @@ void main()
             float cosine2 = 1.0 / (dot(pos, pos) + 1.0);
             exposed *= cosine2 * cosine2;
         }
-#ifdef FILTERED_TONEMAP
-        exposed = pointFilters(exposed, 0, uSplit.x);
-#endif
         if (uSaturation != 1.0 || uContrast != 1.0) {
             vec3 ap1 = srgbLinearToAP1(exposed);
             float luma = dot(ap1, vec3(0.2722287168, 0.6740817658, 0.0536895174));

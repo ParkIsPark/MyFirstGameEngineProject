@@ -1042,9 +1042,9 @@ void EditorEngine::DrawRenderSettings()
                 if (value.Type == EPostProcessFilter::Threshold)
                     edit |= slider("Threshold", value.Params, 0.f, location ? 1.f : 16.f);
                 if (value.Type == EPostProcessFilter::GaussianBlur)
-                    edit |= slider("Radius", value.Params, 0.1f, 127.f);
+                    edit |= slider("Radius", value.Params, 0.1f, FPostProcessFilterSettings::MaxRadius);
                 if (value.Type == EPostProcessFilter::Posterize) {
-                    int levels = static_cast<int>(std::clamp(value.Params, 1.f, 256.f));
+                    int levels = static_cast<int>(value.SafeParams());
                     if (ImGui::SliderInt("Levels", &levels, 1, 256, "%d", ImGuiSliderFlags_AlwaysClamp)) {
                         value.Params = static_cast<float>(levels);
                         edit = true;

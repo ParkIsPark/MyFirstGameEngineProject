@@ -36,10 +36,15 @@ try {
         } finally { $ErrorActionPreference = $saved }
         $log = Get-Content -LiteralPath $kernelLog -Raw
         if ($code -ne 0 -or $log -notmatch '\[PostProcess kernels\] PASS') { throw "Kernel checks failed: $kernelLog" }
-        foreach ($case in @('disabled','mixed','long')) {
+        foreach ($case in @('disabled','mixed','long','prefix','EV2ThresholdBox')) {
             $dump = [regex]::Match($log,"(?s)\[Kernel\] $case(.*?)\[Kernel PASS\] $case").Groups[1].Value
             $passes = [regex]::Matches($dump,'PostProcess\.([\w.]+) (live|culled)') | ForEach-Object { $_.Groups[1].Value }
-            $expected = if ($case -eq 'mixed') { 'Filter.GaussianBlur.H Filter.GaussianBlur.V Filter.Median Tonemap Filter.BoxBlur Filter.Emboss' } else { 'Tonemap' }
+            $expected = switch ($case) {
+                'mixed' { 'Filter.GaussianBlur.H Filter.GaussianBlur.V Filter.Median Tonemap Filter.BoxBlur Filter.Emboss' }
+                'prefix' { 'Filter.Points Filter.GaussianBlur.H Filter.GaussianBlur.V Tonemap' }
+                'EV2ThresholdBox' { 'Filter.BoxBlur Tonemap' }
+                default { 'Tonemap' }
+            }
             if (($passes -join ' ') -ne $expected -or $dump -match 'PostProcess\.[\w.]+ culled') { throw "Unexpected $case graph: $kernelLog" }
         }
         Write-Host "$backend filter kernels and graph order PASS"

@@ -22,10 +22,10 @@
 
 ```
 SceneColorHDR
-  → [BeforeTonemap 이웃 필터들]     (HDR, 사용자 필터 슬롯 1, 이웃을 보는 필터만 패스)
+  → [BeforeTonemap 이웃 필터들]     (첫 HDR 패스에서 노출 적용, 긴 선행 점 연산은 별도 패스)
   → Histogram → EyeAdaptation      (화면 전체 휘도 히스토그램 → 노출값 1개, 히스토리)
   → Bloom 만들기                    (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
-  → Tonemap                        (한 패스: 블룸 더하기 · 노출 · 비네트 · 대비 · 채도 · ACES · 점 연산 필터들)
+  → Tonemap                        (한 패스: 남은 노출·점 연산 → 블룸 → 비네트 → 대비·채도 → ACES → 점 연산)
   → FXAA                           (엣지 검출 + 엣지 방향 블러)
   → [AfterTonemap 이웃 필터들]      (LDR, 사용자 필터 슬롯 2, 이웃을 보는 필터만 패스)
   ⇒ 마지막으로 켜진 패스가 출력 타깃에 직접 씀(sRGB 인코딩 포함, 별도 Present 패스 없음)
@@ -72,14 +72,14 @@ SceneColorHDR
 
 - 이웃 읽기는 `vec2 d = 1.0 / textureSize(...)`로 오프셋을 만든다(C13 p.19–21). `textureOffset`은 상수 오프셋만 되므로(C13 p.18) 반경이 바뀌는 가우시안에는 쓰지 않는다.
 - 가우시안은 가로 패스 + 세로 패스 두 번으로 나눈다(N×N 대신 2N 샘플, C13 p.25의 메모리 일관성 질문에 대한 답). 블룸 블러와 같은 셰이더를 쓴다(언리얼 `PostProcessWeightedSampleSum.cpp`).
-- **점 연산 필터(Negative·Grayscale·Threshold·Posterize)는 별도 패스를 만들지 않고 Tonemap 패스 셰이더 안에서 순서대로 적용한다**(퍼뮤테이션 또는 유니폼 분기, BeforeTonemap 자리면 톤매핑 전, AfterTonemap 자리면 톤매핑 뒤). 이웃을 보는 필터(Box·Gaussian·Median·Sharpen·Sobel·Emboss)만 자기 패스를 갖는다.
+- **점 연산 필터(Negative·Grayscale·Threshold·Posterize)는 기본적으로 Tonemap 셰이더 안에서 순서대로 적용한다.** 이웃을 보는 필터(Box·Gaussian·Median·Sharpen·Sobel·Emboss)는 자기 패스를 갖는다. 두 종류가 섞인 목록의 실행 순서와 긴 목록의 예외는 아래 P3 구현 결정을 따른다.
 - 같은 `Location`의 필터는 배열 순서대로 이어 붙인다. 나중에 머티리얼 그래프가 생기면 이 목록을 "엔진 내장 블렌더블"로 남기고 사용자 머티리얼을 같은 자리에 끼운다.
 
 ## 패스별 메모
 
 1. **Bloom**: `BloomThreshold` 이상만 남기는 추출 → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더해 블룸 텍스처를 만든다. SceneColor에 `BloomIntensity`로 **더하는 일은 Tonemap 패스가 한다**(언리얼과 같음, 패스 하나 절약). FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
 2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
-3. **Tonemap**: 블룸 더하기 → 노출 → 비네트 → BeforeTonemap 점 연산 필터 → AP1 대비·채도 → ACES → AfterTonemap 점 연산 필터. 비네트는 언리얼의 화면비 보정 cos⁴ 법칙을 따르며 `VignetteIntensity`가 세기를 정한다. 기존 월드의 `VignetteRadius`는 호환용으로 보존하되 이 방식에서는 사용하지 않는다. 출력은 LDR 선형이며 sRGB 인코딩은 마지막 패스가 맡는다. `uDepthView` 진단 모드는 Tonemap을 건너뛴다.
+3. **Tonemap**: 앞선 패스에서 적용하지 않은 노출 → 남은 BeforeTonemap 점 연산 필터 → 블룸 더하기 → 비네트 → AP1 대비·채도 → ACES → AfterTonemap 점 연산 필터. 비네트는 언리얼의 화면비 보정 cos⁴ 법칙을 따르며 `VignetteIntensity`가 세기를 정한다. 기존 월드의 `VignetteRadius`는 호환용으로 보존하되 이 방식에서는 사용하지 않는다. 출력은 LDR 선형이며 sRGB 인코딩은 마지막 패스가 맡는다. `uDepthView` 진단 모드는 Tonemap을 건너뛴다.
 4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
 5. **최종 출력**: 별도 패스가 아니다. 마지막으로 켜진 패스(FXAA나 이웃 필터가 꺼져 있으면 Tonemap)가 `linearToSRGB`까지 하고 출력 타깃(백버퍼/뷰포트)에 쓴다(언리얼 `PassSequence.AcceptOverrideIfLastPass`, `PostProcessing.cpp:760`).
 
@@ -134,3 +134,10 @@ SceneColorHDR
 ### P2 구현에서 정한 것
 
 대비와 채도는 LUT 생성 패스 없이 Tonemap에서 직접 계산한다. 두 값만 사용하므로 LUT 자원과 추가 패스를 피하고, 기본값에서는 색공간 변환을 건너뛰어 기존 출력을 보존한다. Unreal `PostProcessCombineLUTs.usf:97-98,403,412`의 채도와 0.18 기준 대비를 필름 곡선 전에 적용한다. 선형 sRGB와 AP1은 `ACESCommon.ush:31-42,67-80,112-124`의 행렬과 D65/D60 색 적응을 사용해 변환한다. Unreal은 `PostProcessTonemap.usf:190,545`에서 LUT를 샘플한다.
+
+### P3 구현에서 정한 것
+
+- `BeforeTonemap` 필터의 첫 입력은 **노출을 적용한 HDR 장면색**이다. 점 연산과 이웃 연산 모두 이 색에서 시작해 배열 순서대로 직전 필터의 출력을 받는다. 블룸 합성, 비네트, AP1 색 보정과 ACES는 모든 `BeforeTonemap` 필터가 끝난 뒤에 적용한다.
+- 노출은 한 번만 적용한다. HDR 필터 패스가 있으면 첫 패스가 입력을 읽을 때 적용하고 Tonemap은 노출 배율을 1로 둔다. 가우시안 세로 패스에서 원본과 섞을 때도 원본에 같은 노출과 선행 점 연산을 적용한다. 별도 HDR 패스가 없으면 Tonemap에서 노출을 적용한 직후 점 연산을 실행한다.
+- 이웃 필터 앞의 `BeforeTonemap` 점 연산은 활성 항목이 8개 이하면 이웃 샘플마다 실행한다. 9개 이상이면 `PostProcess.Filter.Points` 패스에서 픽셀당 한 번 계산해 이웃 패스에 넘긴다. `AfterTonemap` 점 연산은 ACES 이후 Tonemap 또는 직전 이웃 패스의 출력에 적용한다.
+- 가우시안 반경은 언리얼의 기본 SM5 설정(`r.Filter.LoopMode=0`, 최대 샘플 수 32)에 맞춰 0.00001~31로 제한한다. 근거는 `PostProcessWeightedSampleSum.cpp`의 `GetSampleCountMax`와 `GetClampedKernelRadius`다.

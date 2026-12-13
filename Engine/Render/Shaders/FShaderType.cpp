@@ -109,7 +109,9 @@ std::vector<FShaderParameterField> TShaderPermutationDomain<FPostProcessFilterSh
     if (!kernel) fields = FPresentShader::Fields();
     else {
         fields.push_back({"uHDRInput",offsetof(FPresentShader::FParameters,uHDRInput),EShaderParameterType::Texture});
-        fields.push_back({"uFilter",offsetof(P,uFilter),EShaderParameterType::Vec4});
+        fields.push_back({"uInputScale",offsetof(P,uInputScale),EShaderParameterType::Float});
+        if (kernel != S::Points)
+            fields.push_back({"uFilter",offsetof(P,uFilter),EShaderParameterType::Vec4});
         if (kernel == S::Gaussian)
             fields.push_back({"uOriginal",offsetof(P,uOriginal),EShaderParameterType::Texture});
     }

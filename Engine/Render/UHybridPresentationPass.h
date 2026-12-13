@@ -3,6 +3,7 @@
 #include "RHIResources.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -18,6 +19,7 @@ struct FPostProcessDraw {
     struct FRun { size_t begin = 0, end = 0; };
     FRun before, after;
     unsigned kernel = 0;
+    bool applyExposure = false;
     float weight = 1.0f, radius = 0.0f;
     FRHITexture* gaussianOriginal = nullptr;
 };
@@ -63,6 +65,8 @@ private:
     void DeleteCurrentResources() noexcept;
     void ForgetCurrentResources() noexcept;
 
+    // Device-owned pipelines, valid only for this context generation.
+    std::map<std::pair<ERHIPixelFormat, unsigned>, FRHIGraphicsPipeline*> formatPipelines_;
     FRHIDevice* device_ = nullptr;
     std::unique_ptr<FRHITexture> hdrTexture_;
     int width_ = 0;

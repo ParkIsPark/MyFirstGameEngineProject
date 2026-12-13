@@ -39,8 +39,18 @@ vec3 pointFilters(vec3 color, int first, int end)
         (std::string(HybridPresentationShaders::PresentationFragment).substr(sizeof("#version 330 core\n")-1));
     static const std::string neighbour = common + R"GLSL(
 layout(location = 0) out vec4 oColor;
+uniform float uInputScale;
+#if KERNEL != 7
 uniform vec4 uFilter;
+#endif
 uniform sampler2D uHDRInput;
+#if KERNEL == 7
+void main()
+{
+    vec3 color = texelFetch(uHDRInput, ivec2(gl_FragCoord.xy), 0).rgb * uInputScale;
+    oColor = vec4(pointFilters(color, 0, uSplit.x), 1.0);
+}
+#else
 #if KERNEL == 2
 uniform sampler2D uOriginal;
 #endif
@@ -51,7 +61,7 @@ vec3 tap(vec2 uv)
 #if KERNEL == 2
     if (uFilter.z > 0.0) return c; // H already applied the prefix.
 #endif
-    return pointFilters(c, 0, uSplit.x);
+    return pointFilters(c * uInputScale, 0, uSplit.x);
 }
 vec3 kernel(vec2 uv, vec2 d, vec3 center)
 {
@@ -124,12 +134,13 @@ void main()
         oColor = vec4(filtered, 1.0);
         return;
     }
-    center = pointFilters(texture(uOriginal, uv).rgb, 0, uSplit.x);
+    center = pointFilters(texture(uOriginal, uv).rgb * uInputScale, 0, uSplit.x);
 #endif
     vec3 color = mix(center, filtered, uFilter.x);
     color = pointFilters(color, uSplit.x, uSplit.y);
     oColor = vec4(uFilter.w > 0.0 ? linearToSRGB(color) : color, 1.0);
 }
+#endif
 )GLSL";
     return tonemap ? filteredTonemap.c_str() : neighbour.c_str();
 }

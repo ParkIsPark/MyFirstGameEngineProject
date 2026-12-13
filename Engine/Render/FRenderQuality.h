@@ -1,6 +1,8 @@
 #pragma once
 #include "FRenderFeatures.h"
 #include <vector>
+#include <algorithm>
+#include <cmath>
 enum class EExposureMethod { Manual, AutoHistogram };
 enum class EPostProcessFilter { Negative, Grayscale, Threshold, Posterize, BoxBlur, GaussianBlur, Median, Sharpen, SobelEdge, Emboss };
 enum class EPostProcessLocation { BeforeTonemap, AfterTonemap };
@@ -8,6 +10,18 @@ struct FPostProcessFilterSettings {
     EPostProcessFilter Type = EPostProcessFilter::Negative;
     EPostProcessLocation Location = EPostProcessLocation::BeforeTonemap;
     float Weight = 1.0f, Params = 0.0f;
+
+    bool Enabled() const { return std::isfinite(Weight) && Weight > 0.f; }
+    static constexpr float MaxRadius = 31.f; // UE default SM5: 32 unrolled samples.
+    static float SafeRadius(float radius) {
+        return std::isfinite(radius) ? std::clamp(radius, 0.00001f, MaxRadius) : 0.00001f;
+    }
+    float SafeParams() const {
+        if (Type == EPostProcessFilter::GaussianBlur) return SafeRadius(Params);
+        if (Type == EPostProcessFilter::Posterize) return std::isfinite(Params) ? std::clamp(Params, 1.f, 256.f) : 1.f;
+        if (Type == EPostProcessFilter::Threshold) return std::isfinite(Params) ? std::clamp(Params, 0.f, 65504.f) : 0.5f;
+        return 0.f;
+    }
 };
 struct FPostProcessSettings {
     EExposureMethod ExposureMethod = EExposureMethod::Manual;
