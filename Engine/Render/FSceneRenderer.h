@@ -221,6 +221,9 @@ public:
 
     void SetDevice(FRHIDevice& device);
     void InjectNextRayReconstructionFailureForTesting();
+#ifdef ENGINE_TEST_HOOKS
+    FRHITexture* FilteredGIForTesting() const;
+#endif
     void InjectNextIBLBakeFailureForTesting();
     FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }
     void Init();

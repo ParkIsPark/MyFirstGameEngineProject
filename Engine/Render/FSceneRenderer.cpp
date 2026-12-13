@@ -1137,6 +1137,13 @@ FSceneRenderer::~FSceneRenderer()
     Shutdown();
 }
 
+#ifdef ENGINE_TEST_HOOKS
+FRHITexture* FSceneRenderer::FilteredGIForTesting() const
+{
+    return rayEffectsReconstruction_->FilteredGIForTesting();
+}
+#endif
+
 void FSceneRenderer::InjectNextRayReconstructionFailureForTesting()
 {
     rayEffectsReconstruction_->InjectNextFailureForTesting();

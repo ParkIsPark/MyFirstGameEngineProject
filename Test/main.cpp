@@ -8565,6 +8565,181 @@ static void CheckGlassOpacity(FSceneRenderFrame& frame, Render render, Read read
     std::printf("[Glass] PASS opacity 0/.5/1, RT-off max delta %d, traced opaque identical\n", maxDelta);
 }
 
+static std::vector<glm::vec4> ReadRayTestTexture(FRHIDevice& device, FRHITexture* texture)
+{
+    if (!texture) throw std::runtime_error("missing ray test texture");
+    FRHIReadbackResult result;
+    device.ReadbackTexture(*texture, [&](FRHIReadbackResult&& r){ result = std::move(r); });
+    device.FlushReadbacks();
+    const size_t count = texture->Desc().width * texture->Desc().height;
+    if (!result.ok || result.bytes.size() != count*8) throw std::runtime_error("ray test readback failed");
+    std::vector<glm::vec4> pixels(count);
+    for (size_t p=0; p<count; ++p) for (int c=0; c<4; ++c) {
+        std::uint16_t value;
+        std::memcpy(&value, result.bytes.data() + 8*p + 2*c, 2);
+        pixels[p][c] = GBufferHalfToFloat(value);
+        if (!std::isfinite(pixels[p][c])) throw std::runtime_error("non-finite ray sample");
+    }
+    return pixels;
+}
+
+// Isolate shader rejection from scene signature resets. The translated previous
+// camera moves every lookup one pixel right, with a different failure per pixel.
+static void CheckRayRejection(FVulkanDevice& device)
+{
+    constexpr int width = 6;
+    const auto make = [&](ERHIPixelFormat format, const void* data) {
+        FRHITextureDesc desc;
+        desc.width=width; desc.height=1; desc.format=format;
+        desc.renderTarget=!data; desc.initialData=data;
+        auto t=device.CreateTexture(desc);
+        if (!t) throw std::runtime_error("ray rejection fixture allocation failed");
+        return t;
+    };
+    using V=glm::vec4;
+    std::vector<V> pos, norm(width,V(0,0,1,0)), red(width,V(1,0,0,1)), blue(width,V(0,0,1,1));
+    std::vector<glm::uvec2> ids(width,glm::uvec2(1,1));
+    for (int i=0; i<width; ++i) pos.emplace_back((i+.5f)*2.f/width-1.f,0.f,.5f,1.f);
+    const auto f=ERHIPixelFormat::RGBA16F;
+    auto positions=make(ERHIPixelFormat::RGBA32F,pos.data()), normals=make(f,norm.data());
+    auto current=make(f,blue.data()), history=make(f,red.data()), identity=make(ERHIPixelFormat::RG32UI,ids.data());
+    ids[2].x=2;                    // same depth and normal, different object
+    norm[3]=V(1,0,0,0);            // same depth and ID, different normal
+    std::vector<V> z(width,V(.5f));
+    z[4].x=.6f;                    // same normal and ID, different depth
+    auto prevID=make(ERHIPixelFormat::RG32UI,ids.data()), prevNormal=make(f,norm.data()), depth=make(f,z.data());
+    // Two marked neighbours dominate the centre if negative alpha leaks.
+    for (int i : {0,1,3,4}) red[i].a=-1;
+    auto shadow=make(f,red.data()), accum=make(f,nullptr), filtered=make(f,nullptr);
+    auto& map=*device.GlobalShaderMap();
+    TShaderRef<FRayAccumulateShader> a(map);
+    TShaderRef<FRayFilterShader> b(map);
+    if (!a || !b || !device.BeginFrame()) throw std::runtime_error("ray test setup failed");
+    auto cmd=device.CreateCommandList();
+    const auto draw=[&](FRHITexture& target, auto& shader, const auto& params) {
+        FRHIRenderPassDesc pass;
+        pass.width=width; pass.height=1; pass.colors={{&target,ERHILoadOp::DontCare}};
+        cmd->BeginRenderPass(pass);
+        cmd->SetPipeline(shader.Pipeline());
+        cmd->SetParameters(shader.Pipeline(),&params,shader.Layout());
+        cmd->Draw(3);
+        cmd->EndRenderPass();
+        cmd->Transition(target,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead);
+    };
+    FRayAccumulateShader::FParameters p;
+    p.uCurrent=current.get(); p.uHistory=history.get(); p.uCurrentWeight=.25f;
+    p.uReproject=1; p.uPrevViewProj[3][0]=2.f/width;
+    p.uPositionCoverage=positions.get(); p.uShadingNormal=normals.get(); p.uIdentity=identity.get();
+    p.uPrevDepth=depth.get(); p.uPrevNormal=prevNormal.get(); p.uPrevIdentity=prevID.get();
+    draw(*accum,a,p);
+    FRayFilterShader::FParameters q;
+    q.uInput=shadow.get(); q.uDepth=depth.get(); q.uGeometricNormal=normals.get();
+    q.uIdentity=identity.get(); q.uDirection={1,0}; q.uStep=1;
+    draw(*filtered,b,q);
+    cmd.reset();
+    device.PresentRendered(); device.WaitIdle();
+    const auto samples=ReadRayTestTexture(device,accum.get());
+    for (int i=0;i<width;++i) {
+        const float expected=(i==0 || i==4) ? .75f : 0.f;
+        if (samples[i].r!=expected || samples[i].b!=1.f-expected)
+            throw std::runtime_error("history rejection at column "+std::to_string(i));
+    }
+    const auto mask=ReadRayTestTexture(device,filtered.get());
+    std::printf("[Ray history] neighbour alpha=%.6f marker=%.6f\n",mask[2].a,mask[1].a);
+    if (mask[2].a<.999f || mask[1].a!=-1) throw std::runtime_error("hard shadow marker leaked");
+    std::puts("[Ray history] PASS motion, ID swap, normal, depth, off-screen, alpha");
+}
+
+template<class Render, class Read>
+static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame,
+                         const std::filesystem::path& root, Render render, Read read)
+{
+    const auto mean = [&] {
+        const auto pixels = ReadRayTestTexture(device, renderer.FilteredGIForTesting());
+        double sum=0;
+        for (auto p : pixels) sum+=.2126*p.r+.7152*p.g+.0722*p.b;
+        return sum/pixels.size();
+    };
+    const auto capture = [&](const char* name) {
+        auto pixels=read();
+        if (!stbi_write_png((root/name).string().c_str(),320,240,4,pixels.data(),320*4))
+            throw std::runtime_error("Cornell PNG failed");
+    };
+    const auto restart = [&] {
+        ++frame.scene.worldHistoryId;
+        render();
+        if (renderer.Stats().temporalFrameIndex!=0) throw std::runtime_error("world switch retained GI");
+    };
+    // Matched camera, RNG sequence and 32-frame averaging. Only feedback differs.
+    UVulkanRayTracingBackend::disableFeedbackForTest=true;
+    restart();
+    const auto fresh=read();
+    for (int i=1;i<32;++i) render();
+    const double single=mean();
+    capture("single.png");
+    UVulkanRayTracingBackend::disableFeedbackForTest=false;
+    restart();
+    if (read()!=fresh) throw std::runtime_error("first frame after world switch differs");
+    for (int i=1;i<28;++i) render();
+    double multi=mean(), maxChange=0;
+    for (int i=28;i<32;++i) {
+        render();
+        const double next=mean();
+        maxChange=(std::max)(maxChange,std::abs(next-multi));
+        multi=next;
+    }
+    capture("multi.png");
+    std::printf("[Cornell] single=%.7f multi=%.7f last4_max_relative_delta=%.7f\n",
+                single,multi,maxChange/multi);
+    if (!(single>0 && multi>1.05*single && maxChange<.015*multi))
+        throw std::runtime_error("Cornell GI did not brighten and converge");
+    for (int i=0;i<6;++i) {
+        frame.scene.camera.eye.x+=.07f;
+        render();
+        if (renderer.Stats().temporalFrameIndex!=unsigned(32+i))
+            throw std::runtime_error("camera motion reset the sequence");
+    }
+    capture("motion.png");
+    frame.scene.camera.eye.z-=3.f;
+    render();
+    if (renderer.Stats().temporalFrameIndex!=0) throw std::runtime_error("camera cut retained history");
+    frame.scene.camera.eye=glm::vec3(0);
+    render(); render();
+    auto* fullTarget=frame.target;
+    FRHITextureDesc desc;
+    desc.width=160; desc.height=120; desc.renderTarget=true;
+    auto image=device.CreateTexture(desc);
+    if (!image) throw std::runtime_error("resize target allocation failed");
+    auto resizedTarget=FRenderTarget::ExternalTexture(*image,device.ContextGeneration());
+    frame.target=&resizedTarget; frame.targetWidth=160; frame.targetHeight=120;
+    render();
+    if (renderer.Stats().temporalFrameIndex!=0) throw std::runtime_error("resize retained history");
+    frame.target=fullTarget; frame.targetWidth=320; frame.targetHeight=240;
+    render();
+    if (renderer.Stats().temporalFrameIndex!=0 || read()!=fresh)
+        throw std::runtime_error("resize back differed from fresh GI");
+
+    // Two wide parallel walls. Every hemisphere ray from the visible wall
+    // strikes the wall behind the camera. Only the IBL term can light it.
+    frame.scene.meshes.resize(2); frame.scene.visibleMeshIndices={0,1};
+    frame.scene.pointLights.clear();
+    for (auto& m : frame.scene.meshes) {
+        m.modelTransform[0][0]=m.modelTransform[1][1]=10000.f;
+        m.normalTransform=glm::transpose(glm::inverse(glm::mat3(m.modelTransform)));
+    }
+    frame.scene.environment.horizon=frame.scene.environment.zenith=glm::vec3(.6f);
+    frame.quality.ambientStrength=1.f;
+    restart(); render();
+    const double fallback=mean();
+    frame.quality.ambientStrength=0.f;
+    restart(); render();
+    const double dark=mean();
+    std::printf("[Cornell] offscreen_ibl=%.7f no_ambient=%.7f\n",fallback,dark);
+    if (!(fallback>.01 && dark<.001)) throw std::runtime_error("off-screen IBL fallback failed");
+    CheckRayRejection(device);
+    std::puts("[Cornell] PASS convergence, camera, cut, resize, world, off-screen IBL");
+}
+
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
     bool tessProbe=false, tessPoint=false;
@@ -8613,13 +8788,14 @@ static int RunRaySceneCapture(int argc, char** argv) {
     const bool materialProbe = glassProbe || config == "specular" || config == "thin";
     const bool alpha = config == "alpha-phong-off" || config == "alpha-phong-on" ||
                        config == "alpha-pbr-off" || config == "alpha-pbr-on";
+    const bool cornell = config == "cornell";
     const bool sun = config == "sun-phong" || config == "sun-pbr";
     if (tessProbe && !sun) return 2;
     if ((bvhProbe || moving || mirrorProbe || stress) && !tessProbe) return 2;
     const float sceneScale = defaultMagnitude ? 4.f/.38f : 1.f;
     const bool grid = config == "pbr-off" || config == "pbr-on";
-    if((!materialProbe && !grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
-        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr|specular|thin|glass-{clear,005,030,060}|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
+    if((!cornell && !materialProbe && !grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|cornell|pbr-off|pbr-on|sun-phong|sun-pbr|specular|thin|glass-{clear,005,030,060}|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan = RequestedVulkan();
@@ -8674,7 +8850,32 @@ static int RunRaySceneCapture(int argc, char** argv) {
             map.width = map.height = 1; map.channels = 3; map.data = {128,192,255};
         }
         if (normalMap || ormMap || greenUpPlane) normalFixture.MarkRuntimeDirty();
-        if (materialProbe) {
+        if (cornell) {
+            if (!app.VulkanDevice()) throw std::runtime_error("Cornell test requires Vulkan");
+            scene.shadingModel = ERenderShadingModel::Pbr;
+            scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
+            scene.pointLights = {{{0,1.65f,-3}, glm::vec3(5)}};
+            scene.camera.left = -.082f; scene.camera.rightPlane = .082f;
+            scene.camera.bottom = -.0615f; scene.camera.top = .0615f;
+            auto box = [&](glm::vec3 center, glm::vec3 extent, glm::vec3 color, float emission=0.f) {
+                FResolvedRenderMaterial m;
+                m.baseColor = color; m.roughness = .9f; m.emissive = glm::vec3(emission);
+                add(cube.get(), center, m, unsigned(scene.meshes.size()+1));
+                auto& inst = scene.meshes.back();
+                inst.modelTransform = glm::scale(inst.modelTransform, extent/.8f);
+                inst.normalTransform = glm::transpose(glm::inverse(glm::mat3(inst.modelTransform)));
+            };
+            const glm::vec3 plaster(.72f);
+            box({0,0,-6.1f}, {2.6f,2.1f,.1f}, plaster);
+            box({0,0,.6f}, {2.6f,2.1f,.1f}, plaster);
+            box({-2.6f,0,-2.75f}, {.1f,2.1f,3.25f}, {.8f,.08f,.04f});
+            box({2.6f,0,-2.75f}, {.1f,2.1f,3.25f}, {.055f,.63f,.13f});
+            box({0,-2.1f,-2.75f}, {2.5f,.1f,3.25f}, plaster);
+            box({0,2.1f,-2.75f}, {2.5f,.1f,3.25f}, plaster);
+            box({0,1.97f,-4.25f}, {.82f,.025f,.58f}, plaster, 3.f);
+            box({-.9f,-1.25f,-3.7f}, {.62f,.75f,.62f}, plaster);
+            box({.92f,-.78f,-4.72f}, {.57f,1.22f,.65f}, plaster);
+        } else if (materialProbe) {
             scene.shadingModel = ERenderShadingModel::Pbr;
             const bool row = config == "specular";
             const float halfWidth = row ? .050f : .021f;
@@ -8917,6 +9118,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
             if(effect=="gi") quality.giSamples=4;
         }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
+        if (cornell) {
+            quality.shadingModel = 3;
+            quality.features.shadows = quality.features.rayTracedShadows = false;
+            quality.features.rayTracedReflections = quality.features.rayTracedTranslucency = false;
+            quality.features.rayTracedGI = true;
+            quality.giSamples = 4; quality.giBounces = 1; quality.temporalFrames = 16;
+        }
         if (materialProbe) {
             quality.shadingModel = 3;
             quality.features.rayTracing = quality.features.rayTracedTranslucency = glassProbe;
@@ -9008,6 +9216,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 pixels = read();
+                if (cornell) CheckCornell(*app.VulkanDevice(),renderer,frame,std::filesystem::u8path(output),render,read);
                 if (config == "glass-clear" && app.VulkanDevice()) CheckGlassOpacity(frame, render, read, pixels);
                 if (alpha) {
                     if (!stats.shadowDrawCalls) throw std::runtime_error("missing translucent shadow maps");

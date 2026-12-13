@@ -238,7 +238,11 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     auto set = [&](const char* name, const auto& value) { commands->SetUniform(shader->UniformLocation(name), value); };
     set("uOutputSize", glm::ivec2(in.width, in.height));
     set("uPrevViewProj", prev.viewProj);
-    set("uHasPrevGI", int(prev.filteredGI != nullptr));
+    bool hasPrevGI = prev.filteredGI != nullptr;
+#ifdef ENGINE_TEST_HOOKS
+    hasPrevGI &= !disableFeedbackForTest;
+#endif
+    set("uHasPrevGI", int(hasPrevGI));
     set("uDoShadows", int(bool(mask & Shadow))); set("uDoGI", int(bool(mask & GI)));
     set("uDoReflections", int(in.features.rayTracedReflections && in.quality.reflStrength > 0));
     set("uDoTranslucency", int(in.features.rayTracedTranslucency));

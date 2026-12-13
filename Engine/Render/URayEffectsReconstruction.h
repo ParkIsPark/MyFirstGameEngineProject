@@ -46,6 +46,9 @@ public:
                      FRayEffectOutputs& reconstructed,
                      FRHIDevice& device, FRHICommandList& commands,
                      std::string* diagnostic = nullptr);
+#ifdef ENGINE_TEST_HOOKS
+    FRHITexture* FilteredGIForTesting() const { return historyValid_ ? scratch_[2].get() : nullptr; }
+#endif
     void InjectNextFailureForTesting() { failNextReconstructionForTesting_ = true; }
     void Reset() noexcept;
     void Shutdown() noexcept;
