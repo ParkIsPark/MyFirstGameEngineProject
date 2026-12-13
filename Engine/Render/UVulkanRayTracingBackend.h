@@ -14,7 +14,6 @@ public:
 #ifdef ENGINE_TEST_HOOKS
     inline static bool bruteForceForTest = false;
     inline static bool skipBakeForTest = false;
-    inline static bool disableFeedbackForTest = false;
 #endif
     explicit UVulkanRayTracingBackend(FRHIDevice& device);
     ~UVulkanRayTracingBackend() noexcept override;

@@ -47,6 +47,9 @@ public:
                      FRHIDevice& device, FRHICommandList& commands,
                      std::string* diagnostic = nullptr);
 #ifdef ENGINE_TEST_HOOKS
+    FRHITexture* TemporalRayForTesting(bool shadow, unsigned slot) const {
+        return historyValid_ ? (shadow ? shadowHistory_[slot] : giHistory_[slot]).get() : nullptr;
+    }
     FRHITexture* FilteredGIForTesting() const { return historyValid_ ? scratch_[2].get() : nullptr; }
 #endif
     void InjectNextFailureForTesting() { failNextReconstructionForTesting_ = true; }

@@ -69,6 +69,8 @@ void main()
     }
     vec4 history = texelFetch(uHistory, previous, 0);
     if (!finiteRaySample(history) || current.a < 0.0 || history.a < 0.0) return;
+    // Zero coverage marks a discarded GI sample. Start fresh on recovery.
+    if (history.a == 0.0 && current.a > 0.0) return;
     oColor = mix(history, current, uCurrentWeight);
 }
 )GLSL";

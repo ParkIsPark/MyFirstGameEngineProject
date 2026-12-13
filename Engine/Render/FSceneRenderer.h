@@ -26,6 +26,7 @@ class URasterLightingPass;
 class UHybridPresentationPass;
 class URayEffectsReconstruction;
 class FTemporalSequence;
+struct FRayHistoryView;
 class UWorld;
 struct FSceneViewOptions;
 
@@ -223,6 +224,8 @@ public:
     void InjectNextRayReconstructionFailureForTesting();
 #ifdef ENGINE_TEST_HOOKS
     FRHITexture* FilteredGIForTesting() const;
+    FRHITexture* TemporalRayForTesting(bool shadow) const;
+    inline static const FRayHistoryView* hitHistoryForTesting = nullptr;
 #endif
     void InjectNextIBLBakeFailureForTesting();
     FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }

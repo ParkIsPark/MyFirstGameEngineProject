@@ -8587,7 +8587,7 @@ static std::vector<glm::vec4> ReadRayTestTexture(FRHIDevice& device, FRHITexture
 // camera moves every lookup one pixel right, with a different failure per pixel.
 static void CheckRayRejection(FVulkanDevice& device)
 {
-    constexpr int width = 6;
+    constexpr int width = 10;
     const auto make = [&](ERHIPixelFormat format, const void* data) {
         FRHITextureDesc desc;
         desc.width=width; desc.height=1; desc.format=format;
@@ -8602,7 +8602,12 @@ static void CheckRayRejection(FVulkanDevice& device)
     for (int i=0; i<width; ++i) pos.emplace_back((i+.5f)*2.f/width-1.f,0.f,.5f,1.f);
     const auto f=ERHIPixelFormat::RGBA16F;
     auto positions=make(ERHIPixelFormat::RGBA32F,pos.data()), normals=make(f,norm.data());
+    blue[5].g=std::numeric_limits<float>::quiet_NaN();
+    red[7].r=std::numeric_limits<float>::infinity();
+    red[8].r=std::numeric_limits<float>::quiet_NaN();
+    ids[8].x=0;
     auto current=make(f,blue.data()), history=make(f,red.data()), identity=make(ERHIPixelFormat::RG32UI,ids.data());
+    ids[8].x=1;
     ids[2].x=2;                    // same depth and normal, different object
     norm[3]=V(1,0,0,0);            // same depth and ID, different normal
     std::vector<V> z(width,V(.5f));
@@ -8610,7 +8615,11 @@ static void CheckRayRejection(FVulkanDevice& device)
     auto prevID=make(ERHIPixelFormat::RG32UI,ids.data()), prevNormal=make(f,norm.data()), depth=make(f,z.data());
     // Two marked neighbours dominate the centre if negative alpha leaks.
     for (int i : {0,1,3,4}) red[i].a=-1;
+    red[7].r=red[8].r=1;
     auto shadow=make(f,red.data()), accum=make(f,nullptr), filtered=make(f,nullptr);
+    auto recovered=make(f,nullptr);
+    blue[5].g=0;
+    auto clean=make(f,blue.data());
     auto& map=*device.GlobalShaderMap();
     TShaderRef<FRayAccumulateShader> a(map);
     TShaderRef<FRayFilterShader> b(map);
@@ -8632,6 +8641,8 @@ static void CheckRayRejection(FVulkanDevice& device)
     p.uPositionCoverage=positions.get(); p.uShadingNormal=normals.get(); p.uIdentity=identity.get();
     p.uPrevDepth=depth.get(); p.uPrevNormal=prevNormal.get(); p.uPrevIdentity=prevID.get();
     draw(*accum,a,p);
+    p.uCurrent=clean.get(); p.uHistory=accum.get(); p.uReproject=0;
+    draw(*recovered,a,p);
     FRayFilterShader::FParameters q;
     q.uInput=shadow.get(); q.uDepth=depth.get(); q.uGeometricNormal=normals.get();
     q.uIdentity=identity.get(); q.uDirection={1,0}; q.uStep=1;
@@ -8639,8 +8650,13 @@ static void CheckRayRejection(FVulkanDevice& device)
     cmd.reset();
     device.PresentRendered(); device.WaitIdle();
     const auto samples=ReadRayTestTexture(device,accum.get());
+    const auto next=ReadRayTestTexture(device,recovered.get());
     for (int i=0;i<width;++i) {
         const float expected=(i==0 || i==4) ? .75f : 0.f;
+        if (i==5) {
+            if (samples[i]!=V(0) || next[i].b!=1.f) throw std::runtime_error("NaN history did not recover");
+            continue;
+        }
         if (samples[i].r!=expected || samples[i].b!=1.f-expected)
             throw std::runtime_error("history rejection at column "+std::to_string(i));
     }
@@ -8683,6 +8699,7 @@ static void CheckMovingMirror(FSceneRenderer& renderer, FSceneRenderFrame& frame
     frame.features.rayTracedReflections=frame.features.rayTracedTranslucency=true;
     frame.quality.features=frame.features;
     frame.quality.ambientStrength=1.f;
+    frame.quality.temporalFrames=16;
     for (int i=0;i<8;++i) render();
     auto before=read();
     const auto passes=renderer.Stats().reconstructionPasses;
@@ -8704,8 +8721,128 @@ static void CheckMovingMirror(FSceneRenderer& renderer, FSceneRenderFrame& frame
     std::printf("[Ray history] mirror strafe fresh match, vacated red pixels=%d\n",changed);
 }
 
+// A flat receiver at z=-6, a ray-only blocker and one stochastic shadow
+// sample give a binary raw mask. After two frames 2*history-old must also
+// be binary, but only when old comes from the right reprojected texel.
+template<class Render>
+static void CheckMovingShadow(FRHIDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame, Render render)
+{
+    const auto original=frame;
+    auto& scene=frame.scene;
+    scene.meshes={scene.meshes[0],scene.meshes[7]};
+    scene.visibleMeshIndices={0}; scene.meshes[1].rasterVisible=false;
+    scene.meshes[1].modelTransform[3]=glm::vec4(.1f,0,-4,1);
+    scene.pointLights={{{0,0,-2},glm::vec3(20)}};
+    frame.features.rayTracedGI=false;
+    frame.features.shadows=frame.features.rayTracedShadows=true;
+    frame.quality.features=frame.features;
+    frame.quality.shadowSoftness=.11f; frame.quality.shadowSamples=1;
+    render();
+    const auto first=ReadRayTestTexture(device,renderer.TemporalRayForTesting(true));
+    // Width 320, near .1 and half frustum .082 give .03075 world units/texel.
+    scene.camera.eye+=glm::vec3(.246f,.1845f,0);
+    render();
+    const auto second=ReadRayTestTexture(device,renderer.TemporalRayForTesting(true));
+    int mixed=0, valid=0, wrong=0, compared=0;
+    for (int y=70;y<170;++y) for (int x=100;x<220;++x) {
+        int i=y*320+x;
+        float v=second[i].r;
+        if (std::abs(v-.5f)<.01f) ++mixed;
+        const auto fits=[&](float previous) {
+            const float raw=2.f*v-previous;
+            return std::abs(raw)<.01f || std::abs(raw-1.f)<.01f;
+        };
+        valid+=fits(first[i-6*320+8].r);
+        wrong+=fits(first[i].r);
+        ++compared;
+    }
+    std::printf("[Ray history] shadow motion mixed=%d aligned=%d same-pixel=%d total=%d\n",
+                mixed,valid,wrong,compared);
+    if (mixed<100 || valid<compared-10 || valid<wrong+100)
+        throw std::runtime_error("shadow history did not follow receiver in X and Y");
+    frame=original;
+}
+
+// A single, matching history texel makes every hit sensitive to the tested
+// condition. Removing either clip rejection admits the bright control.
+template<class Render>
+static void CheckHitHistory(FRHIDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame, Render render)
+{
+    frame.scene.meshes.resize(2);
+    frame.scene.visibleMeshIndices={0,1};
+    frame.scene.pointLights.clear();
+    for (auto& m : frame.scene.meshes) {
+        m.modelTransform[0][0]=m.modelTransform[1][1]=10000.f;
+        m.normalTransform=glm::transpose(glm::inverse(glm::mat3(m.modelTransform)));
+    }
+    frame.scene.environment.horizon=frame.scene.environment.zenith=glm::vec3(.6f);
+    frame.quality.ambientStrength=1.f;
+    frame.quality.temporalFrames=1; // isolate hit reuse from temporal filtering
+    auto make=[&](ERHIPixelFormat format, const void* data) {
+        FRHITextureDesc desc;
+        desc.width=desc.height=1; desc.format=format; desc.initialData=data;
+        auto tex=device.CreateTexture(desc);
+        if (!tex) throw std::runtime_error("missing injected GI texture");
+        return tex;
+    };
+    const auto f=ERHIPixelFormat::RGBA32F;
+    glm::vec4 z(.5f), n(0,0,-1,0), bright(8,8,8,1);
+    glm::uvec2 id(2,2);
+    auto depth=make(f,&z), normal=make(f,&n), identity=make(ERHIPixelFormat::RG32UI,&id);
+    auto gi=make(f,&bright);
+    FRayHistoryView view{glm::mat4(0), depth.get(), normal.get(), identity.get(), gi.get()};
+    const bool vk=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
+    const auto sample=[&](FRayHistoryView history, bool reset=true) {
+        if (reset) ++frame.scene.worldHistoryId;
+        FSceneRenderer::hitHistoryForTesting=&history;
+        render();
+        FSceneRenderer::hitHistoryForTesting=nullptr;
+        return ReadRayTestTexture(device,renderer.FilteredGIForTesting());
+    };
+    const auto mean=[](const auto& values) {
+        double sum=0;
+        for (auto v:values) sum+=v.r;
+        return sum/values.size();
+    };
+    // The second wall lies behind the eye. Keep z/w and the mirrored
+    // projection valid so no other test can rescue a missing w rejection.
+    view.viewProj[2][3]=-1.f;
+    view.viewProj[2][2]=vk ? -.5f : 0.f;
+    const auto ibl=sample({});
+    const auto expectFallback=[&](const char* reason) {
+        if (sample(view)!=ibl) throw std::runtime_error(std::string("unexpected GI reuse: ")+reason);
+    };
+    expectFallback("behind eye");
+    view.viewProj[2]*=-1.f; // in front, all tests pass
+    const double control=mean(sample(view));
+    if (!(mean(ibl)>.01 && control>mean(ibl)*3.0))
+        throw std::runtime_error("GI rejection negative control did not reuse the matched texel");
+    view.viewProj[2][0]=1.5f;
+    expectFallback("off-screen right");
+    view.viewProj[2][0]=0;
+    view.viewProj[2][2]=2;
+    expectFallback("beyond far plane");
+    view.viewProj[2][2]=vk ? .5f : 0.f;
+    view.normal=nullptr;
+    expectFallback("missing normal texture");
+    view.normal=normal.get();
+    // Every pixel would import this single poisoned texel without the
+    // hit guard. Require exact IBL at every receiver and next-frame recovery.
+    for (float invalid : {std::numeric_limits<float>::quiet_NaN(),std::numeric_limits<float>::infinity()}) {
+        auto poison=bright;
+        poison.g=invalid;
+        auto bad=make(f,&poison);
+        view.filteredGI=bad.get();
+        expectFallback("non-finite hit");
+        view.filteredGI=gi.get();
+        if (std::abs(mean(sample(view,false))-control)>.001) throw std::runtime_error("GI did not recover in one frame");
+    }
+    std::printf("[Ray history] behind/off-screen IBL=%.6f matched control=%.6f NaN/Inf recovered\n",
+                mean(ibl),control);
+}
+
 template<class Render, class Read>
-static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame,
+static void CheckCornell(FRHIDevice& device, FSceneRenderer& renderer, FSceneRenderFrame& frame,
                          const std::filesystem::path& root, Render render, Read read)
 {
     const auto mean = [&] {
@@ -8725,29 +8862,61 @@ static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FScene
         if (renderer.Stats().temporalFrameIndex!=0) throw std::runtime_error("world switch retained GI");
     };
     // Matched camera, RNG sequence and 32-frame averaging. Only feedback differs.
-    UVulkanRayTracingBackend::disableFeedbackForTest=true;
+    const FRayHistoryView empty{};
+    FSceneRenderer::hitHistoryForTesting=&empty;
     restart();
     const auto fresh=read();
     for (int i=1;i<32;++i) render();
     const double single=mean();
     capture("single.png");
-    UVulkanRayTracingBackend::disableFeedbackForTest=false;
+    FSceneRenderer::hitHistoryForTesting=nullptr;
     restart();
     if (read()!=fresh) throw std::runtime_error("first frame after world switch differs");
-    for (int i=1;i<28;++i) render();
-    double multi=mean(), maxChange=0;
-    for (int i=28;i<32;++i) {
-        render();
-        const double next=mean();
-        maxChange=(std::max)(maxChange,std::abs(next-multi));
-        multi=next;
+    std::vector<glm::vec4> last;
+    double initialMean=0, earlyMean=0, lateMean=0, multi=0, maxChange=0, earlyVariance=0, lateVariance=0;
+    for (int i=0;i<32;++i) {
+        if (i) render();
+        if (i<=3 || i==8 || i>=27) {
+            const double next=mean();
+            if (!i) initialMean=next;
+            if (i==8) earlyMean=next;
+            if (i==27) lateMean=next;
+            if (i>=28) maxChange=(std::max)(maxChange,std::abs(next-multi));
+            multi=next;
+            const auto now=ReadRayTestTexture(device,renderer.TemporalRayForTesting(false));
+            if ((i>0 && i<=3) || i>=28) {
+                double diff=0;
+                for (size_t j=0;j<now.size();++j) {
+                    auto d=glm::vec3(now[j]-last[j]);
+                    diff+=glm::dot(d,d);
+                }
+                (i<=3 ? earlyVariance : lateVariance)+=diff/now.size();
+            }
+            last=now;
+        }
     }
     capture("multi.png");
-    std::printf("[Cornell] single=%.7f multi=%.7f last4_max_relative_delta=%.7f\n",
-                single,multi,maxChange/multi);
-    if (!(single>0 && multi>1.05*single && maxChange<.015*multi))
-        throw std::runtime_error("Cornell GI did not brighten and converge");
-    for (int i=0;i<6;++i) {
+    const double earlySlope=(earlyMean-initialMean)/8, lateSlope=(multi-lateMean)/4;
+    std::printf("[Cornell] single=%.7f multi=%.7f last4_max_relative_delta=%.7f slopes=%.7f/%.7f pixel_deltas=%.7f/%.7f\n",
+                single,multi,maxChange/multi,earlySlope,lateSlope,earlyVariance/3,lateVariance/4);
+    if (!(single>0 && multi>1.05*single && maxChange<.015*multi &&
+          std::abs(lateSlope)<.5*earlySlope && lateVariance/4<.15*earlyVariance/3))
+        throw std::runtime_error("Cornell GI did not brighten, converge and reduce per-pixel noise");
+    frame.scene.camera.eye+=glm::vec3(.246f,.1845f,0);
+    render();
+    const auto moved=ReadRayTestTexture(device,renderer.TemporalRayForTesting(false));
+    double aligned=0, unaligned=0;
+    // Exposed back wall. In top-down readback the previous sample is
+    // eight columns right and six rows up on both backends.
+    for (int y=69;y<92;++y) for (int x=88;x<220;++x) {
+        int i=y*320+x;
+        aligned+=glm::length(glm::vec3(moved[i]-last[i-6*320+8]));
+        unaligned+=glm::length(glm::vec3(moved[i]-last[i]));
+    }
+    std::printf("[Cornell] GI motion aligned=%.5f same-pixel=%.5f\n",aligned,unaligned);
+    if (!(aligned<.65*unaligned && renderer.Stats().temporalFrameIndex==32))
+        throw std::runtime_error("moving GI failed the shifted-history control");
+    for (int i=1;i<6;++i) {
         frame.scene.camera.eye.x+=.07f;
         render();
         if (renderer.Stats().temporalFrameIndex!=unsigned(32+i))
@@ -8773,25 +8942,12 @@ static void CheckCornell(FVulkanDevice& device, FSceneRenderer& renderer, FScene
     if (renderer.Stats().temporalFrameIndex!=0 || read()!=fresh)
         throw std::runtime_error("resize back differed from fresh GI");
 
-    // Two wide parallel walls. Every hemisphere ray from the visible wall
-    // strikes the wall behind the camera. Only the IBL term can light it.
-    frame.scene.meshes.resize(2); frame.scene.visibleMeshIndices={0,1};
-    frame.scene.pointLights.clear();
-    for (auto& m : frame.scene.meshes) {
-        m.modelTransform[0][0]=m.modelTransform[1][1]=10000.f;
-        m.normalTransform=glm::transpose(glm::inverse(glm::mat3(m.modelTransform)));
+    CheckMovingShadow(device,renderer,frame,render);
+    CheckHitHistory(device,renderer,frame,render);
+    if (auto* vk=dynamic_cast<FVulkanDevice*>(&device)) {
+        CheckRayRejection(*vk);
+        CheckMovingMirror(renderer,frame,root,render,read);
     }
-    frame.scene.environment.horizon=frame.scene.environment.zenith=glm::vec3(.6f);
-    frame.quality.ambientStrength=1.f;
-    restart(); render();
-    const double fallback=mean();
-    frame.quality.ambientStrength=0.f;
-    restart(); render();
-    const double dark=mean();
-    std::printf("[Cornell] offscreen_ibl=%.7f no_ambient=%.7f\n",fallback,dark);
-    if (!(fallback>.01 && dark<.001)) throw std::runtime_error("off-screen IBL fallback failed");
-    CheckRayRejection(device);
-    CheckMovingMirror(renderer,frame,root,render,read);
     std::puts("[Cornell] PASS convergence, camera, cut, resize, world, off-screen IBL");
 }
 
@@ -8906,8 +9062,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         }
         if (normalMap || ormMap || greenUpPlane) normalFixture.MarkRuntimeDirty();
         if (cornell) {
-            if (!app.VulkanDevice()) throw std::runtime_error("Cornell test requires Vulkan");
-            scene.shadingModel = ERenderShadingModel::Pbr;
+            scene.shadingModel = app.VulkanDevice() ? ERenderShadingModel::Pbr : ERenderShadingModel::Phong;
             scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
             scene.pointLights = {{{0,1.65f,-3}, glm::vec3(5)}};
             scene.camera.left = -.082f; scene.camera.rightPlane = .082f;
@@ -9174,7 +9329,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         }
         quality.shadowSamples=config=="stochastic" ? 4 : 1; quality.temporalFrames=config=="stochastic" ? frames : 1;
         if (cornell) {
-            quality.shadingModel = 3;
+            quality.shadingModel = static_cast<int>(scene.shadingModel);
             quality.features.shadows = quality.features.rayTracedShadows = false;
             quality.features.rayTracedReflections = quality.features.rayTracedTranslucency = false;
             quality.features.rayTracedGI = true;
@@ -9271,7 +9426,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 pixels = read();
-                if (cornell) CheckCornell(*app.VulkanDevice(),renderer,frame,std::filesystem::u8path(output),render,read);
+                if (cornell) CheckCornell(*device,renderer,frame,std::filesystem::u8path(output),render,read);
                 if (config == "glass-clear" && app.VulkanDevice()) CheckGlassOpacity(frame, render, read, pixels);
                 if (alpha) {
                     if (!stats.shadowDrawCalls) throw std::runtime_error("missing translucent shadow maps");

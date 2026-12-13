@@ -975,6 +975,10 @@ private:
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
         rayInputs.contextGeneration = frame.generation;
         rayInputs.previous = temporal.previous;
+#ifdef ENGINE_TEST_HOOKS
+        if (FSceneRenderer::hitHistoryForTesting)
+            rayInputs.previous = *FSceneRenderer::hitHistoryForTesting;
+#endif
         rayInputs.opticsFrameIndex = temporal.opticsFrameIndex;
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
@@ -1150,6 +1154,11 @@ FSceneRenderer::~FSceneRenderer()
 }
 
 #ifdef ENGINE_TEST_HOOKS
+FRHITexture* FSceneRenderer::TemporalRayForTesting(bool shadow) const
+{
+    return rayEffectsReconstruction_->TemporalRayForTesting(shadow, stats_.temporalFrameIndex & 1u);
+}
+
 FRHITexture* FSceneRenderer::FilteredGIForTesting() const
 {
     return rayEffectsReconstruction_->FilteredGIForTesting();

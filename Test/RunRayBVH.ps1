@@ -9,10 +9,10 @@ $rayHashes = @{
     'NVIDIA-reflection' = 'BFBA60ED416C2078F9A8D7F96500C186076A50533DE72AB056EDD7A903585B27'
     'AMD-shadow'        = '4A5E34BC74B3E406F2D68DC09C458FAD92FF0B38C70247009D1315A5D588A6B4'
     'AMD-reflection'    = 'DE21041661E7E5483253C365CCA3DB2522A162D604D2F5395D60846B5ED56640'
-    'NVIDIA-gi-0'       = '3A053085A23A6AE180EF5655C99B75FFCD61484D38C89C37EC0965EB5ACBF287'
-    'NVIDIA-gi-1'       = '01CA0DEAAB1B03EAEC7DF16923DCABCEA01C2656E4A4E3A109FD1C661FA7FB2A'
-    'AMD-gi-0'          = '12653E05E1803EA6E4534AC563CCDA3BC9C5E021E6CC00CA3FDCB174EE165B64'
-    'AMD-gi-1'          = 'B3D426F0565CB8DA253A1D0432DDD3738C50B3CDD02A95A4A638D51622E0A4F9'
+    'NVIDIA-gi-0'       = '6E9FD8B6EC91DF88D8850C7AB4E4397E39072C619693BADB8246DC4AFD10D457'
+    'NVIDIA-gi-1'       = '859B216EB530B4912492903E740E26C1AB8BC1FD3A949229C60F46725E88A5A6'
+    'AMD-gi-0'          = '6761187206D7EE82E95C0EBA19BA5480778545F22AF15CDE0BE3F0074842553A'
+    'AMD-gi-1'          = 'D3F10357D52B869FC6AB1CFE074192C6450DA8A9BAD1C2E9362C4D8161201F05'
 }
 function Capture-BVH($gpu, $name, $options) {
     $dst="$dir/t2-$gpu-$name"
@@ -27,7 +27,8 @@ function Capture-BVH($gpu, $name, $options) {
     if ($code -or $log -notmatch 'validation layer enabled' -or $log -notmatch '\[Ray capture\] PASS validation=0\b' -or $log -notmatch "device=.*$gpu") {
         throw "BVH capture failed ($code) at $dst/run.log"
     }
-    if ($name -eq 'cornell' -and ($log -notmatch '\[Cornell\] PASS' -or $log -notmatch '\[Ray history\] PASS')) {
+    if ($name -eq 'cornell' -and ($log -notmatch '\[Cornell\] PASS' -or $log -notmatch '\[Ray history\] PASS' -or
+        $log -notmatch 'shadow motion mixed=' -or $log -notmatch 'NaN/Inf recovered' -or $log -notmatch 'mirror strafe fresh match')) {
         throw "GI history checks missing: $dst/run.log"
     }
     Write-Host "$gpu $name" (($log -split "`n" | Where-Object {$_ -match '^\[(Cornell|Ray (history|BVH|timing|shadow|relief|contact)|Tessellation crease)\]'}) -join ' ')
@@ -41,6 +42,22 @@ try {
     $env:VK_LAYER_PATH=(Resolve-Path Tools/VulkanLayers32/bin).Path
     $env:VK_ADD_LAYER_PATH=$env:VK_LAYER_PATH
     $env:VK_LAYER_VALIDATE_SYNC='1'
+    if (!$ReferencesOnly) {
+        $glDir = "$dir/p7-gl43"
+        New-Item -Type Directory -Force -Path $glDir | Out-Null
+        $saved=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            & .\bin\Test.exe --rhi=gl --ray-scene-capture --config=cornell "--output-dir=$glDir" *> "$glDir/run.log"
+            $code=$LASTEXITCODE
+        } finally { $ErrorActionPreference=$saved }
+        $glLog=Get-Content "$glDir/run.log" -Raw
+        if ($code -or $glLog -notmatch '\[Cornell\] PASS' -or $glLog -notmatch 'shadow motion mixed=' -or
+            $glLog -notmatch 'NaN/Inf recovered' -or $glLog -notmatch '\[Ray capture\] PASS') {
+            throw "OpenGL compute GI checks failed: $glDir/run.log"
+        }
+        Write-Host 'GL 4.3 GI feedback and shadow reprojection PASS'
+    }
     foreach ($gpu in $Devices) {
         foreach ($effect in 'shadow','reflection') {
             $hash = Capture-BVH $gpu $effect @('--config=deterministic','--shadow-softness=0',"--effect=$effect")
