@@ -17,6 +17,7 @@ FOpenGLCommandList::FOpenGLCommandList(std::uint64_t generation, std::shared_ptr
 FOpenGLCommandList::~FOpenGLCommandList()
 {
     if (generation_ && generation_ == ActiveRenderTargetContextGeneration()) {
+        EndRenderPass();
         if (vao_) glDeleteVertexArrays(1, &vao_);
     }
 }
@@ -58,7 +59,15 @@ void FOpenGLCommandList::BeginRenderPass(const FRHIRenderPassDesc& pass)
     }
     if (pass.depth.texture && pass.depth.load==ERHILoadOp::Clear) { glDepthMask(GL_TRUE); glClearBufferfv(GL_DEPTH,0,&pass.depth.clearDepth); }
 }
-void FOpenGLCommandList::EndRenderPass() {}
+void FOpenGLCommandList::EndRenderPass() {
+    if (!arrayBound_) return;
+    if (previousSlot_ && previousSize_ > 0)
+        glBindBufferRange(GL_UNIFORM_BUFFER,0,previousSlot_,static_cast<GLintptr>(previousStart_),static_cast<GLsizeiptr>(previousSize_));
+    else
+        glBindBufferBase(GL_UNIFORM_BUFFER,0,previousSlot_);
+    glBindBuffer(GL_UNIFORM_BUFFER,previousUniform_);
+    arrayBound_ = false;
+}
 void FOpenGLCommandList::SetCullMode(ERHICullMode mode) {
     if (mode == ERHICullMode::Back) { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
     else glDisable(GL_CULL_FACE);
@@ -66,6 +75,7 @@ void FOpenGLCommandList::SetCullMode(ERHICullMode mode) {
 void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
 {
     auto* p=dynamic_cast<FOpenGLPipeline*>(&pipeline); if (!p || p->generation!=generation_) { error_="invalid pipeline"; return; }
+    arrayBuffer_ = p->arrayBuffer;
     const auto& d=p->desc; glUseProgram(p->program);
     if(d.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     glDepthFunc(d.depthCompare==ERHIDepthCompare::Equal ? GL_EQUAL : d.depthCompare==ERHIDepthCompare::Always ? GL_ALWAYS : GL_LESS);
@@ -116,7 +126,30 @@ void FOpenGLCommandList::SetUniform(int l,const glm::vec3& v) { glUniform3fv(l,1
 void FOpenGLCommandList::SetUniform(int l,const glm::vec4& v) { glUniform4fv(l,1,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniform(int l,const glm::mat3& v) { glUniformMatrix3fv(l,1,GL_FALSE,glm::value_ptr(v)); }
 void FOpenGLCommandList::SetUniform(int l,const glm::mat4& v) { glUniformMatrix4fv(l,1,GL_FALSE,glm::value_ptr(v)); }
-void FOpenGLCommandList::SetUniformArray(int l,const glm::vec3* v,std::uint32_t n) { if (n && v) { std::vector<float> packed; packed.reserve(n*3); for(std::uint32_t i=0;i<n;++i) { packed.push_back(v[i].x); packed.push_back(v[i].y); packed.push_back(v[i].z); } glUniform3fv(l,n,packed.data()); } }
+void FOpenGLCommandList::SetUniformArray(int l,const glm::vec3* v,std::uint32_t n) {
+    if (!n || !v) return;
+    if (l != FOpenGLPipeline::BlockArrayLocation) {
+        static_assert(sizeof(glm::vec3) == 3*sizeof(float), "GL uniform arrays require packed vec3");
+        glUniform3fv(l,n,glm::value_ptr(*v));
+        return;
+    }
+    if (!arrayBuffer_) { error_ = "missing GL uniform array buffer"; return; }
+    if (!arrayBound_) {
+        glGetIntegerv(GL_UNIFORM_BUFFER_BINDING,&previousUniform_);
+        glGetIntegeri_v(GL_UNIFORM_BUFFER_BINDING,0,&previousSlot_);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_START,0,&previousStart_);
+        glGetInteger64i_v(GL_UNIFORM_BUFFER_SIZE,0,&previousSize_);
+        arrayBound_ = true;
+    }
+    glBindBufferBase(GL_UNIFORM_BUFFER,0,arrayBuffer_);
+    auto* dst = static_cast<float*>(glMapBufferRange(GL_UNIFORM_BUFFER,0,n*16,
+        GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT));
+    if (!dst) { error_ = "GL uniform array map failed"; return; }
+    for (std::uint32_t i=0; i<n; ++i) {
+        dst[4*i]=v[i].x; dst[4*i+1]=v[i].y; dst[4*i+2]=v[i].z; dst[4*i+3]=0.f;
+    }
+    if (!glUnmapBuffer(GL_UNIFORM_BUFFER)) error_ = "GL uniform array upload failed";
+}
 void FOpenGLCommandList::DrawIndexed(std::uint32_t n,std::uint32_t first) { glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t))); }
 void FOpenGLCommandList::DrawIndexedInstanced(std::uint32_t n,std::uint32_t first,std::uint32_t instances) { glDrawElementsInstanced(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t)),instances); }
 void FOpenGLCommandList::Draw(std::uint32_t n) { glBindVertexArray(vao_); glDrawArrays(GL_TRIANGLES,0,n); }

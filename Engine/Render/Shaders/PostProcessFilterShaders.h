@@ -8,7 +8,7 @@ inline const char* Fragment(bool tonemap) {
 #define KERNEL (BIT0 + 2 * BIT1 + 4 * BIT2)
 uniform ivec2 uSplit;
 #if LONG_LIST
-uniform vec3 uPoints[768];
+layout(std140) uniform PointList { vec3 uPoints[768]; };
 #else
 uniform vec3 uPoints[6];
 #endif

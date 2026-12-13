@@ -37,6 +37,10 @@ private:
     std::uint64_t generation_;
     std::shared_ptr<FOpenGLFramebufferCache> framebufferCache_;
     unsigned vao_ = 0;
+    unsigned arrayBuffer_ = 0;
+    bool arrayBound_ = false;
+    int previousUniform_ = 0, previousSlot_ = 0;
+    std::int64_t previousStart_ = 0, previousSize_ = 0;
     std::vector<unsigned> instanceAttributes_;
     std::string error_;
 };

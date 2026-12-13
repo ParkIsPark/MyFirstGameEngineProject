@@ -13,6 +13,9 @@ public:
     unsigned NativeHandle() const override { return program; }
     std::shared_ptr<unsigned> owner;
     unsigned program;
+    // A single std140 vec3 array, bound at UBO slot zero on demand.
+    static constexpr int BlockArrayLocation = -2;
+    unsigned arrayBuffer = 0;
     std::uint64_t generation;
     FRHIGraphicsPipelineDesc desc;
     std::string vertex, geometry, fragment;

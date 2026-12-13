@@ -126,7 +126,9 @@ unsigned FOpenGLFramebufferCache::Acquire(const FRHIRenderPassDesc& pass) {
 FOpenGLPipeline::FOpenGLPipeline(std::shared_ptr<unsigned> p, std::uint64_t g, const FRHIGraphicsPipelineDesc& d)
     : owner(std::move(p)), program(*owner), generation(g), desc(d), vertex(d.vertexSource ? d.vertexSource : ""), geometry(d.geometrySource ? d.geometrySource : ""), fragment(d.fragmentSource ? d.fragmentSource : "")
 { desc.vertexSource = vertex.c_str(); desc.geometrySource = d.geometrySource ? geometry.c_str() : nullptr; desc.fragmentSource = d.fragmentSource ? fragment.c_str() : nullptr; }
-FOpenGLPipeline::~FOpenGLPipeline() = default;
+FOpenGLPipeline::~FOpenGLPipeline() {
+    if (arrayBuffer && Current(generation)) glDeleteBuffers(1, &arrayBuffer);
+}
 int FOpenGLPipeline::UniformLocation(const char* name) const { return glGetUniformLocation(program, name); }
 struct FOpenGLDevice::FPipelineEntry { std::unique_ptr<FOpenGLPipeline> pipeline; };
 FOpenGLDevice::FOpenGLDevice(std::uint64_t generation) : framebufferCache_(std::make_shared<FOpenGLFramebufferCache>(generation)), generation_(generation) {}
@@ -253,11 +255,28 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
     glGetProgramiv(pipeline->program,GL_ACTIVE_UNIFORM_MAX_LENGTH,&maxLength);
     std::vector<char> name(static_cast<std::size_t>(std::max(maxLength,1)));
     unsigned nextUnit=0;
+    GLint arrayBlock = -1, arrayBytes = 0;
     for (GLint i=0;i<count;++i) {
         GLsizei length=0; GLint size=0; GLenum type=0;
         glGetActiveUniform(pipeline->program,static_cast<GLuint>(i),maxLength,&length,&size,&type,name.data());
         std::string uniform(name.data(),static_cast<std::size_t>(length));
-        const GLint location=glGetUniformLocation(pipeline->program,uniform.c_str());
+        GLint location=glGetUniformLocation(pipeline->program,uniform.c_str());
+        if (location < 0) {
+            const GLuint index = static_cast<GLuint>(i);
+            GLint block = -1, offset = 0, stride = 0;
+            glGetActiveUniformsiv(pipeline->program,1,&index,GL_UNIFORM_BLOCK_INDEX,&block);
+            if (block >= 0) {
+                glGetActiveUniformsiv(pipeline->program,1,&index,GL_UNIFORM_OFFSET,&offset);
+                glGetActiveUniformsiv(pipeline->program,1,&index,GL_UNIFORM_ARRAY_STRIDE,&stride);
+                glGetActiveUniformBlockiv(pipeline->program,block,GL_UNIFORM_BLOCK_DATA_SIZE,&arrayBytes);
+                if (arrayBlock >= 0 || type != GL_FLOAT_VEC3 || offset || stride != 16 || arrayBytes != size*16) {
+                    diagnostic = "unsupported GL uniform block layout: " + uniform;
+                    return false;
+                }
+                arrayBlock = block;
+                location = FOpenGLPipeline::BlockArrayLocation;
+            }
+        }
         if (uniform.size()>=3 && uniform.compare(uniform.size()-3,3,"[0]")==0) uniform.resize(uniform.size()-3);
         bool sampler=type==GL_SAMPLER_2D || type==GL_UNSIGNED_INT_SAMPLER_2D || type==GL_INT_SAMPLER_2D || type==GL_SAMPLER_CUBE;
         active.push_back({uniform,type,size,location,sampler ? nextUnit++ : 0});
@@ -292,6 +311,21 @@ bool FOpenGLDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& generic, co
     }
     for (const auto& a:active) if (std::none_of(fields.begin(),fields.end(),[&](const FShaderParameterField& f){return a.name==f.name;})) errors+="missing in parameter struct: "+a.name+"; ";
     if (!errors.empty()) { layout.bindings.clear(); diagnostic=errors+warnings; return false; }
+    if (arrayBlock >= 0) {
+        glUniformBlockBinding(pipeline->program,arrayBlock,0);
+        if (!pipeline->arrayBuffer) {
+            GLint previous = 0;
+            glGetIntegerv(GL_UNIFORM_BUFFER_BINDING,&previous);
+            glGenBuffers(1,&pipeline->arrayBuffer);
+            glBindBuffer(GL_UNIFORM_BUFFER,pipeline->arrayBuffer);
+            glBufferData(GL_UNIFORM_BUFFER,arrayBytes,nullptr,GL_STREAM_DRAW);
+            glBindBuffer(GL_UNIFORM_BUFFER,previous);
+            if (!pipeline->arrayBuffer || !DrainGLErrors()) {
+                diagnostic = "GL uniform block allocation failed";
+                return false;
+            }
+        }
+    }
     GLint prior=0; glGetIntegerv(GL_CURRENT_PROGRAM,&prior); glUseProgram(pipeline->program);
     for(const auto& a:active) if(a.type==GL_SAMPLER_2D || a.type==GL_UNSIGNED_INT_SAMPLER_2D || a.type==GL_INT_SAMPLER_2D || a.type==GL_SAMPLER_CUBE) glUniform1i(a.location,static_cast<GLint>(a.unit));
     glUseProgram(static_cast<GLuint>(prior)); diagnostic=warnings; return true;
