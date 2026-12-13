@@ -22,6 +22,7 @@
 #include "UMesh.h"
 #include "UMeshComponent.h"
 #include "ULandscapeComponent.h"
+#include "URay.h"
 #include "EditorEngine.h"
 #include "RenderingThread.h"
 #include "../Engine/Mesh/MaterialShading.h"
@@ -576,12 +577,33 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     auto* terrainActor=new AActor; auto* terrain=new ULandscapeComponent; terrainActor->SetMesh(terrain);
     terrainActor->SetActorLocation({-3.5f,0.f,-3.5f}); world.Spawn(terrainActor);
     camera.eye={0,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60.f,float(width)/height);
-    for(int step=0;step<2;++step) {
-        if(step) terrain->SetHeight(3,3,4.f);
-        auto pick=std::make_shared<FViewportPickRequest>(); pick->x=32.5f/width; pick->y=24.5f/height; pick->worldId=world.RenderHistoryId;
-        frame(pick,true); assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==reinterpret_cast<std::uintptr_t>(terrainActor));
+    auto rayAt=[&](int x,int top) {
+        const float sx=camera.l+(camera.r-camera.l)*(x+.5f)/width;
+        const float sy=camera.b+(camera.t-camera.b)*(height-1-top+.5f)/height;
+        return URay(camera.eye,glm::normalize(-camera.d*camera.w+sx*camera.u+sy*camera.v));
+    };
+    std::vector<unsigned char> flat(width*height), raised(width*height);
+    auto hitMap=[&](std::vector<unsigned char>& map) {
+        terrain->mesh->BuildBVH();
+        for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
+            float t,u,v; int tri; map[y*width+x]=terrain->intersect(rayAt(x,y),t,tri,u,v) ? 1 : 0;
+        }
+    };
+    hitMap(flat); terrain->SetHeight(3,3,12.f); hitMap(raised);
+    int targetX=-1,targetY=-1;
+    for(int y=1;y<height-1 && targetX<0;++y) for(int x=1;x<width-1 && targetX<0;++x) {
+        bool stable=true; for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx)
+            stable &= !flat[(y+dy)*width+x+dx] && raised[(y+dy)*width+x+dx];
+        if(stable) { targetX=x; targetY=y; }
     }
-    std::cout << (vk ? "Vulkan" : "GL") << " landscape identity before and after edit: PASS\n";
+    assert(targetX>=0); terrain->SetHeight(3,3,0.f);
+    for(int step=0;step<2;++step) {
+        if(step) terrain->SetHeight(3,3,12.f);
+        auto pick=std::make_shared<FViewportPickRequest>(); pick->x=(targetX+.5f)/width; pick->y=(targetY+.5f)/height; pick->worldId=world.RenderHistoryId;
+        frame(pick,true); const auto expected=step ? reinterpret_cast<std::uintptr_t>(terrainActor) : std::uintptr_t(0);
+        assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==expected);
+    }
+    std::cout << (vk ? "Vulkan" : "GL") << " landscape silhouette identity after edit: PASS\n";
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
