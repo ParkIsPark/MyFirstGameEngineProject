@@ -16,6 +16,7 @@ class FScene;
 class AActor;
 class UActorComponent;
 class UScriptSubsystem;
+struct FPostProcessVolumeProperties;
 struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; };
 struct FTickParallelStats {
     double physicsStepMs = 0, duringPhysicsGameThreadMs = 0, physicsOverlapMs = 0;
@@ -73,6 +74,10 @@ public:
     bool IsPaused() const { return paused_; }
     float TimeDilation = 1.f;
     FPostProcessSettings PostProcessSettings;
+    FPostProcessSettings ResolvePostProcessSettings(const glm::vec3& eye, float projectExposure) const;
+    const std::vector<FPostProcessVolumeProperties*>& PostProcessVolumes() const { return postProcessVolumes_; }
+    void RegisterPostProcessVolume(FPostProcessVolumeProperties* volume);
+    void UnregisterPostProcessVolume(FPostProcessVolumeProperties* volume);
     template<class T> T* GetSubsystem() const {
         for (const auto& subsystem : subsystems_) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
         return nullptr;
@@ -112,6 +117,7 @@ private:
     FTickParallelStats tickParallelStats_;
     FTickTaskManager tickTaskManager_;
     FTimerManager timerManager_;
+    std::vector<FPostProcessVolumeProperties*> postProcessVolumes_;
     std::vector<AActor*> deferredDestroy_;
     AActor* deletingActor_ = nullptr;
     std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;

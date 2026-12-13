@@ -17,6 +17,7 @@
 class UMesh;
 class AActor;
 class ALight;
+struct FPostProcessVolumeProperties;
 
 // ---------------------------------------------------------------------------
 // EditorEngine (page 7) — an Engine variant that overlays a Dear ImGui editor
@@ -95,6 +96,7 @@ private:
     void DrawActorTransformDetails(AActor& actor);
     void DrawMeshDetails(UMeshComponent& mc);
     void DrawCollisionDetails(UShapeComponent& phys);
+    void DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& volume);
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
     void DrawAddComponentDetails(AActor& actor);

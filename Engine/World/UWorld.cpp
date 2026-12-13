@@ -1,5 +1,6 @@
 #include "UWorld.h"
 #include "AActor.h"
+#include "APostProcessVolume.h"
 #include "../Physics/UPrimitiveComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "../Render/FScene.h"
@@ -140,14 +141,33 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
     scripts_ = subsystem;
 }
 
+void UWorld::RegisterPostProcessVolume(FPostProcessVolumeProperties* volume)
+{
+    if (volume && std::find(postProcessVolumes_.begin(), postProcessVolumes_.end(), volume) == postProcessVolumes_.end())
+        postProcessVolumes_.push_back(volume);
+}
+
+void UWorld::UnregisterPostProcessVolume(FPostProcessVolumeProperties* volume)
+{
+    auto it = std::find(postProcessVolumes_.begin(), postProcessVolumes_.end(), volume);
+    if (it != postProcessVolumes_.end()) postProcessVolumes_.erase(it);
+}
+
 void UWorld::Spawn(AActor* a)
 {
     RequireMutationAllowed();
     if (a && (a == deletingActor_ || std::find(deferredDestroy_.begin(), deferredDestroy_.end(), a) != deferredDestroy_.end()))
         throw std::logic_error("Cannot spawn an actor pending destruction");
     if (!a || std::find(scene_.Actors.begin(), scene_.Actors.end(), a) != scene_.Actors.end()) return;
+    size_t volumeCount = dynamic_cast<APostProcessVolume*>(a) ? 1 : 0;
+    for (const auto& component : a->Components())
+        if (dynamic_cast<UPostProcessComponent*>(component.get())) ++volumeCount;
+    postProcessVolumes_.reserve(postProcessVolumes_.size() + volumeCount);
     scene_.Actors.push_back(a);
     a->world_ = this;
+    if (auto* volume = dynamic_cast<APostProcessVolume*>(a)) RegisterPostProcessVolume(volume);
+    for (const auto& component : a->Components())
+        if (auto* volume = dynamic_cast<UPostProcessComponent*>(component.get())) RegisterPostProcessVolume(volume);
     if (renderScene_) for (const auto& component : a->Components())
         if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) {
             renderScene_->AddPrimitive(primitive);
@@ -168,6 +188,9 @@ bool UWorld::Destroy(AActor* actor)
     if (playing_) { DispatchScope scope(dispatching_); EndActor(actor); }
     if (renderScene_) for (const auto& component : actor->Components())
         if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) renderScene_->RemovePrimitive(primitive);
+    if (auto* volume = dynamic_cast<APostProcessVolume*>(actor)) UnregisterPostProcessVolume(volume);
+    for (const auto& component : actor->Components())
+        if (auto* volume = dynamic_cast<UPostProcessComponent*>(component.get())) UnregisterPostProcessVolume(volume);
     scene_.Actors.erase(found);
     actor->world_ = nullptr;
     if (!ticking_) delete actor;

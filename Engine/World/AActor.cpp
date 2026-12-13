@@ -1,4 +1,5 @@
 #include "AActor.h"
+#include "APostProcessVolume.h"
 #include "../Physics/UShapeComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "../Light/ALight.h"
@@ -123,6 +124,14 @@ void AActor::AdoptComponent(UActorComponent* component)
     components_.emplace_back();
     components_.back().reset(component);
     component->owner_ = this;
+    try {
+        if (world_) if (auto* volume = dynamic_cast<UPostProcessComponent*>(component)) world_->RegisterPostProcessVolume(volume);
+    } catch (...) {
+        component->owner_ = nullptr;
+        components_.back().release();
+        components_.pop_back();
+        throw;
+    }
     if (world_ && world_->GetRenderScene())
         if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component)) {
             world_->GetRenderScene()->AddPrimitive(primitive);
@@ -137,6 +146,7 @@ void AActor::RemoveOwnedComponent(UActorComponent* component)
     auto it = std::find_if(components_.begin(), components_.end(),
         [component](const auto& owned) { return owned.get() == component; });
     if (it == components_.end()) return;
+    if (world_) if (auto* volume = dynamic_cast<UPostProcessComponent*>(component)) world_->UnregisterPostProcessVolume(volume);
     if (auto* scene = dynamic_cast<USceneComponent*>(component)) scene->Detach();
     components_.erase(it);
 }

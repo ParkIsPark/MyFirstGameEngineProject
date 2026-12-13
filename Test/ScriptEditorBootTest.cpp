@@ -16,6 +16,7 @@
 #include "PointLightComponent.h"
 #include "UMeshComponent.h"
 #include "UBoxComponent.h"
+#include "APostProcessVolume.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -44,6 +45,33 @@ struct FEditorDeletionTestAccess {
         check(editor.editorWorld_->GetScene().renderOverrides.rayTracing==true, "Undo restores world render override");
         editor.Redo();
         check(editor.editorWorld_->GetScene().renderOverrides.rayTracing==false, "Redo restores world render override");
+    }
+    template<class Check> static void CheckPostProcessHistory(Check check) {
+        EditorEngine editor; editor.editorWorld_ = new UWorld;
+        auto* volume = new APostProcessVolume(); volume->name = "Volume";
+        volume->Settings.bOverride_Saturation = true; volume->Settings.Saturation = .25f;
+        volume->Settings.bOverride_Filters = true;
+        volume->Settings.Filters.push_back({EPostProcessFilter::Grayscale, EPostProcessLocation::AfterTonemap, .7f, 0.f});
+        editor.editorWorld_->Spawn(volume);
+        auto* actor = new AActor(); actor->name = "Component";
+        auto* box = new UBoxComponent(); actor->SetPhysics(box);
+        auto& component = actor->AddComponent<UPostProcessComponent>(); component.AttachTo(box);
+        component.Settings.bOverride_Contrast = true; component.Settings.Contrast = 1.5f;
+        editor.editorWorld_->Spawn(actor); editor.RebuildActorNames();
+        std::unique_ptr<UWorld> pie(editor.CopyWorld(*editor.editorWorld_, true));
+        auto* pv = dynamic_cast<APostProcessVolume*>(pie->GetScene().Actors[0]);
+        auto* pc = pie->GetScene().Actors[1]->FindComponent<UPostProcessComponent>();
+        check(pv && pv->Settings.Saturation == .25f && pv->Settings.Filters.size() == 1 &&
+              pc && pc->Settings.Contrast == 1.5f && pc->attachParent == pie->GetScene().Actors[1]->physics,
+              "PIE copy preserves volume and component settings and attachment");
+        editor.PushUndo(); volume->Settings.Saturation = 0.f;
+        editor.Undo();
+        pv = dynamic_cast<APostProcessVolume*>(editor.editorWorld_->GetScene().Actors[0]);
+        check(pv && pv->Settings.Saturation == .25f && pv->Settings.Filters.size() == 1,
+              "Undo restores volume settings and filters");
+        editor.Redo();
+        pv = dynamic_cast<APostProcessVolume*>(editor.editorWorld_->GetScene().Actors[0]);
+        check(pv && pv->Settings.Saturation == 0.f, "Redo restores volume edit");
     }
     template<class Check> static void CheckParentDeletion(Check check) {
         EditorEngine editor;
@@ -114,6 +142,7 @@ int main() {
     FWorldSerializer::SaveToFile(source, (root / "Content/Startup.world").string().c_str());
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
+    FEditorDeletionTestAccess::CheckPostProcessHistory(check);
     FEditorDeletionTestAccess::CheckParentDeletion(check);
     FEditorDeletionTestAccess::CheckRenderOverrideHistory(check);
     {

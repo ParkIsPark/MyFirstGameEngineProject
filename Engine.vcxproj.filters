@@ -100,6 +100,7 @@
     <ClCompile Include="Engine\Core\UPostProcessFilter.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <!-- World -->
     <ClCompile Include="Engine\World\AActor.cpp"><Filter>Engine\World</Filter></ClCompile>
+    <ClCompile Include="Engine\World\APostProcessVolume.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="Engine\World\USceneComponent.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="Engine\World\UActorComponent.cpp"><Filter>Engine\World</Filter></ClCompile>
     <ClCompile Include="Engine\Serialization\FArchive.cpp"><Filter>Engine\Serialization</Filter></ClCompile>
@@ -262,6 +263,7 @@
     <ClInclude Include="Engine\Core\UPostProcessFilter.h"><Filter>Engine\Core</Filter></ClInclude>
     <!-- World -->
     <ClInclude Include="Engine\World\AActor.h"><Filter>Engine\World</Filter></ClInclude>
+    <ClInclude Include="Engine\World\APostProcessVolume.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="Engine\World\USceneComponent.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="Engine\World\UActorComponent.h"><Filter>Engine\World</Filter></ClInclude>
     <ClInclude Include="Engine\Serialization\FArchive.h"><Filter>Engine\Serialization</Filter></ClInclude>

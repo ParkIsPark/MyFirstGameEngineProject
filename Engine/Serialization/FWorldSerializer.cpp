@@ -15,6 +15,7 @@
 #include "UPrimitiveComponent.h"
 #include "USphereComponent.h"
 #include "UBoxComponent.h"
+#include "../World/APostProcessVolume.h"
 
 #include <sstream>
 #include <fstream>
@@ -71,12 +72,12 @@ namespace
         return true;
     }
 
-    void SerializePostProcess(FArchive& a, FPostProcessSettings& pp)
+    void SerializePostProcessImpl(FArchive& a, FPostProcessSettings& pp)
     {
         int method = static_cast<int>(pp.ExposureMethod);
         a.Field("ExposureMethod", method);
         if (a.IsLoading()) pp.ExposureMethod = method == 1 ? EExposureMethod::AutoHistogram : EExposureMethod::Manual;
-        if ((!a.IsLoading() && pp.HasExposureBiasEV()) || (a.IsLoading() && a.HasField("ExposureBiasEV"))) {
+        if ((!a.IsLoading() && (pp.HasExposureBiasEV() || pp.GetExposureBiasEV() != 0.f)) || (a.IsLoading() && a.HasField("ExposureBiasEV"))) {
             float exposure = pp.GetExposureBiasEV();
             a.Field("ExposureBiasEV", exposure);
             if (a.IsLoading()) pp.SetExposureBiasEV(exposure);
@@ -122,6 +123,8 @@ namespace
         }
     }
 }
+
+void FWorldSerializer::SerializePostProcess(FArchive& ar, FPostProcessSettings& settings) { SerializePostProcessImpl(ar, settings); }
 
 std::string FWorldSerializer::Save(UWorld& world)
 {
@@ -229,6 +232,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     // A direct symbol reference forces the concrete script component TU from a
     // static Engine.lib before factory lookup.
     RegisterScriptComponentType();
+    RegisterPostProcessVolumeTypes();
     UWorld* world = new UWorld();
     UScene& sc = world->GetScene();
     (void)defaults; // Profile defaults are resolved at render time, not copied into the world.

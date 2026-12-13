@@ -1177,6 +1177,7 @@ FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera&
     assert(IsInGameThread());
     FSceneRenderFrame frame;
     frame.scene = ExtractRenderSceneGameThread(world, camera, inputs.viewOptions, inputs.shadingModel);
+    frame.scene.postProcessSettings = world.ResolvePostProcessSettings(camera.eye, inputs.quality.exposureEV);
     if (IsRenderingThreadRunning() && !world.GetRenderScene()) {
         for (auto& instance : frame.scene.meshes) {
             if (instance.materialOverrideKind != ERenderMaterialOverrideKind::ComponentOverride ||

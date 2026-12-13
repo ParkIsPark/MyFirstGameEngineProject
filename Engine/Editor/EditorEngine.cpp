@@ -32,6 +32,7 @@
 #include "UMaterial.h"
 #include "UMeshComponent.h"
 #include "AActor.h"
+#include "../World/APostProcessVolume.h"
 #include "ACamera.h"
 #include "UScene.h"
 #include "URay.h"
@@ -283,6 +284,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
         mc->materialOverride.roughness = 0.2425356f;
         a->SetMesh(mc);
     }
+    else if (t == "PostProcessVolume") a = new APostProcessVolume();
     else  // "Empty" / "Actor"
     {
         a = new AActor();
@@ -421,7 +423,10 @@ UMesh* EditorEngine::LoadMeshFile(const std::string& path)
 AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
 {
     auto* sourceLight = dynamic_cast<ALight*>(sa);
-    std::unique_ptr<AActor> destination(sourceLight ? static_cast<AActor*>(new ALight()) : new AActor());
+    auto* sourceVolume = dynamic_cast<APostProcessVolume*>(sa);
+    std::unique_ptr<AActor> destination(sourceLight ? static_cast<AActor*>(new ALight()) : sourceVolume ? static_cast<AActor*>(new APostProcessVolume()) : new AActor());
+    if (sourceVolume) { auto* target = static_cast<APostProcessVolume*>(destination.get());
+        static_cast<FPostProcessVolumeProperties&>(*target) = *sourceVolume; target->HalfExtents = sourceVolume->HalfExtents; }
     AActor* da = destination.get();
 
     da->name = sa->name;
@@ -443,7 +448,8 @@ AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
     for (const auto& source : sa->Components())
     {
         std::unique_ptr<UActorComponent> copy;
-        if (auto* c = dynamic_cast<UScriptComponent*>(source.get())) copy = std::make_unique<UScriptComponent>(*c);
+        if (auto* c = dynamic_cast<UPostProcessComponent*>(source.get())) copy = std::make_unique<UPostProcessComponent>(*c);
+        else if (auto* c = dynamic_cast<UScriptComponent*>(source.get())) copy = std::make_unique<UScriptComponent>(*c);
         else if (auto* c = dynamic_cast<UMeshComponent*>(source.get())) copy = std::make_unique<UMeshComponent>(*c);
         else if (auto* c = dynamic_cast<UDirectionalLightComponent*>(source.get())) copy = std::make_unique<UDirectionalLightComponent>(*c);
         else if (auto* c = dynamic_cast<PointLightComponent*>(source.get())) copy = std::make_unique<PointLightComponent>(*c);
@@ -1545,7 +1551,7 @@ void EditorEngine::DrawViewport()
         }
 
         // Green collision wireframes over the viewport (box edges + sphere rings).
-        if (showViewportColliders_) DrawColliders(cam, imageMin.x, imageMin.y, w, h);
+        if (showViewportColliders_ || !playing_) DrawColliders(cam, imageMin.x, imageMin.y, w, h);
 
         // Latch fly-mode while RMB is held (so hover flicker during a drag does
         // not interrupt simultaneous rotate + WASD movement).
@@ -1656,10 +1662,11 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     // Only the SELECTED actor's collider, and only while its Collision component
     // is the one selected in Details (Unreal-style: collision shown on select).
     auto& actors = ActiveWorld().GetScene().Actors;
-    if (detailComp_ != DetailCollision || selected_ < 0 || selected_ >= (int)actors.size()) return;
+    if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     if (!playing_ && FEditorOutliner::IsActorHidden(actors[selected_])) return;
-    UShapeComponent* sel = actors[selected_]->physics;
-    if (!sel) return;
+    auto* volume = playing_ ? nullptr : dynamic_cast<APostProcessVolume*>(actors[selected_]);
+    UShapeComponent* sel = showViewportColliders_ && detailComp_ == DetailCollision ? actors[selected_]->physics : nullptr;
+    if (!sel && !volume) return;
 
     const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
     const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
@@ -1682,7 +1689,14 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
         if (project(a3, pa) && project(b3, pb)) dl->AddLine(pa, pb, col, 1.5f);
     };
 
-    {
+    if (volume) {
+        const auto& transform = volume->RootComponent->GetWorldMatrix();
+        const glm::vec3 he = volume->HalfExtents; glm::vec3 v[8];
+        for (int i = 0; i < 8; ++i) v[i] = glm::vec3(transform * glm::vec4(glm::vec3((i & 1) ? he.x : -he.x, (i & 2) ? he.y : -he.y, (i & 4) ? he.z : -he.z), 1.f));
+        const int edges[12][2] = {{0,1},{1,3},{3,2},{2,0},{4,5},{5,7},{7,6},{6,4},{0,4},{1,5},{2,6},{3,7}};
+        for (auto& edge : edges) line(v[edge[0]], v[edge[1]]);
+    }
+    if (sel) {
     UShapeComponent* p = sel;
         const glm::mat4& transform = p->GetWorldMatrix();
 

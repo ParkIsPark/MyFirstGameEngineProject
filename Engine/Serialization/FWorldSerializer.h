@@ -5,6 +5,8 @@
 #include "../Render/FRenderFeatures.h"
 
 class UWorld;
+class FArchive;
+struct FPostProcessSettings;
 
 // ---------------------------------------------------------------------------
 // FWorldSerializer (P6) — .world save / load (text, section blocks).
@@ -18,6 +20,7 @@ class UWorld;
 // ---------------------------------------------------------------------------
 namespace FWorldSerializer
 {
+    void SerializePostProcess(FArchive& ar, FPostProcessSettings& settings);
     using FWarningSink = std::function<void(std::string_view)>;
 
     std::string Save(UWorld& world);

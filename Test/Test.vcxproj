@@ -169,6 +169,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptComponent.cpp" />
     <!-- Engine: World -->
     <ClCompile Include="$(EngineRootDir)Engine\World\AActor.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\APostProcessVolume.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\World\USceneComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\World\UActorComponent.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Serialization\FArchive.cpp" />
@@ -258,6 +259,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.h" />
     <!-- Engine: World headers -->
     <ClInclude Include="$(EngineRootDir)Engine\World\AActor.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\World\APostProcessVolume.h" />
     <ClInclude Include="$(EngineRootDir)Engine\World\USceneComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\World\UActorComponent.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Serialization\FArchive.h" />

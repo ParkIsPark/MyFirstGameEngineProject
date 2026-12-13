@@ -31,6 +31,7 @@
 #include "UMaterial.h"
 #include "UMeshComponent.h"
 #include "AActor.h"
+#include "../../World/APostProcessVolume.h"
 #include "ACamera.h"
 #include "UScene.h"
 #include "URay.h"
@@ -245,6 +246,7 @@ void EditorEngine::DrawToolbar()
         if (ImGui::MenuItem("Directional Light")) AddActor("DirectionalLight", "DirectionalLight");
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
+        if (ImGui::MenuItem("Post Process Volume")) AddActor("PostProcessVolume", "PostProcessVolume");
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -360,6 +362,7 @@ void EditorEngine::DrawOutliner()
         if (ImGui::MenuItem("Directional Light")) AddActor("DirectionalLight", "DirectionalLight");
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
+        if (ImGui::MenuItem("Post Process Volume")) AddActor("PostProcessVolume", "PostProcessVolume");
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -548,6 +551,22 @@ void EditorEngine::DrawDetails()
         gCurrentScriptIndex=-1;
         ImGui::PopID(); if(a->Components().size()!=count) break;
     }
+    ImGui::BeginDisabled(playing_);
+    if (auto* volume = dynamic_cast<APostProcessVolume*>(a)) {
+        if (ImGui::CollapsingHeader("Post Process Volume", ImGuiTreeNodeFlags_DefaultOpen)) {
+            glm::vec3 extents = volume->HalfExtents;
+            bool changed = ImGui::DragFloat3("Box Half Extents", &extents.x, .1f, .01f, 10000.f);
+            if (ImGui::IsItemActivated()) PushUndo();
+            if (changed) volume->HalfExtents = glm::max(extents, glm::vec3(.01f));
+            DrawPostProcessVolumeDetails(*volume);
+        }
+    }
+    for (const auto& owned : a->Components()) if (auto* pp = dynamic_cast<UPostProcessComponent*>(owned.get())) {
+        ImGui::PushID(pp);
+        if (ImGui::CollapsingHeader("Post Process Component", ImGuiTreeNodeFlags_DefaultOpen)) DrawPostProcessVolumeDetails(*pp);
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
     gFilteringDetails=false;
 }
 
@@ -1039,6 +1058,58 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     }
 }
 
+void EditorEngine::DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& volume)
+{
+    auto checkbox = [&](const char* label, bool& target) {
+        bool next = target; bool changed = ImGui::Checkbox(label, &next);
+        if (changed) { PushUndo(); target = next; }
+    };
+    auto number = [&](const char* label, float& target, float low, float high) {
+        float next = target;
+        bool changed = ImGui::DragFloat(label, &next, .02f, low, high);
+        if (ImGui::IsItemActivated()) PushUndo();
+        if (changed) target = std::clamp(next, low, high);
+    };
+    number("Priority", volume.Priority, -10000.f, 10000.f);
+    number("Blend Radius", volume.BlendRadius, 0.f, 10000.f);
+    number("Blend Weight", volume.BlendWeight, 0.f, 1.f);
+    checkbox("Unbound", volume.bUnbound); checkbox("Enabled", volume.bEnabled);
+    auto& pp = volume.Settings;
+    auto overrideFloat = [&](const char* label, float& value, bool& overridden, float low, float high) {
+        ImGui::PushID(label); checkbox("##override", overridden); ImGui::SameLine(); number(label, value, low, high); ImGui::PopID();
+    };
+    checkbox("Override Exposure Method", pp.bOverride_ExposureMethod);
+    int method = static_cast<int>(pp.ExposureMethod); const char* methods[] = {"Manual", "Auto Histogram"};
+    if (ImGui::Combo("Exposure Method", &method, methods, 2)) { PushUndo(); pp.ExposureMethod = static_cast<EExposureMethod>(method); }
+    checkbox("Override Exposure Bias EV", pp.bOverride_ExposureBiasEV);
+    float bias = pp.GetExposureBiasEV();
+    bool biasChanged = ImGui::DragFloat("Exposure Bias EV", &bias, .02f, -16.f, 16.f);
+    if (ImGui::IsItemActivated()) PushUndo();
+    if (biasChanged) { const bool was = pp.bOverride_ExposureBiasEV; pp.SetExposureBiasEV(bias); pp.bOverride_ExposureBiasEV = was; }
+#define PP_FLOAT(label, name, lo, hi) overrideFloat(label, pp.name, pp.bOverride_##name, lo, hi)
+    PP_FLOAT("Min EV", AutoExposureMinEV, -16.f, 24.f); PP_FLOAT("Max EV", AutoExposureMaxEV, -16.f, 24.f);
+    PP_FLOAT("Speed Up", SpeedUp, 0.f, 20.f); PP_FLOAT("Speed Down", SpeedDown, 0.f, 20.f);
+    PP_FLOAT("Bloom Intensity", BloomIntensity, 0.f, 8.f); PP_FLOAT("Bloom Threshold", BloomThreshold, -1.f, 16.f);
+    PP_FLOAT("Bloom Size", BloomSize, 0.f, 10.f); PP_FLOAT("Contrast", Contrast, 0.f, 4.f);
+    PP_FLOAT("Saturation", Saturation, 0.f, 4.f); PP_FLOAT("Vignette Intensity", VignetteIntensity, 0.f, 1.f);
+    PP_FLOAT("Vignette Radius", VignetteRadius, 0.f, 2.f);
+#undef PP_FLOAT
+    checkbox("Override FXAA", pp.bOverride_bFXAA); checkbox("FXAA", pp.bFXAA);
+    checkbox("Override Filters", pp.bOverride_Filters);
+    if (ImGui::Button("Add Filter")) { PushUndo(); pp.Filters.emplace_back(); }
+    const char* names[] = {"Negative", "Grayscale", "Threshold", "Posterize", "Box Blur", "Gaussian Blur", "Median", "Sharpen", "Sobel Edge", "Emboss"};
+    const char* locations[] = {"Before Tonemap", "After Tonemap"};
+    for (size_t i = 0; i < pp.Filters.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Button("Remove Filter")) { PushUndo(); pp.Filters.erase(pp.Filters.begin() + i); ImGui::PopID(); break; }
+        auto& f = pp.Filters[i]; int type = static_cast<int>(f.Type), location = static_cast<int>(f.Location);
+        if (ImGui::Combo("Type", &type, names, 10)) { PushUndo(); f.Type = static_cast<EPostProcessFilter>(type); }
+        if (ImGui::Combo("Location", &location, locations, 2)) { PushUndo(); f.Location = static_cast<EPostProcessLocation>(location); }
+        number("Weight", f.Weight, 0.f, 1.f); number("Parameters", f.Params, 0.f, 256.f);
+        ImGui::PopID();
+    }
+}
+
 void EditorEngine::DrawAddComponentDetails(AActor& actor)
 {
     if (ImGui::Button("+ Add Component")) ImGui::OpenPopup("AddComponent");
@@ -1049,6 +1120,7 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
         if (!actor.physics && ImGui::MenuItem("Box Collision"))
         { PushUndo(); auto* b = new UBoxComponent(&actor); b->halfExtents = glm::vec3(1.0f); actor.SetPhysics(b); detailComp_ = DetailCollision; }
         if (actor.physics) ImGui::TextDisabled("(already has a collider)");
+        if (ImGui::MenuItem("Post Process Component")) { PushUndo(); auto& c = actor.AddComponent<UPostProcessComponent>(); c.AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent); }
         if (ImGui::MenuItem("Script Component"))
         {
             PushUndo();
