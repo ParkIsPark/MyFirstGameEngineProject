@@ -37,6 +37,7 @@ public:
     virtual bool UpdateTextureAnisotropy(FRHITexture&, float) = 0;
     virtual void TextureAnisotropyLimit(bool& supported, float& maximum) const { supported=false; maximum=1.0f; }
     virtual bool DrainErrors() = 0;
+    virtual bool SupportsTessellation() const { return false; }
     virtual void GeometryLimits(int& uniformComponents, int& textureUnits) const = 0;
     virtual void RasterLightingLimits(int& uniforms, int& textures) const { GeometryLimits(uniforms, textures); }
     virtual void RenderTargetLimits(int& colorAttachments, int& drawBuffers, int& textureSize) const { colorAttachments=0; drawBuffers=0; textureSize=0; }

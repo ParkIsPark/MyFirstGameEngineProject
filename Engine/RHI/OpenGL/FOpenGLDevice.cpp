@@ -124,8 +124,12 @@ unsigned FOpenGLFramebufferCache::Acquire(const FRHIRenderPassDesc& pass) {
     entries_.emplace(std::move(key),name); return name;
 }
 FOpenGLPipeline::FOpenGLPipeline(std::shared_ptr<unsigned> p, std::uint64_t g, const FRHIGraphicsPipelineDesc& d)
-    : owner(std::move(p)), program(*owner), generation(g), desc(d), vertex(d.vertexSource ? d.vertexSource : ""), geometry(d.geometrySource ? d.geometrySource : ""), fragment(d.fragmentSource ? d.fragmentSource : "")
-{ desc.vertexSource = vertex.c_str(); desc.geometrySource = d.geometrySource ? geometry.c_str() : nullptr; desc.fragmentSource = d.fragmentSource ? fragment.c_str() : nullptr; }
+    : owner(std::move(p)), program(*owner), generation(g), desc(d), vertex(d.vertexSource ? d.vertexSource : ""), geometry(d.geometrySource ? d.geometrySource : ""), fragment(d.fragmentSource ? d.fragmentSource : ""),
+      tessControl(d.tessControlSource ? d.tessControlSource : ""), tessEvaluation(d.tessEvaluationSource ? d.tessEvaluationSource : "")
+{
+    desc.tessControlSource = d.tessControlSource ? tessControl.c_str() : nullptr;
+    desc.tessEvaluationSource = d.tessEvaluationSource ? tessEvaluation.c_str() : nullptr;
+    desc.vertexSource = vertex.c_str(); desc.geometrySource = d.geometrySource ? geometry.c_str() : nullptr; desc.fragmentSource = d.fragmentSource ? fragment.c_str() : nullptr; }
 FOpenGLPipeline::~FOpenGLPipeline() {
     if (arrayBuffer && Current(generation)) glDeleteBuffers(1, &arrayBuffer);
 }
@@ -385,30 +389,52 @@ bool FOpenGLDevice::UpdateBuffer(FRHIBuffer& b, const void* data, std::size_t by
     if (!reuse) buffer->capacity=bytes;
     buffer->SetSize(bytes); return true;
 }
+bool FOpenGLDevice::SupportsTessellation() const { return GLEW_VERSION_4_0 && glPatchParameteri; }
+
 FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipelineDesc& d, std::string& diagnostic)
 { assert(IsInRenderingThread());
     if (!Current(generation_) || !d.vertexSource) { diagnostic="invalid context or vertex source"; return nullptr; }
+    if (bool(d.patchControlPoints) != bool(d.tessControlSource) || bool(d.patchControlPoints) != bool(d.tessEvaluationSource) ||
+        (d.patchControlPoints && !SupportsTessellation())) {
+        diagnostic="invalid OpenGL patch pipeline"; return nullptr;
+    }
     for (auto& e : pipelines_) {
         auto& p=*e->pipeline; auto& q=p.desc;
-        if (p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry == d.geometrySource) && bool(q.fragmentSource)==bool(d.fragmentSource) && (!d.fragmentSource || p.fragment == d.fragmentSource)
+        if (q.patchControlPoints == d.patchControlPoints &&
+            (!d.patchControlPoints || (p.tessControl == d.tessControlSource && p.tessEvaluation == d.tessEvaluationSource)) &&
+            p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry == d.geometrySource) && bool(q.fragmentSource)==bool(d.fragmentSource) && (!d.fragmentSource || p.fragment == d.fragmentSource)
             && q.depthTest==d.depthTest && q.depthWrite==d.depthWrite && q.blendMode==d.blendMode && q.depthCompare==d.depthCompare
             && q.colorWriteMask==d.colorWriteMask && q.polygonMode==d.polygonMode && q.cullMode==d.cullMode && q.frontFace==d.frontFace
             && q.permutationId==d.permutationId && EqualLayout(q.vertexLayout,d.vertexLayout) && EqualLayout(q.instanceLayout,d.instanceLayout) && q.colorFormats==d.colorFormats && q.depthFormat==d.depthFormat) return &p;
     }
     for (auto& e : pipelines_) {
         auto& p=*e->pipeline; auto& q=p.desc;
-        if (p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry==d.geometrySource)
+        if (q.patchControlPoints == d.patchControlPoints &&
+            (!d.patchControlPoints || (p.tessControl == d.tessControlSource && p.tessEvaluation == d.tessEvaluationSource)) &&
+            p.vertex == d.vertexSource && bool(q.geometrySource)==bool(d.geometrySource) && (!d.geometrySource || p.geometry==d.geometrySource)
             && bool(q.fragmentSource)==bool(d.fragmentSource) && (!d.fragmentSource || p.fragment==d.fragmentSource)) {
             auto entry=std::unique_ptr<FPipelineEntry>(new FPipelineEntry);
             entry->pipeline.reset(new FOpenGLPipeline(p.owner,generation_,d));
             auto* result=entry->pipeline.get(); pipelines_.push_back(std::move(entry)); diagnostic.clear(); return result;
         }
     }
-    GLuint vs=Compile(GL_VERTEX_SHADER,d.vertexSource,diagnostic); if (!vs) return nullptr;
-    GLuint gs=0; if (d.geometrySource) { gs=Compile(GL_GEOMETRY_SHADER,d.geometrySource,diagnostic); if (!gs) { glDeleteShader(vs); return nullptr; } }
-    GLuint fs=0; if (d.fragmentSource) { fs=Compile(GL_FRAGMENT_SHADER,d.fragmentSource,diagnostic); if (!fs) { glDeleteShader(vs); if(gs) glDeleteShader(gs); return nullptr; } }
-    GLuint program=glCreateProgram(); glAttachShader(program,vs); if(gs) glAttachShader(program,gs); if(fs) glAttachShader(program,fs); glLinkProgram(program);
-    glDeleteShader(vs); if(gs) glDeleteShader(gs); if(fs) glDeleteShader(fs);
+    const GLuint program = glCreateProgram();
+    auto attach = [&](GLenum stage, const char* source) {
+        if (!source) return true;
+        const GLuint shader = Compile(stage, source, diagnostic);
+        if (!shader) return false;
+        glAttachShader(program, shader);
+        glDeleteShader(shader);
+        return true;
+    };
+    if (!attach(GL_VERTEX_SHADER, d.vertexSource) ||
+        !attach(GL_TESS_CONTROL_SHADER, d.tessControlSource) ||
+        !attach(GL_TESS_EVALUATION_SHADER, d.tessEvaluationSource) ||
+        !attach(GL_GEOMETRY_SHADER, d.geometrySource) ||
+        !attach(GL_FRAGMENT_SHADER, d.fragmentSource)) {
+        glDeleteProgram(program); return nullptr;
+    }
+    glLinkProgram(program);
     GLint linked=0; glGetProgramiv(program,GL_LINK_STATUS,&linked);
     if (!linked) { GLint len=0; glGetProgramiv(program,GL_INFO_LOG_LENGTH,&len); std::string log(static_cast<std::size_t>(std::max(len,1)),'\0'); GLsizei written=0; glGetProgramInfoLog(program,len,&written,&log[0]); log.resize(written); diagnostic="program link failed: "+log; glDeleteProgram(program); return nullptr; }
     auto owner=std::shared_ptr<unsigned>(new unsigned(program), [generation=generation_](unsigned* p) { if (*p && Current(generation)) glDeleteProgram(*p); delete p; });

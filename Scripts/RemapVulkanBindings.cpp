@@ -20,10 +20,15 @@ int main(int argc, char** argv) {
             std::cerr << "cannot reflect " << argv[i] << '\n'; return 1;
         }
         uint32_t set = UINT32_MAX;
+        // Use the fourth set for tessellation too, within Vulkan's minimum
+        // maxBoundDescriptorSets. TCS gets even bindings, TES gets odd ones.
+        uint32_t stride = 1, first = 0;
         switch (module.shader_stage) {
         case SPV_REFLECT_SHADER_STAGE_VERTEX_BIT: set = 0; break;
         case SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT: set = 1; break;
         case SPV_REFLECT_SHADER_STAGE_GEOMETRY_BIT: set = 2; break;
+        case SPV_REFLECT_SHADER_STAGE_TESSELLATION_CONTROL_BIT: set = 3; stride = 2; break;
+        case SPV_REFLECT_SHADER_STAGE_TESSELLATION_EVALUATION_BIT: set = 3; stride = 2; first = 1; break;
         case SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT: set = 3; break;
         default: std::cerr << "unsupported shader stage\n"; spvReflectDestroyShaderModule(&module); return 1;
         }
@@ -33,13 +38,13 @@ int main(int argc, char** argv) {
             const char* name = binding.name && *binding.name ? binding.name :
                 (binding.type_description ? binding.type_description->type_name : nullptr);
             if (!name || !*name) { std::cerr << "unnamed descriptor in " << argv[i] << '\n'; ok = false; break; }
-            std::cout << argv[i] << " set=" << set << " name=" << name << " binding=" << j << '\n';
-            if (spvReflectChangeDescriptorBindingNumbers(&module, &binding, j, set) != SPV_REFLECT_RESULT_SUCCESS) { ok = false; break; }
+            std::cout << argv[i] << " set=" << set << " name=" << name << " binding=" << first + j * stride << '\n';
+            if (spvReflectChangeDescriptorBindingNumbers(&module, &binding, first + j * stride, set) != SPV_REFLECT_RESULT_SUCCESS) { ok = false; break; }
         }
         SpvReflectShaderModule verified{};
         if (ok && spvReflectCreateShaderModule(spvReflectGetCodeSize(&module), spvReflectGetCode(&module), &verified) == SPV_REFLECT_RESULT_SUCCESS) {
             for (uint32_t j = 0; j < verified.descriptor_binding_count; ++j)
-                if (verified.descriptor_bindings[j].set != set || verified.descriptor_bindings[j].binding != j) ok = false;
+                if (verified.descriptor_bindings[j].set != set || verified.descriptor_bindings[j].binding != first + j * stride) ok = false;
             spvReflectDestroyShaderModule(&verified);
         } else ok = false;
         if (ok) {

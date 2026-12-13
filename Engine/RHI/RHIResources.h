@@ -97,6 +97,9 @@ struct FRHIGraphicsPipelineDesc
     std::uint32_t permutationId = 0;
     const char* shaderName = nullptr;
     const char* vertexSource = nullptr;
+    const char* tessControlSource = nullptr;
+    const char* tessEvaluationSource = nullptr;
+    std::uint32_t patchControlPoints = 0; // Zero selects the ordinary triangle list.
     const char* geometrySource = nullptr;
     const char* fragmentSource = nullptr;
     FRHIVertexLayout vertexLayout;

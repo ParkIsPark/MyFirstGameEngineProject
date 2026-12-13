@@ -18,6 +18,6 @@ public:
     unsigned arrayBuffer = 0;
     std::uint64_t generation;
     FRHIGraphicsPipelineDesc desc;
-    std::string vertex, geometry, fragment;
+    std::string vertex, geometry, fragment, tessControl, tessEvaluation;
     std::unordered_set<std::string> warnedInactiveUniforms;
 };

@@ -63,6 +63,7 @@ public:
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
     void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;
+    bool SupportsTessellation() const override;
     void GeometryLimits(int&, int&) const override;
     void RasterLightingLimits(int&, int&) const override;
     void RenderTargetLimits(int&, int&, int&) const override;

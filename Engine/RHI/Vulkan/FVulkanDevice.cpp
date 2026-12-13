@@ -117,6 +117,7 @@ struct FVulkanDevice::FState {
     VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
     VkSurfaceKHR surface = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
+    bool tessellation = false;
     VkDeviceSize uniformAlignment = 1;
     VkDevice device = VK_NULL_HANDLE;
     VkQueue queue = VK_NULL_HANDLE;
@@ -501,6 +502,7 @@ bool FVulkanDevice::DrainErrors() {
     const bool clean = current == state_->lastDrainedMessages;
     state_->lastDrainedMessages = current; return clean;
 }
+bool FVulkanDevice::SupportsTessellation() const { return state_->tessellation; }
 void FVulkanDevice::GeometryLimits(int& uniforms, int& textures) const {
     if (!state_->physical) { uniforms = textures = 0; return; }
     VkPhysicalDeviceProperties properties{}; vkGetPhysicalDeviceProperties(state_->physical, &properties);
@@ -666,7 +668,10 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     auto& s = *state_;
     if (!s.device || !desc.shaderName || !*desc.shaderName) { error = "Vulkan pipeline requires shaderName and an initialized device"; return nullptr; }
     std::ostringstream key;
-    key << desc.shaderName << ':' << desc.permutationId << ':' << desc.vertexLayout.stride << ':' << desc.instanceLayout.stride
+    const bool patches = desc.patchControlPoints != 0;
+    if (patches != bool(desc.tessControlSource) || patches != bool(desc.tessEvaluationSource) ||
+        (patches && !s.tessellation)) { error = "invalid Vulkan patch pipeline"; return nullptr; }
+    key << desc.patchControlPoints << ':' << desc.shaderName << ':' << desc.permutationId << ':' << desc.vertexLayout.stride << ':' << desc.instanceLayout.stride
         << ':' << desc.depthTest << ':' << desc.depthWrite << ':' << static_cast<int>(desc.blendMode) << ':' << static_cast<int>(desc.depthCompare)
         << ':' << static_cast<int>(desc.depthFormat) << ':' << static_cast<int>(desc.polygonMode) << ':' << static_cast<int>(desc.frontFace);
     for (const auto& a : desc.vertexLayout.attributes)
@@ -679,10 +684,11 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     const auto found = s.pipelines.find(key.str()); if (found != s.pipelines.end()) { error.clear(); return found->second.get(); }
     FVulkanShaderModuleSet shader;
     if (!LoadVulkanShader(desc.shaderName, desc.permutationId, shader, error)) return nullptr;
-    if ((desc.geometrySource && shader.geometryWords.empty()) || (desc.fragmentSource && shader.fragmentWords.empty())) {
+    if (patches != !shader.tessControlWords.empty() || patches != !shader.tessEvaluationWords.empty() ||
+        (desc.geometrySource && shader.geometryWords.empty()) || (desc.fragmentSource && shader.fragmentWords.empty())) {
         error = std::string("SPIR-V missing required shader stage: ") + desc.shaderName; return nullptr;
     }
-    VkShaderModule stages[3]{};
+    VkShaderModule stages[5]{};
     auto makeModule = [&](const std::vector<uint32_t>& words, VkShaderModule& module) {
         VkShaderModuleCreateInfo info{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         info.codeSize = words.size() * sizeof(uint32_t); info.pCode = words.data();
@@ -690,7 +696,9 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     };
     if (!makeModule(shader.vertexWords, stages[0]) ||
         (!shader.fragmentWords.empty() && !makeModule(shader.fragmentWords, stages[1])) ||
-        (!shader.geometryWords.empty() && !makeModule(shader.geometryWords, stages[2]))) {
+        (!shader.geometryWords.empty() && !makeModule(shader.geometryWords, stages[2])) ||
+        (patches && (!makeModule(shader.tessControlWords, stages[3]) ||
+                     !makeModule(shader.tessEvaluationWords, stages[4])))) {
         for (auto module : stages) if (module) vkDestroyShaderModule(s.device, module, nullptr);
         error = "Vulkan shader module creation failed"; return nullptr;
     }
@@ -708,7 +716,9 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
             VkDescriptorSetLayoutBinding item{}; item.binding = binding.binding;
             item.descriptorType = static_cast<VkDescriptorType>(binding.descriptorType); item.descriptorCount = binding.count;
             item.stageFlags = set == 0 ? VK_SHADER_STAGE_VERTEX_BIT : set == 1 ? VK_SHADER_STAGE_FRAGMENT_BIT :
-                              set == 2 ? VK_SHADER_STAGE_GEOMETRY_BIT : VK_SHADER_STAGE_COMPUTE_BIT;
+                              set == 2 ? VK_SHADER_STAGE_GEOMETRY_BIT :
+                              binding.binding % 2 ? VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT :
+                                                    VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
             setBindings.push_back(item);
         }
         VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -730,8 +740,9 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
         error = "Vulkan pipeline layout creation failed"; return nullptr;
     }
     std::vector<VkPipelineShaderStageCreateInfo> stageInfo;
-    const VkShaderStageFlagBits stageKinds[] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT};
-    for (int i = 0; i < 3; ++i) if (stages[i]) {
+    const VkShaderStageFlagBits stageKinds[] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT,
+        VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT};
+    for (int i = 0; i < 5; ++i) if (stages[i]) {
         VkPipelineShaderStageCreateInfo item{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
         item.module = stages[i]; item.pName = "main"; item.stage = stageKinds[i]; stageInfo.push_back(item);
     }
@@ -762,7 +773,10 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertex.vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size()); vertex.pVertexBindingDescriptions = bindings.data();
     vertex.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size()); vertex.pVertexAttributeDescriptions = attributes.data();
-    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO}; assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    assembly.topology = patches ? VK_PRIMITIVE_TOPOLOGY_PATCH_LIST : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineTessellationStateCreateInfo tess{VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO};
+    tess.patchControlPoints = desc.patchControlPoints;
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO}; viewport.viewportCount = viewport.scissorCount = 1;
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = desc.polygonMode == ERHIPolygonMode::Fill ? VK_POLYGON_MODE_FILL : VK_POLYGON_MODE_LINE;
@@ -796,6 +810,7 @@ FRHIGraphicsPipeline* FVulkanDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     rendering.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
     VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO}; info.pNext = &rendering;
     info.stageCount = static_cast<uint32_t>(stageInfo.size()); info.pStages = stageInfo.data(); info.pVertexInputState = &vertex; info.pInputAssemblyState = &assembly;
+    info.pTessellationState = patches ? &tess : nullptr;
     info.pViewportState = &viewport; info.pRasterizationState = &raster; info.pMultisampleState = &multisample;
     info.pDepthStencilState = &depth; info.pColorBlendState = &color; info.pDynamicState = &dynamic; info.layout = pipeline->layout;
     VkResult result = vkCreateGraphicsPipelines(s.device, s.pipelineCache, 1, &info, nullptr, &pipeline->pipeline);
@@ -891,6 +906,8 @@ EVulkanInitResult FVulkanDevice::Initialize(GLFWwindow* window, bool enableValid
     VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO}; dc.pNext = &f13; dc.queueCreateInfoCount = 1; dc.pQueueCreateInfos = &queue;
     VkPhysicalDeviceFeatures supported{}; vkGetPhysicalDeviceFeatures(s.physical, &supported);
     VkPhysicalDeviceFeatures enabled{}; enabled.geometryShader = VK_TRUE; enabled.samplerAnisotropy = supported.samplerAnisotropy;
+    enabled.tessellationShader = supported.tessellationShader;
+    s.tessellation = enabled.tessellationShader == VK_TRUE;
     dc.pEnabledFeatures = &enabled;
     dc.enabledExtensionCount = 1; dc.ppEnabledExtensionNames = &swapchainExt;
     if (vkCreateDevice(s.physical, &dc, nullptr, &s.device) != VK_SUCCESS) { error = "vkCreateDevice failed"; return EVulkanInitResult::Failed; }

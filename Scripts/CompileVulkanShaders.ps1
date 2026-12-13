@@ -36,6 +36,9 @@ if ($rebuildTool) {
 foreach ($shader in $manifest.shaders) {
     foreach ($permutation in $shader.permutations) {
         $stages = @(if ($shader.stages) { $shader.stages } else { 'vert'; 'frag' })
+        if (($stages -contains 'tesc') -ne ($stages -contains 'tese')) {
+            throw "Paired tessellation stages required for $($shader.name)"
+        }
         $sources = @($stages | ForEach-Object {
             $sourceName = if ($shader.stageSources -and $shader.stageSources.$_) { $shader.stageSources.$_ } else { $shader.name }
             "$root/Shaders/Vulkan/$sourceName.$_.glsl"

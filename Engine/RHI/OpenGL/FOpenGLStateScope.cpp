@@ -62,6 +62,7 @@ struct FOpenGLSavedState
     GLint frontFace = GL_CCW;
     GLint cullFace = GL_BACK;
     GLint scissorBox[4] = {};
+    GLint patchVertices = 0;
     GLint polygonMode[2] = {GL_FILL, GL_FILL};
     GLdouble depthRange[2] = {0.0, 1.0};
     GLboolean colorMasks[DrawBufferCount][4] = {};
@@ -116,6 +117,7 @@ FOpenGLSavedState CaptureState()
     glGetIntegerv(GL_FRONT_FACE, &state.frontFace);
     glGetIntegerv(GL_CULL_FACE_MODE, &state.cullFace);
     glGetIntegerv(GL_SCISSOR_BOX, state.scissorBox);
+    if (GLEW_VERSION_4_0) glGetIntegerv(GL_PATCH_VERTICES, &state.patchVertices);
     glGetIntegerv(GL_POLYGON_MODE, state.polygonMode);
     glGetDoublev(GL_DEPTH_RANGE, state.depthRange);
     for (int drawBuffer = 0; drawBuffer < DrawBufferCount; ++drawBuffer)
@@ -198,6 +200,7 @@ void RestoreState(const FOpenGLSavedState& state)
     glDepthRange(state.depthRange[0], state.depthRange[1]);
     glScissor(state.scissorBox[0], state.scissorBox[1],
               state.scissorBox[2], state.scissorBox[3]);
+    if (state.patchVertices) glPatchParameteri(GL_PATCH_VERTICES, state.patchVertices);
     glPolygonMode(GL_FRONT, static_cast<GLenum>(state.polygonMode[0]));
     glPolygonMode(GL_BACK, static_cast<GLenum>(state.polygonMode[1]));
     glFrontFace(static_cast<GLenum>(state.frontFace));

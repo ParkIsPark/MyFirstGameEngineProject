@@ -77,6 +77,8 @@ void FOpenGLCommandList::SetPipeline(FRHIGraphicsPipeline& pipeline)
     auto* p=dynamic_cast<FOpenGLPipeline*>(&pipeline); if (!p || p->generation!=generation_) { error_="invalid pipeline"; return; }
     arrayBuffer_ = p->arrayBuffer;
     const auto& d=p->desc; glUseProgram(p->program);
+    patches_ = d.patchControlPoints != 0;
+    if (patches_) glPatchParameteri(GL_PATCH_VERTICES, d.patchControlPoints);
     if(d.depthTest) glEnable(GL_DEPTH_TEST); else glDisable(GL_DEPTH_TEST);
     glDepthFunc(d.depthCompare==ERHIDepthCompare::Equal ? GL_EQUAL : d.depthCompare==ERHIDepthCompare::Always ? GL_ALWAYS : GL_LESS);
     glDepthMask(d.depthWrite ? GL_TRUE : GL_FALSE); glDepthRange(0.0,1.0);
@@ -150,9 +152,9 @@ void FOpenGLCommandList::SetUniformArray(int l,const glm::vec3* v,std::uint32_t 
     }
     if (!glUnmapBuffer(GL_UNIFORM_BUFFER)) error_ = "GL uniform array upload failed";
 }
-void FOpenGLCommandList::DrawIndexed(std::uint32_t n,std::uint32_t first) { glDrawElements(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t))); }
-void FOpenGLCommandList::DrawIndexedInstanced(std::uint32_t n,std::uint32_t first,std::uint32_t instances) { glDrawElementsInstanced(GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t)),instances); }
-void FOpenGLCommandList::Draw(std::uint32_t n) { glBindVertexArray(vao_); glDrawArrays(GL_TRIANGLES,0,n); }
+void FOpenGLCommandList::DrawIndexed(std::uint32_t n,std::uint32_t first) { glDrawElements(patches_ ? GL_PATCHES : GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t))); }
+void FOpenGLCommandList::DrawIndexedInstanced(std::uint32_t n,std::uint32_t first,std::uint32_t instances) { glDrawElementsInstanced(patches_ ? GL_PATCHES : GL_TRIANGLES,n,GL_UNSIGNED_INT,reinterpret_cast<const void*>(static_cast<std::size_t>(first)*sizeof(std::uint32_t)),instances); }
+void FOpenGLCommandList::Draw(std::uint32_t n) { glBindVertexArray(vao_); glDrawArrays(patches_ ? GL_PATCHES : GL_TRIANGLES,0,n); }
 bool FOpenGLCommandList::CheckError(const char* scope,std::string& diagnostic)
 {
     GLenum e=glGetError(); if(e==GL_NO_ERROR && error_.empty()) { diagnostic.clear(); return true; }

@@ -18,7 +18,7 @@ struct FVulkanShaderReflection {
     uint32_t pushConstantSize = 0;
 };
 struct FVulkanShaderModuleSet {
-    std::vector<uint32_t> vertexWords, geometryWords, fragmentWords, computeWords;
+    std::vector<uint32_t> vertexWords, geometryWords, fragmentWords, computeWords, tessControlWords, tessEvaluationWords;
     FVulkanShaderReflection reflection;
 };
 bool LoadVulkanShader(const std::string& name, uint32_t permutation, FVulkanShaderModuleSet& out, std::string& err);

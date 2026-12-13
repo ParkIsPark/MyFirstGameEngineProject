@@ -8,7 +8,7 @@
 #include <windows.h>
 
 namespace {
-struct FShaderStages { bool geometry = false, fragment = true; };
+struct FShaderStages { bool geometry = false, fragment = true, tessellated = false; };
 FShaderStages ShaderStages(const std::string& name) {
     // These descriptions mirror the Vulkan shader manifest.  The default is
     // the manifest's default vertex+fragment layout, including test shaders.
@@ -16,6 +16,9 @@ FShaderStages ShaderStages(const std::string& name) {
     static const FDescription descriptions[] = {
         {"TestCube", {false, true}},
         {"ReflectionProbe", {false, true}},
+        {"TessDepth", {false, false, true}},
+        {"TessRaster", {true, true, true}},
+        {"TessForward", {true, true, true}},
         {"HardwareDepth", {false, false}},
         {"HardwareRaster", {true, true}},
         {"HardwareForward", {true, true}},
@@ -68,6 +71,8 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
     case SPV_REFLECT_SHADER_STAGE_VERTEX_BIT: expectedSet = 0; break;
     case SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT: expectedSet = 1; break;
     case SPV_REFLECT_SHADER_STAGE_GEOMETRY_BIT: expectedSet = 2; break;
+    case SPV_REFLECT_SHADER_STAGE_TESSELLATION_CONTROL_BIT:
+    case SPV_REFLECT_SHADER_STAGE_TESSELLATION_EVALUATION_BIT:
     case SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT: expectedSet = 3; break;
     default: err = "unsupported SPIR-V shader stage"; ok = false; break;
     }
@@ -116,9 +121,13 @@ bool LoadVulkanShader(const std::string& name, uint32_t permutation, FVulkanShad
         err = "SPIR-V missing: " + path.u8string(); return false;
     };
     if (!readRequired(L".vert.spv", next.vertexWords) ||
+        (stages.tessellated && (!readRequired(L".tesc.spv", next.tessControlWords) ||
+                                !readRequired(L".tese.spv", next.tessEvaluationWords))) ||
         (stages.geometry && !readRequired(L".geom.spv", next.geometryWords)) ||
         (stages.fragment && !readRequired(L".frag.spv", next.fragmentWords))) return false;
     if (!Reflect(next.vertexWords, next.reflection, err) ||
+        (stages.tessellated && (!Reflect(next.tessControlWords, next.reflection, err) ||
+                                !Reflect(next.tessEvaluationWords, next.reflection, err))) ||
         (!next.geometryWords.empty() && !Reflect(next.geometryWords, next.reflection, err)) ||
         (!next.fragmentWords.empty() && !Reflect(next.fragmentWords, next.reflection, err))) return false;
     out = std::move(next); err.clear(); return true;

@@ -36,6 +36,7 @@ private:
     FOpenGLStateScope state_;
     std::uint64_t generation_;
     std::shared_ptr<FOpenGLFramebufferCache> framebufferCache_;
+    bool patches_ = false;
     unsigned vao_ = 0;
     unsigned arrayBuffer_ = 0;
     bool arrayBound_ = false;
