@@ -79,12 +79,13 @@ class FRaySceneCache
 {
 public:
     explicit FRaySceneCache(ERHIBackend backend = ERHIBackend::Vulkan) : backend_(backend) {}
-    const FPackedRayScene& Prepare(const FRenderScene& scene);
+    const FPackedRayScene& Prepare(const FRenderScene& scene, bool bakeDisplacement = false, bool bruteForce = false);
     void Clear();
     const FRaySceneCacheStats& Stats() const { return stats_; }
 
 private:
     ERHIBackend backend_;
+    bool bruteForce_ = false;
     struct FBLAS
     {
         std::uint64_t revision = 0;

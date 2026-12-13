@@ -95,6 +95,7 @@
 #include "UGL33RayTracingBackend.h"
 #include "UGL43RayTracingBackend.h"
 #include "FRaySceneCache.h"
+#include "UVulkanRayTracingBackend.h"
 #include "FConsoleManager.h"
 #include "FPrimitiveSceneProxy.h"
 
@@ -8381,6 +8382,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--diffuse-only") diffuseOnly=true;
         else if(arg=="--green-up-plane") greenUpPlane=true;
+        else if(arg=="--ray-brute") UVulkanRayTracingBackend::bruteForceForTest=true;
+        else if(arg=="--ray-no-bake") UVulkanRayTracingBackend::skipBakeForTest=true;
         else if(arg=="--tess-sun") tessProbe=true;
         else if(arg=="--tess-point") tessProbe=tessPoint=true;
         else if(arg=="--green-up-ray") greenUpRay=true;
@@ -8706,7 +8709,21 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     if (!result->ok) throw std::runtime_error(result->error.empty() ? "ray readback did not complete" : result->error);
                     return std::move(result->bytes);
                 };
-                for(int i=0;i<frames;++i) render();
+                std::vector<double> frameTimes, renderTimes;
+                for(int i=0;i<frames;++i) {
+                    const auto start = std::chrono::steady_clock::now();
+                    render();
+                    if (i >= 5) {
+                        frameTimes.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now()-start).count());
+                        renderTimes.push_back(renderer.Stats().renderThreadMs);
+                    }
+                }
+                if (!frameTimes.empty()) {
+                    std::sort(frameTimes.begin(),frameTimes.end());
+                    std::sort(renderTimes.begin(),renderTimes.end());
+                    std::printf("[Ray timing] median_ms=%.4f render_ms=%.4f samples=%zu\n",
+                        frameTimes[frameTimes.size()/2], renderTimes[renderTimes.size()/2], frameTimes.size());
+                }
                 const auto stats=renderer.Stats();
                 auto* map = device->GlobalShaderMap();
                 if (!frame.features.rayTracing) {

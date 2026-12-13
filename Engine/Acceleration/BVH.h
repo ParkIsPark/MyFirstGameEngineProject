@@ -32,6 +32,18 @@ public:
 
     void Build(const UMesh& mesh, int leafSize = 4);
 
+    // Shared ray backends use a bounded-depth binned SAH tree. The median
+    // Build above remains available for picking and the educational paths.
+    void BuildSAH(const glm::vec3* positions, const uint32_t* indices, int count,
+                  int maxLeafSize = 4, int sahDepthLimit = 32);
+    void BuildSAHFromBounds(const glm::vec3* minima, const glm::vec3* maxima, int count,
+                            int maxLeafSize = 2, int sahDepthLimit = 10);
+    static bool RayTriangle(const glm::vec3& origin, const glm::vec3& direction,
+                            const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
+                            float& t, float& u, float& v);
+    bool Intersect(const URay& ray, const glm::vec3* positions, const uint32_t* indices,
+                   float& outT, int& outTri, float& outU, float& outV) const;
+
     // Closest hit of a MESH-LOCAL ray. Returns t along the ray + triangle index
     // + barycentric (u,v). Same result as a brute-force loop.
     bool Intersect(const URay& ray, const UMesh& mesh,

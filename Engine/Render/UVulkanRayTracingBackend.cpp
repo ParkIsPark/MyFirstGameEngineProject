@@ -179,7 +179,13 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
                                       shaderErrors_[id];
         return false;
     }
-    const auto& packed = sceneCache_.Prepare(*in.scene);
+    bool bruteForce = false;
+    bool bake = false;
+#ifdef ENGINE_TEST_HOOKS
+    bruteForce = bruteForceForTest;
+    bake &= !skipBakeForTest;
+#endif
+    const auto& packed = sceneCache_.Prepare(*in.scene, bake, bruteForce);
     warnings_ = packed.warnings;
     if (!packed.valid) { if (diagnostic) *diagnostic = packed.diagnostic; return false; }
     if (!ResizeOutputs(in.width, in.height, mask, diagnostic) ||

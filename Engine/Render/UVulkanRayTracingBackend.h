@@ -11,6 +11,10 @@ class FRHIDevice;
 class UVulkanRayTracingBackend final : public IRayTracingBackend
 {
 public:
+#ifdef ENGINE_TEST_HOOKS
+    inline static bool bruteForceForTest = false;
+    inline static bool skipBakeForTest = false;
+#endif
     explicit UVulkanRayTracingBackend(FRHIDevice& device);
     ~UVulkanRayTracingBackend() noexcept override;
     bool Init(std::uint64_t generation, std::string* diagnostic = nullptr) override;

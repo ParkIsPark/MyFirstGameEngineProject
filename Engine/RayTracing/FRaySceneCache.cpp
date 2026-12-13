@@ -30,63 +30,6 @@ void HashBytes(std::uint64_t& hash, const void* bytes, std::size_t count)
     }
 }
 
-struct FTlasBox
-{
-    glm::vec3 minimum;
-    glm::vec3 maximum;
-    glm::vec3 center;
-    int instance = 0;
-};
-
-int BuildTlasNode(std::vector<FTlasBox>& boxes, int start, int count,
-                  std::vector<BVHNode>& nodes, std::vector<std::uint32_t>& order)
-{
-    const int nodeIndex = static_cast<int>(nodes.size());
-    nodes.push_back({});
-    glm::vec3 minimum(1.0e30f), maximum(-1.0e30f);
-    for (int i = start; i < start + count; ++i)
-    {
-        minimum = glm::min(minimum, boxes[i].minimum);
-        maximum = glm::max(maximum, boxes[i].maximum);
-    }
-    BVHNode node;
-    node.bbMin = minimum;
-    node.bbMax = maximum;
-    if (count <= 2)
-    {
-        node.leftOrTriStart = static_cast<int>(order.size());
-        node.rightOrTriCount = count;
-        for (int i = start; i < start + count; ++i)
-            order.push_back(static_cast<std::uint32_t>(boxes[i].instance));
-        nodes[static_cast<std::size_t>(nodeIndex)] = node;
-        return nodeIndex;
-    }
-    const glm::vec3 extent = maximum - minimum;
-    const int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 :
-        (extent.y >= extent.z ? 1 : 2);
-    std::stable_sort(boxes.begin() + start, boxes.begin() + start + count,
-        [axis](const FTlasBox& a, const FTlasBox& b)
-        {
-            if (a.center[axis] != b.center[axis]) return a.center[axis] < b.center[axis];
-            return a.instance < b.instance;
-        });
-    const int half = count / 2;
-    node.leftOrTriStart = BuildTlasNode(boxes, start, half, nodes, order);
-    node.rightOrTriCount = -BuildTlasNode(
-        boxes, start + half, count - half, nodes, order);
-    nodes[static_cast<std::size_t>(nodeIndex)] = node;
-    return nodeIndex;
-}
-
-int NodeDepth(const std::vector<BVHNode>& nodes, int index)
-{
-    if (index < 0 || index >= static_cast<int>(nodes.size())) return 0;
-    const BVHNode& node = nodes[static_cast<std::size_t>(index)];
-    if (node.rightOrTriCount > 0) return 1;
-    return 1 + std::max(NodeDepth(nodes, node.leftOrTriStart),
-                        NodeDepth(nodes, -node.rightOrTriCount));
-}
-
 float EncodeUInt(std::uint32_t value)
 {
     float encoded = 0.0f;
@@ -180,8 +123,13 @@ void HashMaterial(std::uint64_t& hash, const FResolvedRenderMaterial& material,
 }
 } // namespace
 
-const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
+const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool bakeDisplacement, bool bruteForce)
 {
+    if (bruteForce_ != bruteForce)
+    {
+        Clear();
+        bruteForce_ = bruteForce;
+    }
     packed_.valid = true;
     packed_.diagnostic.clear();
     for (const FRenderMeshInstance& instance : scene.meshes)
@@ -252,7 +200,11 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         built.revision = instance.mesh->GeometryRevision();
         built.closed = IsClosedTriangleMesh(*instance.mesh);
         BVH bvh;
-        bvh.Build(*instance.mesh);
+        std::vector<glm::vec3> positions;
+        positions.reserve(instance.mesh->vertices.size());
+        for (const auto& v : instance.mesh->vertices) positions.push_back(v.position);
+        bvh.BuildSAH(positions.data(), instance.mesh->indices.data(),
+            instance.mesh->triangleCount(), 4, bruteForce ? 0 : 32);
         if (bvh.nodes.size() > ExactFloatIntegerLimit ||
             bvh.triIndices.size() > ExactFloatIntegerLimit)
         {
@@ -442,8 +394,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
     {
         packed_.instanceTexels.clear();
         packed_.instanceIdentityTexels.clear();
-        std::vector<FTlasBox> boxes;
-        int instanceIndex = 0;
+        std::vector<glm::vec3> minima, maxima;
         std::uint32_t materialBase = 0;
         for (const FRenderMeshInstance* instance : validInstances)
         {
@@ -487,13 +438,14 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
             packed_.instanceIdentityTexels.emplace_back(instance->objectIdentity,
                 materialBase, materialCount, overridden);
             materialBase += materialCount;
-            boxes.push_back({worldMinimum, worldMaximum,
-                (worldMinimum + worldMaximum) * 0.5f, instanceIndex++});
+            minima.push_back(worldMinimum);
+            maxima.push_back(worldMaximum);
         }
-        std::vector<BVHNode> nodes;
-        std::vector<std::uint32_t> order;
-        if (!boxes.empty()) BuildTlasNode(boxes, 0,
-            static_cast<int>(boxes.size()), nodes, order);
+        BVH tlas;
+        tlas.BuildSAHFromBounds(minima.data(), maxima.data(),
+            static_cast<int>(minima.size()), 2, bruteForce ? 0 : 10);
+        const auto& nodes = tlas.nodes;
+        const auto& order = tlas.triIndices;
         if (nodes.size() > ExactFloatIntegerLimit || order.size() > ExactFloatIntegerLimit)
         {
             packed_.valid = false;
@@ -523,7 +475,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         packed_.tlasInstanceIndices.reserve(order.size());
         for (std::uint32_t instance : order)
             packed_.tlasInstanceIndices.push_back(static_cast<float>(instance));
-        packed_.tlasDepth = nodes.empty() ? 0 : NodeDepth(nodes, 0);
+        packed_.tlasDepth = tlas.Depth();
         packed_.instanceCount = static_cast<int>(validInstances.size());
         packed_.instanceRevision = nextInstanceRevision_++;
         instanceHash_ = newInstanceHash;
@@ -703,8 +655,5 @@ void FRaySceneCache::Clear()
     blasSetHash_ = 0;
     instanceHash_ = 0;
     materialHash_ = 0;
-    nextBLASRevision_ = 1;
-    nextInstanceRevision_ = 1;
-    nextMaterialRevision_ = 1;
     stats_.residentBLAS = 0;
 }

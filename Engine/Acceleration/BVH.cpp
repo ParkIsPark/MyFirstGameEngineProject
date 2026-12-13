@@ -18,7 +18,9 @@ namespace
     }
 
     // Moller-Trumbore in mesh-local space.
-    bool rayTri(const glm::vec3& ro, const glm::vec3& rd,
+}
+
+bool BVH::RayTriangle(const glm::vec3& ro, const glm::vec3& rd,
                 const glm::vec3& v0, const glm::vec3& v1, const glm::vec3& v2,
                 float& t, float& u, float& v)
     {
@@ -34,6 +36,8 @@ namespace
         t = glm::dot(e2, q) * inv;           return t > 1e-4f;
     }
 
+namespace
+{
     // Slab test: does the ray meet the AABB within [0, tMax]? Per-axis so an
     // axis-parallel ray (direction component 0) is handled without 0*inf = NaN.
     bool rayAABB(const glm::vec3& ro, const glm::vec3& rd,
@@ -115,9 +119,153 @@ int BVH::buildRange(const UMesh& mesh, const std::vector<glm::vec3>& centroids,
     return nodeIdx;
 }
 
-bool BVH::Intersect(const URay& ray, const UMesh& mesh,
-                    float& outT, int& outTri, float& outU, float& outV) const
+namespace
 {
+constexpr int BinCount = 16;
+
+struct Box
+{
+    glm::vec3 lo{FLT_MAX}, hi{-FLT_MAX};
+    void Include(const glm::vec3& a, const glm::vec3& b)
+    {
+        lo = glm::min(lo, a);
+        hi = glm::max(hi, b);
+    }
+    float Area() const
+    {
+        const auto d = hi - lo;
+        return d.x*d.y + d.y*d.z + d.z*d.x; // common factor of two cancels
+    }
+};
+
+struct Bin : Box
+{
+    int count = 0;
+    void Merge(const Bin& other)
+    {
+        if (!other.count) return;
+        Include(other.lo, other.hi);
+        count += other.count;
+    }
+};
+
+struct SAHBuilder
+{
+    BVH& tree;
+    const glm::vec3 *lo, *hi, *center;
+    int maxLeaf, depthLimit;
+
+    int Build(int start, int count, int depth)
+    {
+        auto* first = tree.triIndices.data() + start;
+        auto* last = first + count;
+        Box bounds, centers;
+        for (auto* it = first; it != last; ++it)
+        {
+            bounds.Include(lo[*it], hi[*it]);
+            centers.Include(center[*it], center[*it]);
+        }
+        const int node = static_cast<int>(tree.nodes.size());
+        tree.nodes.push_back({bounds.lo, start, bounds.hi, count});
+        if (count <= 2 || depthLimit == 0) return node;
+
+        const auto extent = centers.hi - centers.lo;
+        const float area = bounds.Area();
+        float best = FLT_MAX;
+        int axis = -1, split = 0;
+        auto bin = [&](int a, uint32_t i) {
+            return std::min(BinCount-1, int((center[i][a]-centers.lo[a]) / extent[a] * BinCount));
+        };
+        if (depth <= depthLimit && area > 0)
+        {
+            for (int a = 0; a < 3; ++a)
+            {
+                if (!(extent[a] > 0)) continue;
+                Bin bins[BinCount], suffix[BinCount];
+                for (auto* it = first; it != last; ++it)
+                {
+                    auto& b = bins[bin(a,*it)];
+                    b.Include(lo[*it],hi[*it]);
+                    ++b.count;
+                }
+                Bin right;
+                for (int i = BinCount-1; i > 0; --i)
+                {
+                    right.Merge(bins[i]);
+                    suffix[i] = right;
+                }
+                Bin left;
+                for (int i = 1; i < BinCount; ++i)
+                {
+                    left.Merge(bins[i-1]);
+                    const auto& r = suffix[i];
+                    if (!left.count || !r.count) continue;
+                    const float cost = 1.f + (left.Area()*left.count + r.Area()*r.count)/area;
+                    if (cost < best) { best = cost; axis = a; split = i; }
+                }
+            }
+        }
+        if (count <= maxLeaf && best >= count) return node;
+        int n = count/2;
+        if (axis >= 0)
+            n = int(std::stable_partition(first, last, [&](uint32_t i) {
+                return bin(axis,i) < split;
+            }) - first);
+        else
+        {
+            axis = extent.x >= extent.y ? 0 : 1;
+            if (extent.z > extent[axis]) axis = 2;
+            std::nth_element(first, first+n, last, [&](uint32_t a, uint32_t b) {
+                const auto x = center[a][axis], y = center[b][axis];
+                return x == y ? a < b : x < y;
+            });
+        }
+        const int left = Build(start, n, depth+1);
+        const int right = Build(start+n, count-n, depth+1);
+        tree.nodes[node].leftOrTriStart = left;
+        tree.nodes[node].rightOrTriCount = -right;
+        return node;
+    }
+};
+}
+
+void BVH::BuildSAH(const glm::vec3* positions, const uint32_t* indices, int count,
+                   int maxLeafSize, int sahDepthLimit)
+{
+    std::vector<glm::vec3> lo(count), hi(count);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& a = positions[indices[3*i]];
+        const auto& b = positions[indices[3*i+1]];
+        const auto& c = positions[indices[3*i+2]];
+        lo[i] = glm::min(a, glm::min(b,c));
+        hi[i] = glm::max(a, glm::max(b,c));
+    }
+    BuildSAHFromBounds(lo.data(),hi.data(),count,maxLeafSize,sahDepthLimit);
+}
+
+void BVH::BuildSAHFromBounds(const glm::vec3* minima, const glm::vec3* maxima,
+                             int count, int maxLeafSize, int sahDepthLimit)
+{
+    nodes.clear();
+    triIndices.resize(count);
+    if (!count) return;
+    nodes.reserve(count);
+    std::vector<glm::vec3> centers(count);
+    for (int i = 0; i < count; ++i)
+    {
+        centers[i] = (minima[i]+maxima[i])*.5f;
+        triIndices[i] = i;
+    }
+    SAHBuilder{*this, minima, maxima, centers.data(), maxLeafSize, sahDepthLimit}.Build(0,count,1);
+}
+
+template<class VertexAt>
+static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex,
+                     float& outT, int& outTri, float& outU, float& outV)
+{
+    const auto& nodes = tree.nodes;
+    const auto& triIndices = tree.triIndices;
     if (nodes.empty()) return false;
 
     int stack[64];
@@ -139,7 +287,7 @@ bool BVH::Intersect(const URay& ray, const UMesh& mesh,
             {
                 const int tri = static_cast<int>(triIndices[n.leftOrTriStart + i]);
                 float t, u, v;
-                if (rayTri(ray.origin, ray.direction, triV(mesh, tri, 0), triV(mesh, tri, 1), triV(mesh, tri, 2), t, u, v)
+                if (BVH::RayTriangle(ray.origin, ray.direction, vertex(tri, 0), vertex(tri, 1), vertex(tri, 2), t, u, v)
                     && t < closest)
                 { closest = t; hitTri = tri; hu = u; hv = v; }
             }
@@ -154,6 +302,19 @@ bool BVH::Intersect(const URay& ray, const UMesh& mesh,
     if (hitTri < 0) return false;
     outT = closest; outTri = hitTri; outU = hu; outV = hv;
     return true;
+}
+
+bool BVH::Intersect(const URay& ray, const UMesh& mesh,
+                    float& outT, int& outTri, float& outU, float& outV) const
+{
+    return Traverse(*this, ray, [&](int t, int k){ return triV(mesh,t,k); }, outT,outTri,outU,outV);
+}
+
+bool BVH::Intersect(const URay& ray, const glm::vec3* positions, const uint32_t* indices,
+                    float& outT, int& outTri, float& outU, float& outV) const
+{
+    return Traverse(*this, ray, [&](int t, int k){ return positions[indices[3*t+k]]; },
+                    outT,outTri,outU,outV);
 }
 
 int BVH::Depth() const
