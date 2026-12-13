@@ -5864,6 +5864,41 @@ public:
         const glm::mat4 model = glm::translate(glm::mat4(1.0f),
                                                glm::vec3(0.0f, 0.0f, -5.0f));
 
+        // Three black pixels lit along the view axis isolate the educational
+        // Blinn peak. Specular .5 must recover its original 0.35 linear gain.
+        {
+            UHybridPass hybrid;
+            hybrid.Init();
+            hybrid.UploadSceneTriangles({{-1,-1,-2}, {1,-1,-2}, {0,1,-2}});
+            UGBuffer gb;
+            gb.Init(3, 1);
+            Material material;
+            for (int i = 0; i < 3; ++i) {
+                material.specular = i * .5f;
+                gb.TestAndSet(i, 0, .5f, glm::vec3(0), {0,0,1}, glm::vec3(0), ToPhong(material).ks);
+            }
+            hybrid.UploadGBuffer(gb);
+            ACamera camera;
+            camera.eye = {0,0,1};
+            GLint viewport[4];
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glViewport(0, 0, 3, 1);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            hybrid.Render(camera, camera.eye, glm::vec3(1), 3, 1);
+            unsigned char rgba[12] = {};
+            glReadPixels(0, 0, 3, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+            hybrid.Cleanup();
+            bool matches = true;
+            for (int i = 0; i < 3; ++i) {
+                const float peak = .35f * i;
+                const int expected = int(std::lround(255.f * std::pow(peak / (1.f + peak), 1.f / 2.2f)));
+                matches &= std::abs(int(rgba[4*i]) - expected) <= 1;
+            }
+            std::printf("[Hybrid] Specular 0/.5/1 red=%d/%d/%d\n", rgba[0], rgba[4], rgba[8]);
+            check("educational hybrid retains default highlight gain and varies with Specular", matches);
+        }
+
         unsigned externalSky = 0;
         const unsigned char skyPixel[] = {64, 96, 160};
         glGenTextures(1, &externalSky);

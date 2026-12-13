@@ -112,7 +112,9 @@ void main() {
     vec3 P   = texelFetch(uWorldPos, px, 0).xyz;
     vec3 N   = normalize(texelFetch(uNormal, px, 0).xyz);
     vec3 alb = texelFetch(uAlbedo,   px, 0).xyz;
-    vec3 ks = texelFetch(uSpecular, px, 0).rgb;
+    // This teaching pass used a fixed 0.35 highlight. Keep that gain at
+    // dielectric Specular 0.5 while retaining the per-material F0 response.
+    vec3 ks = texelFetch(uSpecular, px, 0).rgb * (0.35 / 0.04);
     FragColor = vec4(tonemap(shadeSurface(P, N, alb, N, ks)), 1.0);   // G-buffer: no face normal -> use N
 }
 )GLSL";
