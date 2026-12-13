@@ -62,6 +62,9 @@ FResolvedRenderMaterial ResolveRenderMaterial(const Material& material)
     result.transmittanceDistance = optics.transmittanceDistance;
     result.castRayTracedShadows = optics.castRayTracedShadows;
     result.twoSided = material.twoSided;
+    result.bTessellation = material.bTessellation;
+    result.displacementMagnitude = material.displacementMagnitude;
+    result.displacementCenter = material.displacementCenter;
     result.runtimeRevision = material.RuntimeRevision();
     result.diffuseTexturePath = material.diffuseTexPath;
     return result;
@@ -69,6 +72,20 @@ FResolvedRenderMaterial ResolveRenderMaterial(const Material& material)
 
 namespace
 {
+// Displacement is applied after the model transform. Expand existing
+// frustum tests and sun depth fitting in world units, even under scaling.
+float DisplacementReach(const FRenderMeshInstance& instance)
+{
+    const auto reach = [](const FResolvedRenderMaterial& m) {
+        return m.bTessellation ? std::abs(m.displacementMagnitude) *
+            std::max(1.f, std::max(std::abs(m.displacementCenter), std::abs(1.f - m.displacementCenter))) : 0.f;
+    };
+    if (instance.materialOverride) return reach(*instance.materialOverride);
+    float radius = 0;
+    for (const auto& material : instance.materialSlots) radius = std::max(radius, reach(material));
+    return radius;
+}
+
 void UpdateBounds(FRenderMeshInstance& instance)
 {
     if (!instance.mesh) return;
@@ -128,17 +145,23 @@ FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int r
     float radiusSquared = nearZ * nearZ;
     for (const auto& mesh : scene.meshes) {
         if (!mesh.hasBounds) continue;
+        const float reach = DisplacementReach(mesh);
         for (int i = 0; i < 8; ++i) {
             const glm::vec3 local(i&1 ? mesh.boundsMax.x : mesh.boundsMin.x,
                                   i&2 ? mesh.boundsMax.y : mesh.boundsMin.y,
                                   i&4 ? mesh.boundsMax.z : mesh.boundsMin.z);
             const glm::vec3 world(mesh.modelTransform * glm::vec4(local, 1));
             const float depth = glm::dot(direction, world);
-            minDepth = std::min(minDepth, depth);
-            maxDepth = std::max(maxDepth, depth);
+            minDepth = std::min(minDepth, depth - reach);
+            maxDepth = std::max(maxDepth, depth + reach);
             if (mesh.rasterVisible) {
                 const auto offset = world - camera.eye;
-                radiusSquared = std::max(radiusSquared, glm::dot(offset, offset));
+                float distanceSquared = glm::dot(offset, offset);
+                if (reach > 0) {
+                    const float distance = std::sqrt(distanceSquared) + reach;
+                    distanceSquared = distance * distance;
+                }
+                radiusSquared = std::max(radiusSquared, distanceSquared);
             }
         }
     }
@@ -190,7 +213,9 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
         value[0][0] = -1.0f; value[1][1] = -1.0f; value[3][3] = -1.0f;
         return value;
     }();
-    const glm::mat4 clipMatrix = BuildViewProjection(camera, correction) * instance.modelTransform;
+    const float reach = DisplacementReach(instance);
+    const auto projection = BuildViewProjection(camera, correction);
+    const glm::mat4 clipMatrix = projection * instance.modelTransform;
     glm::vec4 corners[8];
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 point((i & 1) ? instance.boundsMax.x : instance.boundsMin.x,
@@ -200,10 +225,16 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
     }
     for (int plane = 0; plane < 6; ++plane) {
         bool outside = true;
+        float margin = 0.0001f;
+        if (reach > 0) {
+            glm::vec4 clipPlane(0,0,0,1);
+            clipPlane[plane / 2] = (plane & 1) ? -1.f : 1.f;
+            margin += reach * glm::length(glm::vec3(clipPlane * projection));
+        }
         for (const auto& p : corners) {
             const float coordinate = plane < 2 ? p.x : plane < 4 ? p.y : p.z;
             const float distance = p.w + ((plane & 1) ? -coordinate : coordinate);
-            if (!std::isfinite(distance) || distance >= -0.0001f) { outside = false; break; }
+            if (!std::isfinite(distance) || distance >= -margin) { outside = false; break; }
         }
         if (outside) return false;
     }

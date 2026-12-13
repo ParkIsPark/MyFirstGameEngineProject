@@ -125,6 +125,15 @@ public:
     }
 
 private:
+    enum class EPatchPass { Depth, DepthOnly, Base, Translucent, Forward, ForwardTranslucent, Count };
+    struct FPatchPipeline {
+        FRHIGraphicsPipeline* pipeline = nullptr;
+        FShaderParameterLayout layout;
+    };
+    std::array<std::array<FPatchPipeline, 3>, static_cast<std::size_t>(EPatchPass::Count)> patches_{};
+    void BindPatch(EPatchPass, std::size_t winding, const FResolvedRenderMaterial&,
+                   const FRHIRenderPassDesc&, const glm::mat4&, FRHICommandList&,
+                   const FForwardShader::FParameters* base = nullptr);
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,

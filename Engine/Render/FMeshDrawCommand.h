@@ -35,6 +35,7 @@ struct FMeshDrawCommand {
     bool twoSided;
     bool translucent;
     std::uint32_t instanceSlot;
+    bool bTessellation = false;
 };
 
 struct FMeshDrawCommandBuilder {

@@ -300,6 +300,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\RayTracing\FRaySceneCache.h"><Filter>Engine\RayTracing</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\UHardwareRasterizer.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\HardwareRasterShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\DisplacementShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -411,6 +412,10 @@
     <None Include="$(EngineRootDir)Scripts\RemapVulkanBindings.cpp" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\manifest.json" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Displacement.tesc.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Displacement.tese.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\PatchLevels.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Displace.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Tonemap.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessFilter.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\DisplayConversion.glsl" />

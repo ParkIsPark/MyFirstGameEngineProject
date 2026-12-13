@@ -1,4 +1,7 @@
 #version 450
+#ifdef TESSELLATED
+uniform sampler2D uDisplacementTexture;
+#endif
 layout(std140) uniform FSParams {
     int uShadingModel;
     int uHasDiffuseTexture;

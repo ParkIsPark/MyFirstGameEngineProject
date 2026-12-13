@@ -56,6 +56,8 @@ struct FResolvedRenderMaterial
     float transmittanceDistance = 1.0f;
     bool castRayTracedShadows = true;
     bool twoSided = false;
+    bool bTessellation = false;
+    float displacementMagnitude = 4.0f, displacementCenter = 0.5f;
     std::uint64_t runtimeRevision = 0;
     std::string diffuseTexturePath;
 

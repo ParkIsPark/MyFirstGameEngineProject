@@ -35,7 +35,8 @@ std::vector<FMeshDrawCommand> FMeshDrawCommandBuilder::Build(
         for (auto pass : { EMeshDrawPass::Depth, EMeshDrawPass::Base, EMeshDrawPass::Shadow }) {
             commands.push_back({pass, instance.mesh->AssetId(), instance.mesh, section,
                 material ? material->source : nullptr, material && material->twoSided,
-                material && material->blendMode != EMaterialBlendMode::Opaque, instanceSlot});
+                material && material->blendMode != EMaterialBlendMode::Opaque, instanceSlot,
+                material && material->bTessellation});
         }
     }
     return commands;

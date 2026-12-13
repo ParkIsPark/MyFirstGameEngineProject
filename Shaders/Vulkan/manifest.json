@@ -27,6 +27,24 @@
       ]
     },
     {
+      "name": "TessDepth",
+      "stages": ["vert", "tesc", "tese"],
+      "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
+      "name": "TessRaster",
+      "stages": ["vert", "tesc", "tese", "geom", "frag"],
+      "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement", "geom": "HardwareRaster", "frag": "HardwareRaster" },
+      "permutations": [{ "id": 0, "defines": ["TESSELLATED=1"] }]
+    },
+    {
+      "name": "TessForward",
+      "stages": ["vert", "tesc", "tese", "geom", "frag"],
+      "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement", "geom": "HardwareForward", "frag": "HardwareForward" },
+      "permutations": [{ "id": 0, "defines": ["TESSELLATED=1"] }]
+    },
+    {
       "name": "HardwareDepth",
       "stages": [
         "vert"
