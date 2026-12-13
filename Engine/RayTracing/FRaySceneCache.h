@@ -118,6 +118,8 @@ private:
     };
     std::map<std::uint64_t, FGeometryCheck> geometryChecks_;
     std::map<FBLASKey, FBLAS> blas_;
+    // Rejected recipe IDs have the same lifetime as successful BLAS keys.
+    std::map<FBLASKey, std::uint64_t> failedBakes_;
     FDisplacementBake bakes_;
     FPackedRayScene packed_;
     std::uint64_t blasSetHash_ = 0;

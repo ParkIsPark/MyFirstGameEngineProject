@@ -257,6 +257,29 @@ void Degenerate()
     bad->MarkGeometryDirty();
     cache.Prepare(scene,true);
     Require(packed.valid && packed.instanceCount==3 && packed.warnings.empty(),"recovered geometry");
+
+    auto overflow=Instance(*mesh,5);
+    overflow.componentIdentity=0;
+    overflow.materialOverride->displacementCenter=-2.f;
+    overflow.materialOverride->displacementMagnitude=FLT_MAX;
+    auto valid=Instance(*mesh,6);
+    valid.componentIdentity=0;
+    scene.meshes={valid,overflow,valid,overflow};
+    cache.Prepare(scene,true);
+    Require(packed.valid && packed.instanceCount==2 && packed.warnings.size()==1 &&
+            cache.Stats().residentBLAS==1,"bake overflow must skip only its recipe");
+    const auto attempts=cache.Stats().displacementBakes;
+    std::reverse(scene.meshes.begin(),scene.meshes.end());
+    cache.Prepare(scene,true);
+    Require(packed.instanceCount==2 && packed.warnings.size()==1 &&
+            cache.Stats().displacementBakes==attempts,"bake rejection must be cached and order independent");
+    mesh->MarkGeometryDirty();
+    cache.Prepare(scene,true);
+    Require(packed.instanceCount==2 && cache.Stats().displacementBakes==attempts+2,
+            "new geometry retries failed bake once");
+    scene.meshes[0].materialOverride->displacementMagnitude=.4f;
+    cache.Prepare(scene,true);
+    Require(packed.instanceCount==3,"corrected bake key recovers independently");
     for (const auto& t : packed.triangleTexels)
         for (int i=0; i<4; ++i) Require(std::isfinite(t[i]),"non-finite bake");
 }

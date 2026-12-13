@@ -213,7 +213,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     for (auto it = geometryChecks_.begin(); it != geometryChecks_.end();)
         if (!validated.count(it->first)) it = geometryChecks_.erase(it); else ++it;
     bakes_.Begin();
-    std::set<FBLASKey> used;
+    std::set<FBLASKey> used, failedThisFrame;
     std::vector<FBLASKey> orderedAssets, instanceKeys;
     std::unordered_set<std::uint64_t> reduced;
     std::vector<const FRenderMeshInstance*> validInstances;
@@ -228,11 +228,22 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         if (!std::isfinite(det) || det == 0.f) continue;
         const std::uint64_t asset = instance.mesh->AssetId();
         if (rejected.count(asset)) continue;
-        validInstances.push_back(&instance);
         const auto bakeStart = Clock::now();
         const auto* recipe = bakeDisplacement && backend_ == ERHIBackend::Vulkan
             ? bakes_.Resolve(instance) : nullptr;
         const FBLASKey key{asset, recipe ? recipe->id : 0};
+        // One bad displacement recipe must not hide valid instances sharing
+        // the asset. Retry only after a key or geometry revision change.
+        const auto skipBake = [&] {
+            if (failedThisFrame.insert(key).second)
+                packed_.warnings.push_back("Skipping non-finite ray bake for mesh " + std::to_string(asset));
+        };
+        const auto failure = failedBakes_.find(key);
+        if (failure != failedBakes_.end() && failure->second == instance.mesh->GeometryRevision()) {
+            skipBake();
+            continue;
+        }
+        validInstances.push_back(&instance);
         instanceKeys.push_back(key);
         if (!used.insert(key).second) continue;
         orderedAssets.push_back(key);
@@ -272,9 +283,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         if (bvh.triIndices.size() != size_t(count))
         {
             // A bake can also overflow even when its source positions are finite.
-            rejected.insert(asset);
-            packed_.warnings.push_back("Skipping ray mesh " + std::to_string(asset) +
-                                       " with non-finite triangles");
+            failedBakes_[key] = built.revision;
+            skipBake();
             validInstances.pop_back();
             instanceKeys.pop_back();
             orderedAssets.pop_back();
@@ -350,6 +360,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     }
 
     bakes_.End();
+    for (auto it = failedBakes_.begin(); it != failedBakes_.end();)
+        if (!failedThisFrame.count(it->first)) it = failedBakes_.erase(it); else ++it;
     for (auto it = blas_.begin(); it != blas_.end();)
     {
         if (!used.count(it->first))
@@ -738,6 +750,7 @@ void FRaySceneCache::Clear()
     stats_.blasReleases += blas_.size();
     blas_.clear();
     geometryChecks_.clear();
+    failedBakes_.clear();
     packed_ = {};
     blasSetHash_ = 0;
     instanceHash_ = 0;
