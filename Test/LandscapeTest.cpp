@@ -2,6 +2,9 @@
 #include "ULandscapeComponent.h"
 #include "BSplineBasis.h"
 #include "UMesh.h"
+#include "URay.h"
+#include "FRaySceneCache.h"
+#include "FRenderScene.h"
 #include "FArchive.h"
 #include "FWorldSerializer.h"
 #include "EditorEngine.h"
@@ -30,6 +33,16 @@ int main() {
  ULandscapeComponent c; auto id=c.mesh->AssetId(), rev=c.mesh->GeometryRevision();
  for(const auto& v:c.mesh->vertices) check(v.normal==glm::vec3(0,1,0) && v.position.y==0,"flat");
  c.SetHeight(3,3,4); check(c.mesh->AssetId()==id && c.mesh->GeometryRevision()>rev,"identity revision");
+ { ULandscapeComponent hit; glm::vec3 lo,hi; hit.GetWorldBounds(lo,hi); check(hi.y==0,"flat bounds");
+   URay ray(glm::vec3(3,10,3),glm::vec3(0,-1,0)); float beforeT=100,afterT=100,u,v; int tri;
+   hit.mesh->BuildBVH(); check(hit.intersect(ray,beforeT,tri,u,v),"CPU pick before edit");
+   FRenderScene scene; FRenderMeshInstance instance; instance.mesh=hit.mesh; instance.objectIdentity=instance.componentIdentity=1; scene.meshes.push_back(instance);
+   FRaySceneCache cache; cache.Prepare(scene); auto builds=cache.Stats().blasBuilds+cache.Stats().blasRebuilds;
+   hit.SetHeight(3,3,5); hit.GetWorldBounds(lo,hi); check(hi.y>0,"edited bounds"); check(hit.intersect(ray,afterT,tri,u,v) && afterT<beforeT,"CPU pick after edit");
+   cache.Prepare(scene); check(cache.Stats().blasBuilds+cache.Stats().blasRebuilds>builds,"BLAS rebuild after edit");
+   auto& material=hit.mesh->material; material.bTessellation=true; material.displacementMagnitude=.1f; material.displacementPixels.width=2; material.displacementPixels.height=2; material.displacementPixels.channels=1; material.displacementPixels.data={0,255,255,0}; material.MarkRuntimeDirty();
+   scene.meshes[0].materialOverride=ResolveRenderMaterial(material); FRaySceneCache displaced; check(displaced.Prepare(scene,true).valid && displaced.Stats().displacementBakes>0,"landscape displacement bake");
+   auto bakes=displaced.Stats().displacementBakes; hit.SetHeight(3,3,6); displaced.Prepare(scene,true); check(displaced.Stats().displacementBakes>bakes,"displacement bake after edit"); }
  c.SetHeight(0,0,2); c.SetHeight(7,7,3); check(c.mesh->vertices.front().position.y==2 && c.mesh->vertices.back().position.y==3,"corners");
  c.Spacing=2; c.HeightScale=3; c.SamplesPerSpan=32; c.Rebuild();
  {int w=5*32+1, x=69,z=73; const auto& vs=c.mesh->vertices; const auto& n=vs[z*w+x].normal; float dx=(vs[z*w+x+1].position.y-vs[z*w+x-1].position.y)/(vs[z*w+x+1].position.x-vs[z*w+x-1].position.x); float dz=(vs[(z+1)*w+x].position.y-vs[(z-1)*w+x].position.y)/(vs[(z+1)*w+x].position.z-vs[(z-1)*w+x].position.z); check(glm::length(n-glm::normalize(glm::vec3(-dx,1,-dz)))<.003f,"normal finite difference"); }
