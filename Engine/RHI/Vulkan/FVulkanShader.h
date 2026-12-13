@@ -10,7 +10,7 @@ struct FVulkanBlockMember {
     uint32_t arrayCount = 0, matrixStride = 0;
     int parameterType = -1;
 };
-struct FVulkanPushConstantMember { std::string name; uint32_t offset = 0, size = 0; };
+using FVulkanPushConstantMember = FVulkanBlockMember;
 struct FVulkanShaderReflection {
     std::vector<FVulkanBindingInfo> bindings;
     std::vector<FVulkanBlockMember> blockMembers;

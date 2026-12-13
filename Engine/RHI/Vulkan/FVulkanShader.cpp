@@ -33,6 +33,30 @@ bool ReadShader(const std::filesystem::path& path, std::vector<uint32_t>& out) {
     out.resize(static_cast<size_t>(size) / 4); in.seekg(0);
     return static_cast<bool>(in.read(reinterpret_cast<char*>(out.data()), size));
 }
+int ParameterType(const SpvReflectBlockVariable& member) {
+    int parameterType = -1;
+    const auto flags = member.type_description ? member.type_description->type_flags : 0;
+    const auto& numeric = member.numeric;
+    const bool scalar32 = numeric.scalar.width == 32;
+    if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_FLOAT)) {
+        if (flags & SPV_REFLECT_TYPE_FLAG_MATRIX) {
+            if (numeric.matrix.column_count == 3 && numeric.matrix.row_count == 3) parameterType = static_cast<int>(EShaderParameterType::Mat3);
+            if (numeric.matrix.column_count == 4 && numeric.matrix.row_count == 4) parameterType = static_cast<int>(EShaderParameterType::Mat4);
+        } else if (member.array.dims_count == 1 && numeric.vector.component_count == 3) parameterType = static_cast<int>(EShaderParameterType::Vec3Array);
+        else if (!member.array.dims_count) {
+            if (numeric.vector.component_count == 2) parameterType = static_cast<int>(EShaderParameterType::Vec2);
+            else if (numeric.vector.component_count == 3) parameterType = static_cast<int>(EShaderParameterType::Vec3);
+            else if (numeric.vector.component_count == 4) parameterType = static_cast<int>(EShaderParameterType::Vec4);
+            else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR)) parameterType = static_cast<int>(EShaderParameterType::Float);
+        }
+    } else if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_INT) && !(flags & (SPV_REFLECT_TYPE_FLAG_MATRIX | SPV_REFLECT_TYPE_FLAG_ARRAY))) {
+        if ((flags & SPV_REFLECT_TYPE_FLAG_VECTOR) && numeric.vector.component_count==2 && numeric.scalar.signedness)
+            parameterType = static_cast<int>(EShaderParameterType::IVec2);
+        else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR))
+            parameterType = static_cast<int>(numeric.scalar.signedness ? EShaderParameterType::Int : EShaderParameterType::UInt);
+    }
+    return parameterType;
+}
 bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, std::string& err) {
     SpvReflectShaderModule module{};
     if (spvReflectCreateShaderModule(words.size()*4, words.data(), &module) != SPV_REFLECT_RESULT_SUCCESS) {
@@ -58,31 +82,10 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
         }
         for (uint32_t j = 0; b.descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_UNIFORM_BUFFER && j < b.block.member_count; ++j) {
             const auto& member = b.block.members[j];
-            int parameterType = -1;
-            const auto flags = member.type_description ? member.type_description->type_flags : 0;
-            const auto& numeric = member.numeric;
-            const bool scalar32 = numeric.scalar.width == 32;
-            if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_FLOAT)) {
-                if (flags & SPV_REFLECT_TYPE_FLAG_MATRIX) {
-                    if (numeric.matrix.column_count == 3 && numeric.matrix.row_count == 3) parameterType = static_cast<int>(EShaderParameterType::Mat3);
-                    if (numeric.matrix.column_count == 4 && numeric.matrix.row_count == 4) parameterType = static_cast<int>(EShaderParameterType::Mat4);
-                } else if (member.array.dims_count == 1 && numeric.vector.component_count == 3) parameterType = static_cast<int>(EShaderParameterType::Vec3Array);
-                else if (!member.array.dims_count) {
-                    if (numeric.vector.component_count == 2) parameterType = static_cast<int>(EShaderParameterType::Vec2);
-                    else if (numeric.vector.component_count == 3) parameterType = static_cast<int>(EShaderParameterType::Vec3);
-                    else if (numeric.vector.component_count == 4) parameterType = static_cast<int>(EShaderParameterType::Vec4);
-                    else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR)) parameterType = static_cast<int>(EShaderParameterType::Float);
-                }
-            } else if (scalar32 && (flags & SPV_REFLECT_TYPE_FLAG_INT) && !(flags & (SPV_REFLECT_TYPE_FLAG_MATRIX | SPV_REFLECT_TYPE_FLAG_ARRAY))) {
-                if ((flags & SPV_REFLECT_TYPE_FLAG_VECTOR) && numeric.vector.component_count==2 && numeric.scalar.signedness)
-                    parameterType = static_cast<int>(EShaderParameterType::IVec2);
-                else if (!(flags & SPV_REFLECT_TYPE_FLAG_VECTOR))
-                    parameterType = static_cast<int>(numeric.scalar.signedness ? EShaderParameterType::Int : EShaderParameterType::UInt);
-            }
             out.blockMembers.push_back({member.name ? member.name : "", b.set, b.binding,
                                         member.offset, member.size, member.array.stride,
                                         member.array.dims_count == 1 ? member.array.dims[0] : 0,
-                                        numeric.matrix.stride, parameterType});
+                                        member.numeric.matrix.stride, ParameterType(member)});
         }
     }
     for (uint32_t i = 0; i < module.push_constant_block_count && ok; ++i) {
@@ -91,7 +94,9 @@ bool Reflect(const std::vector<uint32_t>& words, FVulkanShaderReflection& out, s
         for (uint32_t j = 0; j < block.member_count; ++j) {
             const auto& member = block.members[j]; const std::string name = member.name ? member.name : "";
             auto existing = std::find_if(out.pushConstants.begin(), out.pushConstants.end(), [&](const auto& x) { return x.name == name; });
-            if (existing == out.pushConstants.end()) out.pushConstants.push_back({name, member.offset, member.size});
+            if (existing == out.pushConstants.end()) out.pushConstants.push_back({name, 0, 0, member.offset, member.size,
+                member.array.stride, member.array.dims_count == 1 ? member.array.dims[0] : 0,
+                member.numeric.matrix.stride, ParameterType(member)});
             else if (existing->offset != member.offset || existing->size != member.size) { err = "inconsistent push constant: " + name; ok = false; break; }
         }
     }

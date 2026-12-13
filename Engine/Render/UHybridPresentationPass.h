@@ -12,6 +12,16 @@ class FRenderTarget;
 class FRHIDevice;
 class FRHITexture;
 
+// Half-open runs index the immutable view settings. Points adjacent to
+// Tonemap run there. Interleaved points fuse into neighbour reads/writes.
+struct FPostProcessDraw {
+    struct FRun { size_t begin = 0, end = 0; };
+    FRun before, after;
+    unsigned kernel = 0;
+    float weight = 1.0f, radius = 0.0f;
+    FRHITexture* gaussianOriginal = nullptr;
+};
+
 struct FInternalRenderSize
 {
     int width = 0;
@@ -36,7 +46,7 @@ public:
     bool Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
                  const FRenderQuality& quality, int expectedWidth, int expectedHeight,
                  std::string* diagnostic = nullptr, const FPostProcessSettings* settings = nullptr,
-                 bool copyOnly = false, bool encodeOutput = true);
+                 bool copyOnly = false, bool encodeOutput = true, const FPostProcessDraw* filter = nullptr);
     void Shutdown() noexcept;
 
     bool IsReady() const { return device_ != nullptr; }

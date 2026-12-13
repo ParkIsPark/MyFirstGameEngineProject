@@ -8450,6 +8450,144 @@ static int RunVulkanRayCounters(int argc, char** argv) {
     }
 }
 
+namespace PostProcessTest {
+using Type = EPostProcessFilter;
+using Loc = EPostProcessLocation;
+using Filter = FPostProcessFilterSettings;
+constexpr int W = 13, H = 9;
+using Image = std::array<glm::vec3, W*H>;
+
+static Image Reference(const Image& source, const Filter& f) {
+    Image result;
+    for (int y=0; y<H; ++y) for (int x=0; x<W; ++x) {
+        const auto tap = [&](int dx,int dy) {
+            return source[std::clamp(y+dy,0,H-1)*W + std::clamp(x+dx,0,W-1)];
+        };
+        const auto c = tap(0,0);
+        const float luma = glm::dot(c,glm::vec3(.2126f,.7152f,.0722f));
+        glm::vec3 v(0);
+        switch (f.Type) {
+        case Type::Negative: v = 1.f - c; break;
+        case Type::Grayscale: v = glm::vec3(luma); break;
+        case Type::Threshold: v = glm::vec3(luma >= f.Params ? 1.f : 0.f); break;
+        case Type::Posterize: v = glm::floor(c*f.Params)/f.Params; break;
+        case Type::BoxBlur:
+        case Type::Sharpen:
+            for (int j=-1;j<=1;++j) for (int i=-1;i<=1;++i) v += tap(i,j);
+            v = f.Type==Type::BoxBlur ? v/9.f : 10.f*c-v;
+            break;
+        case Type::GaussianBlur: {
+            // Independent full 2D convolution and one final blend.
+            double sum=0;
+            const int r=static_cast<int>(std::ceil(f.Params));
+            for (int j=-r;j<=r;++j) for (int i=-r;i<=r;++i) {
+                double w=std::exp(-16.7*(i*i+j*j)/(f.Params*f.Params));
+                v += tap(i,j)*static_cast<float>(w);
+                sum += w;
+            }
+            v /= static_cast<float>(sum);
+            break;
+        }
+        case Type::Median:
+            for (int k=0;k<3;++k) {
+                float samples[9];
+                for (int i=0;i<9;++i) samples[i]=tap(i%3-1,i/3-1)[k];
+                std::sort(samples,samples+9);
+                v[k]=samples[4];
+            }
+            break;
+        case Type::SobelEdge: {
+            const auto gx=tap(1,-1)+2.f*tap(1,0)+tap(1,1)-tap(-1,-1)-2.f*tap(-1,0)-tap(-1,1);
+            const auto gy=tap(-1,1)+2.f*tap(0,1)+tap(1,1)-tap(-1,-1)-2.f*tap(0,-1)-tap(1,-1);
+            v=glm::sqrt(gx*gx+gy*gy);
+            break;
+        }
+        case Type::Emboss: v=tap(1,0)-tap(-1,0)+.5f; break;
+        }
+        result[y*W+x]=glm::mix(c,v,f.Weight);
+    }
+    return result;
+}
+
+static void Run(FVulkanSmokeApp& app) {
+    std::string error;
+    SubmitRenderingCommand("PostProcessKernels",[&] {
+        try {
+            auto* vk=app.VulkanDevice();
+            auto gl=vk ? nullptr : CreateRHIDevice(ERHIBackend::OpenGL,app.ContextGeneration(),error);
+            FRHIDevice* device=vk ? static_cast<FRHIDevice*>(vk) : gl.get();
+            if (!device) return;
+            FSceneRenderer renderer(*device);
+            renderer.Init();
+            Image hdr;
+            std::array<glm::vec4,W*H> upload;
+            for (int y=0;y<H;++y) for (int x=0;x<W;++x) {
+                const int i=y*W+x;
+                hdr[i]=glm::vec3((i*17)%43,(x*x+y*5)%29,(i*7)%23)/32.f;
+                upload[(vk ? y : H-1-y)*W+x]=glm::vec4(hdr[i],1.f);
+            }
+            FRHITextureDesc desc;
+            desc.width=W; desc.height=H; desc.renderTarget=true;
+            auto target=device->CreateTexture(desc);
+            desc.format=ERHIPixelFormat::RGBA32F; desc.renderTarget=false;
+            desc.initialData=upload.data(); desc.minFilter=desc.magFilter=ERHITextureFilter::Linear;
+            auto input=device->CreateTexture(desc);
+            if (!input || !target) throw std::runtime_error("kernel texture creation failed");
+            const auto check = [&](const char* name,const std::vector<Filter>& stack) {
+                FRenderScene scene;
+                scene.postProcessSettings.Filters=stack;
+                FRenderQuality quality;
+                quality.features.rayTracing=false;
+                auto ref=hdr;
+                for (const auto& f:stack) if (f.Location==Loc::BeforeTonemap && f.Weight>0) ref=Reference(ref,f);
+                for (auto& c:ref) c=ACESFitted(c);
+                for (const auto& f:stack) if (f.Location==Loc::AfterTonemap && f.Weight>0) ref=Reference(ref,f);
+                std::cerr << "[Kernel] " << name << '\n';
+                if (vk && !vk->BeginFrame()) throw std::runtime_error("kernel frame unavailable");
+                bool ok=renderer.RenderFinalForComparison(scene,*target,quality,error,false,input.get());
+                if (vk) { vk->PresentRendered(); vk->WaitIdle(); }
+                if (!ok) throw std::runtime_error(error);
+                FRHIReadbackResult pixels;
+                device->ReadbackTexture(*target,[&](FRHIReadbackResult&& r){ pixels=std::move(r); });
+                device->FlushReadbacks();
+                if (!pixels.ok || pixels.bytes.size()!=W*H*4) throw std::runtime_error("kernel readback failed");
+                int worst=0;
+                for (int i=0;i<W*H;++i) for (int c=0;c<3;++c) {
+                    const float x=std::clamp(ref[i][c],0.f,1.f);
+                    const float srgb=x<=.0031308f ? 12.92f*x : 1.055f*std::pow(x,1.f/2.4f)-.055f;
+                    const int expected=static_cast<int>(std::lround(255.f*srgb));
+                    const int actual=pixels.bytes[i*4+c];
+                    worst=std::max(worst,std::abs(expected-actual));
+                    if (worst>1) throw std::runtime_error(std::string(name)+" pixel="+std::to_string(i)+
+                        " channel="+std::to_string(c)+" expected="+std::to_string(expected)+" actual="+std::to_string(actual));
+                }
+                std::cerr << "[Kernel PASS] " << name << " maxLSB=" << worst << '\n';
+            };
+            constexpr auto before=Loc::BeforeTonemap, after=Loc::AfterTonemap;
+            const char* names[]={"Negative","Grayscale","Threshold","Posterize","BoxBlur","GaussianBlur","Median","Sharpen","SobelEdge","Emboss"};
+            for (int i=0;i<10;++i) {
+                auto t=static_cast<Type>(i);
+                const float p=t==Type::Threshold ? .43f : t==Type::GaussianBlur ? 5.5f : 5.f;
+                check(names[i],{{t,after,1.f,p}});
+                check("half",{{t,after,.5f,p}});
+                check("HDR",{{t,before,1.f,p}});
+            }
+            check("disabled",{{Type::Median,before,0},{Type::Negative,after,0},{Type::Sharpen,after,0}});
+            check("mixed",{{Type::Grayscale,after,.4f},{Type::Threshold,before,.6f,.32f},
+                {Type::GaussianBlur,before,.5f,4.5f},{Type::BoxBlur,after,.65f},{Type::Negative,after,.7f},
+                {Type::Median,before,.8f},{Type::Posterize,before,.5f,7},{Type::Emboss,after,.3f}});
+            std::vector<Filter> longList(1024,{Type::Negative,after,.0005f});
+            longList[3]={Type::Posterize,after,.75f,5};
+            longList[1023]={Type::Threshold,after,.75f,.42f};
+            check("long",longList);
+            renderer.Shutdown();
+        } catch (const std::exception& e) { error=e.what(); }
+    });
+    FlushRenderingCommands();
+    if (!error.empty()) throw std::runtime_error(error);
+}
+}
+
 static int RunRHIFinalCompare(int argc, char** argv) {
     std::string sceneName, output, deviceName, postVariant; bool threaded=true, testPostProcessCopy=false;
     for (int i=2;i<argc;++i) {
@@ -8480,6 +8618,13 @@ static int RunRHIFinalCompare(int argc, char** argv) {
     try {
         if (loop.Init(app)!=0) throw std::runtime_error("engine initialization failed"); started=true;
         if (const int status=CheckRequestedVulkan(app, requestedVulkan, &loop); status>=0) return status;
+        if (postVariant == "kernels") {
+            PostProcessTest::Run(app);
+            loop.Exit(); started=false;
+            if (app.VulkanValidationMessageCount()) throw std::runtime_error("kernel validation messages");
+            std::printf("[PostProcess kernels] PASS\n");
+            return 0;
+        }
         std::filesystem::create_directories(std::filesystem::u8path(output));
         auto cube=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
         Material material=cube->material;

@@ -61,7 +61,7 @@ private:
 };
 class FVulkanGraphicsPipeline final : public FRHIGraphicsPipeline {
 public:
-    struct FParameterDestination { uint32_t set, binding, offset, size, arrayStride; bool sampler; };
+    struct FParameterDestination { uint32_t set, binding, offset, size, arrayStride; bool sampler; bool push = false; };
     using FDestinations = std::vector<std::vector<FParameterDestination>>;
     std::shared_ptr<FDestinations> destinations;
     ERHICullMode cullMode = ERHICullMode::None;
@@ -511,7 +511,8 @@ bool FVulkanDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& pipeline, c
     std::vector<std::vector<FVulkanGraphicsPipeline::FParameterDestination>> destinations;
     for (const auto& field : fields) {
         std::vector<FVulkanGraphicsPipeline::FParameterDestination> matches;
-        for (const auto& member : native->reflection.blockMembers) if (member.name == field.name) {
+        auto matchMember = [&](const FVulkanBlockMember& member, bool push) {
+            if (member.name != field.name) return true;
             bool compatible = member.parameterType == static_cast<int>(field.type);
             size_t needed = 4;
             switch (field.type) {
@@ -527,8 +528,11 @@ bool FVulkanDevice::BuildShaderParameterLayout(FRHIGraphicsPipeline& pipeline, c
             default: break;
             }
             if (!compatible || needed > member.size) { error = std::string("SPIR-V parameter type or size mismatch: ") + field.name; return false; }
-            matches.push_back({member.set, member.binding, member.offset, member.size, member.arrayStride, false});
-        }
+            matches.push_back({member.set, member.binding, member.offset, member.size, member.arrayStride, false, push});
+            return true;
+        };
+        for (const auto& member : native->reflection.blockMembers) if (!matchMember(member, false)) return false;
+        for (const auto& member : native->reflection.pushConstants) if (!matchMember(member, true)) return false;
         for (const auto& binding : native->reflection.bindings) if (binding.name == field.name && binding.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             matches.push_back({binding.set, binding.binding, 0, 0, 0, true});
         if (matches.empty()) {
@@ -1571,9 +1575,14 @@ void FVulkanCommandList::SetParameters(const FRHIGraphicsPipeline& pipeline, con
                 if (found == bindings_->textures.end() || (texture && (!dynamic_cast<FVulkanTexture*>(texture) || texture->Desc().cube != found->cube))) { error_ = "invalid Vulkan texture parameter"; return; }
                 found->texture = static_cast<FVulkanTexture*>(texture); continue;
             }
-            auto found = std::find_if(bindings_->blocks.begin(), bindings_->blocks.end(), [&](const auto& b) { return b.set == destination.set && b.binding == destination.binding; });
-            if (found == bindings_->blocks.end() || destination.offset > found->bytes.size() || destination.size > found->bytes.size() - destination.offset) { error_ = "Vulkan uniform exceeds reflected block"; return; }
-            auto* target = found->bytes.data() + destination.offset;
+            auto* bytes = &constants_;
+            if (!destination.push) {
+                auto found = std::find_if(bindings_->blocks.begin(), bindings_->blocks.end(), [&](const auto& b) { return b.set == destination.set && b.binding == destination.binding; });
+                if (found == bindings_->blocks.end()) { error_ = "missing Vulkan uniform block"; return; }
+                bytes = &found->bytes;
+            }
+            if (destination.offset > bytes->size() || destination.size > bytes->size() - destination.offset) { error_ = "Vulkan uniform exceeds reflected block"; return; }
+            auto* target = bytes->data() + destination.offset;
             if (binding.type == EShaderParameterType::Vec3Array) {
                 if (!binding.count || destination.arrayStride < sizeof(glm::vec3) || destination.size < sizeof(glm::vec3) ||
                     binding.count - 1 > (destination.size - sizeof(glm::vec3)) / destination.arrayStride) { error_ = "Vulkan uniform array exceeds reflected size"; return; }

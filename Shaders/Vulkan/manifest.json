@@ -150,6 +150,26 @@
       ]
     },
     {
+      "name": "PostProcessFilter",
+      "stageSources": { "vert": "Present" },
+      "permutations": [
+        { "id": 0, "defines": ["KERNEL=0", "LONG_LIST=0"] },
+        { "id": 1, "defines": ["KERNEL=1", "LONG_LIST=0"] },
+        { "id": 2, "defines": ["KERNEL=2", "LONG_LIST=0"] },
+        { "id": 3, "defines": ["KERNEL=3", "LONG_LIST=0"] },
+        { "id": 4, "defines": ["KERNEL=4", "LONG_LIST=0"] },
+        { "id": 5, "defines": ["KERNEL=5", "LONG_LIST=0"] },
+        { "id": 6, "defines": ["KERNEL=6", "LONG_LIST=0"] },
+        { "id": 8, "defines": ["KERNEL=0", "LONG_LIST=1"] },
+        { "id": 9, "defines": ["KERNEL=1", "LONG_LIST=1"] },
+        { "id": 10, "defines": ["KERNEL=2", "LONG_LIST=1"] },
+        { "id": 11, "defines": ["KERNEL=3", "LONG_LIST=1"] },
+        { "id": 12, "defines": ["KERNEL=4", "LONG_LIST=1"] },
+        { "id": 13, "defines": ["KERNEL=5", "LONG_LIST=1"] },
+        { "id": 14, "defines": ["KERNEL=6", "LONG_LIST=1"] }
+      ]
+    },
+    {
       "name": "Present",
       "permutations": [
         {

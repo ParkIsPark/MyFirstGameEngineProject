@@ -6,6 +6,7 @@
 #include "FRHIDevice.h"
 #include "FRHICommandList.h"
 #include "FGlobalShaderMap.h"
+#include "../RHI/Vulkan/FVulkanDevice.h"
 
 
 #include <algorithm>
@@ -80,7 +81,7 @@ bool UHybridPresentationPass::Resize(int internalWidth, int internalHeight,
 bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outputTarget,
                                       const FRenderQuality& quality, int expectedWidth,
                                       int expectedHeight, std::string* diagnostic, const FPostProcessSettings* settings,
-                                      bool copyOnly, bool encodeOutput)
+                                      bool copyOnly, bool encodeOutput, const FPostProcessDraw* filter)
 {
     if (!IsReady() || contextGeneration_ != outputTarget.ContextGeneration() ||
         !outputTarget.IsValidForContext(contextGeneration_) ||
@@ -102,15 +103,6 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         pass.colors={{target,ERHILoadOp::DontCare}};
     }
     std::string error;
-    FRHIGraphicsPipeline* pipeline=&shader.Pipeline();
-    if (target && target->Desc().format != ERHIPixelFormat::RGBA8) {
-        auto desc=FPresentShader::Description(); desc.colorFormats={target->Desc().format};
-        pipeline=device_->GetOrCreatePipeline(desc,error);
-        if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
-    }
-    commands->BeginRenderPass(pass);
-    if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
-    else commands->SetPipeline(*pipeline);
     FPresentShader::FParameters params; params.uHDRInput=&hdrInput; params.uExposureEV=quality.exposureEV; params.uDepthView=quality.depthView ? 1 : 0;
     params.uCopyOnly=copyOnly ? 1 : 0; params.uEncodeOutput=encodeOutput ? 1 : 0;
     if (settings) {
@@ -118,7 +110,58 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         params.uContrast=settings->Contrast; params.uSaturation=settings->Saturation;
         params.uVignetteIntensity=settings->VignetteIntensity;
     }
-    commands->SetParameters(*pipeline,&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
+    const auto draw = [&](auto& shader, const void* parameters, const FShaderType& type, unsigned id) {
+        FRHIGraphicsPipeline* pipeline = &shader.Pipeline();
+        // GL programs are format-independent. Vulkan PSOs include the attachment format.
+        if (target && target->Desc().format != ERHIPixelFormat::RGBA8 && dynamic_cast<FVulkanDevice*>(device_)) {
+            auto desc = type.description();
+            desc.permutationId = id;
+            desc.colorFormats = {target->Desc().format};
+            pipeline = device_->GetOrCreatePipeline(desc,error);
+            if (!pipeline) { if (diagnostic) *diagnostic=error; return false; }
+        }
+        commands->BeginRenderPass(pass);
+        if (pipeline == &shader.Pipeline()) commands->SetPipeline(shader.Pipeline());
+        else commands->SetPipeline(*pipeline);
+        commands->SetParameters(*pipeline,parameters,shader.Layout());
+        commands->Draw(3);
+        commands->EndRenderPass();
+        return true;
+    };
+    if (!filter) {
+        if (!draw(shader,&params,FPresentShader::StaticType(),0)) return false;
+    } else {
+        using S = FPostProcessFilterShader;
+        S::FParameters p;
+        p.tonemap = params;
+        p.uOriginal = filter->gaussianOriginal ? filter->gaussianOriginal : &hdrInput;
+        p.uFilter = glm::vec4(filter->weight,filter->radius,filter->gaussianOriginal ? 1.f : 0.f,encodeOutput ? 1.f : 0.f);
+        int count = 0;
+        const auto pack = [&](FPostProcessDraw::FRun run, EPostProcessLocation location) {
+            for (size_t i = run.begin; i < run.end; ++i) {
+                const auto& f = settings->Filters[i];
+                if (f.Location != location || !(f.Weight > 0)) continue;
+                if (count == S::MaxCount) {
+                    if (diagnostic) *diagnostic="Too many point filters";
+                    return false;
+                }
+                auto* group = &p.uPoints[count / 4 * 3];
+                const int lane = count++ % 4;
+                const float weight = std::min(1.f,f.Weight);
+                if (lane < 3) { group[0][lane] = weight; group[1][lane] = f.Params; }
+                else { group[2].x = weight; group[2].y = f.Params; }
+                group[2].z += static_cast<float>(static_cast<unsigned>(f.Type) << (2 * lane));
+            }
+            return true;
+        };
+        if (!pack(filter->before,EPostProcessLocation::BeforeTonemap)) return false;
+        p.uSplit.x = count;
+        if (!pack(filter->after,EPostProcessLocation::AfterTonemap)) return false;
+        p.uSplit.y = count;
+        const unsigned id = filter->kernel | (count > S::InlineCount ? S::LongList : 0);
+        TShaderRef<S> filtered(*map,id,diagnostic);
+        if (!filtered || !draw(filtered,&p,S::StaticType(),id)) return false;
+    }
     if (!commands->CheckError("Hybrid presentation",error)) { if (diagnostic) *diagnostic=error; return false; }
     if (diagnostic) diagnostic->clear(); return true;
 }

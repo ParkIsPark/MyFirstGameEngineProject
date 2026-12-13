@@ -131,6 +131,26 @@ struct FPresentShader {
     };
     DECLARE_GLOBAL_SHADER(FPresentShader)
 };
+struct FPostProcessFilterShader {
+    // Permutation 0 is Tonemap with points. 1..6 follow BoxBlur..Emboss.
+    static constexpr unsigned Gaussian = 2, LongList = 8, InlineCount = 8, MaxCount = 1024;
+    struct FParameters {
+        FPresentShader::FParameters tonemap;
+        FRHITexture* uOriginal{};
+        glm::vec4 uFilter{};
+        glm::ivec2 uSplit{};
+        // Four (type, weight, param) triples per three registers. GL reserves
+        // one uniform vector per array element, even for vec3.
+        std::array<glm::vec3, MaxCount / 4 * 3> uPoints{};
+    };
+    DECLARE_GLOBAL_SHADER(FPostProcessFilterShader)
+};
+template<> struct TShaderPermutationDomain<FPostProcessFilterShader> {
+    static std::vector<const char*> Dimensions() { return {"BIT0","BIT1","BIT2","LONG_LIST"}; }
+    static bool ShouldCompilePermutation(std::uint32_t id) { return id < 16 && (id & 7) < 7; }
+    static std::vector<FShaderParameterField> Fields(std::uint32_t id);
+    static void Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc);
+};
 struct FForwardShader {
     struct FParameters {
         FBaseShader::FParameters base;

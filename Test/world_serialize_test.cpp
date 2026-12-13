@@ -76,12 +76,15 @@ int main()
         FPostProcessFilterSettings filter; filter.Type = EPostProcessFilter::GaussianBlur;
         filter.Location = EPostProcessLocation::AfterTonemap; filter.Weight = 0.4f; filter.Params = 3;
         pp.Filters.push_back(filter);
+        pp.Filters.push_back({EPostProcessFilter::Threshold, EPostProcessLocation::BeforeTonemap, .75f, .25f});
         UWorld* roundtrip = FWorldSerializer::Load(FWorldSerializer::Save(input));
         const auto& loaded = roundtrip->PostProcessSettings;
         ck("postprocess", "partial overrides and filter round trip", loaded.HasExposureBiasEV() && loaded.bOverride_ExposureBiasEV &&
            loaded.GetExposureBiasEV() == 1.25f && loaded.Contrast == 1.3f && loaded.Saturation == 0.3f &&
            loaded.VignetteIntensity == 0.6f && loaded.bOverride_Contrast && !loaded.bOverride_Saturation &&
-           loaded.bOverride_Filters && loaded.Filters.size() == 1 && loaded.Filters[0].Type == filter.Type &&
+           loaded.bOverride_Filters && loaded.Filters.size() == 2 &&
+           loaded.Filters[1].Type == EPostProcessFilter::Threshold && loaded.Filters[1].Location == EPostProcessLocation::BeforeTonemap &&
+           loaded.Filters[1].Weight == .75f && loaded.Filters[1].Params == .25f && loaded.Filters[0].Type == filter.Type &&
            loaded.Filters[0].Location == filter.Location && loaded.Filters[0].Weight == filter.Weight && loaded.Filters[0].Params == 3);
         delete roundtrip;
         UWorld* legacy = FWorldSerializer::Load("WorldFormat = 3\n[World]\n");

@@ -397,57 +397,112 @@ private:
             }
         });
     }
+    FRDGTextureHandle AddPostPass(FRDGBuilder& graph, FPassContext& frame, const char* name,
+                                  FRDGTextureHandle input, FRDGTextureHandle output, int width, int height,
+                                  FPostProcessDraw draw, FRDGTextureHandle original = {}, bool copy = false) {
+        const bool last = output.IsValid();
+        if (!last) {
+            FRHITextureDesc desc;
+            desc.width = width; desc.height = height;
+            desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
+            desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
+            output = graph.CreateTexture(desc, "PostProcess.Linear");
+        }
+        FRDGPassParameters parameters;
+        parameters.accesses.push_back({input, ERDGAccess::Read});
+        if (original.IsValid()) parameters.accesses.push_back({original, ERDGAccess::Read});
+        parameters.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
+        graph.AddPass(name, &parameters, ERDGPassFlags::NoCommandList,
+            [this, &frame, &graph, input, output, original, last, draw, copy]() mutable {
+                auto& source = *graph.GetTexture(input);
+                auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(output), frame.generation);
+                auto& target = last ? frame.request.target : intermediate;
+                if (original.IsValid()) draw.gaussianOriginal = graph.GetTexture(original);
+                const bool filtered = draw.kernel || draw.before.end || draw.after.end;
+                if (!presentation_.Present(source, target, frame.request.quality, source.Desc().width, source.Desc().height,
+                        &frame.diagnostic, &frame.request.scene.postProcessSettings, copy, last, filtered ? &draw : nullptr)) {
+                    LogFailure(frame.diagnostic);
+                    throw std::runtime_error("Post-processing pass failed");
+                }
+                ++stats_.presentPasses;
+            });
+        return output;
+    }
+
+    // Bloom can supply a mip extent and its own pass names, leaving output
+    // invalid to obtain a linear transient. Only V mixes with the original.
+    FRDGTextureHandle AddGaussianBlurPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle input,
+                                          int width, int height, float radius, const char* horizontal, const char* vertical,
+                                          FPostProcessDraw draw = {}, FRDGTextureHandle output = {}) {
+        draw.kernel = FPostProcessFilterShader::Gaussian;
+        draw.radius = std::clamp(radius, 0.0001f, 127.f);
+        const auto h = AddPostPass(graph, frame, horizontal, input, {}, width, height, draw);
+        return AddPostPass(graph, frame, vertical, h, output, width, height, draw, input);
+    }
+
     void AddPostProcessingPasses(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
                                  FRDGTextureHandle output) {
-        using FPostProcessDraw = bool (*)(UHybridPresentationPass&, FPassContext&, FRHITexture&, FRenderTarget&, bool);
-        struct FPostProcessPass { const char* name; FPostProcessDraw draw; };
-        std::array<FPostProcessPass, 16> sequence{};
-        size_t count = 0;
-        const auto append = [&](const char* name, FPostProcessDraw draw) {
-            if (count == sequence.size()) throw std::runtime_error("Post-process sequence capacity exceeded");
-            sequence[count++] = {name, draw};
+        const auto& request = frame.request;
+        const auto& filters = request.scene.postProcessSettings.Filters;
+        const size_t count = request.quality.depthView ? 0 : filters.size();
+        using Location = EPostProcessLocation;
+        static constexpr const char* names[] = {
+            "PostProcess.Tonemap", "PostProcess.Filter.BoxBlur", nullptr, "PostProcess.Filter.Median",
+            "PostProcess.Filter.Sharpen", "PostProcess.Filter.SobelEdge", "PostProcess.Filter.Emboss"
         };
-        append("PostProcess.Tonemap", [](UHybridPresentationPass& renderer, FPassContext& f,
-                                          FRHITexture& source, FRenderTarget& target, bool last) {
-            return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
-                                    &f.diagnostic, &f.request.scene.postProcessSettings, false, last);
-        });
-#ifdef ENGINE_TEST_HOOKS
-        if (frame.request.testPostProcessCopy)
-            append("PostProcess.TestCopy", [](UHybridPresentationPass& renderer, FPassContext& f,
-                                               FRHITexture& source, FRenderTarget& target, bool last) {
-                return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
-                                        &f.diagnostic, &f.request.scene.postProcessSettings, true, last);
-            });
-#endif
-        FRDGTextureHandle input = hdr;
-        for (size_t index = 0; index < count; ++index) {
-            const FPostProcessPass pass = sequence[index];
-            const bool last = index + 1 == count;
-            FRDGTextureHandle destination = output;
-            if (!last) {
-                FRHITextureDesc desc;
-                desc.width = frame.request.target.Width(); desc.height = frame.request.target.Height();
-                desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
-                desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
-                destination = graph.CreateTexture(desc, "PostProcess.Linear");
+        const auto neighbour = [](const FPostProcessFilterSettings& f) {
+            FPostProcessDraw draw;
+            draw.kernel = 1 + static_cast<unsigned>(f.Type) - static_cast<unsigned>(EPostProcessFilter::BoxBlur);
+            draw.weight = std::min(f.Weight, 1.f);
+            draw.radius = f.Params;
+            return draw;
+        };
+        auto input = hdr;
+        const auto append = [&](FPostProcessDraw draw, bool before, FRDGTextureHandle destination) {
+            const int width = before ? request.internalWidth : request.target.Width();
+            const int height = before ? request.internalHeight : request.target.Height();
+            if (draw.kernel == FPostProcessFilterShader::Gaussian)
+                input = AddGaussianBlurPasses(graph, frame, input, width, height, draw.radius,
+                    "PostProcess.Filter.GaussianBlur.H", "PostProcess.Filter.GaussianBlur.V", draw, destination);
+            else
+                input = AddPostPass(graph, frame, names[draw.kernel], input, destination, width, height, draw);
+        };
+        // Stream the sequence with one pending pass. A prefix before an HDR
+        // kernel must run on each input texel. The remaining prefix and first
+        // LDR suffix stay inside Tonemap, on opposite sides of ACES.
+        FPostProcessDraw pending;
+        for (size_t i = 0; i < count; ++i) {
+            const auto& f = filters[i];
+            if (f.Location != Location::BeforeTonemap || !(f.Weight > 0)) continue;
+            if (f.Type < EPostProcessFilter::BoxBlur) {
+                if (!pending.before.end) pending.before.begin = i;
+                pending.before.end = i + 1;
+            } else {
+                auto draw = neighbour(f);
+                draw.before = pending.before;
+                append(draw, true, {});
+                pending.before = {};
             }
-            FRDGPassParameters parameters;
-            parameters.accesses.push_back({input, ERDGAccess::Read});
-            parameters.accesses.push_back({destination, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
-            graph.AddPass(pass.name, &parameters, ERDGPassFlags::NoCommandList,
-                [this, &frame, &graph, input, destination, last, pass]() {
-                    auto* source = graph.GetTexture(input);
-                    auto intermediate = last ? FRenderTarget() : FRenderTarget::ExternalTexture(*graph.GetTexture(destination), frame.generation);
-                    auto& target = last ? frame.request.target : intermediate;
-                    if (!pass.draw(presentation_, frame, *source, target, last)) {
-                        LogFailure(frame.diagnostic);
-                        throw std::runtime_error("Post-processing pass failed");
-                    }
-                    ++stats_.presentPasses;
-                });
-            input = destination;
         }
+        for (size_t i = 0; i < count; ++i) {
+            const auto& f = filters[i];
+            if (f.Location != Location::AfterTonemap || !(f.Weight > 0)) continue;
+            if (f.Type < EPostProcessFilter::BoxBlur) {
+                if (!pending.after.end) pending.after.begin = i;
+                pending.after.end = i + 1;
+            } else {
+                append(pending, false, {});
+                pending = neighbour(f);
+            }
+        }
+#ifdef ENGINE_TEST_HOOKS
+        if (request.testPostProcessCopy) {
+            append(pending, false, {});
+            AddPostPass(graph, frame, "PostProcess.TestCopy", input, output, request.target.Width(), request.target.Height(), {}, {}, true);
+            return;
+        }
+#endif
+        append(pending, false, output);
     }
     bool BuildDeferredGraph(FPassContext& frame) {
         const auto& request=frame.request;
@@ -464,6 +519,15 @@ private:
             if (!target) throw std::runtime_error("Viewport texture registration failed");
             auto output=graph.RegisterExternalTexture(target,"Viewport",ERHIAccess::Undefined,
                 request.target.Kind()==ERenderTargetKind::TextureViewport ? ERHIAccess::ShaderRead : ERHIAccess::Undefined);
+#ifdef ENGINE_TEST_HOOKS
+            if (request.testPostProcessInput) {
+                auto hdr = graph.RegisterExternalTexture(request.testPostProcessInput,"SyntheticHDR",ERHIAccess::ShaderRead);
+                AddPostProcessingPasses(graph,frame,hdr,output);
+                std::cerr << "[RenderGraph] " << graph.Dump();
+                graph.Execute([this]() { return CurrentDevice()->CreateCommandList(); });
+                return true;
+            }
+#endif
             auto scene=AddDepthPrePass(graph,frame);
             scene.SceneColorHDR=graph.RegisterExternalTexture(presentation_.HDRResource(),"SceneColorHDR");
             AddBasePass(graph,frame,scene);
@@ -682,7 +746,7 @@ FSceneRenderer::FSceneRenderer(FRHIDevice& device) : FSceneRenderer()
 
 bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error
 #ifdef ENGINE_TEST_HOOKS
-                                               , bool testPostProcessCopy
+                                               , bool testPostProcessCopy, FRHITexture* testPostProcessInput
 #endif
 )
 {
@@ -697,6 +761,7 @@ bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITex
     FWorldRenderRequest request{needsFallback ? fallback : scene,target,features,quality,output.Desc().width,output.Desc().height,backend,BuildRenderPipelinePlan(features)};
 #ifdef ENGINE_TEST_HOOKS
     request.testPostProcessCopy = testPostProcessCopy;
+    request.testPostProcessInput = testPostProcessInput;
 #endif
     const bool success=executor_->Execute(request);
     PublishStats();

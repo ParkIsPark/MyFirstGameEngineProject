@@ -322,6 +322,7 @@
     <ClInclude Include="Engine\Render\Shaders\SharedLightingShaderSource.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RasterLightingShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\HybridPresentationShaders.h"><Filter>Engine\Render</Filter></ClInclude>
+    <ClInclude Include="Engine\Render\Shaders\PostProcessFilterShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RayEffectsFragmentShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RayEffectsReconstructionShaders.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\Shaders\RayEffectsComputeShaders.h"><Filter>Engine\Render</Filter></ClInclude>
@@ -432,6 +433,8 @@
     <None Include="Scripts\RemapVulkanBindings.cpp" />
     <None Include="Shaders\Vulkan\manifest.json" />
     <None Include="Shaders\Vulkan\EditorGrid.frag.glsl" />
+    <None Include="Shaders\Vulkan\Include\Tonemap.glsl" />
+    <None Include="Shaders\Vulkan\PostProcessFilter.frag.glsl" />
     <None Include="Shaders\Vulkan\Reflection.frag.glsl" />
     <None Include="Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
     <None Include="Shaders\Vulkan\IntegrateBRDF.comp.glsl" />

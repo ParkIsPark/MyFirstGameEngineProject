@@ -987,6 +987,75 @@ void EditorEngine::DrawRenderSettings()
             }
             changed |= ImGui::SliderFloat("Anisotropy", &rs.anisotropy, 1.0f, 16.0f, "%.0fx");
         }
+        if (editorWorld_ && ImGui::CollapsingHeader("World Filters")) {
+            auto& pp = editorWorld_->PostProcessSettings;
+            auto& filters = pp.Filters;
+            static const char* names[] = {"Negative", "Grayscale", "Threshold", "Posterize", "BoxBlur",
+                                          "GaussianBlur", "Median", "Sharpen", "SobelEdge", "Emboss"};
+            static const char* locations[] = {"BeforeTonemap", "AfterTonemap"};
+            ImGui::BeginDisabled(playing_);
+            ImGui::BeginDisabled(filters.size() >= 1024);
+            if (ImGui::Button("Add filter")) {
+                PushUndo();
+                filters.push_back({EPostProcessFilter::Negative, EPostProcessLocation::AfterTonemap});
+                pp.bOverride_Filters = true;
+            }
+            ImGui::EndDisabled();
+            for (int i = 0; i < static_cast<int>(filters.size()); ++i) {
+                ImGui::PushID(i);
+                ImGui::Separator();
+                ImGui::Text("Filter %d", i + 1);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(i == 0);
+                const bool up = ImGui::Button("Up");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(i + 1 == static_cast<int>(filters.size()));
+                const bool down = ImGui::Button("Down");
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                const bool remove = ImGui::Button("Remove");
+                if (up || down || remove) {
+                    PushUndo();
+                    if (remove) filters.erase(filters.begin() + i);
+                    else std::swap(filters[i], filters[i + (up ? -1 : 1)]);
+                    pp.bOverride_Filters = true;
+                    ImGui::PopID();
+                    break;
+                }
+                auto value = filters[i];
+                int type = static_cast<int>(value.Type), location = static_cast<int>(value.Location);
+                bool edit = ImGui::Combo("Type", &type, names, IM_ARRAYSIZE(names));
+                if (edit) {
+                    value.Type = static_cast<EPostProcessFilter>(type);
+                    value.Params = value.Type == EPostProcessFilter::Threshold ? 0.5f : 6.0f;
+                }
+                edit |= ImGui::Combo("Location", &location, locations, IM_ARRAYSIZE(locations));
+                value.Location = static_cast<EPostProcessLocation>(location);
+                if (edit) PushUndo();
+                const auto slider = [&](const char* label, float& v, float low, float high) {
+                    const bool moved = ImGui::SliderFloat(label, &v, low, high, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::IsItemActivated()) PushUndo();
+                    return moved;
+                };
+                edit |= slider("Weight", value.Weight, 0.f, 1.f);
+                if (value.Type == EPostProcessFilter::Threshold)
+                    edit |= slider("Threshold", value.Params, 0.f, location ? 1.f : 16.f);
+                if (value.Type == EPostProcessFilter::GaussianBlur)
+                    edit |= slider("Radius", value.Params, 0.1f, 127.f);
+                if (value.Type == EPostProcessFilter::Posterize) {
+                    int levels = static_cast<int>(std::clamp(value.Params, 1.f, 256.f));
+                    if (ImGui::SliderInt("Levels", &levels, 1, 256, "%d", ImGuiSliderFlags_AlwaysClamp)) {
+                        value.Params = static_cast<float>(levels);
+                        edit = true;
+                    }
+                    if (ImGui::IsItemActivated()) PushUndo();
+                }
+                if (edit) { filters[i] = value; pp.bOverride_Filters = true; }
+                ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+        }
         if (ImGui::CollapsingHeader("Ray Tracing", ImGuiTreeNodeFlags_DefaultOpen))
         {
             changed |= ImGui::SliderInt  ("GI Samples",        &rs.giSamples,   0, 32);

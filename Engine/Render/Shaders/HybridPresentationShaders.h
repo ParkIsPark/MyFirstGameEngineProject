@@ -59,6 +59,9 @@ void main()
             float cosine2 = 1.0 / (dot(pos, pos) + 1.0);
             exposed *= cosine2 * cosine2;
         }
+#ifdef FILTERED_TONEMAP
+        exposed = pointFilters(exposed, 0, uSplit.x);
+#endif
         if (uSaturation != 1.0 || uContrast != 1.0) {
             vec3 ap1 = srgbLinearToAP1(exposed);
             float luma = dot(ap1, vec3(0.2722287168, 0.6740817658, 0.0536895174));
@@ -67,6 +70,9 @@ void main()
             exposed = max(vec3(0.0), ap1ToSrgbLinear(ap1));
         }
         mapped = acesFitted(exposed);
+#ifdef FILTERED_TONEMAP
+        mapped = pointFilters(mapped, uSplit.x, uSplit.y);
+#endif
     }
     oColor = vec4((uEncodeOutput) ? linearToSRGB(mapped) : mapped, 1.0);
 }

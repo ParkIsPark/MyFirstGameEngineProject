@@ -28,6 +28,21 @@ function Capture([string]$backend, [string]$scene, [int]$thread, [bool]$copy, [s
 try {
     $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
     foreach ($backend in @('gl', 'vulkan')) {
+        $kernelLog = Join-Path $evidence "$backend-kernels.log"
+        $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            & .\bin\Test.exe "--rhi=$backend" --rhi-final-compare --scene=1 --thread=1 "--output-dir=$evidence" --post-variant=kernels *> $kernelLog
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $saved }
+        $log = Get-Content -LiteralPath $kernelLog -Raw
+        if ($code -ne 0 -or $log -notmatch '\[PostProcess kernels\] PASS') { throw "Kernel checks failed: $kernelLog" }
+        foreach ($case in @('disabled','mixed','long')) {
+            $dump = [regex]::Match($log,"(?s)\[Kernel\] $case(.*?)\[Kernel PASS\] $case").Groups[1].Value
+            $passes = [regex]::Matches($dump,'PostProcess\.([\w.]+) (live|culled)') | ForEach-Object { $_.Groups[1].Value }
+            $expected = if ($case -eq 'mixed') { 'Filter.GaussianBlur.H Filter.GaussianBlur.V Filter.Median Tonemap Filter.BoxBlur Filter.Emboss' } else { 'Tonemap' }
+            if (($passes -join ' ') -ne $expected -or $dump -match 'PostProcess\.[\w.]+ culled') { throw "Unexpected $case graph: $kernelLog" }
+        }
+        Write-Host "$backend filter kernels and graph order PASS"
         foreach ($scene in @('1','4a','depth')) { foreach ($thread in @(0,1)) {
             $one = Capture $backend $scene $thread $false ''
             $two = Capture $backend $scene $thread $true ''

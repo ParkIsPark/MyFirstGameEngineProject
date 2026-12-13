@@ -2,6 +2,7 @@
 #include "FGlobalShaderMap.h"
 #include "HardwareRasterShaders.h"
 #include "HybridPresentationShaders.h"
+#include "PostProcessFilterShaders.h"
 #include "RasterLightingShaders.h"
 #include "SharedLightingShaderSource.h"
 #include "Vertex.h"
@@ -26,6 +27,8 @@ void EnsureBuiltinShaderTypes() {
     (void)FForwardBackgroundShader::StaticType();
     static const bool editorGridRegistered = (RegisterLazyGlobalShader(&FEditorGridShader::StaticType()), true);
     (void)editorGridRegistered;
+    static const bool filtersRegistered = (RegisterLazyGlobalShader(&FPostProcessFilterShader::StaticType()), true);
+    (void)filtersRegistered;
 }
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}}; return v; }
 static std::vector<ERHIPixelFormat> GBufferFormats()
@@ -85,6 +88,38 @@ std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameter
     {"uVignetteIntensity",offsetof(P,uVignetteIntensity),EShaderParameterType::Float},
 }; }
 IMPLEMENT_GLOBAL_SHADER(FPresentShader, HybridPresentationShaders, Graphics)
+
+FRHIGraphicsPipelineDesc FPostProcessFilterShader::Description() {
+    auto d = FPresentShader::Description();
+    d.shaderName = "PostProcessFilter";
+    return d;
+}
+void TShaderPermutationDomain<FPostProcessFilterShader>::Configure(std::uint32_t id, FRHIGraphicsPipelineDesc& desc) {
+    desc.fragmentSource = PostProcessFilterShaders::Fragment((id & 7) == 0);
+}
+std::vector<FShaderParameterField> FPostProcessFilterShader::Fields() {
+    return TShaderPermutationDomain<FPostProcessFilterShader>::Fields(0);
+}
+std::vector<FShaderParameterField> TShaderPermutationDomain<FPostProcessFilterShader>::Fields(std::uint32_t id) {
+    using S = FPostProcessFilterShader;
+    using P = S::FParameters;
+    static_assert(offsetof(P,tonemap) == 0, "Tonemap fields share the Present layout");
+    const auto kernel = id & 7;
+    std::vector<FShaderParameterField> fields;
+    if (!kernel) fields = FPresentShader::Fields();
+    else {
+        fields.push_back({"uHDRInput",offsetof(FPresentShader::FParameters,uHDRInput),EShaderParameterType::Texture});
+        fields.push_back({"uFilter",offsetof(P,uFilter),EShaderParameterType::Vec4});
+        if (kernel == S::Gaussian)
+            fields.push_back({"uOriginal",offsetof(P,uOriginal),EShaderParameterType::Texture});
+    }
+    fields.push_back({"uSplit",offsetof(P,uSplit),EShaderParameterType::IVec2});
+    fields.push_back({"uPoints",offsetof(P,uPoints),EShaderParameterType::Vec3Array,
+                      ((id & S::LongList) ? S::MaxCount : S::InlineCount) / 4 * 3});
+    return fields;
+}
+IMPLEMENT_GLOBAL_SHADER(FPostProcessFilterShader, PostProcessFilterShaders, Graphics)
+
 std::vector<FShaderParameterField> FDepthShader::Fields() { using P=FParameters; return {
     {"uViewProjection",offsetof(P,uViewProjection),EShaderParameterType::Mat4},
 }; }

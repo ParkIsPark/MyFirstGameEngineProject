@@ -40,6 +40,7 @@ struct FWorldRenderRequest
     std::vector<ERenderPass> passPlan;
 #ifdef ENGINE_TEST_HOOKS
     bool testPostProcessCopy = false;
+    FRHITexture* testPostProcessInput = nullptr;
 #endif
 };
 
@@ -190,7 +191,7 @@ public:
     void Shutdown() noexcept;
     bool RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error
 #ifdef ENGINE_TEST_HOOKS
-                                  , bool testPostProcessCopy = false
+                                  , bool testPostProcessCopy = false, FRHITexture* testPostProcessInput = nullptr
 #endif
     );
     bool RenderGBufferForComparison(const FRenderScene& scene, int width, int height, std::string& error);
