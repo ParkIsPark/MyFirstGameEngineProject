@@ -447,6 +447,80 @@ static int RunFbxGates()
     return fail == 0 ? 0 : 1;
 }
 
+static bool CheckAssimpSpecular()
+{
+    auto check = [](const char* path, const std::string& data, float expected) {
+        std::ofstream(path) << data;
+        auto meshes = UFbxImporter::Load(path);
+        std::remove(path);
+        const float actual = meshes.size() == 1 ? meshes.front()->material.specular : -1.0f;
+        for (UMesh* mesh : meshes) delete mesh;
+        const bool ok = std::abs(actual - expected) < 1e-6f;
+        std::printf("[%s] %s Specular %.4f expected %.4f\n", ok ? "PASS" : "FAIL", path, actual, expected);
+        return ok;
+    };
+    const auto gltf = [](const std::string& factor) {
+        return R"({"asset":{"version":"2.0"},"extensionsUsed":["KHR_materials_specular"],
+"buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+"bufferViews":[{"buffer":0,"byteLength":36}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],
+"max":[1,1,0]}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+"materials":[{"pbrMetallicRoughness":{"metallicFactor":0},"extensions":{"KHR_materials_specular":{"specularFactor":)" + factor + R"(}}}],
+"nodes":[{"mesh":0}],
+"scenes":[{"nodes":[0]}],
+"scene":0})";
+    };
+    return check("mesh_specular.tmp.gltf", gltf("1"), 0.5f) &&
+           check("mesh_specular.tmp.gltf", gltf("0.4"), 0.2f) &&
+           // Bundled Assimp omits the extension at zero unless the color is also authored.
+           check("mesh_specular.tmp.gltf", gltf(R"(0,"specularColorFactor":[0.7,0.7,0.7])"), 0.f) &&
+           check("mesh_specular.tmp.fbx", R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects:  {
+    Geometry: 1, "Geometry::Tri", "Mesh" {
+        Vertices: *9 { a: 0,0,0, 1,0,0, 0,1,0 }
+        PolygonVertexIndex: *3 { a: 0,1,-3 }
+        LayerElementMaterial: 0 {
+            Version: 101
+            Name: ""
+            MappingInformationType: "AllSame"
+            ReferenceInformationType: "IndexToDirect"
+            Materials: *1 { a: 0 }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement:  {
+                Type: "LayerElementMaterial"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 2, "Model::Tri", "Mesh" {
+        Version: 232
+    }
+    Material: 3, "Material::Glass", "" {
+        Version: 102
+        ShadingModel: "phong"
+        Properties70:  {
+            P: "DiffuseColor", "Color", "", "A",0.7,0.4,0.2
+            P: "SpecularColor", "Color", "", "A",0.06,0.06,0.06
+            P: "SpecularFactor", "Number", "", "A",0.5
+            P: "Shininess", "Number", "", "A",20
+        }
+    }
+}
+Connections:  {
+    C: "OO",1,2
+    C: "OO",2,0
+    C: "OO",3,2
+}
+)", 0.375f); // 0.06 * 0.5 / 0.08
+}
+
 // Headless Task 5 importer completion gate. Assimp selects its importer from
 // file contents/extension, so a tiny generated OBJ exercises the same
 // UFbxImporter::ConvertMesh completion path without a checked-in binary asset.
@@ -534,7 +608,7 @@ static int RunMeshRevisionGates()
     std::printf("[%s] Assimp conversion finalizes geometry exactly once\n",
                 passed ? "PASS" : "FAIL");
     std::printf("[%s] Partial Assimp PBR keys keep missing fields at their PBR defaults\n", importedPbr ? "PASS" : "FAIL");
-    return passed && importedPbr && unflippedTangent && flippedTangent ? 0 : 1;
+    return CheckAssimpSpecular() && passed && importedPbr && unflippedTangent && flippedTangent ? 0 : 1;
 }
 
 class FHardwareRasterSelfTestApp final : public Engine
