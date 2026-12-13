@@ -1239,6 +1239,18 @@ public:
                 frameScene, frameQuality, gbuffer, *presentation.HDRResource(), diagnostic);
         };
         check("Phong G-buffer shades into SceneColorHDR", renderLighting(scene, quality));
+        FRenderScene outsideRadius = scene;
+        const auto radiusCenterPosition = TestReadHDRPixel(*gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage), 32, 32);
+        outsideRadius.pointLights.resize(1);
+        outsideRadius.pointLights[0].worldPosition = glm::vec3(radiusCenterPosition) + glm::vec3(0, 0, 2.f);
+        outsideRadius.pointLights[0].attenuationRadius = 2.f;
+        const bool boundedLight = renderLighting(outsideRadius, quality);
+        const auto radiusPixel = TestReadHDRPixel(*presentation.HDRResource(), 32, 32);
+        FRenderScene noPointLight = scene; noPointLight.pointLights.clear();
+        const bool noLight = renderLighting(noPointLight, quality);
+        const auto noLightPixel = TestReadHDRPixel(*presentation.HDRResource(), 32, 32);
+        check("point lighting at finite radius is zero", boundedLight && noLight && radiusPixel == noLightPixel);
+        check("restore unbounded point lighting", renderLighting(scene, quality));
 
         glDrawBuffer(GL_NONE);
         glViewport(3, 4, 17, 19);
@@ -3115,6 +3127,34 @@ public:
               *shadowMinMax.first >= 0.0f && *shadowMinMax.second <= 1.0f &&
               *shadowMinMax.second > 0.95f);
 
+        for (int layer = 0; layer < 16; ++layer) {
+            auto sheet = planeInstance;
+            sheet.modelTransform = glm::translate(glm::mat4(1.f), glm::vec3(0.f, -.5f + .25f * layer, -5.f));
+            sheet.objectIdentity = 100u + static_cast<std::uint32_t>(layer);
+            sheet.castShadow = false;
+            scene.meshes.push_back(sheet);
+        }
+        FRayEffectOutputs manyNonCasters;
+        const bool manyNonCastersOK = execute(true, false, false, manyNonCasters);
+        const auto manyNonCasterPixels = readTarget(manyNonCasters.shadowMaskTarget, GL_RGBA, 4);
+        check("many non-casting ray instances do not consume shadow traversal budget",
+              manyNonCastersOK && nearImages(shadowPixels, manyNonCasterPixels));
+        scene.meshes.resize(2);
+
+        scene.meshes[0].castShadow = false;
+        FRayEffectOutputs nonCastingShadow;
+        const bool nonCastingOK = execute(true, false, false, nonCastingShadow);
+        const auto nonCastingPixels = readTarget(nonCastingShadow.shadowMaskTarget, GL_RGBA, 4);
+        const auto originalCaster = scene.meshes[0];
+        scene.meshes.erase(scene.meshes.begin());
+        FRayEffectOutputs absentCasterShadow;
+        const bool absentCasterOK = execute(true, false, false, absentCasterShadow);
+        const auto absentCasterPixels = readTarget(absentCasterShadow.shadowMaskTarget, GL_RGBA, 4);
+        check("non-casting ray instance matches removing its shadow geometry",
+              nonCastingOK && absentCasterOK && nearImages(nonCastingPixels, absentCasterPixels));
+        scene.meshes.insert(scene.meshes.begin(), originalCaster);
+        scene.meshes[0].castShadow = true;
+
         FRayEffectOutputs gi;
         const bool giOK = execute(false, true, false, gi);
         std::vector<float> giPixels(64u * 64u * 4u, 0.0f);
@@ -3138,6 +3178,19 @@ public:
               !gi.shadowMaskTarget && gi.globalIlluminationTarget &&
               !gi.opticalContributionTarget && rays.OwnedOutputTextureCount() == 1u &&
               giFinite && giEnergy > 0.01);
+
+        const auto savedPoints = scene.pointLights;
+        scene.pointLights[0].attenuationRadius = 0.001f;
+        FRayEffectOutputs boundedGI;
+        const bool boundedRay = execute(false, true, false, boundedGI);
+        const auto boundedPixels = readTarget(boundedGI.globalIlluminationTarget, GL_RGBA, 4);
+        scene.pointLights.clear();
+        FRayEffectOutputs absentGI;
+        const bool absentRay = execute(false, true, false, absentGI);
+        const auto absentPixels = readTarget(absentGI.globalIlluminationTarget, GL_RGBA, 4);
+        check("ray GI receives zero point light outside its radius",
+              boundedRay && absentRay && boundedPixels == absentPixels);
+        scene.pointLights = savedPoints;
 
         FRayEffectOutputs reflection;
         const bool reflectionOK = execute(false, false, true, reflection);
@@ -6394,9 +6447,15 @@ public:
             const auto backend=SelectRayBackend(ERHIBackend::OpenGL, GraphicsCapabilities());
             const bool shadowed=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto first=renderer.Stats();
-            check(shadowed && first.shadowDrawCalls==6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
+            std::uint64_t pointCulled = 0;
+            for (const auto count : first.pointShadowCulledDrawsByFace) pointCulled += count;
+            check(pointCulled == first.shadowCulledDraws && first.sunShadowCulledDraws == 0,
+                "point shadow culled counts are reported per face");
+            check(shadowed && first.shadowDrawCalls>0 && first.shadowDrawCalls<6 &&
+                first.shadowDrawCalls + first.shadowCulledDraws == 6 && first.hardwareDrawCalls==1 && first.geometryUploads==1 &&
                 first.instanceBufferUploads==3,
-                "point shadow cube draws six faces without changing BasePass or upload counts");
+                "point shadow cube culls outside faces without changing BasePass or upload counts");
+            const auto pointShadowCalls = first.shadowDrawCalls;
             const auto rasterPixel = TestReadHDRPixel(*target.ColorResource(), 32, 32);
             features.rayTracing = true;
             features.rayTracedShadows = true;
@@ -6421,7 +6480,7 @@ public:
             const auto failedFrame=renderer.Stats();
             check(*failing.result && failedFrame.rayBackendCalls==healthy.rayBackendCalls+1 &&
                 failedFrame.backendReason.find("has no vertices")!=std::string::npos &&
-                failedFrame.shadowDrawCalls==healthy.shadowDrawCalls+6 && failedFrame.geometryUploads==healthy.geometryUploads &&
+                failedFrame.shadowDrawCalls==healthy.shadowDrawCalls+pointShadowCalls && failedFrame.geometryUploads==healthy.geometryUploads &&
                 failedFrame.presentPasses==healthy.presentPasses+1 &&
                 TestReadHDRPixel(*target.ColorResource(), 32, 32) == rasterPixel,
                 "ray render failure restores raster shadows and ambient in the same frame");
@@ -6444,7 +6503,7 @@ public:
             const auto failedReconstruction = renderer.Stats();
             check(reflected && presented && reflectionPixel != rasterPixel &&
                 TestReadHDRPixel(*target.ColorResource(), 32, 32) == reflectionPixel &&
-                failedReconstruction.shadowDrawCalls == beforeReconstructionFailure.shadowDrawCalls + 6 &&
+                failedReconstruction.shadowDrawCalls == beforeReconstructionFailure.shadowDrawCalls + pointShadowCalls &&
                 failedReconstruction.rayBackendCalls == beforeReconstructionFailure.rayBackendCalls + 1 &&
                 failedReconstruction.reconstructionPasses == beforeReconstructionFailure.reconstructionPasses &&
                 failedReconstruction.presentPasses == beforeReconstructionFailure.presentPasses + 1,
@@ -6453,26 +6512,45 @@ public:
             const FBackendSelection incompatible{ERayBackendKind::Vulkan, {}};
             const bool initFailed=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
             const auto latched=renderer.Stats();
-            check(initFailed && latched.shadowDrawCalls==failedReconstruction.shadowDrawCalls+6 &&
+            check(initFailed && latched.shadowDrawCalls==failedReconstruction.shadowDrawCalls+pointShadowCalls &&
                 latched.rayFactoryCalls>failedReconstruction.rayFactoryCalls && latched.rayBackendCalls==failedReconstruction.rayBackendCalls,
                 "ray initialization failure falls back on its first frame");
             const bool repeated=renderer.Render(world,world.GetCamera(),target,features,quality,incompatible,ContextGeneration());
-            check(repeated && renderer.Stats().shadowDrawCalls==latched.shadowDrawCalls+6 &&
+            check(repeated && renderer.Stats().shadowDrawCalls==latched.shadowDrawCalls+pointShadowCalls &&
                 renderer.Stats().rayFactoryCalls==latched.rayFactoryCalls,
                 "latched ray failure retains shadows without retrying initialization");
             features.rayTracing=false;
             const auto beforeDisabled=renderer.Stats();
             const bool disabledFrame=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
-            check(disabledFrame && renderer.Stats().shadowDrawCalls==beforeDisabled.shadowDrawCalls+6 &&
+            check(disabledFrame && renderer.Stats().shadowDrawCalls==beforeDisabled.shadowDrawCalls+pointShadowCalls &&
                 renderer.Stats().rayBackendCalls==beforeDisabled.rayBackendCalls,
                 "RT master off keeps point shadow fallback");
             features.rayTracing=true;
             const FBackendSelection unavailable;
             const auto beforeUnavailable=renderer.Stats();
             const bool unavailableFrame=renderer.Render(world,world.GetCamera(),target,features,quality,unavailable,ContextGeneration());
-            check(unavailableFrame && renderer.Stats().shadowDrawCalls==beforeUnavailable.shadowDrawCalls+6 &&
+            check(unavailableFrame && renderer.Stats().shadowDrawCalls==beforeUnavailable.shadowDrawCalls+pointShadowCalls &&
                 renderer.Stats().rayBackendCalls==beforeUnavailable.rayBackendCalls,
                 "unavailable RT selection keeps point shadow fallback");
+            features.rayTracing = false;
+            auto* pointComponent = static_cast<PointLightComponent*>(light->lightComp);
+            pointComponent->AttenuationRadius = 0.1f;
+            const auto beforeRadius = renderer.Stats();
+            const bool outsideLight = renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto outsideStats = renderer.Stats();
+            check(outsideLight && outsideStats.shadowDrawCalls == beforeRadius.shadowDrawCalls &&
+                outsideStats.shadowCulledDraws == beforeRadius.shadowCulledDraws + 6 &&
+                outsideStats.hardwareDrawCalls == beforeRadius.hardwareDrawCalls + 1,
+                "point radius culls shadow caster on every face but retains object");
+            pointComponent->AttenuationRadius = 0.f;
+            component->bCastShadow = false;
+            const auto beforeNoShadow = renderer.Stats();
+            const bool noShadowFrame = renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto noShadow = renderer.Stats();
+            check(noShadowFrame && noShadow.shadowDrawCalls == beforeNoShadow.shadowDrawCalls &&
+                noShadow.shadowCulledDraws == beforeNoShadow.shadowCulledDraws + 6 &&
+                noShadow.hardwareDrawCalls == beforeNoShadow.hardwareDrawCalls + 1,
+                "disabled cast shadow removes six face submissions but keeps object");
             renderer.Shutdown(); target.Release();
         }
         std::printf("=== render performance gates: %d passed, %d failed ===\n", passed, failed);
@@ -9390,7 +9468,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         else if (arg.rfind("--post-variant=",0)==0) postVariant=arg.substr(15);
         else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
     }
-    const std::vector<std::string> scenes={"1","2","3","4a","4at","4b","4bt","4c","5","5d","6","6b","7","7d","7b","8","depth"};
+    const std::vector<std::string> scenes={"1","2","3","4a","4at","4b","4bt","4c","5","5d","6","6b","7","7d","7b","8","depth","radius"};
     if (output.empty() || std::find(scenes.begin(),scenes.end(),sceneName)==scenes.end()) {
         std::fprintf(stderr,"final comparison requires a known scene and output-dir\n"); return 2;
     }
@@ -9480,6 +9558,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             const bool hdrScene = sceneName=="7" || sceneName=="7d";
             const glm::vec3 key = hdrScene ? glm::vec3(-.25f,.30f,-3.4f) : glm::vec3(-2,3,-3);
             scene.pointLights.push_back({key,glm::vec3(hdrScene ? 2.0f : 30.0f)});
+            if(sceneName=="radius") scene.pointLights.back().attenuationRadius = 0.01f;
             if(sceneName=="6") scene.pointLights.push_back({glm::vec3(2,1,-4),glm::vec3(15,8,5)});
         }
         if(sceneName=="7" || sceneName=="7d") {

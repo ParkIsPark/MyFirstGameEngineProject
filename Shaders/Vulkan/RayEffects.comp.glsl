@@ -14,7 +14,7 @@ layout(std140) uniform RayUniforms {
     float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent,uAmbientStrength;
     vec3 uEye,uEnvironmentTint,uSkyHorizon,uSkyZenith;
     int uLightCount, uPointLightCount, uSunShadowIndex;
-    vec3 uLightPositions[16],uLightSources[16];
+    vec3 uLightPositions[16],uLightSources[16],uLightRadii[16];
 };
 layout(local_size_x=8,local_size_y=8,local_size_z=1)in;
 layout(rgba16f)uniform writeonly image2D oShadowMask;
@@ -33,13 +33,13 @@ uniform usampler2D uIdentity;uniform sampler2DArray uMaterialAtlas;
 
 const int MAX_LIGHTS=16;
 vec3 sky(vec3 d){d=normalize(d);if((uHasSky != 0)){float longitude=(d.x==0.&&d.z==0.)?0.:atan(d.z,d.x);float u=longitude*.1591549431+.5,v=asin(clamp(d.y,-1.,1.))*.3183098862+.5;return textureLod(uSky,vec2(u,v),0.).rgb*uEnvironmentTint;}float k=pow(clamp(d.y*.5+.5,0.,1.),max(uSkyExponent,.01));return mix(uSkyHorizon,uSkyZenith,k)*uEnvironmentTint;}
-vec4 ir0(int i){return instances[i*7];}vec4 ir1(int i){return instances[i*7+1];}vec4 ir2(int i){return instances[i*7+2];}vec4 ioff(int i){return instances[i*7+4];}vec3 imin(int i){return instances[i*7+5].xyz;}bool iclosed(int i){return instances[i*7+5].w>.5;}vec3 imax(int i){return instances[i*7+6].xyz;}uvec4 iid(int i){return instanceIdentities[i];}vec4 tt(int t,int x){return triangles[t*10+x];}vec3 tp(int t,int c){return tt(t,c).xyz;}
+vec4 ir0(int i){return instances[i*7];}vec4 ir1(int i){return instances[i*7+1];}vec4 ir2(int i){return instances[i*7+2];}vec4 ioff(int i){return instances[i*7+4];}vec3 imin(int i){return instances[i*7+5].xyz;}bool iclosed(int i){return instances[i*7+5].w>.5;}vec3 imax(int i){return instances[i*7+6].xyz;}bool icasters(int i){return instances[i*7+6].w>.5;}uvec4 iid(int i){return instanceIdentities[i];}vec4 tt(int t,int x){return triangles[t*10+x];}vec3 tp(int t,int c){return tt(t,c).xyz;}
 int mi(int i,int t){uvec4 q=iid(i);uint s=q.w!=0u?0u:floatBitsToUint(tt(t,6).x);if(s>=q.z)s=0u;return int(q.y+s);}uint mid(int i,int t){return floatBitsToUint(materials[mi(i,t)*8+2].w);}vec4 po(uint id,int x){if(id==0u||id>uint(uPrimaryMaterialCount))return x==0?vec4(1,1,1,1):vec4(1.52,1,0,1);return materials[uPrimaryOpticsBase+(int(id)-1)*2+x];}vec4 so(int m,int x){return materials[m*8+6+x];}
 vec3 xp(vec4 a,vec4 b,vec4 c,vec3 p){return vec3(dot(a.xyz,p)+a.w,dot(b.xyz,p)+b.w,dot(c.xyz,p)+c.w);}vec3 xd(vec4 a,vec4 b,vec4 c,vec3 d){return vec3(dot(a.xyz,d),dot(b.xyz,d),dot(c.xyz,d));}vec3 xn(vec4 a,vec4 b,vec4 c,vec3 n){return normalize(vec3(a.x*n.x+b.x*n.y+c.x*n.z,a.y*n.x+b.y*n.y+c.y*n.z,a.z*n.x+b.z*n.y+c.z*n.z));}
 bool slab(vec3 ro,vec3 rd,vec3 mn,vec3 mx,float mt){vec3 s=vec3(abs(rd.x)<1e-8?(rd.x<0.?-1e-8:1e-8):rd.x,abs(rd.y)<1e-8?(rd.y<0.?-1e-8:1e-8):rd.y,abs(rd.z)<1e-8?(rd.z<0.?-1e-8:1e-8):rd.z);vec3 a=(mn-ro)/s,b=(mx-ro)/s,en=min(a,b),ex=max(a,b);return max(max(en.x,en.y),max(en.z,0.))<=min(min(ex.x,ex.y),min(ex.z,mt));}
 bool th(vec3 ro,vec3 rd,vec3 a,vec3 b,vec3 c,float mn,inout float cl,out vec2 uv){vec3 e1=b-a,e2=c-a,p=cross(rd,e2);float det=dot(e1,p);if(abs(det)<1e-8)return false;vec3 s=ro-a;float iv=1./det,u=dot(s,p)*iv;if(u<0.||u>1.)return false;vec3 q=cross(s,e1);float v=dot(rd,q)*iv,t=dot(e2,q)*iv;if(v<0.||u+v>1.||t<=mn||t>=cl)return false;cl=t;uv=vec2(u,v);return true;}
 bool blas(int ins,vec3 wo,vec3 wd,float mn,uint oo,uint om,inout float cl,out int ot,out vec2 ob){vec4 a0=ir0(ins),a1=ir1(ins),a2=ir2(ins),of=ioff(ins);vec3 ro=xp(a0,a1,a2,wo),rd=xd(a0,a1,a2,wd);int nb=int(of.x+.5),tb=int(of.y+.5),ib=int(of.z+.5),st[64],sp=0;st[sp++]=0;bool hit=false;while(sp>0){int n=st[--sp];vec4 a=blasNodes[(nb+n)*2],b=blasNodes[(nb+n)*2+1];if(!slab(ro,rd,a.xyz,b.xyz,cl))continue;int cnt=int(b.w);if(cnt>0){int start=int(a.w);for(int k=0;k<cnt;++k){int tr=tb+int(blasIndices[ib+start+k]+.5);float c=cl;vec2 ba;if(th(ro,rd,tp(tr,0),tp(tr,1),tp(tr,2),mn,c,ba)){if(so(mi(ins,tr),1).z<0.)continue;uint m=mid(ins,tr);if(iid(ins).x==oo&&m==om&&c<=mn*4.)continue;cl=c;ot=tr;ob=ba;hit=true;}}}else if(sp<=62){st[sp++]=int(a.w);st[sp++]=-cnt;}}return hit;}
-bool trace(vec3 ro,vec3 rd,float mn,float mx,uint oo,uint om,out float ht,out int hi,out int htr,out vec2 hb){ht=mx;hi=-1;htr=-1;if(uInstanceCount<=0)return false;int st[32],sp=0;st[sp++]=0;while(sp>0){int n=st[--sp];vec4 a=tlasNodes[n*2],b=tlasNodes[n*2+1];if(!slab(ro,rd,a.xyz,b.xyz,ht))continue;int cnt=int(b.w);if(cnt>0){int start=int(a.w);for(int k=0;k<cnt;++k){int ins=int(tlasIndices[start+k]+.5);if(!slab(ro,rd,imin(ins),imax(ins),ht))continue;float c=ht;int tr;vec2 ba;if(blas(ins,ro,rd,mn,oo,om,c,tr,ba)&&c<ht){ht=c;hi=ins;htr=tr;hb=ba;}}}else if(sp<=30){st[sp++]=int(a.w);st[sp++]=-cnt;}}return hi>=0;}
+bool trace(vec3 ro,vec3 rd,float mn,float mx,uint oo,uint om,out float ht,out int hi,out int htr,out vec2 hb,bool shadowOnly){ht=mx;hi=-1;htr=-1;if(uInstanceCount<=0)return false;int st[32],sp=0;st[sp++]=0;while(sp>0){int n=st[--sp];vec4 a=tlasNodes[n*2],b=tlasNodes[n*2+1];if(!slab(ro,rd,a.xyz,b.xyz,ht))continue;int cnt=int(b.w);if(cnt>0){int start=int(a.w);for(int k=0;k<cnt;++k){int ins=int(tlasIndices[start+k]+.5);if(shadowOnly&&!icasters(ins))continue;if(!slab(ro,rd,imin(ins),imax(ins),ht))continue;float c=ht;int tr;vec2 ba;if(blas(ins,ro,rd,mn,oo,om,c,tr,ba)&&c<ht){ht=c;hi=ins;htr=tr;hb=ba;}}}else if(sp<=30){st[sp++]=int(a.w);st[sp++]=-cnt;}}return hi>=0;}
 vec2 hitUV(int m, int t, vec2 bary)
 {
     float w = 1.0 - bary.x - bary.y;
@@ -111,7 +111,7 @@ vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface
     for (int i = 0; i < min(uPointLightCount, MAX_LIGHTS); ++i) {
         vec3 diffuse, specular;
         evaluatePointLight(position, normal, view, surface,
-                           uLightPositions[i], uLightSources[i], true, diffuse, specular);
+                           uLightPositions[i], uLightSources[i], uLightRadii[i].x, true, diffuse, specular);
         radiance += diffuse + specular;
     }
     for (int i = uPointLightCount; i < min(uLightCount, MAX_LIGHTS); ++i) {
@@ -137,7 +137,7 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
     float distance;
     int instance, triangle;
     vec2 bary;
-    if (!trace(origin, direction, epsilon, 1e20, originObject, originMaterial, distance, instance, triangle, bary))
+    if (!trace(origin, direction, epsilon, 1e20, originObject, originMaterial, distance, instance, triangle, bary, false))
         return sky(direction);
     int material = mi(instance, triangle);
     return hitLighting(origin + direction * distance, hitNormal(instance, triangle, bary),
@@ -147,7 +147,7 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
 
 float fres(float c,float a,float b){float r=(a-b)/(a+b),f=r*r,q=1.-clamp(c,0.,1.);return f+(1.-f)*q*q*q*q*q;}vec3 beer(vec3 c,float refd,float d){vec3 s=-log(clamp(c,vec3(.0001),vec3(1)))/max(refd,.0001);return exp(-s*max(d,0.));}int findIns(uint id){for(int i=0;i<uInstanceCount;++i)if(iid(i).x==id)return i;return -1;}
 vec3 glassRay(vec3 p,vec3 I,vec3 n,float ep,uvec2 ids,vec4 p0,vec4 p1,vec3 reflected){vec3 en=dot(I,n)<0.?n:-n;float F=fres(dot(-I,en),1.,p1.x);vec3 insideDirection=refract(I,en,1./max(p1.x,1.));if(dot(insideDirection,insideDirection)<1e-8)return reflected;int ins=findIns(ids.x);if(ins<0||!iclosed(ins))return reflected;insideDirection=normalize(insideDirection);vec3 insideOrigin=p-en*ep;float insideDistance=0.;for(int internalBounce=0;internalBounce<4;++internalBounce){float xt=1e20;int tr;vec2 ba;if(!blas(ins,insideOrigin,insideDirection,ep,0u,0u,xt,tr,ba)||mid(ins,tr)!=ids.y)return reflected;insideDistance+=xt;vec3 xn0=hitNormal(ins,tr,ba);vec3 hp=insideOrigin+insideDirection*xt,exitNormal=dot(insideDirection,xn0)<0.?xn0:-xn0;vec3 outd=refract(insideDirection,exitNormal,max(p1.x,1.));if(dot(outd,outd)>=1e-8){vec3 transmitted=shadeRay(hp-exitNormal*ep,normalize(outd),ep,ids.x,ids.y);return F*reflected+(1.-F)*beer(p0.rgb,p1.y,insideDistance)*transmitted;}insideDirection=normalize(reflect(insideDirection,exitNormal));insideOrigin=hp+insideDirection*ep;}return reflected;}
-vec3 shadowT(vec3 ro,vec3 rd,float ep,float dst,uint oo,uint om){vec3 throughput=vec3(1);bool crossed=false;vec3 origin=ro;float remain=dst;for(int step=0;step<12;++step){if(remain<=ep)return throughput;float ht;int hi,tr;vec2 ba;if(!trace(origin,rd,ep,remain-ep,oo,om,ht,hi,tr,ba))return throughput;int m=mi(hi,tr);vec4 q0=so(m,0),q1=so(m,1);if(q1.z<.5)return vec3(0);if(q1.w<.5){float advance=ht+ep;origin+=rd*advance;remain-=advance;oo=0u;om=0u;continue;}if(crossed||!iclosed(hi))return vec3(0);vec3 hp=origin+rd*ht;float xt=remain-ht;int xtr;vec2 xb;if(!blas(hi,hp+rd*ep,rd,ep,0u,0u,xt,xtr,xb)||mid(hi,xtr)!=mid(hi,tr))return vec3(0);throughput*=(1.-fres(abs(dot(-rd,hitNormal(hi,tr,ba))),1.,q1.x))*beer(q0.rgb,q1.y,xt);float advance=ht+ep+xt;origin+=rd*advance;remain-=advance;oo=0u;om=0u;crossed=true;}return vec3(0);}
+vec3 shadowT(vec3 ro,vec3 rd,float ep,float dst,uint oo,uint om){vec3 throughput=vec3(1);bool crossed=false;vec3 origin=ro;float remain=dst;for(int step=0;step<12;++step){if(remain<=ep)return throughput;float ht;int hi,tr;vec2 ba;if(!trace(origin,rd,ep,remain-ep,oo,om,ht,hi,tr,ba,true))return throughput;int m=mi(hi,tr);vec4 q0=so(m,0),q1=so(m,1);if(q1.z<.5)return vec3(0);if(q1.w<.5){float advance=ht+ep;origin+=rd*advance;remain-=advance;oo=0u;om=0u;continue;}if(crossed||!iclosed(hi))return vec3(0);vec3 hp=origin+rd*ht;float xt=remain-ht;int xtr;vec2 xb;if(!blas(hi,hp+rd*ep,rd,ep,0u,0u,xt,xtr,xb)||mid(hi,xtr)!=mid(hi,tr))return vec3(0);throughput*=(1.-fres(abs(dot(-rd,hitNormal(hi,tr,ba))),1.,q1.x))*beer(q0.rgb,q1.y,xt);float advance=ht+ep+xt;origin+=rd*advance;remain-=advance;oo=0u;om=0u;crossed=true;}return vec3(0);}
 vec3 lightVisibility(vec3 org, vec3 d, float ep, float dst, uvec2 ids, vec2 fc, int l)
 {
     vec3 t, b;
@@ -179,7 +179,7 @@ if (uDoShadows != 0) {
         float dst = length(to);
         if (dst <= 1e-5) continue;
         vec3 df, ss;
-        evaluatePointLight(p, sn, v, primary, uLightPositions[l], uLightSources[l], true, df, ss);
+        evaluatePointLight(p, sn, v, primary, uLightPositions[l], uLightSources[l], uLightRadii[l].x, true, df, ss);
         vec3 contribution = df + ss;
         unshadowed += contribution;
         vec3 d = to / dst;
@@ -209,7 +209,7 @@ vec3 throughput = primary.ka;
 #else
 vec3 throughput = primary.kd;
 #endif
-if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
+if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
 vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),surface,hitEmissive(material,tr,ba),hi,tr,ep);
 #if SHADING_PBR
 through *= surface.ka;

@@ -115,7 +115,9 @@ struct FDrawList {
     std::vector<FDrawBatch> batches;
     bool hasTranslucency = false;
 };
-FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent, FRHIDevice& device)
+FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent, FRHIDevice& device,
+                       const glm::mat4* shadowClip = nullptr, std::uint64_t* culled = nullptr,
+                       const glm::vec3* lightPosition = nullptr, float radius = 0.f)
 {
     FDrawList list;
     const bool vulkan = dynamic_cast<FVulkanDevice*>(&device) != nullptr;
@@ -124,6 +126,11 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         if (!instance.mesh || !ValidMesh(*instance.mesh) || (pass != EMeshDrawPass::Shadow && !instance.rasterVisible)) continue;
         const auto fallback = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : std::vector<FMeshDrawCommand>{};
         const auto& built = instance.drawCommands.empty() ? fallback : instance.drawCommands;
+        if (pass == EMeshDrawPass::Shadow && (!instance.castShadow || (lightPosition && !IsRenderMeshWithinRadius(instance, *lightPosition, radius)) ||
+            (shadowClip && !IsRenderMeshInClipVolume(instance, *shadowClip)))) {
+            if (culled) for (const auto& command : built) if (command.pass == pass) ++*culled;
+            continue;
+        }
         for (const auto& command : built) {
             if (pass == EMeshDrawPass::Base && command.pass == EMeshDrawPass::Translucency)
                 list.hasTranslucency = true;
@@ -859,7 +866,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
 bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshCache& cache, FRHITexture& cube,
                                             const glm::vec3& light, float nearPlane, float farPlane, glm::ivec2 receiverSize,
                                             std::uint64_t generation, FRHIDevice& device,
-                                            FRHICommandList& commands, std::string* diagnostic)
+                                            FRHICommandList& commands, std::string* diagnostic, float radius)
 {
     if (!cube.Desc().cube || nearPlane<=0.0f || farPlane<=nearPlane) return false;
     glm::mat4 projection(0.0f);
@@ -876,13 +883,14 @@ bool UHardwareRasterizer::RenderPointShadow(const FRenderScene& scene, UGPUMeshC
     glm::mat4 matrices[6];
     for (unsigned face=0;face<6;++face)
         matrices[face]=projection*glm::lookAt(light,light+directions[face],up[face]);
-    return RenderShadowDepth(scene,cache,cube,matrices,receiverSize,generation,device,commands,diagnostic);
+    return RenderShadowDepth(scene,cache,cube,matrices,receiverSize,generation,device,commands,diagnostic,&light,radius);
 }
 
 bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshCache& cache,
                                             FRHITexture& target, const glm::mat4* matrices, glm::ivec2 receiverSize,
                                             std::uint64_t generation, FRHIDevice& device,
-                                            FRHICommandList& commands, std::string* diagnostic)
+                                            FRHICommandList& commands, std::string* diagnostic,
+                                            const glm::vec3* lightPosition, float radius)
 {
     const bool vulkan=dynamic_cast<FVulkanDevice*>(&device)!=nullptr;
     auto* map=device.GlobalShaderMap();
@@ -896,15 +904,30 @@ bool UHardwareRasterizer::RenderShadowDepth(const FRenderScene& scene, UGPUMeshC
     cache.SetDevice(&device);
     try {
         const auto receiver = BuildViewProjection(scene.camera, device.ClipSpaceCorrection());
-        const auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true, device);
-        if (!UploadInstances(device, shadowInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
-        for (unsigned face=0;face<(target.Desc().cube ? 6u : 1u);++face) {
+        const unsigned faceCount = target.Desc().cube ? 6u : 1u;
+        std::vector<FDrawList> lists;
+        FDrawList upload;
+        for (unsigned face = 0; face < faceCount; ++face) {
+            std::uint64_t culled = 0;
+            auto list = MakeDrawList(scene, EMeshDrawPass::Shadow, true, device, &matrices[face], &culled, lightPosition, radius);
+            shadowCulledDraws_ += culled;
+            if (target.Desc().cube) pointShadowCulledDrawsByFace_[face] += culled;
+            else sunShadowCulledDraws_ += culled;
+            const auto offset = upload.instances.size();
+            for (auto& batch : list.batches) batch.first += offset;
+            upload.instances.insert(upload.instances.end(), list.instances.begin(), list.instances.end());
+            lists.push_back(std::move(list));
+        }
+        if (!UploadInstances(device, shadowInstances_, upload, instanceBufferUploads_)) throw std::runtime_error("Shadow instance upload failed");
+        for (unsigned face=0;face<faceCount;++face) {
+            const auto& list = lists[face];
+            const auto offset = list.batches.empty() ? 0 : list.batches.front().first;
             FRHIRenderPassDesc pass; pass.width=target.Desc().width; pass.height=target.Desc().height;
             pass.depth.texture=&target; pass.depth.cubeFace=face; pass.depth.load=ERHILoadOp::Clear;
             commands.BeginRenderPass(pass); FEndPass end{commands};
             FPointShadowShader::FParameters params; params.uShadowMatrix=matrices[face];
             for (const auto& batch : list.batches) {
-                const auto& item = list.items[batch.first];
+                const auto& item = list.items[batch.first - offset];
                 const auto& resource = cache.Acquire(*item.instance->mesh, generation);
                 if (!resource.indexCount || !item.instance->mesh->RenderData() || !item.instance->mesh->RenderData()->vertexBuffer || !item.instance->mesh->RenderData()->indexBuffer) continue;
                 BindMesh(device, commands, *item.instance->mesh, *shadowInstances_, batch.first, item.command.bTessellation);

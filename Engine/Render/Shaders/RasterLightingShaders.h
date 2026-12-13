@@ -47,6 +47,7 @@ const int MAX_POINT_LIGHTS = 16;
 uniform int uPointLightCount;
 uniform vec3 uPointLightPositions[MAX_POINT_LIGHTS];
 uniform vec3 uPointLightSources[MAX_POINT_LIGHTS];
+uniform vec3 uPointLightRadii[MAX_POINT_LIGHTS];
 )GLSL";
 
 inline constexpr const char* LightingAfterPointLight = R"GLSL(
@@ -87,7 +88,7 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
         vec3 diffuse;
         vec3 specular;
         evaluatePointLight(position, N, V, albedo, specularColor, shininess,
-                           uPointLightPositions[i], uPointLightSources[i],
+                           uPointLightPositions[i], uPointLightSources[i], uPointLightRadii[i].x,
                            diffuse, specular);
         float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
         direct += (diffuse + specular) * visibility;

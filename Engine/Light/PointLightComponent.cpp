@@ -16,4 +16,5 @@ PointLightComponent::PointLightComponent(glm::vec3 color, glm::vec3 intensity)
 void PointLightComponent::Serialize(FArchive& ar)
 {
     LightComponent::Serialize(ar);   // transform + color/intensity (position is the transform)
+    ar.Field("AttenuationRadius", AttenuationRadius);
 }

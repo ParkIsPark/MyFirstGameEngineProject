@@ -21,6 +21,7 @@ layout(std140) uniform FSParams {
     int uPointLightCount, uDirectionalLightBase, uDirectionalLightCount;
     vec3 uPointLightPositions[16];
     vec3 uPointLightSources[16];
+    vec3 uPointLightRadii[16];
     vec3 uShadowLightPosition;
     float uShadowNear, uShadowFar, uShadowTexel;
     int uShadowLightIndex;
@@ -79,7 +80,7 @@ vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask, 
         vec3 diffuse;
         vec3 specular;
         evaluatePointLight(position, N, V, material,
-                                uPointLightPositions[i], uPointLightSources[i], true,
+                                uPointLightPositions[i], uPointLightSources[i], uPointLightRadii[i].x, true,
                            diffuse, specular);
         float visibility = uShadowMaskMode == SHADOW_RASTER && i == uShadowLightIndex ? mask.r : 1.0;
         direct += (diffuse + specular) * visibility;

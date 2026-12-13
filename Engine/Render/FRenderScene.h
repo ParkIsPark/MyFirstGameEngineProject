@@ -88,6 +88,8 @@ struct FRenderMeshInstance
     std::uint64_t boundsRevision = 0;
     bool hasBounds = false;
     bool rasterVisible = true;
+    bool castShadow = true;
+    float maxDrawDistance = 0.0f;
     glm::mat4 modelTransform = glm::mat4(1.0f);
     glm::mat3 normalTransform = glm::mat3(1.0f);
     // Component-wide shared/override material. Empty means the mesh's
@@ -117,6 +119,7 @@ struct FRenderPointLight
     glm::vec3 worldPosition = glm::vec3(0.0f);
     // Unattenuated lightColor * lightIntensity. Consumers apply distance.
     glm::vec3 sourceIntensity = glm::vec3(1.0f);
+    float attenuationRadius = 0.f;
 };
 
 struct FRenderDirectionalLight
@@ -146,6 +149,7 @@ struct FRenderScene
     // Raster-only visibility; meshes retains the complete ray input.
     std::vector<std::size_t> visibleMeshIndices;
     std::size_t culledInstances = 0;
+    std::size_t culledDepthDraws = 0, culledBaseDraws = 0, culledTranslucencyDraws = 0;
     std::uint64_t drawCommandRebuilds = 0;
     // Dense scalar-only material table. Identity N is stored at index N-1.
     std::vector<FResolvedRenderMaterial> materialsByIdentity;
@@ -162,7 +166,7 @@ struct FRenderScene
 struct FRenderLightList
 {
     static constexpr int Capacity = 16;
-    std::array<glm::vec3, Capacity> positions{}, sources{};
+    std::array<glm::vec3, Capacity> positions{}, sources{}, radii{};
     int points = 0, count = 0;
     int shadowSun = -1;
     int requestedSunShadows = 0;
@@ -174,6 +178,7 @@ struct FRenderLightList
         // Clamping the point loop never moves the packed sun slots.
         params.uDirectionalLightBase = points;
         params.uDirectionalLightCount = count - points;
+        params.uPointLightRadii = radii;
         params.uPointLightPositions = positions;
         params.uPointLightSources = sources;
     }
@@ -196,4 +201,8 @@ void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::un
 
 class UMeshComponent;
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);
+float RenderMeshDisplacementReach(const FRenderMeshInstance& instance);
 bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance);
+bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance);
+bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::mat4& worldToClip);
+bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::vec3& origin, float radius);

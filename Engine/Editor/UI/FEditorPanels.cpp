@@ -723,6 +723,17 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         ? (mc.mesh ? "(in-memory mesh)" : "(none)") : mc.meshRef;
     if(MatchesDetail("Mesh Asset")) ImGui::Text("Mesh: %s", ref.c_str());
     if (mc.mesh && MatchesDetail("Triangles")) ImGui::Text("Triangles: %s", FormatCount(static_cast<size_t>(mc.mesh->triangleCount())).c_str());
+    if (MatchesDetail("Max Draw Distance")) {
+        float distance = mc.MaxDrawDistance;
+        if (ImGui::DragFloat("Max Draw Distance", &distance, 0.1f, 0.f, 100000.f)) {
+            mc.MaxDrawDistance = std::max(0.f, distance); mc.MarkRenderStateDirty();
+        }
+        SnapshotDetailsEditStart();
+    }
+    if (MatchesDetail("Cast Shadow")) {
+        bool cast = mc.bCastShadow;
+        if (ImGui::Checkbox("Cast Shadow", &cast)) { PushUndo(); mc.bCastShadow = cast; mc.MarkRenderStateDirty(); }
+    }
 
     {
         std::istringstream iss(mc.meshRef);
@@ -919,6 +930,12 @@ void EditorEngine::DrawLightDetails(ALight& light)
     if(MatchesDetail("Light Color")) { ImGui::ColorEdit3("Light Color", &lc->LightColor.x); SnapshotDetailsEditStart(); }
     if(MatchesDetail("Intensity")) { ImGui::DragFloat3("Intensity", &lc->LightIntensity.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); }
 
+    if (auto* point = dynamic_cast<PointLightComponent*>(lc)) {
+        if (MatchesDetail("Attenuation Radius")) {
+            ImGui::DragFloat("Attenuation Radius", &point->AttenuationRadius, .1f, 0.f, 100000.f);
+            SnapshotDetailsEditStart();
+        }
+    }
     if (auto* sun = dynamic_cast<UDirectionalLightComponent*>(lc)) {
         if (MatchesDetail("Direction")) {
             const auto d = sun->Direction();

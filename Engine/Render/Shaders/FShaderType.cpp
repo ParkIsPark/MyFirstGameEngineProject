@@ -207,6 +207,7 @@ std::vector<FShaderParameterField> FLightingShader::Fields() { using P=FParamete
     {"uDirectionalLightCount",offsetof(P,uDirectionalLightCount),EShaderParameterType::Int,1,true},
     {"uProjectSun",offsetof(P,uProjectSun),EShaderParameterType::Int,1,true},
     {"uPointLightCount",offsetof(P,uPointLightCount),EShaderParameterType::Int},
+    {"uPointLightRadii",offsetof(P,uPointLightRadii),EShaderParameterType::Vec3Array,16},
     {"uPointLightPositions",offsetof(P,uPointLightPositions),EShaderParameterType::Vec3Array,16},
     {"uPointLightSources",offsetof(P,uPointLightSources),EShaderParameterType::Vec3Array,16},
     {"uShadowMask",offsetof(P,uShadowMask),EShaderParameterType::Texture},
@@ -332,6 +333,7 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  f.push_back({"uDirectionalLightBase",offsetof(FParameters,uDirectionalLightBase),EShaderParameterType::Int,1,true});
  f.push_back({"uDirectionalLightCount",offsetof(FParameters,uDirectionalLightCount),EShaderParameterType::Int,1,true});
  f.push_back({"uPointLightCount",offsetof(FParameters,uPointLightCount),EShaderParameterType::Int});
+ f.push_back({"uPointLightRadii",offsetof(FParameters,uPointLightRadii),EShaderParameterType::Vec3Array,16});
  f.push_back({"uPointLightPositions",offsetof(FParameters,uPointLightPositions),EShaderParameterType::Vec3Array,16});
  f.push_back({"uPointLightSources",offsetof(FParameters,uPointLightSources),EShaderParameterType::Vec3Array,16});
  f.push_back({"uEye",offsetof(FParameters,uEye),EShaderParameterType::Vec3});

@@ -28,6 +28,9 @@ public:
     float restitution = 0.5f;   // bounciness: 0=inelastic, 1=perfectly elastic
     float friction    = 0.3f;   // surface friction coefficient
 
+    float MaxDrawDistance = 0.0f; // Zero disables distance culling.
+    bool bCastShadow = true;
+
     bool  bAffectedByGravity = true;
 
     // Simulate Physics (Unreal-style). false => STATIC: the body still collides
@@ -47,6 +50,7 @@ public:
         if (this != &other) {
             USceneComponent::operator=(other);
             mass = other.mass; restitution = other.restitution; friction = other.friction;
+            MaxDrawDistance = other.MaxDrawDistance; bCastShadow = other.bCastShadow;
             bAffectedByGravity = other.bAffectedByGravity; bSimulate = other.bSimulate;
             velocity = other.velocity; force = other.force; isGrounded = other.isGrounded;
         }

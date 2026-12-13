@@ -29,6 +29,12 @@ void main()
         oValue = vec4(blinn / D_Blinn(1.0, 0.045), ggx / D_GGX(1.0, 0.045),
                       G_CookTorrance(0.0, 1.0, 1.0, 0.0),
                       G_CookTorrance(1.0, 0.0, 1.0, 1.0) + G_CookTorrance(1.0, 1.0, 0.0, 1.0));
+    } else if (field >= 13) {
+        vec3 N = vec3(0.0, 0.0, 1.0), diffuse, specular;
+        float radius = field == 13 ? 2.0 : (field == 14 ? 0.0 : 4.0);
+        evaluatePointLight(vec3(0.0), N, N, phong, vec3(0.0, 0.0, 2.0),
+                           vec3(1.0), radius, true, diffuse, specular);
+        oValue = vec4(diffuse + specular, 0.0);
     } else {
         PbrMaterial pbr = makePbrMaterial(vec3(0.6, 0.2, 0.8), float(sampleIndex % 2),
                                           roughness[sampleIndex / 2], 0.35, 0.62);

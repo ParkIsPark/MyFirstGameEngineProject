@@ -109,6 +109,20 @@ try {
             }
         }
     } }
+    # A finite point light outside every surface must match the same Vulkan
+    # scene without a point light, byte for byte.
+    foreach ($device in $devices) {
+        $without = Join-Path $evidence "vk-$device-radius-none"
+        $bounded = Join-Path $evidence "vk-$device-radius-bounded"
+        $haveWithout = Invoke-Capture 'vulkan' '6b' 0 $device $without
+        $haveBounded = Invoke-Capture 'vulkan' 'radius' 0 $device $bounded
+        if ($haveWithout -and $haveBounded) {
+            $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $without 'final.bin')))
+            $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $bounded 'final.bin')))
+            if ($a -cne $b) { throw "finite point radius changes unlit Vulkan output: $device" }
+            Write-Host "Vulkan finite point radius $device byte-identical to no light PASS"
+        }
+    }
     if(!$validationDone) { Write-Host 'SKIP: all requested Vulkan devices unavailable' }
     if($failures.Count) { throw "final comparison failed: $($failures -join ', ')" }
 } finally { $env:VK_LAYER_PATH=$oldLayer; $env:VK_ADD_LAYER_PATH=$oldAddLayer }

@@ -10,7 +10,7 @@ layout(std140) uniform LightingParams {
     vec3 uEnvironmentTint, uSkyHorizon, uSkyZenith;
     float uSkyExponent, uAmbientStrength;
     int uPointLightCount, uDirectionalLightBase, uDirectionalLightCount;
-    vec3 uPointLightPositions[16], uPointLightSources[16];
+    vec3 uPointLightPositions[16], uPointLightSources[16], uPointLightRadii[16];
     vec3 uShadowLightPosition;
     float uShadowNear, uShadowFar, uShadowTexel;
     int uShadowLightIndex;
@@ -43,7 +43,7 @@ vec3 shadeTranslucency(vec3 baseColor, vec3 N, vec3 orm)
 #endif
     for (int i = 0; i < uPointLightCount; ++i) {
         vec3 df, ss;
-        evaluatePointLight(position, N, V, material, uPointLightPositions[i], uPointLightSources[i], true, df, ss);
+        evaluatePointLight(position, N, V, material, uPointLightPositions[i], uPointLightSources[i], uPointLightRadii[i].x, true, df, ss);
         float visibility = i == uShadowLightIndex ? pointShadow(position, heightRange > 0.0 ? geometric : N) : 1.0;
         result += (df + ss) * visibility;
     }

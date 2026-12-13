@@ -7,6 +7,7 @@
 class PointLightComponent : public LightComponent
 {
 public:
+    float AttenuationRadius = 0.f; // Zero preserves unlimited inverse-square light.
     PointLightComponent();
     PointLightComponent(glm::vec3 color, glm::vec3 intensity);
 

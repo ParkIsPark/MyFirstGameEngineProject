@@ -44,7 +44,7 @@ inline std::string PointLightFunctions()
     return R"GLSL(
 void evaluatePointLight(vec3 position, vec3 normal, vec3 viewDirection,
                         vec3 albedo, vec3 specularColor, float shininess,
-                        vec3 lightPosition, vec3 lightSource,
+                        vec3 lightPosition, vec3 lightSource, float radius,
                         out vec3 diffuse, out vec3 specular)
 {
     vec3 toLight = lightPosition - position;
@@ -54,6 +54,11 @@ void evaluatePointLight(vec3 position, vec3 normal, vec3 viewDirection,
         ? toLight * inversesqrt(rawDistanceSquared) : vec3(0.0, 1.0, 0.0);
     vec3 H = normalize(L + viewDirection);
     vec3 incident = lightSource / distanceSquared;
+    if (radius > 0.0) {
+        float ratio2 = rawDistanceSquared / (radius * radius);
+        float window = clamp(1.0 - ratio2 * ratio2, 0.0, 1.0);
+        incident *= window * window;
+    }
     float NdotL = max(dot(normal, L), 0.0);
     diffuse = albedo * incident * NdotL;
     specular = NdotL > 0.0 ? specularColor * incident *

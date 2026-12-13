@@ -222,6 +222,7 @@ void CheckDirectionalLight()
     const auto offscreen = fitSun();
     const auto receiver = offscreen.worldToClip * fixedCaster;
     const auto projected = offscreen.worldToClip * glm::vec4(0,100,-5,1);
+    Require(IsRenderMeshInClipVolume(hidden, offscreen.worldToClip), "offscreen caster was culled from sun shadow");
     Require(offscreen.texelSize == advanced.texelSize && projected.z > 0 && projected.z < receiver.z &&
             receiver.z < 1 && std::abs(projected.x) < 1 && std::abs(projected.y) < 1 &&
             glm::vec2(receiver) == glm::vec2(projected), "offscreen caster cannot shadow visible receiver");

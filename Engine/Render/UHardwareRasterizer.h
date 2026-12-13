@@ -98,9 +98,10 @@ public:
                             std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
     bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
                            const glm::vec3& light, float nearPlane, float farPlane, glm::ivec2 receiverSize,
-                           std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
+                           std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr, float radius = 0.f);
     bool RenderShadowDepth(const FRenderScene&, UGPUMeshCache&, FRHITexture& target,
-                           const glm::mat4* matrices, glm::ivec2 receiverSize, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
+                           const glm::mat4* matrices, glm::ivec2 receiverSize, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*,
+                           const glm::vec3* lightPosition = nullptr, float radius = 0.f);
     bool RenderForwardBackground(const FRenderScene&, const FRenderQuality&, FRHITexture& color,
                                  FRHITexture& depth, FRHITexture* sky, bool depthView,
                                  FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
@@ -116,6 +117,9 @@ public:
     // Indexed BasePass and translucency draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
     std::uint64_t ShadowDrawCalls() const { return shadowDrawCalls_; }
+    std::uint64_t ShadowCulledDraws() const { return shadowCulledDraws_; }
+    std::uint64_t SunShadowCulledDraws() const { return sunShadowCulledDraws_; }
+    const std::array<std::uint64_t, 6>& PointShadowCulledDrawsByFace() const { return pointShadowCulledDrawsByFace_; }
     std::uint64_t InstancesDrawn() const { return instancesDrawn_; }
     std::uint64_t InstanceBufferUploads() const { return instanceBufferUploads_; }
     std::uint64_t ResourceAllocations() const { return resourceAllocations_; }
@@ -188,6 +192,9 @@ private:
     std::uint64_t materialTextureUploads_ = 0;
     std::uint64_t indexedDrawCalls_ = 0;
     std::uint64_t shadowDrawCalls_ = 0;
+    std::uint64_t shadowCulledDraws_ = 0;
+    std::uint64_t sunShadowCulledDraws_ = 0;
+    std::array<std::uint64_t, 6> pointShadowCulledDrawsByFace_{};
     std::uint64_t instancesDrawn_ = 0;
     std::uint64_t instanceBufferUploads_ = 0;
     std::unique_ptr<FRHIBuffer> depthInstances_, baseInstances_, shadowInstances_, alphaInstances_;

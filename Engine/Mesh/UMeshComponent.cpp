@@ -40,6 +40,7 @@ void UMeshComponent::Serialize(FArchive& ar)
     // or material data changes. Undo/PIE clone components into fresh objects.
     if (ar.IsLoading() && GetOwner()) FlushRenderingCommands();
     USceneComponent::Serialize(ar);
+    ar.Field("MaxDrawDistance", MaxDrawDistance); ar.Field("CastShadow", bCastShadow);
     ar.Field("Mesh", meshRef);
     ar.Field("Material", materialRef);      // shared material asset (Content/x.material)
     ar.Field("UVTiling", uvTiling);         // per-instance texture repeat

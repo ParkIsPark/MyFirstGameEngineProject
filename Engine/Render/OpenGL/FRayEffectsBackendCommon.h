@@ -86,6 +86,8 @@ inline void UploadEffectUniforms(GLuint program, const FRayEffectInputs& inputs,
     glUniform1i(glGetUniformLocation(program, "uLightCount"), lightCount);
     for (int i = 0; i < lightCount; ++i)
     {
+        const std::string radiusName = "uLightRadii[" + std::to_string(i) + "]";
+        glUniform1f(glGetUniformLocation(program, radiusName.c_str()), inputs.scene->pointLights[static_cast<std::size_t>(i)].attenuationRadius);
         const std::string positionName = "uLightPositions[" + std::to_string(i) + "]";
         glUniform3fv(glGetUniformLocation(program, positionName.c_str()), 1,
             glm::value_ptr(inputs.scene->pointLights[static_cast<std::size_t>(i)].worldPosition));

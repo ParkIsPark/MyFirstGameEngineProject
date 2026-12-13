@@ -423,6 +423,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                   sizeof(instance->modelTransform));
         HashBytes(newInstanceHash, &instance->objectIdentity,
                   sizeof(instance->objectIdentity));
+        HashBytes(newInstanceHash, &instance->castShadow, sizeof(instance->castShadow));
         const std::size_t materialCount = MaterialCount(*instance);
         const bool overridden = instance->materialOverride.has_value();
         HashBytes(newInstanceHash, &materialCount, sizeof(materialCount));
@@ -481,7 +482,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 worldMaximum = glm::max(worldMaximum, world);
             }
             packed_.instanceTexels.emplace_back(worldMinimum, blas.closed ? 1.0f : 0.0f);
-            packed_.instanceTexels.emplace_back(worldMaximum, 0.0f);
+            packed_.instanceTexels.emplace_back(worldMaximum, instance->castShadow ? 1.f : 0.f);
             packed_.instanceIdentityTexels.emplace_back(instance->objectIdentity,
                 materialBase, materialCount, overridden);
             materialBase += materialCount;

@@ -71,6 +71,9 @@ int main()
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].diffuseTexturePath += ".other"; });
     requireChange([](FRenderScene& s) { s.pointLights[0].worldPosition.x += 1.0f; });
     requireChange([](FRenderScene& s) { s.pointLights[0].sourceIntensity.x += 1.0f; });
+    requireChange([](FRenderScene& s) { s.pointLights[0].attenuationRadius = 5.f; });
+    requireChange([](FRenderScene& s) { s.meshes[0].castShadow = false; });
+    requireChange([](FRenderScene& s) { s.meshes[0].maxDrawDistance = 3.f; });
     requireChange([](FRenderScene& s) { s.environment.tint.x += 0.1f; });
     assert(BuildRenderHistorySignature(scene, FRenderFeatures{}, quality, 80, 60,
         ERayBackendKind::OpenGLCompatible, 11, 13) != signature());

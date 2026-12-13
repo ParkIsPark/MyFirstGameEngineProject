@@ -242,6 +242,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     set("uPointLightCount", lights.points);
     // Secondary hits can need sun visibility even with raster primary shadows.
     set("uSunShadowIndex", (in.features.shadows || in.features.rayTracedShadows) ? lights.shadowSun : -1);
+    commands->SetUniformArray(shader->UniformLocation("uLightRadii"), lights.radii.data(), lights.Capacity);
     commands->SetUniformArray(shader->UniformLocation("uLightPositions"), lights.positions.data(), lights.Capacity);
     commands->SetUniformArray(shader->UniformLocation("uLightSources"), lights.sources.data(), lights.Capacity);
     if (!commands->Dispatch((static_cast<unsigned>(in.width) + 7) / 8,

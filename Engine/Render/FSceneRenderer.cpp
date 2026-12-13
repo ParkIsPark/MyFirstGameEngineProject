@@ -282,7 +282,7 @@ private:
                                   corner&2 ? mesh.boundsMax.y : mesh.boundsMin.y,
                                   corner&4 ? mesh.boundsMax.z : mesh.boundsMin.z);
             const glm::vec3 world=glm::vec3(mesh.modelTransform*glm::vec4(local,1.0f));
-            farPlane=std::max(farPlane,glm::length(world-position)+1.0f);
+            farPlane=std::max(farPlane,glm::length(world-position)+1.0f+RenderMeshDisplacementReach(mesh));
         }
         frame.shadow.uShadowLightPosition=position;
         frame.shadow.uShadowNear=0.05f; frame.shadow.uShadowFar=farPlane;
@@ -298,7 +298,8 @@ private:
             f->shadow.uShadowCube=g->GetTexture(cube);
             if (!rasterizer_.RenderPointShadow(f->request.scene,meshCache_,*f->shadow.uShadowCube,
                     f->shadow.uShadowLightPosition,f->shadow.uShadowNear,f->shadow.uShadowFar,
-                    {f->request.internalWidth, f->request.internalHeight}, f->generation,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Point shadow failed"); }
+                    {f->request.internalWidth, f->request.internalHeight}, f->generation,*CurrentDevice(),commands,&f->diagnostic,
+                    f->request.scene.pointLights[static_cast<std::size_t>(index)].attenuationRadius)) { LogFailure(f->diagnostic); throw std::runtime_error("Point shadow failed"); }
         });
         return cube;
     }
@@ -1170,6 +1171,9 @@ void FSceneRenderer::PublishStats()
         stats_.primaryResourceAllocations = framebufferAllocationsBeforeDevice_ + framebufferStats.allocations + hardwareRasterizer_->ResourceAllocations() +
             hardwareGBuffer_->ResourceAllocations() + graphPool_->AllocationCount() + lightingStats.resourceAllocations;
         stats_.shadowDrawCalls = hardwareRasterizer_->ShadowDrawCalls();
+        stats_.shadowCulledDraws = hardwareRasterizer_->ShadowCulledDraws();
+        stats_.sunShadowCulledDraws = hardwareRasterizer_->SunShadowCulledDraws();
+        stats_.pointShadowCulledDrawsByFace = hardwareRasterizer_->PointShadowCulledDrawsByFace();
         stats_.primaryReleasedResources = framebufferReleasesBeforeDevice_ + framebufferStats.releases + hardwareRasterizer_->ReleasedResources() +
             hardwareGBuffer_->ReleasedResources() + graphPool_->ReleaseCount() + lightingStats.releasedResources;
         stats_.primaryResourceIdentity = hardwareRasterizer_->ResourceIdentity() ^
@@ -1288,6 +1292,9 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     if (persistentScene) AppendRenderSceneProxies(scene, *persistentScene, frame.hiddenActors);
     stats_.drawCommandRebuilds += scene.drawCommandRebuilds;
     stats_.culledInstances = scene.culledInstances;
+    stats_.culledDepthDraws = scene.culledDepthDraws;
+    stats_.culledBaseDraws = scene.culledBaseDraws;
+    stats_.culledTranslucencyDraws = scene.culledTranslucencyDraws;
     FRenderFeatures normalized = frame.features;
     normalized.hardwareRaster = true;
     if (!IsDeferredShading(scene.shadingModel) || quality.depthView) normalized.rayTracing = false;

@@ -66,6 +66,9 @@ struct FWorldRendererStats
     std::uint64_t instanceBufferUploads = 0;
     std::uint64_t drawCommandRebuilds = 0;
     std::uint64_t shadowDrawCalls = 0;
+    std::uint64_t shadowCulledDraws = 0;
+    std::uint64_t sunShadowCulledDraws = 0;
+    std::array<std::uint64_t, 6> pointShadowCulledDrawsByFace{};
     std::uint64_t geometryUploads = 0;
     std::uint64_t geometryReuploads = 0;
     std::uint64_t primaryResourceAllocations = 0;
@@ -113,6 +116,7 @@ struct FWorldRendererStats
     // owned by the caller and exposes FRenderTarget::OwnedAttachmentCount().
     std::size_t residentGeometryResources = 0;
     std::size_t culledInstances = 0;
+    std::size_t culledDepthDraws = 0, culledBaseDraws = 0, culledTranslucencyDraws = 0;
     std::size_t liveGBufferTextures = 0;
     std::size_t liveGBufferFramebuffers = 0;
     std::size_t liveMaterialTextures = 0;

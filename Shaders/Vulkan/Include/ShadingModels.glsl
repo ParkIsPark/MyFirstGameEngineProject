@@ -106,13 +106,18 @@ void evaluateDirectionalLight(vec3 N, vec3 V, LightingMaterial material,
 }
 
 void evaluatePointLight(vec3 position, vec3 N, vec3 V, LightingMaterial material,
-                        vec3 lightPosition, vec3 lightSource, bool normalizedSpecular,
+                        vec3 lightPosition, vec3 lightSource, float radius, bool normalizedSpecular,
                         out vec3 diffuse, out vec3 specular)
 {
     vec3 toLight = lightPosition - position;
     float distanceSquared = dot(toLight, toLight);
     vec3 L = distanceSquared > 1.0e-12 ? toLight * inversesqrt(distanceSquared) : vec3(0.0, 1.0, 0.0);
     vec3 incident = lightSource / max(distanceSquared, 0.01);
+    if (radius > 0.0) {
+        float ratio2 = distanceSquared / (radius * radius);
+        float window = clamp(1.0 - ratio2 * ratio2, 0.0, 1.0);
+        incident *= window * window;
+    }
     evaluateDirectionalLight(N, V, material, L, incident, normalizedSpecular, diffuse, specular);
 }
 

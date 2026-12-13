@@ -96,6 +96,8 @@ std::uint64_t BuildRenderHistorySignature(
         hash.Matrix(instance.modelTransform); hash.Matrix(instance.normalTransform);
         hash.Vector(instance.uvTiling); hash.Scalar(instance.shadingModel);
         hash.Scalar(instance.objectIdentity); hash.Scalar(instance.materialOverrideKind);
+        if (!instance.castShadow) hash.Scalar(instance.castShadow);
+        if (instance.maxDrawDistance > 0.f) { hash.Scalar(instance.maxDrawDistance); hash.Scalar(instance.rasterVisible); }
         hash.Scalar(instance.materialOverrideIdentity);
         hash.Scalar(instance.materialOverride.has_value());
         if (instance.materialOverride) HashMaterial(hash, *instance.materialOverride);
@@ -109,7 +111,8 @@ std::uint64_t BuildRenderHistorySignature(
     for (const auto& material : scene.materialsByIdentity) HashMaterial(hash, material);
     hash.Scalar(scene.pointLights.size());
     for (const auto& light : scene.pointLights)
-    { hash.Vector(light.worldPosition); hash.Vector(light.sourceIntensity); }
+    { hash.Vector(light.worldPosition); hash.Vector(light.sourceIntensity);
+      if (light.attenuationRadius > 0.f) hash.Scalar(light.attenuationRadius); }
     if (!scene.directionalLights.empty()) {
         hash.Scalar(scene.directionalLights.size());
         for (const auto& sun : scene.directionalLights) {

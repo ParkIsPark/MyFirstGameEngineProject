@@ -9,6 +9,7 @@ void UPrimitiveComponent::Serialize(FArchive& ar)
     USceneComponent::Serialize(ar);
     ar.Field("Mass", mass); ar.Field("Restitution", restitution); ar.Field("Friction", friction);
     ar.Field("Gravity", bAffectedByGravity); ar.Field("Simulate", bSimulate);
+    ar.Field("MaxDrawDistance", MaxDrawDistance); ar.Field("CastShadow", bCastShadow);
 }
 
 glm::vec3 UPrimitiveComponent::WorldCenter() const

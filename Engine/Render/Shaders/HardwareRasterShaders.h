@@ -91,6 +91,7 @@ const int MAX_POINT_LIGHTS = 16;
 uniform int uPointLightCount;
 uniform vec3 uPointLightPositions[MAX_POINT_LIGHTS];
 uniform vec3 uPointLightSources[MAX_POINT_LIGHTS];
+uniform vec3 uPointLightRadii[MAX_POINT_LIGHTS];
 uniform vec3 uEye;
 )GLSL";
 
@@ -112,7 +113,7 @@ void directAt(vec3 position, vec3 normal, vec3 geometric, out vec3 diffuseIrradi
         vec3 diffuse;
         vec3 specular;
         evaluatePointLight(position, N, V, vec3(1.0), gsIn[0].specularTilingX.rgb, gsIn[0].albedoShininess.a,
-                           uPointLightPositions[i], uPointLightSources[i],
+                           uPointLightPositions[i], uPointLightSources[i], uPointLightRadii[i].x,
                            diffuse, specular);
         diffuseIrradiance += diffuse;
         specularRadiance += specular;

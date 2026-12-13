@@ -322,7 +322,7 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
     auto* pipeline = device.GetOrCreatePipeline(desc, error);
     FRHITextureDesc targetDesc;
     targetDesc.width = 8;
-    targetDesc.height = 13;
+    targetDesc.height = 16;
     targetDesc.format = ERHIPixelFormat::RGBA32F;
     targetDesc.renderTarget = true;
     auto target = device.CreateTexture(targetDesc);
@@ -373,7 +373,9 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
             {2.f * phong.kd + phong.ks * (0.31f / r2), 0.f},
             {phong.kd + halfF * (0.62f / r2), 0.f},
             {0.5f * phong.kd + phong.ks * (0.155f * r2 / (denominator * denominator)), 0.f},
-            {phong.ks * reflected, 0.f}, {halfF * reflected, 0.f}, {grazingF * reflected, 0.f}};
+            {phong.ks * reflected, 0.f}, {halfF * reflected, 0.f}, {grazingF * reflected, 0.f},
+            {glm::vec3(0.f), 0.f}, {(phong.kd + peak) * .25f, 0.f},
+            {(phong.kd + peak) * (.25f * 225.f / 256.f), 0.f}};
         for (int row = 0; row < targetDesc.height; ++row) {
             float values[4];
             std::memcpy(values, bytes.data() + (row * 8 + column) * sizeof(values), sizeof(values));

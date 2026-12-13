@@ -101,6 +101,11 @@ void UpdateBounds(FRenderMeshInstance& instance)
 }
 }
 
+float RenderMeshDisplacementReach(const FRenderMeshInstance& instance)
+{
+    return DisplacementReach(instance);
+}
+
 void FRenderScene::EnsurePointLight()
 {
     if (pointLights.empty()) {
@@ -114,6 +119,7 @@ FRenderLightList PackRenderLights(const FRenderScene& scene)
     FRenderLightList list;
     for (const auto& point : scene.pointLights) {
         if (list.count == list.Capacity) break;
+        list.radii[list.count].x = point.attenuationRadius;
         list.positions[list.count] = point.worldPosition;
         list.sources[list.count++] = point.sourceIntensity;
     }
@@ -242,10 +248,68 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
     return true;
 }
 
+// Conservative world AABB contains the transformed local box and its displacement.
+static void RenderWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo, glm::vec3& hi)
+{
+    lo = glm::vec3(1.e30f); hi = glm::vec3(-1.e30f);
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 p(i & 1 ? instance.boundsMax.x : instance.boundsMin.x,
+                          i & 2 ? instance.boundsMax.y : instance.boundsMin.y,
+                          i & 4 ? instance.boundsMax.z : instance.boundsMin.z);
+        const glm::vec3 world(instance.modelTransform * glm::vec4(p, 1.f));
+        lo = glm::min(lo, world); hi = glm::max(hi, world);
+    }
+    const float reach = DisplacementReach(instance);
+    lo -= glm::vec3(reach); hi += glm::vec3(reach);
+}
+
+bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    if (instance.maxDrawDistance <= 0.f || !instance.hasBounds) return true;
+    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    const glm::vec3 nearest = glm::clamp(camera.eye, lo, hi);
+    const glm::vec3 delta = camera.eye - nearest;
+    const float distanceSquared = glm::dot(delta, delta);
+    return !std::isfinite(distanceSquared) || distanceSquared <= instance.maxDrawDistance * instance.maxDrawDistance;
+}
+
+bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::vec3& origin, float radius)
+{
+    if (radius <= 0.f || !instance.hasBounds) return true;
+    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    const glm::vec3 delta = origin - glm::clamp(origin, lo, hi);
+    const float distanceSquared = glm::dot(delta, delta);
+    return !std::isfinite(distanceSquared) || distanceSquared <= radius * radius;
+}
+
+bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::mat4& worldToClip)
+{
+    if (!instance.hasBounds) return true;
+    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    glm::vec4 corners[8];
+    for (int i = 0; i < 8; ++i) {
+        const glm::vec3 p(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
+        corners[i] = worldToClip * glm::vec4(p, 1.f);
+    }
+    // [-w,w] also conservatively contains Vulkan's [0,w] depth interval.
+    for (int plane = 0; plane < 6; ++plane) {
+        bool outside = true;
+        for (const auto& p : corners) {
+            const float coordinate = plane < 2 ? p.x : plane < 4 ? p.y : p.z;
+            const float distance = p.w + ((plane & 1) ? -coordinate : coordinate);
+            if (!std::isfinite(distance) || distance >= -0.0001f) { outside = false; break; }
+        }
+        if (outside) return false;
+    }
+    return true;
+}
+
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
 {
     FRenderMeshInstance instance;
     instance.mesh = component.mesh;
+    instance.maxDrawDistance = component.MaxDrawDistance;
+    instance.castShadow = component.bCastShadow;
     if (!component.mesh) return instance;
     instance.sections = component.mesh->Sections().data();
     instance.sectionCount = static_cast<std::uint32_t>(component.mesh->Sections().size());
@@ -299,9 +363,16 @@ void AppendMesh(FRenderScene& result, FRenderMeshInstance instance, const glm::m
         for (const auto& slot : instance.materialSlots) instance.materialSlotIdentities.push_back(identityFor(slot));
         instance.shadingModel = shading;
         instance.objectIdentity = nextObjectIdentity++;
-        instance.rasterVisible = IsRenderMeshVisible(result.camera, instance);
+        instance.rasterVisible = IsRenderMeshWithinDistance(result.camera, instance) && IsRenderMeshVisible(result.camera, instance);
         if (instance.rasterVisible) result.visibleMeshIndices.push_back(result.meshes.size());
-        else ++result.culledInstances;
+        else {
+            ++result.culledInstances;
+            for (const auto& command : instance.drawCommands) {
+                if (command.pass == EMeshDrawPass::Depth) ++result.culledDepthDraws;
+                else if (command.pass == EMeshDrawPass::Base) ++result.culledBaseDraws;
+                else if (command.pass == EMeshDrawPass::Translucency) ++result.culledTranslucencyDraws;
+            }
+        }
         result.meshes.push_back(std::move(instance));
 }
 }
@@ -361,6 +432,7 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
             FRenderPointLight renderLight;
             renderLight.worldPosition = point->GetWorldLocation();
             renderLight.sourceIntensity = point->LightColor * point->LightIntensity;
+            renderLight.attenuationRadius = point->AttenuationRadius;
             result.pointLights.push_back(renderLight);
         }
         else
