@@ -28,7 +28,7 @@
 // instance buffer -- the expensive BLAS build/upload is cached -- so dragging a
 // high-poly object no longer rebuilds the whole scene's tree every frame.
 static const int TEXELS_PER_TRI  = 6;   // v0..v2(.w=u), n0..n2(.w=v)  [LOCAL space]
-static const int TEXELS_PER_INST = 7;   // invM r0,r1,r2 | (albedo,km) | (layer,nodeOff,triOff,idxOff) | wbbMin | wbbMax
+static const int TEXELS_PER_INST = 8;   // invM r0,r1,r2 | (albedo,km) | (layer,nodeOff,triOff,idxOff) | wbbMin | wbbMax | ks
 
 // TLAS = a small BVH over the instances' world-space AABBs (median split on the
 // longest centroid axis). Same BVHNode layout as a mesh BVH so the GLSL stack
@@ -77,7 +77,7 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
 // GPU ray-trace fragment shader = [preamble + uniforms + triPos accessor]
 //                                + RT_SHADING_GLSL (shared lighting/shadow)
 //                                + [closest-hit primary ray + main].
-// The triangle TBO holds 7 texels/triangle (v0,v1,v2,n0,n1,n2,albedo): primary
+// The triangle TBO holds 6 texels/triangle (v0,v1,v2,n0,n1,n2): primary
 // rays need normals + albedo, while the shared shadow test only reads triPos().
 static const char* FRAG_HEAD = R"GLSL(
 #version 330 core
@@ -91,13 +91,12 @@ uniform int   uNumInstances;          // two-level BVH: instance count
 uniform int   uNumLights;
 uniform vec3  uLightPosArr[MAX_LIGHTS];
 uniform vec3  uLightColorArr[MAX_LIGHTS];
-uniform vec3  uKs;                    // specular coefficient (per-tri albedo = diffuse)
 uniform float uShininess;             // Phong exponent
 uniform float uReflMul;               // global mirror-reflection multiplier
 uniform samplerBuffer uTris;          // 6 texels per triangle, MESH-LOCAL (concat BLAS)
 uniform samplerBuffer uNodes;         // concat BLAS nodes: 2 texels/node (bbMin|left, bbMax|count)
 uniform samplerBuffer uTriIdx;        // concat BLAS leaf -> mesh-local triangle index (R32F)
-uniform samplerBuffer uInstances;     // 7 texels per instance (see C++ side)
+uniform samplerBuffer uInstances;     // 8 texels per instance (see C++ side)
 uniform samplerBuffer uTlasNodes;     // TLAS: BVH over instances, 2 texels/node
 uniform samplerBuffer uTlasIdx;       // TLAS leaf -> instance index (R32F)
 uniform sampler2DArray uTexArr;       // per-instance diffuse textures (layer in instance.4.x)
@@ -106,15 +105,16 @@ uniform int            uHasTex;
 vec3 triTexel(int tri, int slot) { return texelFetch(uTris, tri * 6 + slot).xyz; }
 vec3 triPos  (int tri, int slot) { return triTexel(tri, slot); }
 
-// Instance record accessors (7 texels). r0..r2 = rows of the inverse model
+// Instance record accessors (8 texels). r0..r2 = rows of the inverse model
 // matrix (world -> mesh-local point/vector transforms).
-vec4 instR0(int i)   { return texelFetch(uInstances, i * 7 + 0); }
-vec4 instR1(int i)   { return texelFetch(uInstances, i * 7 + 1); }
-vec4 instR2(int i)   { return texelFetch(uInstances, i * 7 + 2); }
-vec4 instMat(int i)  { return texelFetch(uInstances, i * 7 + 3); }  // (albedo.rgb, km)
-vec4 instOff(int i)  { return texelFetch(uInstances, i * 7 + 4); }  // (layer, nodeOff, triOff, idxOff)
-vec3 instMin(int i)  { return texelFetch(uInstances, i * 7 + 5).xyz; }
-vec3 instMax(int i)  { return texelFetch(uInstances, i * 7 + 6).xyz; }
+vec3 instKs(int i)   { return texelFetch(uInstances, i * 8 + 7).rgb; }
+vec4 instR0(int i)   { return texelFetch(uInstances, i * 8 + 0); }
+vec4 instR1(int i)   { return texelFetch(uInstances, i * 8 + 1); }
+vec4 instR2(int i)   { return texelFetch(uInstances, i * 8 + 2); }
+vec4 instMat(int i)  { return texelFetch(uInstances, i * 8 + 3); }  // (albedo.rgb, km)
+vec4 instOff(int i)  { return texelFetch(uInstances, i * 8 + 4); }  // (layer, nodeOff, triOff, idxOff)
+vec3 instMin(int i)  { return texelFetch(uInstances, i * 8 + 5).xyz; }
+vec3 instMax(int i)  { return texelFetch(uInstances, i * 8 + 6).xyz; }
 
 vec3 xfPoint(vec4 r0, vec4 r1, vec4 r2, vec3 p) {
     return vec3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
@@ -139,7 +139,7 @@ vec3 hitAlbedo(int inst, int tri, float hu, float hv) {
     float a = 1.0 - hu - hv;
     float u = a * texelFetch(uTris, tri*6+0).w + hu * texelFetch(uTris, tri*6+1).w + hv * texelFetch(uTris, tri*6+2).w;
     float v = a * texelFetch(uTris, tri*6+3).w + hu * texelFetch(uTris, tri*6+4).w + hv * texelFetch(uTris, tri*6+5).w;
-    vec2 tile = vec2(texelFetch(uInstances, inst*7+5).w, texelFetch(uInstances, inst*7+6).w);   // per-instance repeat
+    vec2 tile = vec2(texelFetch(uInstances, inst*8+5).w, texelFetch(uInstances, inst*8+6).w);   // per-instance repeat
     return textureLod(uTexArr, vec3(u * tile.x, v * tile.y, float(li)), 0.0).rgb;   // explicit LOD: divergent ray code
 }
 )GLSL";
@@ -318,7 +318,7 @@ vec3 giSampleRadiance(vec3 ro, vec3 dir) {
         vec3 hng = hitFaceNormal(hi, h);
         if (dot(hng, hn) < 0.0) hng = -hng;
         vec3 ha  = hitAlbedo(hi, h, u, v);
-        acc  += thru * directLight(hp, hn, ha);    // direct lighting at the bounce
+        acc  += thru * directLight(hp, hn, ha, instKs(hi));    // direct lighting at the bounce
         thru *= ha;                                // attenuate for the next bounce
         float r1 = _giHash(hp.xy + vec2(float(b) * 7.3, 1.7));
         float r2 = _giHash(hp.zx + vec2(float(b) * 3.1, 2.9));
@@ -349,7 +349,7 @@ void main() {
     float km = instMat(inst).w * uReflMul;           // mirror reflectance * global multiplier
     vec3 hitPos = ro + closest * rd;
 
-    vec3 col = shadeSurface(hitPos, n, albedo, ng);
+    vec3 col = shadeSurface(hitPos, n, albedo, ng, instKs(inst));
 
     // One mirror bounce: reflect the camera ray and shade what it hits (or sky),
     // then blend by the material's mirror factor km (Blinn-Phong + reflection).
@@ -360,7 +360,7 @@ void main() {
         vec3 rcol;
         if (traceClosest(ro2, rd2, c2, hit2, u2, v2, inst2)) {
             rcol = shadeSurface(ro2 + c2 * rd2, hitNormal(inst2, hit2, u2, v2),
-                                hitAlbedo(inst2, hit2, u2, v2), hitFaceNormal(inst2, hit2));
+                                hitAlbedo(inst2, hit2, u2, v2), hitFaceNormal(inst2, hit2), instKs(inst2));
         } else {
             rcol = skyColor(rd2);
         }
@@ -432,7 +432,6 @@ void UMeshRayTracer::UploadMesh(const UMesh& mesh, const glm::mat4& model)
     const glm::vec3 km = ToPhong(mesh.material).km;
     const float kmS = glm::max(km.x, glm::max(km.y, km.z));
     UploadWorld({ &mesh }, { model }, { ToPhong(mesh.material).kd }, lp, lc, { kmS }, { &mesh.material });
-    mat_ = mesh.material;                      // restore ks/shininess for the demo path
 }
 
 void UMeshRayTracer::uploadBufferTex(unsigned int& tbo, unsigned int& tex, unsigned int fmt,
@@ -501,7 +500,6 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
                                  const std::vector<glm::vec2>& uvTilings)
 {
     SetLight(lightPos, lightColor);
-    mat_ = Material(); mat_.roughness = 0.2425356f;
 
     // Signature of the cached (expensive) part: which meshes + which textures. When
     // unchanged, only the cheap per-instance buffer is rebuilt below -- so moving an
@@ -614,6 +612,8 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
         const glm::vec2 tiling = (i < uvTilings.size()) ? uvTilings[i] : glm::vec2(1.0f);
         inst.emplace_back(wmn, tiling.x);   // texel 5: (worldAABBmin, uvTiling.x)
         inst.emplace_back(wmx, tiling.y);   // texel 6: (worldAABBmax, uvTiling.y)
+        const Material& material = i < mats.size() && mats[i] ? *mats[i] : meshes[i]->material;
+        inst.emplace_back(ToPhong(material).ks * material.microOcclusion, 0.0f);
         boxes.push_back({ wmn, wmx, (wmn + wmx) * 0.5f, numInstances_ });
         ++numInstances_;
     }
@@ -658,8 +658,6 @@ void UMeshRayTracer::RenderFrame(const ACamera& cam, int width, int height) cons
         glUniform3fv(glGetUniformLocation(prog_, "uLightPosArr"),   nL, glm::value_ptr(lightPos_[0]));
         glUniform3fv(glGetUniformLocation(prog_, "uLightColorArr"), nL, glm::value_ptr(lightColor_[0]));
     }
-    const glm::vec3 specular = ToPhong(mat_).ks * mat_.microOcclusion;
-    glUniform3fv(glGetUniformLocation(prog_, "uKs"), 1, glm::value_ptr(specular));
     glUniform1f (glGetUniformLocation(prog_, "uShininess"), shininess_);
     glUniform1f (glGetUniformLocation(prog_, "uReflMul"), reflMul_);
     glUniform1i (glGetUniformLocation(prog_, "uShadowSamples"), shadowSamples_);

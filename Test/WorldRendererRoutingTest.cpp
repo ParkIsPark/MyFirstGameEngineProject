@@ -673,6 +673,7 @@ UMesh* MakeTwoMaterialMesh()
     mesh->indices = {0, 1, 2, 3, 4, 5};
     Material red;
     red.baseColor = {1.0f, 0.0f, 0.0f};
+    red.specular = 0.25f;
     red.texData = {255, 0, 0};
     red.texWidth = 1;
     red.texHeight = 1;
@@ -734,6 +735,7 @@ void CheckMultiMaterialSlotsAndOverridePrecedence()
     for (std::size_t i = 0; i < gbuffer.depth.size(); ++i)
     {
         if (gbuffer.depth[i] >= 1.0f) continue;
+        assert(gbuffer.specular[i] == glm::vec3(gbuffer.albedo[i].r > 0.f ? 0.02f : 0.04f));
         foundRed = foundRed || gbuffer.albedo[i] == glm::vec3(1.0f, 0.0f, 0.0f);
         foundGreen = foundGreen || gbuffer.albedo[i] == glm::vec3(0.0f, 1.0f, 0.0f);
     }

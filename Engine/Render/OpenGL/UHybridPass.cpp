@@ -50,7 +50,7 @@ uniform int   uWidth, uHeight, uNumTris, uNumNodes;
 uniform int   uNumLights;
 uniform vec3  uLightPosArr[MAX_LIGHTS];
 uniform vec3  uLightColorArr[MAX_LIGHTS];
-uniform vec3  uKs;                    // specular coefficient (Blinn-Phong)
+uniform sampler2D uSpecular;
 uniform float uShininess;
 
 vec3 triPos(int tri, int slot) { return texelFetch(uTris, tri * 3 + slot).xyz; }
@@ -112,7 +112,8 @@ void main() {
     vec3 P   = texelFetch(uWorldPos, px, 0).xyz;
     vec3 N   = normalize(texelFetch(uNormal, px, 0).xyz);
     vec3 alb = texelFetch(uAlbedo,   px, 0).xyz;
-    FragColor = vec4(tonemap(shadeSurface(P, N, alb, N)), 1.0);   // G-buffer: no face normal -> use N
+    vec3 ks = texelFetch(uSpecular, px, 0).rgb;
+    FragColor = vec4(tonemap(shadeSurface(P, N, alb, N, ks)), 1.0);   // G-buffer: no face normal -> use N
 }
 )GLSL";
 
@@ -226,11 +227,13 @@ void UHybridPass::UploadGBuffer(const UGBuffer& gb)
         if (texWP_)    { glDeleteTextures(1, &texWP_);    texWP_    = 0; }
         if (texN_)     { glDeleteTextures(1, &texN_);     texN_     = 0; }
         if (texAlb_)   { glDeleteTextures(1, &texAlb_);   texAlb_   = 0; }
+        if (texSpecular_) { glDeleteTextures(1, &texSpecular_); texSpecular_ = 0; }
         if (texDepth_) { glDeleteTextures(1, &texDepth_); texDepth_ = 0; }
         gw_ = gb.nx; gh_ = gb.ny;
         texWP_    = makeTex2D(gw_, gh_, GL_RGB32F, GL_RGB);
         texN_     = makeTex2D(gw_, gh_, GL_RGB32F, GL_RGB);
         texAlb_   = makeTex2D(gw_, gh_, GL_RGB32F, GL_RGB);
+        texSpecular_ = makeTex2D(gw_, gh_, GL_RGB32F, GL_RGB);
         texDepth_ = makeTex2D(gw_, gh_, GL_R32F,   GL_RED);
     }
 
@@ -240,6 +243,8 @@ void UHybridPass::UploadGBuffer(const UGBuffer& gb)
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gw_, gh_, GL_RGB, GL_FLOAT, glm::value_ptr(gb.normal[0]));
     glBindTexture(GL_TEXTURE_2D, texAlb_);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gw_, gh_, GL_RGB, GL_FLOAT, glm::value_ptr(gb.albedo[0]));
+    glBindTexture(GL_TEXTURE_2D, texSpecular_);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gw_, gh_, GL_RGB, GL_FLOAT, glm::value_ptr(gb.specular[0]));
     glBindTexture(GL_TEXTURE_2D, texDepth_);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gw_, gh_, GL_RED, GL_FLOAT, gb.depth.data());
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -275,8 +280,8 @@ void UHybridPass::Render(const ACamera& cam, const std::vector<glm::vec3>& light
         glUniform3fv(glGetUniformLocation(prog_, "uLightPosArr"),   nL, glm::value_ptr(lightPos[0]));
         glUniform3fv(glGetUniformLocation(prog_, "uLightColorArr"), nL, glm::value_ptr(lightColor[0]));
     }
-    glm::vec3 ks(0.35f);   // match GPU RT mode (UMeshRayTracer) so the shared
-    glUniform3fv(glGetUniformLocation(prog_, "uKs"), 1, glm::value_ptr(ks));
+    glActiveTexture(GL_TEXTURE8); glBindTexture(GL_TEXTURE_2D, texSpecular_);
+    glUniform1i(glGetUniformLocation(prog_, "uSpecular"), 8);
     glUniform1f (glGetUniformLocation(prog_, "uShininess"), shininess_);
     glUniform1i (glGetUniformLocation(prog_, "uShadowSamples"), shadowSamples_);
     glUniform1f (glGetUniformLocation(prog_, "uShadowSoftness"), shadowSoftness_);
@@ -317,6 +322,7 @@ void UHybridPass::Cleanup()
     if (texWP_)    glDeleteTextures(1, &texWP_);
     if (texN_)     glDeleteTextures(1, &texN_);
     if (texAlb_)   glDeleteTextures(1, &texAlb_);
+    if (texSpecular_) glDeleteTextures(1, &texSpecular_);
     if (texDepth_) glDeleteTextures(1, &texDepth_);
     if (triTex_)   glDeleteTextures(1, &triTex_);
     if (tbo_)      glDeleteBuffers(1, &tbo_);
@@ -327,7 +333,7 @@ void UHybridPass::Cleanup()
     if (vbo_)      glDeleteBuffers(1, &vbo_);
     if (vao_)      glDeleteVertexArrays(1, &vao_);
     if (prog_)     glDeleteProgram(prog_);
-    texWP_ = texN_ = texAlb_ = texDepth_ = triTex_ = tbo_ = vbo_ = vao_ = prog_ = 0;
+    texWP_ = texN_ = texAlb_ = texSpecular_ = texDepth_ = triTex_ = tbo_ = vbo_ = vao_ = prog_ = 0;
     nodeTex_ = nodeTbo_ = idxTex_ = idxTbo_ = 0;
 }
 

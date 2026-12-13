@@ -34,19 +34,19 @@ public static class GBufferComparison {
     // Match the synthetic material in RunRHIGBufferCompare. These channels
     // have different physical encodings and are checked in each capture.
     public static void CheckMaterial(string directory, bool vulkan) {
-        const float metal = .35f, roughness = .3f, ao = .7f, micro = .42f;
+        const float metal = .35f, specular = .5f, roughness = .3f, ao = .7f, micro = .42f;
         float[] baseColor = {.6f, .3f, .15f};
         float[] kd = new float[3], ks = new float[3];
         for (int c = 0; c < 3; ++c) {
             kd[c] = baseColor[c] * (1 - metal);
-            ks[c] = .04f * (1 - metal) + baseColor[c] * metal;
+            ks[c] = .08f * specular * (1 - metal) + baseColor[c] * metal;
         }
         float[][] expected = new float[8][];
         expected[1] = new float[]{vulkan ? ao : kd[0] * ao};
         expected[2] = new float[]{vulkan ? micro : kd[1] * ao};
         expected[3] = vulkan ? new float[]{baseColor[0],baseColor[1],baseColor[2],roughness} :
             new float[]{kd[0],kd[1],kd[2],2 / (roughness * roughness) - 2};
-        expected[4] = vulkan ? new float[]{metal,0,0,0} :
+        expected[4] = vulkan ? new float[]{metal,specular,0,0} :
             new float[]{ks[0]*micro,ks[1]*micro,ks[2]*micro,ks[0]*(1-roughness)*(1-roughness)};
         expected[7] = new float[]{vulkan ? 0 : kd[2] * ao};
         byte[] ids = File.ReadAllBytes(Path.Combine(directory, "gbuffer5.bin"));

@@ -146,6 +146,7 @@ void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
     const int nTri = mesh.triangleCount();
     const Material* currentMaterial = mat;
     glm::vec3 currentAlbedo = albedo;
+    glm::vec3 currentSpecular(0.0f);
     bool textured = false;
 
     // Tile bounds (clamped to the G-buffer). A multithreaded fill gives each tile
@@ -199,7 +200,7 @@ void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
                 const glm::vec2 uv = (al * A.uv * iw0 + be * B.uv * iw1 + ga * C.uv * iw2) / pw;
                 alb = currentAlbedo * currentMaterial->SampleDiffuse(uv * uvScale);
             }
-            gb.TestAndSet(x, y, z, wp, wn, alb);
+            gb.TestAndSet(x, y, z, wp, wn, alb, currentSpecular);
         }
     };
 
@@ -207,7 +208,9 @@ void URasterizer::DrawMeshGBuffer(const UMesh& mesh, const FTransform& xf,
     {
         if (countStats) ++stats.trianglesIn;
         currentMaterial = mat ? mat : &mesh.materialForTri(tri);
-        currentAlbedo = mat ? albedo : ToPhong(*currentMaterial).kd;
+        const auto phong = ToPhong(*currentMaterial);
+        currentAlbedo = mat ? albedo : phong.kd;
+        currentSpecular = phong.ks * phong.microOcclusion;
         textured = !currentMaterial->texData.empty();
         const Vertex& a = mesh.vertices[mesh.indices[3 * tri + 0]];
         const Vertex& b = mesh.vertices[mesh.indices[3 * tri + 1]];

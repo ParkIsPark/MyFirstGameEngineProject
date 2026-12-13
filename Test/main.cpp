@@ -2807,6 +2807,15 @@ public:
         materialScene.materialsByIdentity = materialInstance.materialSlots;
         FRaySceneCache materialCache;
         const FPackedRayScene firstMaterialPack = materialCache.Prepare(materialScene);
+        materialScene.meshes.front().materialSlots[1].specular = .25f;
+        const auto& specularPack = materialCache.Prepare(materialScene);
+        FRaySceneCache glCache(ERHIBackend::OpenGL);
+        const auto& glPack = glCache.Prepare(materialScene);
+        check("specular-only edit repacks Vulkan scalar and GL ks without changing BLAS",
+              specularPack.materialRevision != firstMaterialPack.materialRevision &&
+              specularPack.blasRevision == firstMaterialPack.blasRevision &&
+              specularPack.materialTexels.at(9).w == .25f &&
+              glm::vec3(glPack.materialTexels.at(10)) == glm::vec3(.02f));
         check("ray packing preserves every slot and textured secondary metadata",
               firstMaterialPack.valid && firstMaterialPack.materialCount == 2 &&
               firstMaterialPack.textureLayerCount == 1 &&
@@ -2825,7 +2834,7 @@ public:
         const std::uint64_t materialBLASRevision = firstMaterialPack.blasRevision;
         const std::uint64_t materialInstanceRevision =
             firstMaterialPack.instanceRevision;
-        const std::uint64_t materialRevision = firstMaterialPack.materialRevision;
+        const std::uint64_t materialRevision = specularPack.materialRevision;
         materialScene.meshes.front().materialSlots[1].baseColor =
             glm::vec3(0.05f, 0.05f, 0.95f);
         const FPackedRayScene changedMaterialPack =

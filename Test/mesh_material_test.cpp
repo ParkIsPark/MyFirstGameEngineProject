@@ -160,6 +160,13 @@ int main()
         std::remove(oldPath); std::remove(newPath);
     }
 
+    {
+        const char* path = "specular-import.mtl";
+        { std::ofstream file(path); file << "newmtl paint\nKd .4 .3 .2\nKs .02 .02 .02\n"; }
+        const Material* imported = UMaterial::Resolve(path);
+        ck("T12", "MTL dielectric Ks", imported && std::fabs(imported->specular - .25f) < 1.e-6f);
+        std::remove(path);
+    }
     std::remove(TMP);
     std::printf("=== mesh_material: %d passed, %d failed ===\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;

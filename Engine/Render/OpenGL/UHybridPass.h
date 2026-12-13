@@ -51,7 +51,7 @@ public:
 
 private:
     unsigned int prog_ = 0, vao_ = 0, vbo_ = 0;
-    unsigned int texWP_ = 0, texN_ = 0, texAlb_ = 0, texDepth_ = 0;
+    unsigned int texWP_ = 0, texN_ = 0, texAlb_ = 0, texSpecular_ = 0, texDepth_ = 0;
     unsigned int tbo_ = 0, triTex_ = 0;
     unsigned int nodeTbo_ = 0, nodeTex_ = 0;   // BVH nodes
     unsigned int idxTbo_  = 0, idxTex_  = 0;   // BVH leaf -> triangle index

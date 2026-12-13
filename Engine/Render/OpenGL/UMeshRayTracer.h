@@ -119,7 +119,6 @@ private:
     size_t           blasSig_ = 0;
     bool             blasUploaded_ = false;
     std::vector<int> instLayer_;     // per-instance diffuse-texture layer (-1 = none)
-    Material     mat_;         // material (ks/shininess) of the uploaded mesh
     std::vector<glm::vec3> lightPos_   = { glm::vec3(6.0f, 8.0f, 2.0f) };
     std::vector<glm::vec3> lightColor_ = { glm::vec3(1.0f) };
     unsigned int           skyTex_     = 0;     // equirect HDRI (0 = gradient)

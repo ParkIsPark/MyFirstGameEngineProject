@@ -55,6 +55,7 @@ static UWorld* buildWorld()
     UMeshComponent* mc = new UMeshComponent();
     mc->name = "Mesh0"; mc->meshRef = "Sphere 2 32 16";
     mc->hasMaterialOverride = true; mc->materialOverride.baseColor = {0.2f,0.7f,0.9f};
+    mc->materialOverride.specular = 0.75f;
     s->SetMesh(mc);
     w->Spawn(s);
 
@@ -112,8 +113,9 @@ int main()
        s && s->mesh && s->mesh->mesh && s->mesh->mesh->triangleCount() == 868 &&
        s->mesh->meshRef == "Sphere 2 32 16");
 
-    ck("T4", "material override kd preserved",
-       s && s->mesh && s->mesh->hasMaterialOverride && veq(s->mesh->materialOverride.baseColor, {0.2f,0.7f,0.9f}));
+    ck("T4", "material override base color and specular preserved",
+       s && s->mesh && s->mesh->hasMaterialOverride && s->mesh->materialOverride.specular == 0.75f &&
+       veq(s->mesh->materialOverride.baseColor, {0.2f,0.7f,0.9f}));
 
     ALight* L = sc.Actors.size() > 1 ? dynamic_cast<ALight*>(sc.Actors[1]) : nullptr;
     ck("T5", "light actor: lightComp wired + world pos",

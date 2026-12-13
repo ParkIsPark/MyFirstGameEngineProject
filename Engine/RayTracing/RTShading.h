@@ -16,7 +16,7 @@
 // Each shader must declare, BEFORE this block, the uniforms it references:
 //   uniform samplerBuffer uNodes;   // BVH nodes  (2 RGBA32F texels/node)
 //   uniform samplerBuffer uTriIdx;  // BVH leaf -> triangle index (R32F)
-//   uniform vec3  uEye, uKs;
+//   uniform vec3  uEye;
 //   uniform float uShininess;
 //   #define MAX_LIGHTS 8
 //   uniform int   uNumLights;                  // active light count (<= MAX_LIGHTS)
@@ -130,7 +130,7 @@ vec3 tonemap(vec3 c) {
 // smooth/interpolated N differs from the face). N is still used for shading.
 // Direct Blinn-Phong lighting (all lights + their shadow rays), no ambient/GI.
 // Reused by shadeSurface and by GI bounce surfaces (avoids GI recursion).
-vec3 directLight(vec3 P, vec3 N, vec3 albedo) {
+vec3 directLight(vec3 P, vec3 N, vec3 albedo, vec3 ks) {
     vec3 Vv = normalize(uEye - P);
     vec3 lit = vec3(0.0);
     for (int i = 0; i < uNumLights; ++i) {
@@ -165,7 +165,7 @@ vec3 directLight(vec3 P, vec3 N, vec3 albedo) {
         vec3  H     = normalize(L + Vv);
         float NdotH = max(dot(N, H), 0.0);
         vec3  diffuse = albedo * NdotL;
-        vec3  spec    = uKs * pow(NdotH, max(uShininess, 1.0));
+        vec3  spec    = ks * pow(NdotH, max(uShininess, 1.0));
         lit += (diffuse + spec) * uLightColorArr[i] * shadow;
     }
     return lit;
@@ -175,7 +175,7 @@ vec3 directLight(vec3 P, vec3 N, vec3 albedo) {
 // uGIBounces color-bleed bounces) + direct light. Ng = geometric (face) normal,
 // used for the GI hemisphere + ray offset so samples never dip below the surface
 // (the cause of GI self-occlusion acne). N is used for shading.
-vec3 shadeSurface(vec3 P, vec3 N, vec3 albedo, vec3 Ng) {
+vec3 shadeSurface(vec3 P, vec3 N, vec3 albedo, vec3 Ng, vec3 ks) {
     if (dot(Ng, N) < 0.0) Ng = -Ng;       // orient to the shading hemisphere
 
     vec3 ambient;
@@ -196,6 +196,6 @@ vec3 shadeSurface(vec3 P, vec3 N, vec3 albedo, vec3 Ng) {
         // GI / mirror, and shows in the background).
         ambient = albedo * gradientSky(N) * 0.5;
     }
-    return ambient + directLight(P, N, albedo);
+    return ambient + directLight(P, N, albedo, ks);
 }
 )GLSL";
