@@ -144,6 +144,16 @@
 - 툴바 PBR 버튼 활성(§3.5). 셰이딩 모드에 따라 Details에서 쓰이지 않는 값은 회색으로(언리얼이 셰이딩 모델에 안 쓰는 입력을 끄는 것과 같음, 예: Flat·Gouraud에서 Normal 맵).
 - Figma 시안(11 문서)의 Details 섹션 규칙을 따른다.
 
+### 3.10 반투명·유리도 PBR로 (판단, 사용자 승인 2026-12-13)
+
+C15 공부 중 사용자 "ㅇㅇ 그렇게 하자"로 넣는다. 강의는 불투명 BRDF까지라(p.24는 BTDF·BSSRDF 그림만) 아래는 강의 밖, 언리얼·일반 관례를 따른 판단이다.
+
+- **알파 반투명(래스터, 계획 7 T4 패스):** 반투명 FS도 `ShadingModels.glsl`과 `SHADING_PBR` 퍼뮤테이션을 그대로 쓴다. 디퓨즈에만 opacity를 곱하고 스페큘러는 깎지 않는다(premultiplied alpha, 블렌드 src = One, dst = OneMinusSrcAlpha). 비스듬할수록 진하게 `opacity' = mix(opacity, 1, F)`, F는 Schlick(F0). Phong 모드도 같은 규칙(디퓨즈만 opacity, 하이라이트는 그대로).
+- **RT 유리:** 입력은 지금처럼 굴절률 η(`refraction`, 기본 1.52)이고 `F0 = ((η−1)/(η+1))²`(p.19)로 표면 Schlick과 굴절 Fresnel이 같은 값을 쓴다. 유리는 Metallic 0 고정, 색은 `transmittanceColor`(Beer 흡수) 그대로.
+- **간유리(frosted glass):** 굴절 광선을 보낼 때 그 방향을 GGX 분포 D(p.13)로 샘플링한다. 구현은 Roughness로 GGX 미세면 법선 m을 중요도 샘플링하고 m 기준으로 `refract`(반사도 같은 m 기준). Roughness가 하한(0.045) 근처면 지금의 매끈한 유리와 같다.
+- **유리 표면 직접광 하이라이트:** 점광원·방향광 하이라이트도 불투명과 같은 `CookTorranceBxDF`로 계산한다.
+- 바이트 비교: 기본값(η 1.52, Roughness 최소)의 RT 유리 기준 이미지는 F0 계산이 바뀌므로 다시 찍을 수 있다. 바뀐 경우 차이를 보고하고, 알파 반투명이 없는 장면은 그대로여야 한다.
+
 ## 4. 단계
 
 각 단계는 따로 빌드·확인한다. 이번 일은 "렌더 결과 불변"이 아니다: P0에서 Phong 화면이 바뀌므로 GL/Vulkan 비교 게이트의 기준을 P0 끝에 다시 찍는다(GL·Vulkan이 서로 같은지는 계속 확인).
@@ -155,6 +165,7 @@
 | **P2** 텍스처 맵 | ORM·Emissive 텍스처, **노멀맵**(아래 4.1) | P0 | 포함 |
 | **P3** IBL | HDRI에서 irradiance + specular 사전 필터(split-sum) + BRDF LUT(아래 4.2) | P1 | 포함 |
 | **P4** 방향광(태양) | `UDirectionalLightComponent`, 래스터·레이 동시, 방향광 섀도(아래 4.3) | P1 | 포함 |
+| **P6** Specular·반투명·유리 PBR | Specular 속성(§3.1, 2026-12-13), 반투명·RT 유리 PBR(§3.10) | P1·계획 7 T4 | 포함 |
 | **P5** 대기 하늘 | 태양 방향과 이어진 해석적 하늘(아래 4.4) | P4(+P3) | 후보(강의 범위 밖) |
 
 범위: 강의에 나오는 것(텍스처 p.29, 광원 p.30, 환경맵·IBL p.31–33)은 넣고, 강의 밖인 대기 하늘만 후보로 둔다(2026-12-12 등록 지시로 추천안 채택).
