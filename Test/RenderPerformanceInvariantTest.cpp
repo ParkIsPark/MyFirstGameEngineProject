@@ -94,7 +94,8 @@ static void CheckFinalRendererSourceInvariants()
         generatedFragment == std::string(RayEffectsFragmentShaders::EffectsBeforePointLight) +
             evaluator + RayEffectsFragmentShaders::EffectsAfterPointLight &&
         generatedCompute == std::string(RayEffectsComputeShaders::EffectsBeforePointLight) +
-            evaluator + RayEffectsComputeShaders::EffectsAfterPointLight &&
+            RayEffectsReconstructionShaders::History + evaluator + RayEffectsComputeShaders::EffectsAfterPointLight &&
+        CountText(generatedCompute, "bool previousPixel(") == 1 &&
         CountText(generatedHardware, "void evaluatePointLight(") == 1 &&
         CountText(generatedRaster, "void evaluatePointLight(") == 1 &&
         CountText(generatedFragment, "void evaluatePointLight(") == 1 &&
