@@ -80,7 +80,7 @@ FRHIGraphicsPipelineDesc FReflectionShader::Description() {
     desc.colorWriteMask[0] = 0x7; // RGB only; preserve destination alpha.
     return desc;
 }
-FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment; d.colorFormats={ERHIPixelFormat::RGBA8}; return d; }
+FRHIGraphicsPipelineDesc FPresentShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="Present"; d.vertexSource=HybridPresentationShaders::FullscreenVertex; d.fragmentSource=HybridPresentationShaders::PresentationFragment.c_str(); d.colorFormats={ERHIPixelFormat::RGBA8}; return d; }
 std::vector<FShaderParameterField> FPresentShader::Fields() { using P=FParameters; return {
     {"uHDRInput",offsetof(P,uHDRInput),EShaderParameterType::Texture},
     {"uExposureEV",offsetof(P,uExposureEV),EShaderParameterType::Float},
@@ -114,7 +114,7 @@ IMPLEMENT_GLOBAL_SHADER(FPostProcessBloomShader, HybridPresentationShaders, Grap
 FRHIGraphicsPipelineDesc FPostProcessFXAAShader::Description() {
     auto d = FPresentShader::Description();
     d.shaderName = "PostProcessFXAA";
-    d.fragmentSource = HybridPresentationShaders::FXAAFragment;
+    d.fragmentSource = HybridPresentationShaders::FXAAFragment.c_str();
     return d;
 }
 std::vector<FShaderParameterField> FPostProcessFXAAShader::Fields() {

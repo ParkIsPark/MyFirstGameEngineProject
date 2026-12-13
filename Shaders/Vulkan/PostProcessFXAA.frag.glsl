@@ -30,13 +30,7 @@ vec3 resolveEdge(vec2 uv, vec2 pixel)
     float result = luma(wide);
     return result < lo || result > hi ? inner : wide;
 }
-vec3 linearToSRGB(vec3 x)
-{
-    bvec3 cutoff = lessThanEqual(x, vec3(0.0031308));
-    vec3 low = 12.92 * x;
-    vec3 high = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
-    return mix(high, low, cutoff);
-}
+#include "DisplayConversion.glsl"
 void main()
 {
     vec2 pixel = 1.0 / vec2(textureSize(uHDRInput, 0));

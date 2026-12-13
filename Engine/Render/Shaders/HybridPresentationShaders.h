@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 
 namespace HybridPresentationShaders
 {
@@ -12,7 +13,17 @@ void main()
 }
 )GLSL";
 
-inline constexpr const char* PresentationFragment = R"GLSL(#version 330 core
+inline constexpr const char* DisplayConversion = R"GLSL(
+vec3 linearToSRGB(vec3 x)
+{
+    bvec3 cutoff = lessThanEqual(x, vec3(0.0031308));
+    vec3 low = 12.92 * x;
+    vec3 high = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(high, low, cutoff);
+}
+)GLSL";
+
+inline const std::string PresentationFragment = std::string(R"GLSL(#version 330 core
 in vec2 vUV;
 layout(location = 0) out vec4 oColor;
 uniform sampler2D uHDRInput;
@@ -23,13 +34,7 @@ uniform float uExposureEV;
 uniform bool uDepthView;
 uniform bool uCopyOnly, uEncodeOutput;
 uniform float uContrast, uSaturation, uVignetteIntensity;
-vec3 linearToSRGB(vec3 x)
-{
-    bvec3 cutoff = lessThanEqual(x, vec3(0.0031308));
-    vec3 low = 12.92 * x;
-    vec3 high = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
-    return mix(high, low, cutoff);
-}
+)GLSL") + DisplayConversion + R"GLSL(
 vec3 acesFitted(vec3 x)
 {
     const float a = 2.51;
@@ -104,7 +109,7 @@ void main()
     oColor = vec4(c, 1.0);
 }
 )GLSL";
-inline constexpr const char* FXAAFragment = R"GLSL(#version 330 core
+inline const std::string FXAAFragment = std::string(R"GLSL(#version 330 core
 uniform int uEncodeOutput;
 layout(location=0) out vec4 oColor;
 uniform sampler2D uHDRInput;
@@ -136,13 +141,7 @@ vec3 resolveEdge(vec2 uv, vec2 pixel)
     float result = luma(wide);
     return result < lo || result > hi ? inner : wide;
 }
-vec3 linearToSRGB(vec3 x)
-{
-    bvec3 cutoff = lessThanEqual(x, vec3(0.0031308));
-    vec3 low = 12.92 * x;
-    vec3 high = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
-    return mix(high, low, cutoff);
-}
+)GLSL") + DisplayConversion + R"GLSL(
 void main()
 {
     vec2 pixel = 1.0 / vec2(textureSize(uHDRInput, 0));

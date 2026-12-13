@@ -39,7 +39,7 @@ vec3 pointFilters(vec3 color, int first, int end)
 )GLSL";
     // Reuse the exact default Tonemap body, omitting its #version line.
     static const std::string filteredTonemap = common + "#define FILTERED_TONEMAP\n" +
-        (std::string(HybridPresentationShaders::PresentationFragment).substr(sizeof("#version 330 core\n")-1));
+        HybridPresentationShaders::PresentationFragment.substr(sizeof("#version 330 core\n")-1);
     static const std::string neighbour = common + R"GLSL(
 layout(location = 0) out vec4 oColor;
 uniform float uInputScale;
@@ -119,13 +119,7 @@ vec3 kernel(vec2 uv, vec2 d, vec3 center)
     return tap(uv + vec2(d.x,0)) - tap(uv - vec2(d.x,0)) + 0.5;
 #endif
 }
-vec3 linearToSRGB(vec3 x)
-{
-    bvec3 cutoff = lessThanEqual(x, vec3(0.0031308));
-    vec3 low = 12.92 * x;
-    vec3 high = 1.055 * pow(max(x, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
-    return mix(high, low, cutoff);
-}
+)GLSL" + HybridPresentationShaders::DisplayConversion + R"GLSL(
 void main()
 {
     vec2 d = 1.0 / vec2(textureSize(uHDRInput, 0));

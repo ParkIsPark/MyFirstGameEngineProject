@@ -426,6 +426,7 @@
     <None Include="Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="Shaders\Vulkan\Include\Tonemap.glsl" />
     <None Include="Shaders\Vulkan\PostProcessFilter.frag.glsl" />
+    <None Include="Shaders\Vulkan\Include\DisplayConversion.glsl" />
     <None Include="Shaders\Vulkan\PostProcessFXAA.frag.glsl" />
     <None Include="Shaders\Vulkan\PostProcessEyeAdaptation.comp.glsl" />
     <None Include="Shaders\Vulkan\PostProcessHistogram.comp.glsl" />
