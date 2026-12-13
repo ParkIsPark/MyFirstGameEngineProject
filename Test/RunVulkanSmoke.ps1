@@ -60,6 +60,27 @@ try {
 } finally { $env:VK_LAYER_VALIDATE_SYNC = $previousSync }
 if ($GLTessellationOnly -or $TessellationOnly) { return }
 
+$pickRoot = Join-Path ([IO.Path]::GetTempPath()) ('renderer-picking-gate-' + [Guid]::NewGuid())
+$previousPickDevice = $env:V7_READBACK_DEVICE
+try {
+    foreach ($pickDevice in @('NVIDIA','AMD')) {
+        $env:V7_READBACK_DEVICE = $pickDevice
+        $pickLog = Join-Path $pickRoot $pickDevice
+        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'RunStandaloneTests.ps1') -Name VulkanRHITest -LogDirectory $pickLog
+        if ($LASTEXITCODE -ne 0) { throw "Picking test failed on $pickDevice; see $pickLog" }
+        $pickOutput = Get-Content -Raw -LiteralPath (Join-Path $pickLog 'VulkanRHITest.run.log')
+        if ($pickOutput -match '(?m)^SKIP:' -or $pickOutput -notmatch "(?m)^\[Vulkan\] device=.*$pickDevice" -or
+            $pickOutput -notmatch '(?m)^Vulkan picking grid thread=1,' -or
+            $pickOutput -notmatch '(?m)^Vulkan in-flight click superseded: PASS' -or
+            $pickOutput -notmatch '(?m)^GL picking renderer=NVIDIA' -or
+            $pickOutput -notmatch '(?m)^GL picking grid thread=1,' -or
+            $pickOutput -notmatch '(?m)^GL in-flight click superseded: PASS') {
+            throw "Picking test did not complete the requested backends and device; see $pickLog"
+        }
+        Write-Host "Picking $pickDevice Vulkan and NVIDIA GL thread-on PASS"
+    }
+} finally { $env:V7_READBACK_DEVICE = $previousPickDevice }
+
 & (Join-Path $PSScriptRoot 'RunPostProcessSequenceTest.ps1')
 if (!$?) { throw 'Post-process sequence test failed' }
 $evidence = '.superpowers/sdd/2026-12-07-engine-refactor-batch13-vulkan-v1/task3-evidence'
