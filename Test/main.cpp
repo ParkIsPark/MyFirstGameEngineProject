@@ -58,6 +58,7 @@
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
+#include "ULandscapeComponent.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
 #include "FTransform.h"
@@ -6839,6 +6840,14 @@ struct FEditorDeletionTestAccess {
         editor.selected_=0; editor.camEye_={0,0,0}; editor.camYaw_=0; editor.camPitch_=0;
         editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
     }
+    static void PrepareLandscapeCapture(EditorEngine& editor) {
+        editor.SetEditorWorld(new UWorld(), "LandscapeCapture");
+        auto* actor=editor.AddActor("Landscape","Landscape"); actor->SetActorLocation({-3.5f,0.f,-3.5f});
+        auto* landscape=dynamic_cast<ULandscapeComponent*>(actor->mesh); landscape->SelectedX=3; landscape->SelectedZ=3; landscape->SetHeight(3,3,5.f);
+        auto* light=editor.AddActor("Light","KeyLight"); light->SetActorLocation({-2,6,2});
+        editor.selected_=0; editor.camEye_={0,7,9}; editor.camYaw_=0; editor.camPitch_=-35;
+        editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
+    }
     static void ComparisonRect(const EditorEngine& editor, int& x,int& y,int& w,int& h) {
         x=static_cast<int>(editor.viewportImageX_); y=static_cast<int>(editor.viewportImageY_);
         w=editor.viewportWidth_; h=editor.viewportHeight_;
@@ -10694,7 +10703,7 @@ static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, 
 
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
-    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false;
+    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false, landscapeCapture=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
@@ -10705,6 +10714,7 @@ static int RunEditorCompare(int argc, char** argv) {
         else if (arg=="--thread=1") threaded=true;
         else if (arg=="--rt-toggle") rtToggle=true;
         else if (arg=="--grid-occlusion") gridOcclusion=true;
+        else if (arg=="--landscape-capture") landscapeCapture=true;
         else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
     }
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
@@ -10738,6 +10748,7 @@ static int RunEditorCompare(int argc, char** argv) {
             throw std::runtime_error("Vulkan editor fell back to OpenGL");
         }
         FEditorDeletionTestAccess::PrepareComparison(app);
+        if(landscapeCapture) FEditorDeletionTestAccess::PrepareLandscapeCapture(app);
         for(int i=0;i<3;++i) loop.Tick();
         if(rtToggle) {
             if(!app.VulkanDevice()) throw std::runtime_error("RT toggle requires Vulkan");

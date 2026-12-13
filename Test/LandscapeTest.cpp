@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <vector>
 struct EditorAccess : EditorEngine { using EditorEngine::CloneActor; using EditorEngine::CopyWorld; };
@@ -32,7 +33,10 @@ struct FEditorDeletionTestAccess {
    }
    editor.Undo();
    auto* restored=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
-   return restored && restored->mesh==shared;
+   if(!restored || restored->mesh!=shared) return false;
+   editor.PushUndo(); auto* first=editor.undoStack_.front(); ACamera camera; camera.eye={3,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   editor.BeginLandscapeDrag(restored,65,300,camera,600); editor.UpdateLandscapeDrag(290); editor.EndLandscapeDrag(true);
+   return editor.undoStack_.size()==64 && editor.undoStack_.front()==first;
  }
  static bool LandscapeHistory() {
    EditorEngine editor; editor.editorWorld_=new UWorld;
@@ -55,6 +59,27 @@ struct FEditorDeletionTestAccess {
    }
    for(int expected=1;expected<=64;++expected) { editor.Redo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!current || !current->mesh || current->Heights[13]!=float(expected) || current->LastUpdatedVertexCount()>=current->mesh->vertices.size()) return false; }
    return true;
+ }
+ static bool Interaction() {
+   if(EditorEngine::LandscapePickPriority(true,3)!=0 || EditorEngine::LandscapePickPriority(false,3)!=1 || EditorEngine::LandscapePickPriority(false,-1)!=2) return false;
+   EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Terrain"; auto* landscape=new ULandscapeComponent; actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0;
+   ACamera camera; camera.eye={3.5f,7.f,9.f}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   glm::vec2 point; if(!EditorEngine::ProjectLandscapePoint(*landscape,camera,27,{10,20},{800,600},point) || point.x<10 || point.x>810 || point.y<20 || point.y>620) return false;
+   if(!editor.BeginLandscapeDrag(landscape,27,300,camera,600)) return false;
+   editor.UpdateLandscapeDrag(290); const float moved=landscape->Heights[27];
+   if(moved<=0 || editor.undoStack_.size()!=1) return false;
+   editor.UpdateLandscapeDrag(280); if(editor.undoStack_.size()!=1 || landscape->Heights[27]<=moved) return false;
+   editor.EndLandscapeDrag(true); if(landscape->Heights[27]!=0 || !editor.undoStack_.empty()) return false;
+   editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(275); const float committed=landscape->Heights[27]; editor.EndLandscapeDrag(false);
+   editor.Undo(); auto* u=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!u || u->Heights[27]!=0 || editor.redoStack_.size()!=1) return false;
+   editor.BeginLandscapeDrag(u,27,300,camera,600); editor.UpdateLandscapeDrag(290); editor.EndLandscapeDrag(true);
+   if(u->Heights[27]!=0 || editor.redoStack_.size()!=1) return false;
+   editor.Redo(); auto* r=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!r || r->Heights[27]!=committed) return false;
+   namespace fs=std::filesystem; auto dir=fs::temp_directory_path()/("landscape-bake-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+   editor.contentDir_=dir.string(); std::string path; if(!editor.BakeLandscape(*r,path)) return false;
+   std::unique_ptr<UMesh> baked(UMesh::LoadBinary(path.c_str())); bool ok=baked && baked->vertices.size()==r->mesh->vertices.size() && baked->indices==r->mesh->indices;
+   if(ok) for(size_t i=0;i<baked->vertices.size();++i) if(baked->vertices[i].position!=r->mesh->vertices[i].position || baked->vertices[i].normal!=r->mesh->vertices[i].normal || baked->vertices[i].uv!=r->mesh->vertices[i].uv) {ok=false;break;}
+   std::error_code ec; fs::remove(path,ec); fs::remove(dir,ec); return ok;
  }
  static bool Clipboard() {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; auto* landscape=new ULandscapeComponent;
@@ -114,6 +139,7 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
+ check(FEditorDeletionTestAccess::Interaction(),"point picking, drag, cancel, undo, redo and bake");
  check(FEditorDeletionTestAccess::Clipboard(),"clipboard stores no mesh and pastes original heights");
  check(FEditorDeletionTestAccess::LandscapeHistory(),"64 landscape edits and complete undo redo");
  UWorld world; auto* a=new AActor; auto* l=new ULandscapeComponent; l->SetHeight(2,2,3); a->SetMesh(l); world.Spawn(a); std::unique_ptr<UWorld> pie(editor.CopyWorld(world,true)); auto* pl=dynamic_cast<ULandscapeComponent*>(pie->GetScene().Actors[0]->mesh); check(pl && pl->mesh==l->mesh && pl->Heights==l->Heights,"PIE clone"); std::unique_ptr<UWorld> round(FWorldSerializer::Load(FWorldSerializer::Save(world))); auto* rl=dynamic_cast<ULandscapeComponent*>(round->GetScene().Actors[0]->mesh); check(rl && rl->Heights==l->Heights,"world factory roundtrip");

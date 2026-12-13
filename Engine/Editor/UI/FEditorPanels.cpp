@@ -756,6 +756,9 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         if (MatchesDetail("Point X")) ImGui::SliderInt("Point X", &landscape->SelectedX, 0, landscape->NumX-1);
         if (MatchesDetail("Point Z")) ImGui::SliderInt("Point Z", &landscape->SelectedZ, 0, landscape->NumZ-1);
         landscape->ClampSelection();
+        if (MatchesDetail("Bake to Mesh") && ImGui::Button("Bake to Mesh")) {
+            std::string path; if (BakeLandscape(*landscape,path)) cbStatus_="Baked: "+path; else cbStatus_="Could not bake landscape";
+        }
         if (MatchesDetail("Point height")) {
             float height=landscape->Heights[landscape->SelectedZ*landscape->NumX+landscape->SelectedX];
             bool changed=ImGui::DragFloat("Point height", &height, .05f); SnapshotDetailsEditStart();

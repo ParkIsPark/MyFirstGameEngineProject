@@ -29,6 +29,7 @@ struct FPostProcessVolumeProperties;
 //   Stage 2  Viewport renders the scene into an FBO -> ImGui::Image
 //   Stage 3  Outliner/Details bound to a real UWorld; editing reflects live
 // ---------------------------------------------------------------------------
+class ULandscapeComponent;
 class EditorEngine : public Engine
 {
 public:
@@ -128,6 +129,14 @@ private:
     void SetSelection(int index);
     void CancelPendingPick();
     void ApplyViewportPick();
+    static bool ProjectLandscapePoint(const ULandscapeComponent& landscape, const ACamera& camera,
+                                      int point, glm::vec2 origin, glm::vec2 size, glm::vec2& screen);
+    static int LandscapePickPriority(bool gizmoBusy, int point) { return gizmoBusy ? 0 : (point >= 0 ? 1 : 2); }
+    bool BeginLandscapeDrag(ULandscapeComponent* landscape, int point, float mouseY, const ACamera& camera, int height);
+    void UpdateLandscapeDrag(float mouseY);
+    void EndLandscapeDrag(bool cancel);
+    bool BakeLandscape(ULandscapeComponent& landscape, std::string& savedPath);
+
     void FocusActor(int idx);                // frame the editor camera on an actor
     // Draw green collision-shape wireframes over the viewport (Unreal-style).
     void DrawColliders(const ACamera& cam, float imgX, float imgY, int w, int h);
@@ -187,6 +196,14 @@ private:
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
     std::vector<UWorld*> undoStack_, redoStack_;   // in-memory world snapshots (clones)
+    ULandscapeComponent* landscapeDrag_ = nullptr;
+    int landscapeDragX_ = 0, landscapeDragZ_ = 0;
+    float landscapeDragStartY_ = 0.f, landscapeDragStartHeight_ = 0.f, landscapeDragUnitsPerPixel_ = 0.f;
+    bool landscapeDragUndo_ = false;
+    UWorld* landscapeDragEvictedUndo_ = nullptr;
+    unsigned long long landscapeDragEvictedRevision_ = 0;
+    std::vector<UWorld*> landscapeDragRedo_;
+    std::vector<unsigned long long> landscapeDragRedoRevisions_;
     bool gizmoWasUsing_ = false;              // latch: snapshot once per gizmo drag
 
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)

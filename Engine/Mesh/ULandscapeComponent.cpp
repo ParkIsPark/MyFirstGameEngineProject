@@ -56,14 +56,16 @@ void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
     } else {
         candidate.reset();
         int changed=-1, count=0;
-        if (active && active->ownedMesh_ && active->ownedMesh_.use_count()==1 &&
+        const bool compatible=active && active->ownedMesh_ &&
             NumX==active->NumX && NumZ==active->NumZ && SamplesPerSpan==active->SamplesPerSpan &&
-            Spacing==active->Spacing && HeightScale==active->HeightScale && Heights.size()==active->Heights.size()) {
-            for(size_t i=0;i<Heights.size();++i) if(Heights[i]!=active->Heights[i]) { changed=int(i); if(++count>1) break; }
-        }
-        if(count==1) {
+            Spacing==active->Spacing && HeightScale==active->HeightScale && Heights.size()==active->Heights.size();
+        if (compatible) for(size_t i=0;i<Heights.size();++i) if(Heights[i]!=active->Heights[i]) { changed=int(i); if(++count>1) break; }
+        if(compatible && count==0) { ownedMesh_=active->ownedMesh_; mesh=ownedMesh_.get(); MarkRenderStateDirty(); }
+        else if(compatible && count==1) {
             const float target=Heights[changed]; Heights[changed]=active->Heights[changed];
-            ownedMesh_=std::move(active->ownedMesh_); active->mesh=nullptr; mesh=ownedMesh_.get();
+            if(active->ownedMesh_.use_count()==1) { ownedMesh_=std::move(active->ownedMesh_); active->mesh=nullptr; }
+            else ownedMesh_=active->ownedMesh_;
+            mesh=ownedMesh_.get();
             SetHeight(changed%NumX,changed/NumX,target);
         } else { ownedMesh_.reset(); mesh=nullptr; Rebuild(); }
     }
@@ -99,6 +101,9 @@ void ULandscapeComponent::SetHeight(int x,int z,float h) {
     auto xs=Samples(NumX,SamplesPerSpan), zs=Samples(NumZ,SamplesPerSpan);
     auto kx=Knots(NumX), kz=Knots(NumZ);
     const int width=int(xs.size()), depth=int(zs.size());
+    // The fast path assumes each grid coordinate identifies one vertex.
+    for(int i=1;i<width;++i) if(!(xs[i].coordinate*Spacing>xs[i-1].coordinate*Spacing)) { Rebuild(); return; }
+    for(int i=1;i<depth;++i) if(!(zs[i].coordinate*Spacing>zs[i-1].coordinate*Spacing)) { Rebuild(); return; }
     if (ownedMesh_->vertices.size()!=size_t(width)*depth) { Rebuild(); return; }
     const bool detach=ownedMesh_.use_count()!=1;
     auto old=ownedMesh_;

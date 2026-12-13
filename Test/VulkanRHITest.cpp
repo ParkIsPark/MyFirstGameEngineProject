@@ -21,6 +21,7 @@
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
+#include "ULandscapeComponent.h"
 #include "EditorEngine.h"
 #include "RenderingThread.h"
 #include "../Engine/Mesh/MaterialShading.h"
@@ -570,10 +571,21 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     FEditorDeletionTestAccess::Pick(editor,camera,0,height-1,width,height,true);
     assert(FEditorDeletionTestAccess::Selected(editor)==1);
     std::cout << "Alpha pane over sky and wall, distance and empty material drop PASS\n";
+    // The identity buffer must follow a landscape's geometry revision.
+    while(!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
+    auto* terrainActor=new AActor; auto* terrain=new ULandscapeComponent; terrainActor->SetMesh(terrain);
+    terrainActor->SetActorLocation({-3.5f,0.f,-3.5f}); world.Spawn(terrainActor);
+    camera.eye={0,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60.f,float(width)/height);
+    for(int step=0;step<2;++step) {
+        if(step) terrain->SetHeight(3,3,4.f);
+        auto pick=std::make_shared<FViewportPickRequest>(); pick->x=32.5f/width; pick->y=24.5f/height; pick->worldId=world.RenderHistoryId;
+        frame(pick,true); assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==reinterpret_cast<std::uintptr_t>(terrainActor));
+    }
+    std::cout << (vk ? "Vulkan" : "GL") << " landscape identity before and after edit: PASS\n";
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
-    assert(after.regionRequests-before.regionRequests==(threaded ? 39u : 36u) && after.fullTextureRequests==before.fullTextureRequests);
+    assert(after.regionRequests-before.regionRequests==(threaded ? 41u : 38u) && after.fullTextureRequests==before.fullTextureRequests);
     target.Release(); renderer.Shutdown();
     std::cerr << "[PickingTest] released " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     if (threaded) { StopRenderingThread(); threadVar->Set("0"); }
