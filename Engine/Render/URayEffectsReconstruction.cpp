@@ -11,14 +11,6 @@
 #include "OpenGL/FOpenGLReconstructionState.h"
 #endif
 
-namespace {
-constexpr int TextureUnits = 4;
-constexpr int DrawBuffers = 8;
-
-
-
-}
-
 URayEffectsReconstruction::URayEffectsReconstruction() = default;
 URayEffectsReconstruction::~URayEffectsReconstruction() noexcept { Shutdown(); }
 
@@ -127,6 +119,15 @@ bool URayEffectsReconstruction::Reconstruct(const UHardwareGBuffer& gbuffer,cons
     auto accumulate=[&](FRHITexture& current,FRHITexture& previous,FRHITexture& target) {
         FRayAccumulateShader::FParameters params; params.uCurrent=&current; params.uHistory=&previous;
         params.uCurrentWeight=TemporalCurrentWeight(frame,quality.temporalFrames); params.uReset=reset ? 1 : 0;
+        params.uPositionCoverage = gbuffer.TextureResource(EHardwareGBufferSemantic::PositionCoverage);
+        params.uShadingNormal = gbuffer.TextureResource(EHardwareGBufferSemantic::ShadingNormal);
+        params.uIdentity = gbuffer.TextureResource(EHardwareGBufferSemantic::Identity);
+        const auto& prev = frame.previous;
+        params.uReproject = !reset && prev.depth;
+        params.uPrevViewProj = prev.viewProj;
+        params.uPrevDepth = prev.depth ? prev.depth : gbuffer.DepthTexture();
+        params.uPrevNormal = prev.normal ? prev.normal : params.uShadingNormal;
+        params.uPrevIdentity = prev.identity ? prev.identity : params.uIdentity;
         pass(target,ERHILoadOp::DontCare); commands.SetPipeline(accumulateShader.Pipeline());
         commands.SetParameters(accumulateShader.Pipeline(),&params,accumulateShader.Layout()); commands.Draw(3); commands.EndRenderPass();
         commands.Transition(target,ERHIAccess::RenderTarget,ERHIAccess::ShaderRead); ++stats_.reconstructionPasses;

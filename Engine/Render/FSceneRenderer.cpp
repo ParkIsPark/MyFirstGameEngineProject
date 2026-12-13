@@ -168,10 +168,18 @@ public:
                 warnedGLTranslucency_ = true;
             }
         }
-        if (history_.generation != generation) history_ = {};
+        if (history_.generation != generation) {
+            history_ = {};
+            rayHistory_ = {};
+        }
         const bool ok = UseDeferredGraph(request) ? BuildDeferredGraph(frame) : BuildForwardGraph(frame);
         // Keep the old pin until Execute has finished reading it. The new
         // extraction is pinned by RDG and is null on failure or Manual.
+        for (auto* texture : {rayHistory_.depth, rayHistory_.normal, rayHistory_.identity})
+            if (texture) pool_.ReleaseExtraction(texture);
+        rayHistory_ = frame.nextRay;
+        previousCamera_ = request.scene.camera;
+        if (!ok) { temporalSequence_.Reset(); reconstruction_.Reset(); }
         if (history_.texture) pool_.ReleaseExtraction(history_.texture);
         history_ = {frame.nextExposure, generation, request.scene.worldHistoryId,
                     request.internalWidth, request.internalHeight, request.target.Width(), request.target.Height(),
@@ -182,9 +190,12 @@ public:
     void Shutdown() noexcept override {
         // FSceneRenderer resets the owning RDG pool before this hook.
         history_ = {};
+        rayHistory_ = {};
     }
 
 private:
+    FRayHistoryView rayHistory_;
+    FRenderCamera previousCamera_;
     struct FExposureHistory {
         FRHITexture* texture = nullptr;
         std::uint64_t generation = 0, worldId = 0;
@@ -198,6 +209,7 @@ private:
         std::string diagnostic;
         FRHICommandList* commands = nullptr;
         FRayEffectOutputs rayOutputs;
+        FRayHistoryView nextRay;
         FShadowParameters shadow;
         bool translucency = false;
         FRDGTextureHandle bloom, exposure;
@@ -424,6 +436,23 @@ private:
     }
     void AddRayEffectsPass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
         auto ray=LightingInputs(scene);
+        const auto& request = frame.request;
+        if (request.backendSelection.selected != ERayBackendKind::OpenGLCompatible &&
+            (request.features.rayTracedGI || request.features.rayTracedShadows || request.features.rayTracedTranslucency)) {
+            graph.QueueTextureExtraction(scene.SceneDepth, &frame.nextRay.depth);
+            graph.QueueTextureExtraction(scene.GBuffer[unsigned(EHardwareGBufferSemantic::ShadingNormal)], &frame.nextRay.normal);
+            graph.QueueTextureExtraction(scene.GBuffer[unsigned(EHardwareGBufferSemantic::Identity)], &frame.nextRay.identity);
+            frame.nextRay.viewProj = BuildViewProjection(request.scene.camera, CurrentDevice()->ClipSpaceCorrection());
+            if (rayHistory_.depth) {
+                // Late grid/translucency passes may have rebound depth as an attachment.
+                auto depth = graph.RegisterExternalTexture(rayHistory_.depth, "PreviousRayDepth", ERHIAccess::DepthRead);
+                ray.accesses.push_back({depth, ERDGAccess::Read});
+                for (auto* texture : {rayHistory_.normal, rayHistory_.identity}) {
+                    auto previous = graph.RegisterExternalTexture(texture, "PreviousRaySurface", ERHIAccess::ShaderRead);
+                    ray.accesses.push_back({previous, ERDGAccess::Read});
+                }
+            }
+        }
         auto* f=&frame;
         graph.AddPass("RayEffects",&ray,ERDGPassFlags::NoCommandList|ERDGPassFlags::NeverCull,[this,f]() { f->commands=nullptr; if(!RunRayEffects(*f)) throw std::runtime_error("RayEffects failed"); });
     }
@@ -920,7 +949,10 @@ private:
         const std::uint64_t signature = BuildRenderHistorySignature(
             request.scene, request.features, request.quality, request.internalWidth,
             request.internalHeight, signatureBackend, frame.generation, lighting_.EnvironmentRevision());
-        const FTemporalFrame temporal = temporalSequence_.Begin(signature, static_cast<std::uint32_t>(request.quality.temporalFrames));
+        if (rayHistory_.depth && IsRayCameraCut(previousCamera_, request.scene.camera))
+            temporalSequence_.Reset();
+        FTemporalFrame temporal = temporalSequence_.Begin(signature, static_cast<std::uint32_t>(request.quality.temporalFrames));
+        if (!temporal.reset) temporal.previous = rayHistory_;
         stats_.temporalFrameIndex = temporal.frameIndex;
         FRayEffectInputs rayInputs;
         rayInputs.gbuffer = &gbuffer_; rayInputs.scene = &request.scene;
@@ -931,6 +963,7 @@ private:
         rayInputs.width = request.internalWidth; rayInputs.height = request.internalHeight;
         rayInputs.historySignature = signature; rayInputs.frameIndex = temporal.frameIndex;
         rayInputs.contextGeneration = frame.generation;
+        rayInputs.previous = temporal.previous;
         rayEffects_.Execute(rayInputs, request.backendSelection, frame.rayOutputs);
         stats_.activeRayBackend = rayEffects_.ActiveKind(); stats_.backendReason = rayEffects_.BackendReason();
         if (rayEffects_.ActiveKind() == ERayBackendKind::None ||
@@ -941,7 +974,10 @@ private:
             FRayEffectOutputs reconstructed;
             auto commands=CurrentDevice()->CreateCommandList();
             if (commands && reconstruction_.Reconstruct(gbuffer_, frame.rayOutputs, temporal, request.quality, frame.generation, reconstructed, *CurrentDevice(), *commands, &frame.diagnostic))
+            {
                 frame.rayOutputs = reconstructed;
+                frame.nextRay.filteredGI = reconstructed.globalIlluminationResource;
+            }
             else {
                 // Fall back to a single glass sample. Raw optics are already shader-readable.
                 frame.rayOutputs.shadowMaskResource = nullptr;

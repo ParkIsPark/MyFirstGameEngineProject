@@ -3,7 +3,7 @@
 
 struct FState
 {
-    static constexpr int TextureUnits = 4;
+    static constexpr int TextureUnits = 8;
     static constexpr int DrawBuffers = 8;
     GLint drawFbo=0,readFbo=0,viewport[4]={},program=0,vao=0,active=GL_TEXTURE0;
     GLint textures[TextureUnits]={},samplers[TextureUnits]={},drawBuffers[DrawBuffers]={};

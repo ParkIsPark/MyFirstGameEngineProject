@@ -400,6 +400,7 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\EnvironmentIBL.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\IntegrateBRDF.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RayHistory.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\DirectionalShadow.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RasterEnvironment.glsl" />

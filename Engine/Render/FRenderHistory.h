@@ -4,9 +4,26 @@
 #include "FGraphicsCapabilities.h"
 
 #include <cstdint>
+#include <glm/glm.hpp>
 
 struct FRenderQuality;
 struct FRenderScene;
+
+class FRHITexture;
+struct FRenderCamera;
+
+// Borrowed until this graph finishes. RDG pins the previous primary surfaces;
+// reconstruction owns the filtered GI until after the next ray dispatch.
+struct FRayHistoryView
+{
+    glm::mat4 viewProj{1.f};
+    FRHITexture* depth = nullptr;
+    FRHITexture* normal = nullptr;
+    FRHITexture* identity = nullptr;
+    FRHITexture* filteredGI = nullptr;
+};
+
+bool IsRayCameraCut(const FRenderCamera& previous, const FRenderCamera& current);
 
 struct FTemporalFrame
 {
@@ -16,6 +33,7 @@ struct FTemporalFrame
     // Independent from the wrapping shader-visible index. This is saturated
     // at the requested temporal cap and is the only source of averaging weight.
     std::uint32_t accumulatedFrames = 1;
+    FRayHistoryView previous;
 };
 
 FTemporalFrame AdvanceTemporalFrame(const FTemporalFrame& current,

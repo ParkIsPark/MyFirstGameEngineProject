@@ -71,6 +71,16 @@ void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
 }
 }
 
+bool IsRayCameraCut(const FRenderCamera& previous, const FRenderCamera& current)
+{
+    // No cut event in the camera API. Treat teleports and abrupt turns
+    // (over 45 degrees in a frame) as discontinuities. Lens changes are hashed.
+    const auto delta = current.eye - previous.eye;
+    return glm::dot(delta, delta) > 4.f ||
+           glm::dot(previous.backward, current.backward) < .707107f ||
+           glm::dot(previous.up, current.up) < .707107f;
+}
+
 std::uint64_t BuildRenderHistorySignature(
     const FRenderScene& scene, const FRenderFeatures& features,
     const FRenderQuality& quality, int internalWidth, int internalHeight,
@@ -81,8 +91,12 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Scalar(internalWidth); hash.Scalar(internalHeight);
     hash.Scalar(backend); hash.Scalar(contextGeneration);
     hash.Scalar(environmentRevision);
-    hash.Vector(scene.camera.eye); hash.Vector(scene.camera.right);
-    hash.Vector(scene.camera.up); hash.Vector(scene.camera.backward);
+    hash.Scalar(scene.worldHistoryId);
+    // The 15-sampler GL 3.3 reference path retains same-pixel accumulation.
+    if (backend == ERayBackendKind::OpenGLCompatible) {
+        hash.Vector(scene.camera.eye); hash.Vector(scene.camera.right);
+        hash.Vector(scene.camera.up); hash.Vector(scene.camera.backward);
+    }
     hash.Float(scene.camera.left); hash.Float(scene.camera.rightPlane);
     hash.Float(scene.camera.bottom); hash.Float(scene.camera.top);
     hash.Float(scene.camera.nearDistance); hash.Float(scene.camera.fovDegrees);

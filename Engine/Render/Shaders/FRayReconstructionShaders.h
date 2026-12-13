@@ -5,6 +5,10 @@ struct FRayAccumulateShader {
     struct FParameters {
         FRHITexture* uCurrent{};
         FRHITexture* uHistory{};
+        FRHITexture *uPositionCoverage{}, *uShadingNormal{}, *uIdentity{};
+        FRHITexture *uPrevDepth{}, *uPrevNormal{}, *uPrevIdentity{};
+        glm::mat4 uPrevViewProj{1.f};
+        int uReproject{};
         float uCurrentWeight{};
         int uReset{};
     };

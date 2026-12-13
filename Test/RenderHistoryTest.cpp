@@ -63,6 +63,18 @@ int main()
             ERayBackendKind::OpenGLCompatible, 11, 13) != original);
     };
     requireChange([](FRenderScene& s) { s.camera.eye.x += 1.0f; });
+    requireChange([](FRenderScene& s) { ++s.worldHistoryId; });
+    auto moved = scene;
+    moved.camera.eye.x += .2f;
+    const auto vkSignature = [&](const FRenderScene& s) {
+        return BuildRenderHistorySignature(s, features, quality, 80, 60, ERayBackendKind::Vulkan, 11, 13);
+    };
+    assert(vkSignature(moved) == vkSignature(scene) && !IsRayCameraCut(scene.camera, moved.camera));
+    moved.camera.eye.x += 10.f;
+    assert(IsRayCameraCut(scene.camera, moved.camera));
+    moved = scene;
+    moved.camera.backward = -moved.camera.backward;
+    assert(IsRayCameraCut(scene.camera, moved.camera));
     requireChange([](FRenderScene& s) { s.camera.fovDegrees += 1.0f; });
     requireChange([](FRenderScene& s) { s.meshes[0].modelTransform[3][1] += 1.0f; });
     requireChange([](FRenderScene& s) { s.materialsByIdentity[0].baseColor.x += 0.1f; });

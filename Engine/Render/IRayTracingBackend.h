@@ -5,6 +5,7 @@
 #include "FEnvironmentIBL.h"
 #include "FRenderFeatures.h"
 #include "FRenderOutputs.h"
+#include "FRenderHistory.h"
 #include "FRenderQuality.h"
 
 #include <cstdint>
@@ -30,6 +31,7 @@ struct FRayEffectInputs
     int height = 0;
     std::uint64_t historySignature = 0;
     std::uint32_t frameIndex = 0;
+    FRayHistoryView previous;
     std::uint64_t contextGeneration = 0;
 };
 struct FRayTracingBackendStats : FRaySceneCacheStats
