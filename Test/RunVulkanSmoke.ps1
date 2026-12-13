@@ -77,6 +77,24 @@ try {
     }
     Write-Host 'Translucency GL skip and single warning PASS'
     foreach ($gpu in @('NVIDIA','AMD')) {
+        $stem = Join-Path $alphaRoot "$gpu-glass-clear"
+        $old = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            & .\bin\Test.exe --rhi=vulkan --ray-scene-capture "--device=$gpu" --config=glass-clear --frames=1 "--output-dir=$stem" *> "$stem.log"
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $old }
+        $log = Get-Content "$stem.log" -Raw
+        if ($code -ne 0 -or $log -notmatch 'validation layer enabled' -or
+            $log -notmatch 'PASS validation=0' -or $log -notmatch '\[Glass\] PASS') {
+            throw "Glass $gpu opacity checks failed, see $stem.log"
+        }
+        # SHA-256 of the pre-P6 smooth sphere, NVIDIA 320x240 RGBA8.
+        if ($gpu -eq 'NVIDIA' -and (Get-FileHash "$stem/scene.bin").Hash -ne
+            '15CC92D95B3B9FE2EA5E13EB337B8FAC67A330075D7933E6E41F43FC1FCD5FE5') {
+            throw "Default glass changed from pre-P6 smooth rendering, see $stem"
+        }
+        Write-Host "Glass $gpu opacity checks PASS"
         foreach ($mode in @('alpha-phong-off','alpha-phong-on','alpha-pbr-off','alpha-pbr-on')) {
             $stem = Join-Path $alphaRoot "$gpu-$mode"
             $old = $ErrorActionPreference

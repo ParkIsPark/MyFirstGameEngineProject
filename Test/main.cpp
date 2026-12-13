@@ -8282,6 +8282,35 @@ static void CheckPbrFurnace(FSceneRenderer& renderer, FSceneRenderFrame& frame, 
     std::printf("[PBR furnace] PASS white dielectric raster and ray hit at ambient strengths 1, .25 and 0\n");
 
     frame.quality.ambientStrength = 1.f;
+    primary.metallic = 1.f;
+    primary.roughness = 0.f;
+    frame.features.rayTracing = true;
+    reflected.baseColor = glm::vec3(0.f);
+    reflected.roughness = .045f;
+    reflected.specular = 1.f;
+    render();
+    check(glm::vec3(.08f), 3, "PBR secondary Specular 1");
+
+    // The mirror sees no diffuse light from clear glass. Its color comes
+    // from the secondary Fresnel and one reference distance of tinted sky.
+    reflected.blendMode = EMaterialBlendMode::Translucent;
+    reflected.rayTracedGlass = true;
+    reflected.opacity = 0.f;
+    reflected.refraction = 1.5f;
+    reflected.transmittanceColor = {.125f, .25f, .5f};
+    frame.features.rayTracedTranslucency = true;
+    const auto identity = scene.meshes[1].materialOverrideIdentity;
+    if (!identity) throw std::runtime_error("missing furnace material identity");
+    scene.materialsByIdentity.resize(identity);
+    scene.materialsByIdentity[identity - 1] = reflected;
+    render();
+    check(.04f + .96f * reflected.transmittanceColor, 2, "PBR secondary glass");
+    std::printf("[PBR furnace] PASS secondary Specular 1 and tinted glass\n");
+    scene.materialsByIdentity.clear();
+    frame.features.rayTracedTranslucency = frame.features.rayTracing = false;
+    primary.metallic = 0.f;
+    primary.roughness = 1.f;
+    reflected = primary;
     scene.environment.horizon = scene.environment.zenith = glm::vec3(.25f, .5f, .75f);
     renderer.InjectNextIBLBakeFailureForTesting();
     render();
@@ -8449,6 +8478,14 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
     sheet.opacity = 0.f;
     const auto centerRed = [&] { render(); return int(read()[4*(120*320+160)]); };
     const int highlight = centerRed();
+    sheet.specular = 0.f;
+    const int dark = centerRed();
+    sheet.specular = 1.f;
+    const int bright = centerRed();
+    sheet.specular = .5f;
+    std::printf("[Translucency] Specular 0/.5/1 red=%d/%d/%d\n", dark, highlight, bright);
+    if (dark > 2 || bright <= highlight + 5)
+        throw std::runtime_error("translucency lost per-instance Specular");
     sheet.opacity = .8f;
     if (highlight < 30 || std::abs(highlight - centerRed()) > 1)
         throw std::runtime_error("translucent highlight depends on opacity");
@@ -8476,6 +8513,56 @@ static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read
             throw std::runtime_error("zero-opacity object intercepted primary or shadow rays");
     }
     std::printf("[Translucency] PASS CPU blend both sides and ties, opaque occlusion, sun and point shadows\n");
+}
+
+template<class Render, class Read>
+static void CheckGlassOpacity(FSceneRenderFrame& frame, Render render, Read read,
+                              const std::vector<std::uint8_t>& clear)
+{
+    auto& material = *frame.scene.meshes.front().materialOverride;
+    const auto capture = [&](float opacity) {
+        material.opacity = opacity;
+        frame.scene.materialsByIdentity.front() = material;
+        render();
+        return read();
+    };
+    const auto mixed = capture(.5f);
+    const auto opaque = capture(1.f);
+    frame.features.rayTracing = false;
+    const auto raster = capture(1.f);
+    int maxDelta = 0;
+    for (size_t i = 0; i < opaque.size(); ++i)
+        maxDelta = std::max(maxDelta, std::abs(int(opaque[i]) - int(raster[i])));
+    if (maxDelta > 1) throw std::runtime_error("opacity 1 lost raster IBL");
+
+    // Undo the display transform at the unsaturated center pixel. The
+    // midpoint is a linear radiance mix, not a mean of encoded bytes.
+    const auto linear = [](int byte) {
+        const float f = byte / 255.f;
+        const float y = f <= .04045f ? f / 12.92f : std::pow((f + .055f) / 1.055f, 2.4f);
+        const float a = 2.51f - 2.43f*y, b = .03f - .59f*y;
+        return (std::sqrt(b*b + 4.f*a*.14f*y) - b) / (2.f*a);
+    };
+    float separation = 0.f;
+    for (size_t c = 0; c < 3; ++c) {
+        const auto i = 4 * (120 * 320 + 160) + c;
+        const float a = linear(clear[i]), b = linear(opaque[i]);
+        separation = std::max(separation, std::abs(a - b));
+        if (std::abs(linear(mixed[i]) - .5f * (a + b)) > .003f)
+            throw std::runtime_error("incorrect linear glass opacity mix");
+    }
+    if (separation < .02f) throw std::runtime_error("glass opacity endpoints indistinguishable");
+
+    // The fully opaque endpoint must also use the standard traced-reflection
+    // weight, including the complementary IBL share.
+    frame.features.rayTracing = frame.features.rayTracedReflections = true;
+    frame.quality.reflStrength = 1.f;
+    const auto traced = capture(1.f);
+    material.rayTracedGlass = false;
+    material.blendMode = EMaterialBlendMode::Opaque;
+    if (traced != capture(1.f) || traced == opaque)
+        throw std::runtime_error("opacity 1 differs from ordinary traced PBR");
+    std::printf("[Glass] PASS opacity 0/.5/1, RT-off max delta %d, traced opaque identical\n", maxDelta);
 }
 
 static int RunRaySceneCapture(int argc, char** argv) {
@@ -8921,6 +9008,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 pixels = read();
+                if (config == "glass-clear" && app.VulkanDevice()) CheckGlassOpacity(frame, render, read, pixels);
                 if (alpha) {
                     if (!stats.shadowDrawCalls) throw std::runtime_error("missing translucent shadow maps");
                     if (app.VulkanDevice()) CheckTranslucency(frame, render, read);

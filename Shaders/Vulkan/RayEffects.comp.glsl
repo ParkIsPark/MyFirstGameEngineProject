@@ -78,13 +78,6 @@ float glassF0(float eta)
     return ratio * ratio;
 }
 
-PbrMaterial glassSurface(vec4 optics, float eta, float roughness, float ao, float microOcclusion)
-{
-    // Dielectric only. Absorption below uses the unscaled transmittance color.
-    vec3 kd = optics.rgb * clamp(optics.a, 0.0, 1.0);
-    return PbrMaterial(kd, vec3(glassF0(eta)), kd * ao, roughness, microOcclusion);
-}
-
 LightingMaterial hitMaterial(int material, int triangle, vec2 bary)
 {
     vec4 pbr = materials[material*8+1];
@@ -93,21 +86,6 @@ LightingMaterial hitMaterial(int material, int triangle, vec2 bary)
     if (layer >= 0.0) {
         vec3 orm = textureLod(uMaterialAtlas,vec3(hitUV(material,triangle,bary),layer),0.0).rgb;
         pbr.z *= orm.r; roughness *= orm.g; pbr.x *= orm.b;
-    }
-    // Secondary hits shade the interface without recursively tracing transmission.
-    // Use the same identity lookup as the primary interface. Unregistered
-    // materials have no transmission parameters and retain ordinary shading.
-    uint identity = floatBitsToUint(materials[material * 8 + 2].w);
-    vec4 optics = po(identity, 1);
-    if (uDoTranslucency != 0 && optics.z > 0.5) {
-        PbrMaterial glass = glassSurface(po(identity, 0), optics.x, roughness, pbr.z, pbr.y);
-#if SHADING_PBR
-        return glass;
-#else
-        PhongMaterial phong = pbrToPhong(glass.kd, 0.0, roughness, pbr.z, pbr.y, 0.5);
-        phong.ks = glass.f0;
-        return phong;
-#endif
     }
     return makeLightingMaterial(sampleBaseColor(material,triangle,bary),pbr.x,roughness,pbr.z,pbr.y,pbr.w);
 }
@@ -123,7 +101,7 @@ float h(vec2 x){x+=vec2(float(uFrameIndex)*17.17,float(uFrameIndex)*43.31);retur
 vec3 shadowT(vec3 ro, vec3 rd, float ep, float dst, uint oo, uint om);
 
 vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface, vec3 emissive,
-                 int instance, int triangle, float epsilon)
+                 int instance, int triangle, float epsilon, out float opaqueShare)
 {
 #if SHADING_PBR
     vec3 ambient;
@@ -158,6 +136,24 @@ vec3 hitLighting(vec3 position, vec3 normal, vec3 view, LightingMaterial surface
         }
         radiance += (diffuse + specular) * visibility;
     }
+    // Stop at the second interface. Approximate the transmitted background
+    // by one reference distance of tinted sky, never another scene trace.
+    opaqueShare = 1.0;
+    if (uDoTranslucency != 0) {
+        uint identity = mid(instance, triangle);
+        vec4 optics = po(identity, 1);
+        if (optics.z > 0.5) {
+            vec4 tint = po(identity, 0);
+            opaqueShare = clamp(tint.a, 0.0, 1.0);
+            if (opaqueShare < 1.0) {
+                vec3 N = dot(view, normal) > 0.0 ? normal : -normal;
+                vec3 F = F_Schlick(vec3(glassF0(optics.x)), clamp(dot(view, N), 0.0, 1.0));
+                vec3 transmitted = tint.rgb * sky(refract(-view, N, 1.0 / max(optics.x, 1.0)));
+                vec3 glass = mix(transmitted, sky(reflect(-view, N)), F);
+                return mix(emissive + glass, radiance, opaqueShare);
+            }
+        }
+    }
     return radiance;
 }
 
@@ -169,9 +165,10 @@ vec3 shadeRay(vec3 origin, vec3 direction, float epsilon, uint originObject, uin
     if (!trace(origin, direction, epsilon, 1e20, originObject, originMaterial, distance, instance, triangle, bary, false))
         return sky(direction);
     int material = mi(instance, triangle);
+    float opaqueShare;
     return hitLighting(origin + direction * distance, hitNormal(instance, triangle, bary),
                        normalize(-direction), hitMaterial(material, triangle, bary),
-                       hitEmissive(material, triangle, bary), instance, triangle, epsilon);
+                       hitEmissive(material, triangle, bary), instance, triangle, epsilon, opaqueShare);
 }
 
 vec3 beer(vec3 color, float referenceDistance, float distance)
@@ -186,32 +183,60 @@ int findIns(uint id)
     return -1;
 }
 
-// Use the same GGX alpha convention as D_GGX and the IBL prefilter.
-// Reject back-facing facets and reflections below the macroscopic surface.
-vec3 glassFacet(vec3 I, vec3 N, float roughness, vec2 seed)
+// GGX visible normals by spherical-cap sampling in stretched view space.
+// The VNDF includes incident G1. Do not resample masked outgoing directions
+// (that would renormalize the PDF). They have zero weight below the horizon.
+vec3 glassFacet(vec3 I, vec3 N, float roughness, vec2 seed, out float alpha)
 {
+    alpha = 0.0;
     if (roughness <= BRDF_MIN_ROUGHNESS) return N;
     vec3 t, b;
     basis(N, t, b);
+    mat3 frame = mat3(t, b, N);
+    vec3 stretch = vec3(roughness, roughness, 1.0);
+    vec3 V = normalize(stretch * (transpose(frame) * -I));
     for (int i = 0; i < 4; ++i) {
-        vec2 xi = vec2(h(seed), h(seed.yx + vec2(13.1, 29.7)));
-        vec3 m = normalize(mat3(t, b, N) * sampleGGX(xi, roughness));
-        if (dot(I, m) < 0.0 && dot(reflect(I, m), N) > 0.0) return m;
+        float phi = 2.0 * BRDF_PI * h(seed);
+        float z = 1.0 - (1.0 + V.z) * h(seed.yx + vec2(13.1, 29.7));
+        vec3 cap = vec3(sqrt(max(1.0 - z*z, 0.0)) * vec2(cos(phi), sin(phi)), z);
+        vec3 m = frame * (stretch * (V + cap));
+        if (dot(m, m) > 1e-12 && dot(I, m) < 0.0 && dot(m, N) > 0.0) {
+            alpha = roughness;
+            return normalize(m);
+        }
         seed += vec2(5.37, 11.91);
     }
+    // Four degenerate samples: use the macro normal and unit weight for
+    // this event only. Later interfaces and frames still sample roughness.
     return N;
 }
 
-vec3 glassRay(vec3 p, vec3 I, vec3 N, float ep, uvec2 ids, vec4 p0, vec4 p1,
-              vec3 reflected, vec3 m, PbrMaterial surface, vec2 fc)
+// Separable Smith G / incident G1 leaves the outgoing GGX G1.
+float glassWeight(float cosine, float alpha)
 {
+    if (alpha == 0.0) return 1.0;
+    if (cosine <= 0.0) return 0.0;
+    float c2 = cosine * cosine;
+    return 2.0 * cosine / (cosine + sqrt(c2 + alpha * alpha * (1.0 - c2)));
+}
+
+vec3 glassRay(vec3 p, vec3 I, vec3 N, float ep, uvec2 ids, vec4 p0, vec4 p1,
+              vec3 origin, PbrMaterial surface, vec2 fc)
+{
+    float alpha;
+    vec3 m = glassFacet(I, N, surface.roughness, fc + vec2(3.73, 17.53), alpha);
+    vec3 R = normalize(reflect(I, m));
+    float weight = glassWeight(dot(R, N), alpha);
+    vec3 reflected = weight > 0.0 ? weight * shadeRay(origin, R, ep, ids.x, ids.y) : vec3(0.0);
     float F = F_Schlick(surface.f0, clamp(dot(-I, m), 0.0, 1.0)).x;
     float eta = max(p1.x, 1.0);
     vec3 insideDirection = refract(I, m, 1.0 / eta);
-    if (dot(insideDirection, insideDirection) < 1e-8) return reflected;
+    // Entry must travel into the shell, opposite the outward macro normal.
+    if (dot(insideDirection, insideDirection) < 1e-8 || dot(insideDirection, N) >= 0.0) return reflected;
     int ins = findIns(ids.x);
     if (ins < 0 || !iclosed(ins)) return reflected;
     insideDirection = normalize(insideDirection);
+    float transmission = glassWeight(-dot(insideDirection, N), alpha);
     vec3 insideOrigin = p - N * ep;
     float insideDistance = 0.0;
     for (int bounce = 0; bounce < 4; ++bounce) {
@@ -225,18 +250,64 @@ vec3 glassRay(vec3 p, vec3 I, vec3 N, float ep, uvec2 ids, vec4 p0, vec4 p1,
         vec3 normal = hitNormal(ins, tr, ba);
         vec3 exitN = dot(insideDirection, normal) < 0.0 ? normal : -normal;
         vec3 exitM = glassFacet(insideDirection, exitN, surface.roughness,
-                                fc + float(bounce + 1) * vec2(31.17, 73.39));
+                                fc + float(bounce + 1) * vec2(31.17, 73.39), alpha);
         vec3 outDir = refract(insideDirection, exitM, eta);
         if (dot(outDir, outDir) >= 1e-8 && dot(outDir, exitN) < 0.0) {
             vec3 transmitted = shadeRay(hit - exitN * ep, normalize(outDir), ep, ids.x, ids.y);
-            return F * reflected + (1.0 - F) * beer(p0.rgb, p1.y, insideDistance) * transmitted;
+            transmission *= glassWeight(-dot(outDir, exitN), alpha);
+            return F * reflected + (1.0 - F) * beer(p0.rgb, p1.y, insideDistance) * transmitted * transmission;
         }
         insideDirection = normalize(reflect(insideDirection, exitM));
+        transmission *= glassWeight(dot(insideDirection, exitN), alpha);
+        if (transmission <= 0.0) return F * reflected;
         insideOrigin = hit + insideDirection * ep;
     }
     return reflected;
 }
-vec3 shadowT(vec3 ro,vec3 rd,float ep,float dst,uint oo,uint om){vec3 throughput=vec3(1);bool crossed=false;vec3 origin=ro;float remain=dst;for(int step=0;step<12;++step){if(remain<=ep)return throughput;float ht;int hi,tr;vec2 ba;if(!trace(origin,rd,ep,remain-ep,oo,om,ht,hi,tr,ba,true))return throughput;int m=mi(hi,tr);vec4 q0=so(m,0),q1=so(m,1);if(q1.z<.5)return vec3(0);if(q1.w<.5){float advance=ht+ep;origin+=rd*advance;remain-=advance;oo=0u;om=0u;continue;}if(crossed||!iclosed(hi))return vec3(0);vec3 hp=origin+rd*ht;float xt=remain-ht;int xtr;vec2 xb;if(!blas(hi,hp+rd*ep,rd,ep,0u,0u,xt,xtr,xb)||mid(hi,xtr)!=mid(hi,tr))return vec3(0);throughput*=(1.-F_Schlick(vec3(glassF0(q1.x)),clamp(abs(dot(-rd,hitNormal(hi,tr,ba))),0.,1.)).x)*beer(q0.rgb,q1.y,xt);float advance=ht+ep+xt;origin+=rd*advance;remain-=advance;oo=0u;om=0u;crossed=true;}return vec3(0);}
+vec3 shadowT(vec3 ro, vec3 rd, float ep, float dst, uint oo, uint om)
+{
+    vec3 throughput = vec3(1);
+    bool crossed = false;
+    vec3 origin = ro;
+    float remain = dst;
+    for (int step = 0; step < 12; ++step) {
+        if (remain <= ep) return throughput;
+        float ht;
+        int hi, tr;
+        vec2 ba;
+        if (!trace(origin, rd, ep, remain-ep, oo, om, ht, hi, tr, ba, true)) return throughput;
+        int m = mi(hi, tr);
+        vec4 q0 = so(m, 0), q1 = so(m, 1);
+        if (q1.z < .5) return vec3(0);
+        if (q1.w < .5) {
+            float advance = ht + ep;
+            origin += rd * advance;
+            remain -= advance;
+            oo = 0u;
+            om = 0u;
+            continue;
+        }
+        if (crossed || !iclosed(hi)) return vec3(0);
+        vec3 hp = origin + rd * ht;
+        float xt = remain - ht;
+        int xtr;
+        vec2 xb;
+        if (!blas(hi, hp + rd*ep, rd, ep, 0u, 0u, xt, xtr, xb) || mid(hi,xtr) != mid(hi,tr))
+            return vec3(0);
+        // Only the glass share transmits light. Unregistered optical records
+        // retain the legacy shadow behavior, as for primary and secondary rays.
+        if (po(mid(hi,tr), 1).z > .5) throughput *= 1.0 - clamp(q0.a, 0.0, 1.0);
+        float cosine = clamp(abs(dot(-rd, hitNormal(hi,tr,ba))), 0., 1.);
+        throughput *= (1. - F_Schlick(vec3(glassF0(q1.x)), cosine).x) * beer(q0.rgb, q1.y, xt);
+        float advance = ht + ep + xt;
+        origin += rd * advance;
+        remain -= advance;
+        oo = 0u;
+        om = 0u;
+        crossed = true;
+    }
+    return vec3(0);
+}
 vec3 lightVisibility(vec3 org, vec3 d, float ep, float dst, uvec2 ids, vec2 fc, int l)
 {
     vec3 t, b;
@@ -257,7 +328,7 @@ vec3 lightVisibility(vec3 org, vec3 d, float ep, float dst, uvec2 ids, vec2 fc, 
 vec3 glassLighting(vec3 p, vec3 N, vec3 V, PbrMaterial surface, vec3 org,
                    float ep, uvec2 ids, vec2 fc)
 {
-    vec3 result = surface.ka * sky(N) * uAmbientStrength;
+    vec3 result = vec3(0.0);
     for (int i = 0; i < min(uLightCount, MAX_LIGHTS); ++i) {
         vec3 L = uLightPositions[i], incident = uLightSources[i];
         bool point = i < uPointLightCount;
@@ -269,7 +340,7 @@ vec3 glassLighting(vec3 p, vec3 N, vec3 V, PbrMaterial surface, vec3 org,
         vec3 visibility = vec3(1.0);
         if (uDoShadows != 0 && (point || i == uSunShadowIndex))
             visibility = lightVisibility(org, L, ep, point ? length(uLightPositions[i] - p) : 1e20, ids, fc, i);
-        result += (diffuse + specular) * visibility;
+        result += specular * visibility;
     }
     return result;
 }
@@ -287,22 +358,25 @@ float ep=.0015+.001*length(p-uEye);
 float relief=max(pc.a-1.,0.);
 vec3 org=p+gn*(ep+.01*relief);
 float shadowEp=ep+.30*relief;
+float opacity = 1.0;
+vec3 glassRadiance = vec3(0.0);
 if (uDoTranslucency != 0) {
     vec4 p1 = po(ids.y, 1);
     if (p1.z > 0.5) {
         vec4 p0 = po(ids.y, 0);
-        float opacity = clamp(p0.a, 0.0, 1.0);
-        vec3 I = normalize(p - uEye);
-        vec3 N = dot(I, sn) < 0.0 ? sn : -sn;
-        PbrMaterial glass = glassSurface(p0, p1.x, baseColorRoughness.a, geometricNormal.a, shadingNormal.a);
-        vec3 result = glassLighting(p, N, -I, glass, org, ep, ids, fc);
+        opacity = clamp(p0.a, 0.0, 1.0);
         if (opacity < 1.0) {
-            vec3 m = glassFacet(I, N, glass.roughness, fc + vec2(3.73, 17.53));
-            vec3 reflected = shadeRay(org, normalize(reflect(I, m)), ep, ids.x, ids.y);
-            result += (1.0 - opacity) * glassRay(p, I, N, ep, ids, p0, p1, reflected, m, glass, fc);
+            vec3 I = normalize(p - uEye);
+            vec3 N = dot(I, sn) < 0.0 ? sn : -sn;
+            PbrMaterial glass = PbrMaterial(vec3(0), vec3(glassF0(p1.x)), vec3(0),
+                                            baseColorRoughness.a, shadingNormal.a);
+            glassRadiance = glassLighting(p, N, -I, glass, org, shadowEp, ids, fc)
+                          + glassRay(p, I, N, ep, ids, p0, p1, org, glass, fc);
+            if (opacity == 0.0) {
+                imageStore(oOpticalContribution, px, vec4(glassRadiance, 0.0));
+                return;
+            }
         }
-        imageStore(oOpticalContribution, px, vec4(result, 0.0));
-        return;
     }
 }
 if (uDoShadows != 0) {
@@ -346,7 +420,10 @@ vec3 throughput = primary.ka;
 vec3 throughput = primary.kd;
 #endif
 if((uDoGI != 0)&&uGISamples>0){vec3 g=vec3(0);for(int s=0;s<32;++s){if(s>=uGISamples)break;vec3 ro=org,rd=hemi(gn,h(fc+vec2(float(s)*1.7,.13)),h(fc.yx+vec2(float(s)*2.3,.71))),through=throughput;uint oo=ids.x,om=ids.y;if(uGIBounces==0){float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false))g+=through*sky(rd);continue;}for(int bn=0;bn<4;++bn){if(bn>=uGIBounces)break;float ht;int hi,tr;vec2 ba;if(!trace(ro,rd,ep,1e20,oo,om,ht,hi,tr,ba,false)){g+=through*sky(rd);break;}int material=mi(hi,tr);vec3 n=hitNormal(hi,tr,ba);LightingMaterial surface=hitMaterial(material,tr,ba);
-vec3 hp=ro+rd*ht;g+=through*hitLighting(hp,n,normalize(-rd),surface,hitEmissive(material,tr,ba),hi,tr,ep);
+vec3 hp = ro + rd * ht;
+float opaqueShare;
+g += through * hitLighting(hp, n, normalize(-rd), surface, hitEmissive(material,tr,ba), hi, tr, ep, opaqueShare);
+through *= opaqueShare;
 #if SHADING_PBR
 through *= surface.ka;
 #else
@@ -368,6 +445,10 @@ if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
     bool traceReflection = kr > 0.0;
 #endif
     vec3 reflected = traceReflection ? shadeRay(org, rd, ep, ids.x, ids.y) : vec3(0.0);
-    imageStore(oOpticalContribution, px, vec4(kr * reflected, kl));
+    // Destination factor kl retains opaque raster lighting (including IBL
+    // and GI). Mix the two complete surfaces once, including their reflections.
+    vec4 optical = vec4(kr * reflected, kl);
+    if (opacity < 1.0) optical = mix(vec4(glassRadiance, 0.0), optical, opacity);
+    imageStore(oOpticalContribution, px, optical);
 }
 }
