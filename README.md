@@ -67,6 +67,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Test/ScriptPackagingTest.ps1
 .\bin\Test.exe --ray-effects-selftest=rays.ppm
 .\bin\Test.exe --render-performance-selftest
 .\bin\Test.exe --ray-compute-init-selftest
+powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunVulkanSmoke.ps1 -GLTessellationOnly
 ```
 
 These bounded gates cover import/revision, migration, Lua, deprecated isolation, real hardware shading, secondary ray effects, 1/100/1000 shared cubes, and production Editor/Game routes. The PPM gates deliberately read test images; normal rendering does not. `--demo` and `--hw6` are interactive educational/regression viewers of earlier coursework.

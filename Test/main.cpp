@@ -7508,8 +7508,114 @@ static void CheckDisplacedCube(const glm::mat4& model, const std::vector<std::ve
     if (interior < 10000 || cracks || holes) throw std::runtime_error("split-normal cube leaked background");
 }
 
+// Eight OBJ faces meet at two poles, with distinct UV charts on either
+// side of each seam. The two atlas halves carry the same smooth relief.
+static std::unique_ptr<UMesh> SeamOctahedron(const std::string& output) {
+    const auto dir = std::filesystem::u8path(output);
+    std::filesystem::create_directories(dir);
+    const auto file = dir/"poles.obj";
+    std::ofstream obj(file);
+    const glm::vec3 axes[] = {{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}};
+    for (const auto& n : axes) {
+        obj << "v " << 1.8f*n.x << ' ' << 1.8f*n.y << ' ' << 1.8f*n.z << '\n';
+        obj << "vn " << n.x << ' ' << n.y << ' ' << n.z << '\n';
+    }
+    for (int f=0; f<8; ++f) {
+        const bool flip = ((f&1) != 0) ^ ((f&2) != 0) ^ ((f&4) != 0);
+        const float u = flip ? .5f : 0.f;
+        obj << "vt " << u+.5f << " 0\nvt " << u << " 0\nvt " << u << " 1\n";
+        const int v[] = {1+(f&1),3+((f>>1)&1),5+((f>>2)&1)};
+        obj << "f";
+        for (int i=0; i<3; ++i) {
+            const int j = flip ? 2-i : i;
+            obj << ' ' << v[j] << '/' << 3*f+j+1 << '/' << v[j];
+        }
+        obj << '\n';
+    }
+    obj.close();
+    std::unique_ptr<UMesh> mesh(UObjImporter::Load(file.string().c_str()));
+    if (!mesh || mesh->vertices.size()!=24) throw std::runtime_error("OBJ seam fixture failed");
+    return mesh;
+}
+
+static float ChartHeight(float u, float v) {
+    return std::cos(6.2831853f*u)*std::cos(6.2831853f*v);
+}
+
+// With welded radial normals, project each fragment back to the original
+// face. This measures actual displacement, independently of its shading UV.
+static void CheckPatchSurface(const glm::mat4& model, const std::vector<std::vector<std::uint8_t>>& data,
+                              bool obj, bool wall, int frame) {
+    const auto inv = glm::inverse(model);
+    int wallPixels=0, background=0, tested=0, boundary=0;
+    std::vector<unsigned char> empty(320*240);
+    std::vector<int> exterior;
+    float peak=0;
+    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+        const int p=y*320+x;
+        unsigned id;
+        float depth;
+        std::memcpy(&id, data[5].data()+p*8, 4);
+        std::memcpy(&depth, data[8].data()+p*4, 4);
+        // These projected discs are inside the inscribed sphere even at
+        // minimum height. Include the entire prepass mask for depth equality.
+        const float radius = wall ? 68.f : obj ? 43.f : 54.f;
+        if (id!=1) {
+            if (x==0 || y==0 || x==319 || y==239) exterior.push_back(p);
+            else empty[p]=1;
+        }
+        if ((depth<1.f) != (id==1) ||
+            (id!=1 && std::hypot(x-159.5f,y-119.5f)<radius)) ++background;
+        if (id!=1) continue;
+        glm::vec3 world;
+        std::memcpy(&world, data[0].data()+p*16, 12);
+        const glm::vec3 q(inv*glm::vec4(world,1));
+        const float r = glm::length(q);
+        if (wall) {
+            // Outside the base sphere on its right silhouette, exclude
+            // both flat plateaus so only the moving step wall can pass.
+            if (x>=239 && std::abs(q.y)<.45f && r>1.58f && r<2.02f) ++wallPixels;
+            continue;
+        }
+        const auto a=glm::abs(q);
+        const float scale = obj ? 1.8f/(a.x+a.y+a.z) : 1.25f/std::max({a.x,a.y,a.z});
+        const auto base = scale*a;
+        float u, v;
+        if (obj) {
+            u=base.x/1.8f; v=base.z/1.8f;
+            if (std::min({base.x,base.y,base.z}) < .05f) ++boundary;
+        } else {
+            // Each rotation presents one of the six faces head on.
+            const int face = frame/2;
+            u=.5f+base[(face+1)%3]/2.5f;
+            v=.5f+base[(face+2)%3]/2.5f;
+            if (std::abs(u-v)<.012f) ++boundary;
+        }
+        const float predicted = .12f * ChartHeight(u,v);
+        const float error = std::abs(r*(1.f-scale)-predicted);
+        peak = std::max(peak,error);
+        ++tested;
+    }
+    // Catch enclosed cracks outside the analytic disc, including at the poles.
+    while (!exterior.empty()) {
+        const int p=exterior.back();
+        exterior.pop_back();
+        for (int y=std::max(0,p/320-1); y<=std::min(239,p/320+1); ++y)
+            for (int x=std::max(0,p%320-1); x<=std::min(319,p%320+1); ++x) {
+                const int n=y*320+x;
+                if (empty[n]) { empty[n]=0; exterior.push_back(n); }
+            }
+    }
+    background += static_cast<int>(std::count(empty.begin(),empty.end(),1));
+    std::printf("[Tessellation surface] frame=%d wall=%d tested=%d boundary=%d peak=%.5f background=%d\n",
+                frame,wallPixels,tested,boundary,peak,background);
+    if (background || (wall && wallPixels<20) || (!wall && (tested<3000 || boundary<100 || peak>(obj ? .035f : .015f))))
+        throw std::runtime_error("silhouette wall, coverage or UV chart height mismatch");
+}
+
 static int RunRHIGBufferCompare(int argc, char** argv) {
     int sceneNumber = 0; bool threaded = true, mapProbe = false;
+    bool wall = false, chart = false, obj = false;
     bool tessProbe = false, mipProbe = false, tessSphere = false, tessCube = false, tessMap = false, tessOff = false;
     std::string output, deviceName;
     for (int i = 2; i < argc; ++i) {
@@ -7522,6 +7628,9 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
         else if (arg == "--tess-map") mapProbe = tessMap = true;
         else if (arg == "--tess-plane") tessProbe = true;
         else if (arg == "--tess-mip") tessProbe = mipProbe = true;
+        else if (arg == "--tess-wall") wall = true;
+        else if (arg == "--tess-chart") chart = true;
+        else if (arg == "--tess-obj") obj = true;
         else if (arg == "--tess-cube") tessCube = true;
         else if (arg == "--tess-sphere") tessSphere = true;
         else if (arg == "--thread=0") threaded = false;
@@ -7569,6 +7678,23 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             height.data = {128};
             material.bTessellation = tessMap;
         }
+        if (wall || chart || obj) {
+            if (sceneNumber!=1) throw std::runtime_error("patch surface tests require scene 1");
+            if (wall) cube.reset(UMesh::GenerateSphere(1.5f,19,16));
+            if (obj) cube = SeamOctahedron(output);
+            if (chart) cube.reset(UMesh::GenerateCube(glm::vec3(1.25f)));
+            auto& source = cube->material;
+            source.wrapMode = EWrapMode::Clamp;
+            source.displacementCenter = wall ? 0.f : .5f;
+            CheckerHeight(source, wall ? .6f : .24f);
+            for (int y=0; y<128; ++y) for (int x=0; x<128; ++x) {
+                const float u=(x+.5f)/128.f, v=(y+.5f)/128.f;
+                const float h = wall ? (u>.965f ? 1.f : 0.f) : .5f+.5f*ChartHeight(obj ? 2*u : u,v);
+                source.displacementPixels.data[y*128+x]=static_cast<unsigned char>(h*255.f+.5f);
+            }
+            source.MarkRuntimeDirty();
+            material=ResolveRenderMaterial(source);
+        }
         if (tessProbe || tessSphere || tessCube) {
             if (sceneNumber != 1 || mapProbe) throw std::runtime_error("use a separate scene 1 tessellation probe");
             if (tessSphere) cube.reset(UMesh::GenerateSphere(1.6f, 16, 10));
@@ -7607,15 +7733,30 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             if (!device) { gl = CreateRHIDevice(ERHIBackend::OpenGL, app.ContextGeneration(), error); device = gl.get(); }
             if (!device) return;
             FSceneRenderer renderer(*device);
-            if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error = "Vulkan frame unavailable"; return; }
-            try {
-                success = renderer.RenderGBufferForComparison(scene, 320, 240, error);
-                if (success && sceneNumber == 2 && renderer.ComparisonGeometryUploads() != 1) { success = false; error = "shared mesh upload count is not one"; }
-            } catch (const std::exception& e) { error = e.what(); success = false; }
-            if (app.VulkanDevice()) { const float clear[4] = {0, 0, 0, 1}; app.VulkanDevice()->ClearAndPresent(clear); app.VulkanDevice()->WaitIdle(); }
-            if (success) {
-                try { success = renderer.ReadGBufferForComparison(attachments, error); }
-                catch (const std::exception& e) { error = e.what(); success = false; }
+            const auto initial = scene.meshes[0].modelTransform;
+            const int frames = wall ? 9 : chart ? 6 : obj ? 2 : 1;
+            for (int frame=0; frame<frames; ++frame) {
+                auto& item = scene.meshes[0];
+                if (wall) item.modelTransform = glm::rotate(initial,float(frame-4),glm::vec3(0,1,0));
+                if (chart) {
+                    const float angles[] = {90,-90,90,-90,0,180};
+                    const auto axis = frame/2==1 ? glm::vec3(1,0,0) : glm::vec3(0,1,0);
+                    item.modelTransform = glm::rotate(initial,angles[frame],axis);
+                }
+                if (obj) item.modelTransform = glm::rotate(initial,frame ? -45.f : 45.f,glm::vec3(1,0,0));
+                if (wall || chart || obj) item.normalTransform = glm::transpose(glm::inverse(glm::mat3(item.modelTransform)));
+                if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error = "Vulkan frame unavailable"; success=false; break; }
+                try {
+                    success = renderer.RenderGBufferForComparison(scene, 320, 240, error);
+                    if (success && sceneNumber == 2 && renderer.ComparisonGeometryUploads() != 1) { success = false; error = "shared mesh upload count is not one"; }
+                } catch (const std::exception& e) { error = e.what(); success = false; }
+                if (app.VulkanDevice()) { const float clear[4] = {0, 0, 0, 1}; app.VulkanDevice()->ClearAndPresent(clear); app.VulkanDevice()->WaitIdle(); }
+                if (!success) break;
+                try {
+                    success = renderer.ReadGBufferForComparison(attachments, error);
+                    if (success && (wall || chart || obj)) CheckPatchSurface(item.modelTransform, attachments, obj, wall, frame);
+                } catch (const std::exception& e) { error = e.what(); success = false; }
+                if (!success) break;
             }
             renderer.Shutdown();
             if (success && sceneNumber == 2) {
@@ -8306,6 +8447,15 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     render();
                     auto displaced = read();
                     save("shadow.png", displaced);
+                    // This map is now used exclusively by the shadow pass.
+                    const auto warm = renderer.Stats().materialTextureUploads;
+                    render();
+                    render();
+                    const auto steady = renderer.Stats().materialTextureUploads;
+                    std::printf("[Tessellation residency] warm=%llu steady=%llu\n",
+                                static_cast<unsigned long long>(warm), static_cast<unsigned long long>(steady));
+                    if (warm < 2 || steady != warm)
+                        throw std::runtime_error("shadow-only height map re-uploaded");
                     frame.scene.meshes[1].materialOverride->displacementMagnitude = 0;
                     render();
                     auto flatCaster = read();
@@ -8347,6 +8497,37 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     std::printf("[Tessellation acne] samples=%d dark=%d isolated=%d\n",samples,darkTops,isolated);
                     if (samples<2000 || isolated>2 || darkTops>samples/1000)
                         throw std::runtime_error("displaced checker self-shadow acne");
+
+                    // Positive control for excessive bias. A high step at
+                    // x=0 must shadow the low floor immediately to its right.
+                    auto& source = plane->material;
+                    for (int y=0; y<128; ++y) for (int x=0; x<128; ++x)
+                        source.displacementPixels.data[y*128+x] = x < 64 ? 255 : 0;
+                    source.MarkRuntimeDirty();
+                    auto& floor = *frame.scene.meshes[0].materialOverride;
+                    floor.displacementMagnitude = .9f;
+                    floor.runtimeRevision = source.RuntimeRevision();
+                    frame.features.shadows = true;
+                    render();
+                    const auto step = read();
+                    save("crease.png", step);
+                    frame.features.shadows = false;
+                    render();
+                    const auto clear = read();
+                    int strip = 0, occluded = 0;
+                    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+                        const auto ray = cam.right*((x+.5f-160.f)*.104f/320.f)
+                                       + cam.up*((119.5f-y)*.078f/240.f) - cam.backward*.1f;
+                        if (ray.y >= 0) continue;
+                        const auto world = cam.eye + ray*((-.45f-cam.eye.y)/ray.y);
+                        if (world.x < .18f || world.x > .42f || std::abs(world.z) > 1.6f) continue;
+                        ++strip;
+                        const int p = (y*320+x)*4;
+                        if (step[p]+40 < clear[p]) ++occluded;
+                    }
+                    std::printf("[Tessellation crease] samples=%d shadowed=%d\n",strip,occluded);
+                    if (strip < 500 || occluded < 300 || occluded < strip/2)
+                        throw std::runtime_error("relief shadow lost to bias");
                 }
                 if (sun && !tessProbe && !app.VulkanDevice()) {
                     frame.scene.directionalLights.clear();
