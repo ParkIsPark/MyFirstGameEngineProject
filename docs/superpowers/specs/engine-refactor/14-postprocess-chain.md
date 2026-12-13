@@ -22,10 +22,10 @@
 
 ```
 SceneColorHDR
-  → [BeforeTonemap 이웃 필터들]     (첫 HDR 패스에서 노출 적용, 긴 선행 점 연산은 별도 패스)
-  → Histogram → EyeAdaptation      (화면 전체 휘도 히스토그램 → 노출값 1개, 히스토리)
-  → Bloom 만들기                    (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
-  → Tonemap                        (한 패스: 남은 노출·점 연산 → 블룸 → 비네트 → 대비·채도 → ACES → 점 연산)
+  ├─ [Histogram → EyeAdaptation]    (노출·필터 적용 전 원본 HDR 측광 → 이번 프레임의 노출 배율)
+  → [BeforeTonemap 필터들]         (첫 HDR 필터가 노출 적용, 블룸이 켜지면 마지막 점 연산까지 완료)
+  ├→ [Bloom 만들기]                (필터 결과에서 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
+  └→ Tonemap                       (한 패스: 남은 노출·점 연산 → 블룸 → 비네트 → 대비·채도 → ACES → 점 연산)
   → FXAA                           (엣지 검출 + 엣지 방향 블러)
   → [AfterTonemap 이웃 필터들]      (LDR, 사용자 필터 슬롯 2, 이웃을 보는 필터만 패스)
   ⇒ 마지막으로 켜진 패스가 출력 타깃에 직접 씀(sRGB 인코딩 포함, 별도 Present 패스 없음)
@@ -78,9 +78,9 @@ SceneColorHDR
 ## 패스별 메모
 
 1. **Bloom**: `BloomThreshold` 이상만 남기는 추출 → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더해 블룸 텍스처를 만든다. SceneColor에 `BloomIntensity`로 **더하는 일은 Tonemap 패스가 한다**(언리얼과 같음, 패스 하나 절약). FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
-2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
+2. **AutoExposure**: 원본 HDR의 로그 휘도 히스토그램 64칸에서 상하위 10%씩을 빼고 평균을 구한다. 이전 프레임에서 목표 EV까지 `SpeedUp/SpeedDown`으로 선형 이동한 뒤 지수적으로 접근한다. 1×1 노출 텍스처는 06의 외부 리소스 경로(`RegisterExternalTexture`/`QueueTextureExtraction`)로 유지한다. CPU 리드백은 없다.
 3. **Tonemap**: 앞선 패스에서 적용하지 않은 노출 → 남은 BeforeTonemap 점 연산 필터 → 블룸 더하기 → 비네트 → AP1 대비·채도 → ACES → AfterTonemap 점 연산 필터. 비네트는 언리얼의 화면비 보정 cos⁴ 법칙을 따르며 `VignetteIntensity`가 세기를 정한다. 기존 월드의 `VignetteRadius`는 호환용으로 보존하되 이 방식에서는 사용하지 않는다. 출력은 LDR 선형이며 sRGB 인코딩은 마지막 패스가 맡는다. `uDepthView` 진단 모드는 Tonemap을 건너뛴다.
-4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
+4. **FXAA**: FXAA 3.11 콘솔판의 임계값으로 sRGB 휘도 대비를 검사한다. 엣지 방향의 색을 선형 LDR에서 섞는다.
 5. **최종 출력**: 별도 패스가 아니다. 마지막으로 켜진 패스(FXAA나 이웃 필터가 꺼져 있으면 Tonemap)가 `linearToSRGB`까지 하고 출력 타깃(백버퍼/뷰포트)에 쓴다(언리얼 `PassSequence.AcceptOverrideIfLastPass`, `PostProcessing.cpp:760`).
 
 ## 렌더 스레드·RHI
@@ -141,3 +141,11 @@ SceneColorHDR
 - 노출은 한 번만 적용한다. HDR 필터 패스가 있으면 첫 패스가 입력을 읽을 때 적용하고 Tonemap은 노출 배율을 1로 둔다. 가우시안 세로 패스에서 원본과 섞을 때도 원본에 같은 노출과 선행 점 연산을 적용한다. 별도 HDR 패스가 없으면 Tonemap에서 노출을 적용한 직후 점 연산을 실행한다.
 - 이웃 필터 앞의 `BeforeTonemap` 점 연산은 활성 항목이 8개 이하면 이웃 샘플마다 실행한다. 9개 이상이면 `PostProcess.Filter.Points` 패스에서 픽셀당 한 번 계산해 이웃 패스에 넘긴다. `AfterTonemap` 점 연산은 ACES 이후 Tonemap 또는 직전 이웃 패스의 출력에 적용한다.
 - 가우시안 반경은 언리얼의 기본 SM5 설정(`r.Filter.LoopMode=0`, 최대 샘플 수 32)에 맞춰 0.00001~31로 제한한다. 근거는 `PostProcessWeightedSampleSum.cpp`의 `GetSampleCountMax`와 `GetClampedKernelRadius`다.
+
+### P4~P6 구현에서 정한 것
+
+- 자동 노출은 필터와 노출을 적용하기 전의 원본 HDR을 측광한다. 첫 HDR 필터에 이번 프레임의 노출 배율이 필요하므로 측광을 먼저 끝낸다. 필터를 바꿔도 측광 입력은 그대로다.
+- 블룸은 모든 `BeforeTonemap` 필터를 거친 색에서 추출한다. 블룸이 켜졌을 때 필터 목록 끝에 남은 점 연산은 `PostProcess.Filter.Points`에서 처리한다. 블룸과 Tonemap이 이 결과를 공유하고 노출을 다시 적용하지 않는다. HDR 필터가 없으면 Bloom Setup과 Tonemap이 원본을 읽으며 각각 같은 배율을 한 번씩 적용한다.
+- 블룸은 4개 해상도를 쓰고 색 가중치는 언리얼의 전체 단계 수인 6으로 나눈다. Tonemap에서 합성할 때 `BloomIntensity`를 곱한다.
+- 자동 노출의 목표 EV만 설정 범위로 제한한다. 현재 EV와 목표 EV의 차이가 1.5스톱을 넘으면 일정한 속도로 이동한다. 그 안에서는 언리얼의 1/60초 기준 기울기 보정을 적용해 지수적으로 접근한다. 범위가 바뀌어도 이전 값에서 이어서 이동한다. 최솟값과 최댓값이 같으면 해당 EV를 즉시 사용한다.
+- FXAA는 엣지 판정과 넓은 샘플의 휘도 범위 검사에만 sRGB 값을 사용한다. 중간 결과는 선형으로 유지하며 최종 출력 패스가 sRGB로 변환한다.
