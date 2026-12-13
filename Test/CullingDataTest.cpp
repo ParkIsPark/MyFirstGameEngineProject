@@ -37,6 +37,11 @@ int main()
     check(visibleAt(glm::vec3(0, 0, -5)), "frustum front");
     check(!visibleAt(glm::vec3(0, 0, 5)), "frustum behind");
     check(!visibleAt(glm::vec3(20, 0, -5)), "frustum side");
+    box.materialOverride.emplace();
+    check(!visibleAt(glm::vec3(5, 0, -5)), "undisplaced side outside");
+    box.materialOverride->bTessellation = true;
+    check(visibleAt(glm::vec3(5, 0, -5)), "displaced side retained");
+    box.materialOverride.reset();
     check(visibleAt(glm::vec3(3, 0, -5)), "frustum side straddle");
     check(visibleAt(glm::vec3(0, 0, -0.1f)), "frustum near straddle");
     check(!visibleAt(glm::vec3(0, 0, -1002)), "frustum beyond far");

@@ -138,13 +138,16 @@ Script = Content/Scripts/Referenced.lua
         }
         return $true
     }
-    Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) 'packaged material resolves all four byte-identical texture sidecars'
+    Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) 'packaged material resolves all five byte-identical texture sidecars'
     Assert-True (Test-Path -LiteralPath (Join-Path $packageOutput 'Content\Textures\unreferenced.ppm')) 'project-owned unreferenced texture remains packaged'
-    $normalOutput = Join-Path $packageOutput 'Content\Textures\normal.ppm'
-    Remove-Item -LiteralPath $normalOutput
-    Assert-True (-not (Test-PackagedTextureReferences $projectDir $packageOutput)) 'negative control rejects a missing referenced packaged texture'
-    Copy-Item -LiteralPath (Join-Path $projectDir 'Content\Textures\normal.ppm') -Destination $normalOutput
-    Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) 'restored packaged sidecar passes again'
+    foreach ($slot in @('normal', 'displacement')) {
+        $relativePath = "Content\Textures\$slot.ppm"
+        $slotOutput = Join-Path $packageOutput $relativePath
+        Remove-Item -LiteralPath $slotOutput
+        Assert-True (-not (Test-PackagedTextureReferences $projectDir $packageOutput)) "negative control rejects missing $slot texture"
+        Copy-Item -LiteralPath (Join-Path $projectDir $relativePath) -Destination $slotOutput
+        Assert-True (Test-PackagedTextureReferences $projectDir $packageOutput) "restored $slot sidecar passes again"
+    }
     Assert-True ((Get-Content -LiteralPath (Join-Path $externalScripts 'Escaped.lua') -Raw) -ceq 'must not package') `
         'regular package leaves the external reparse target untouched'
 

@@ -7422,14 +7422,80 @@ static bool WriteGBufferFiles(const std::string& directory, const std::vector<st
 }
 
 
+// A non-uniform grid puts a short and a long patch against each shared edge.
+static std::unique_ptr<UMesh> TessellationPlane() {
+    auto mesh = std::make_unique<UMesh>();
+    for (float z : {-3.f, -.4f, .35f, 2.f, 3.f})
+        for (float x : {-2.5f, -1.f, -.75f, 1.6f, 2.5f})
+            mesh->vertices.push_back({{x,0,z}, {0,1,0}, {(x+2.5f)/5.f, (z+3.f)/6.f}});
+    for (unsigned z=0; z<4; ++z) for (unsigned x=0; x<4; ++x) {
+        const unsigned i=z*5+x;
+        mesh->indices.insert(mesh->indices.end(), {i,i+6,i+1,i,i+5,i+6});
+    }
+    mesh->GenerateTangents();
+    mesh->FinalizeGeometry();
+    return mesh;
+}
+
+static FResolvedRenderMaterial CheckerHeight(Material& source, float magnitude, int cell = 16) {
+    source.bTessellation = true;
+    source.displacementMagnitude = magnitude;
+    auto& height = source.displacementPixels;
+    height.width = height.height = 128;
+    height.channels = 1;
+    height.data.resize(128*128);
+    for (int y=0; y<128; ++y) for (int x=0; x<128; ++x)
+        height.data[y*128+x] = ((x/cell + y/cell) & 1) ? 255 : 0;
+    source.MarkRuntimeDirty();
+    return ResolveRenderMaterial(source);
+}
+
+static void CheckTessellationPlane(const FRenderCamera& camera,
+                                   const std::vector<std::vector<std::uint8_t>>& data, bool mip) {
+    int interior = 0, cracks = 0, holes = 0, displaced = 0;
+    for (int y=0; y<240; ++y) for (int x=0; x<320; ++x) {
+        const int p = y*320+x;
+        float depth, height;
+        unsigned id;
+        std::memcpy(&depth, data[8].data()+4*p, 4);
+        std::memcpy(&height, data[0].data()+16*p+4, 4);
+        std::memcpy(&id, data[5].data()+8*p, 4);
+        // Compare the PrePass against the BasePass over the whole silhouette.
+        if (depth < 1.f && id != 1) ++holes;
+        // Intersect both displacement extremes. Every intermediate surface
+        // must cover this pixel regardless of the shape of the outside rim.
+        const auto ray = camera.right * ((x+.5f-160.f)*1.3f/320.f)
+                       + camera.up * ((119.5f-y)*.975f/240.f) - camera.backward;
+        const auto inside = [&](float h) {
+            const auto q = camera.eye + ray*((h-camera.eye.y)/ray.y);
+            return ray.y < 0 && std::abs(q.x)<2.49f && std::abs(q.z)<2.99f;
+        };
+        if (!inside(-.04f) || !inside(.04f)) continue;
+        ++interior;
+        if (!(depth < 1.f)) ++cracks;
+        if (std::abs(height) > .012f) ++displaced;
+    }
+    std::printf("[Tessellation] interior=%d cracks=%d equal-depth-holes=%d displaced=%d mip=%d\n",
+                interior, cracks, holes, displaced, int(mip));
+    if (interior < 10000 || cracks || holes || (mip ? displaced > interior/8 : displaced < interior/3))
+        throw std::runtime_error("tessellation silhouette, depth equality or displacement mismatch");
+}
+
 static int RunRHIGBufferCompare(int argc, char** argv) {
-    int sceneNumber = 0; bool threaded = true, mapProbe = false; std::string output, deviceName;
+    int sceneNumber = 0; bool threaded = true, mapProbe = false;
+    bool tessProbe = false, mipProbe = false, tessSphere = false, tessMap = false, tessOff = false;
+    std::string output, deviceName;
     for (int i = 2; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--scene=", 0) == 0) sceneNumber = std::atoi(arg.c_str() + 8);
         else if (arg.rfind("--output-dir=", 0) == 0) output = arg.substr(13);
         else if (arg.rfind("--device=", 0) == 0) deviceName = arg.substr(9);
         else if (arg == "--map-probe") mapProbe = true;
+        else if (arg == "--tess-off") tessOff = true;
+        else if (arg == "--tess-map") mapProbe = tessMap = true;
+        else if (arg == "--tess-plane") tessProbe = true;
+        else if (arg == "--tess-mip") tessProbe = mipProbe = true;
+        else if (arg == "--tess-sphere") tessSphere = true;
         else if (arg == "--thread=0") threaded = false;
         else if (arg == "--thread=1") threaded = true;
         else { std::fprintf(stderr, "unknown G-buffer argument: %s\n", arg.c_str()); return 2; }
@@ -7469,12 +7535,30 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             source.emissivePixels.data = {128, 128, 128};
             source.MarkRuntimeDirty(); material.runtimeRevision = source.RuntimeRevision(); material.emissive = glm::vec3(1.0f);
         }
+        if (tessMap || tessOff) {
+            auto& height = cube->material.displacementPixels;
+            height.width = height.height = height.channels = 1;
+            height.data = {128};
+            material.bTessellation = tessMap;
+        }
+        if (tessProbe || tessSphere) {
+            if (sceneNumber != 1 || mapProbe) throw std::runtime_error("use a separate scene 1 tessellation probe");
+            if (tessSphere) cube.reset(UMesh::GenerateSphere(1.6f, 16, 10));
+            else cube = TessellationPlane();
+            material = CheckerHeight(cube->material, tessSphere ? .4f : .08f, mipProbe ? 1 : 16);
+            if (tessProbe) {
+                scene.camera.eye = {0,1.1f,4};
+                scene.camera.backward = glm::normalize(scene.camera.eye);
+                scene.camera.up = glm::cross(scene.camera.backward, scene.camera.right);
+            }
+        }
         const int count = sceneNumber == 2 ? 100 : sceneNumber == 3 ? 2 : 1;
         for (int i = 0; i < count; ++i) {
             FRenderMeshInstance instance; instance.mesh = cube.get();
             const float x = sceneNumber == 2 ? (i % 10 - 5) * .07f : sceneNumber == 3 ? (i ? .55f : -.55f) : 0.0f;
             const float y = sceneNumber == 2 ? (i / 10 - 5) * .07f : 0.0f;
             instance.modelTransform = glm::translate(glm::mat4(1), glm::vec3(x, y, -5.0f - i * .015f));
+            if (tessProbe) instance.modelTransform = glm::mat4(1);
             if (sceneNumber == 3 && i == 0) instance.modelTransform = glm::scale(instance.modelTransform, glm::vec3(-.7f, .7f, .7f));
             instance.normalTransform = glm::transpose(glm::inverse(glm::mat3(instance.modelTransform)));
             instance.materialOverride = material;
@@ -7511,6 +7595,7 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             }
         });
         FlushRenderingCommands();
+        if (success && tessProbe) CheckTessellationPlane(scene.camera, attachments, mipProbe);
         if (success && mapProbe) {
             if (!requestedVulkan || sceneNumber != 1) throw std::runtime_error("map probe requires Vulkan scene 1");
             const std::size_t pixel = 120 * 320 + 160;
@@ -7523,6 +7608,8 @@ static int RunRHIGBufferCompare(int argc, char** argv) {
             const float srgb = std::pow((128.f / 255.f + .055f) / 1.055f, 2.4f);
             const float tx = 129.f / 255.f, ty = 1.f / 255.f;
             const float normalLength = std::sqrt(tx*tx + ty*ty + 1.f);
+            if (tessMap && std::abs(f32(0,2) - (-4.5f + 4.f*(128.f/255.f - .5f))) > .0001f)
+                throw std::runtime_error("TES height is not linear or displacement defaults changed");
             if (std::abs(f32(2,0) + tx / normalLength) > .003f ||
                 std::abs(f32(2,1) + ty / normalLength) > .003f ||
                 std::abs(f32(2,2) - 1.f / normalLength) > .003f ||
@@ -7897,6 +7984,7 @@ static bool WriteGridHDRI(const std::filesystem::path& path)
 
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
+    bool tessProbe=false, tessPoint=false;
     bool threaded=true, hdr=false, hardShadow=false, diffuseOnly=false, normalMap=false, ormMap=false, lightRight=false, gouraud=false, flat=false, greenUpPlane=false, greenUpRay=false;
     int frames=1;
     for(int i=2;i<argc;++i) {
@@ -7908,6 +7996,8 @@ static int RunRaySceneCapture(int argc, char** argv) {
         else if(arg=="--shadow-softness=0") hardShadow=true;
         else if(arg=="--diffuse-only") diffuseOnly=true;
         else if(arg=="--green-up-plane") greenUpPlane=true;
+        else if(arg=="--tess-sun") tessProbe=true;
+        else if(arg=="--tess-point") tessProbe=tessPoint=true;
         else if(arg=="--green-up-ray") greenUpRay=true;
         else if(arg=="--normal-map") normalMap=true;
         else if(arg=="--orm-map") ormMap=true;
@@ -7926,6 +8016,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
         } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
     }
     const bool sun = config == "sun-phong" || config == "sun-pbr";
+    if (tessProbe && !sun) return 2;
     const bool grid = config == "pbr-off" || config == "pbr-on";
     if((!grid && !sun && config!="deterministic" && config!="stochastic") || output.empty()) {
         std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr and --output-dir\n"); return 2;
@@ -8047,6 +8138,31 @@ static int RunRaySceneCapture(int argc, char** argv) {
             add(plane.get(),glm::vec3(0.f,-.9f,-5.f),floor,3);
             scene.pointLights={{glm::vec3(-2.f,3.f,-3.f),glm::vec3(30.f)}, {glm::vec3(2.f,2.f,-4.f),glm::vec3(15.f,8.f,5.f)}};
         }
+        if (tessProbe) {
+            scene.meshes.clear();
+            scene.visibleMeshIndices.clear();
+            scene.camera.eye = {0,2.7f,5};
+            scene.camera.backward = glm::normalize(glm::vec3(0,2.3f,5));
+            scene.camera.up = glm::cross(scene.camera.backward, scene.camera.right);
+            scene.camera.left=-.052f; scene.camera.rightPlane=.052f;
+            scene.camera.bottom=-.039f; scene.camera.top=.039f;
+            plane = TessellationPlane();
+            sphere.reset(UMesh::GenerateSphere(.78f, 16, 10));
+            plane->material.baseColor = {.42f,.57f,.68f};
+            sphere->material.baseColor = {.95f,.35f,.095f};
+            sphere->material.roughness = .35f;
+            add(plane.get(), {0,0,0}, CheckerHeight(plane->material, .19f), 1);
+            add(sphere.get(), {-.48f,1,0}, CheckerHeight(sphere->material, .38f), 2);
+            for (auto& item : scene.meshes) {
+                item.hasBounds = true;
+                item.boundsMax = item.objectIdentity == 1 ? glm::vec3(2.5f,.1f,3.f) : glm::vec3(1.f);
+                item.boundsMin = -item.boundsMax;
+            }
+            if (tessPoint) {
+                scene.directionalLights.clear();
+                scene.pointLights = {{{-3,4,2}, glm::vec3(34.f)}};
+            }
+        }
         if (hdr && grid) {
             const auto path = std::filesystem::u8path(output) / "fixture.hdr";
             if (!WriteGridHDRI(path)) throw std::runtime_error("could not write sphere grid HDRI");
@@ -8140,14 +8256,39 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         throw std::runtime_error("green-up plane PNG write failed");
                     std::printf("[Green-up plane] PASS top=%d bottom=%d\n",top,bottom);
                 }
-                if (sun && !app.VulkanDevice()) {
+                if (tessProbe) {
+                    if (!stats.shadowDrawCalls) throw std::runtime_error("missing tessellated shadow pass");
+                    const auto root = std::filesystem::u8path(output);
+                    auto save = [&](const char* file, const std::vector<std::uint8_t>& image) {
+                        if (!stbi_write_png((root/file).string().c_str(),320,240,4,image.data(),320*4))
+                            throw std::runtime_error("tessellation capture failed");
+                    };
+                    save("lit.png", pixels);
+                    // Isolate the cast shadow by hiding the caster only from
+                    // camera draws. The receiver and lighting stay identical.
+                    frame.scene.meshes[1].rasterVisible = false;
+                    frame.scene.visibleMeshIndices.resize(1);
+                    render();
+                    auto displaced = read();
+                    save("shadow.png", displaced);
+                    frame.scene.meshes[1].materialOverride->displacementMagnitude = 0;
+                    render();
+                    auto flatCaster = read();
+                    save("flat-shadow.png", flatCaster);
+                    int changed = 0;
+                    for (size_t p=0; p<displaced.size(); p+=4)
+                        if (std::abs(int(displaced[p])-int(flatCaster[p])) > 12) ++changed;
+                    std::printf("[Tessellation shadow] %s changed=%d\n", tessPoint ? "point" : "sun", changed);
+                    if (changed < 80) throw std::runtime_error("missing displaced shadow");
+                }
+                if (sun && !tessProbe && !app.VulkanDevice()) {
                     frame.scene.directionalLights.clear();
                     frame.scene.pointLights = {{{6,8,2}, glm::vec3(1.f)}};
                     frame.scene.usesDefaultPointLight = true;
                     render();
                     if (read() != pixels) throw std::runtime_error("GL sun-only scene lost its default point light");
                 }
-                if (sun && app.VulkanDevice()) {
+                if (sun && !tessProbe && app.VulkanDevice()) {
                     const auto root = std::filesystem::u8path(output);
                     const auto save = [&](const char* file, const std::vector<std::uint8_t>& rgba) {
                         if (!stbi_write_png((root/file).string().c_str(),320,240,4,rgba.data(),320*4))
