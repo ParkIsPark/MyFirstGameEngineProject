@@ -99,8 +99,19 @@ void CheckSingleDisplayConversion()
     const std::string presentation = HybridPresentationShaders::PresentationFragment;
     assert(CountOccurrences(presentation, "vec3 linearToSRGB(") == 1);
     assert(CountOccurrences(presentation, "linearToSRGB(mapped)") == 1);
+    const auto conversion = presentation.substr(presentation.find("vec3 linearToSRGB("),
+        presentation.find("vec3 acesFitted(") - presentation.find("vec3 linearToSRGB("));
+    assert(CountOccurrences(conversion, "max(") == 1);
+    assert(CountOccurrences(conversion, "clamp(") == 0);
+    const auto aces = presentation.substr(presentation.find("vec3 acesFitted("),
+        presentation.find("// UE ACESCommon") - presentation.find("vec3 acesFitted("));
+    assert(CountOccurrences(aces, "max(") == 0);
+    assert(CountOccurrences(aces, "clamp(") == 1);
     assert(presentation.find("uSaturation != 1.0") != std::string::npos);
     assert(presentation.find("uContrast != 1.0") != std::string::npos);
+    assert(presentation.find("pos *= uVignetteIntensity") < presentation.find("srgbLinearToAP1(exposed)"));
+    assert(presentation.find("srgbLinearToAP1(exposed)") < presentation.find("mapped = acesFitted(exposed)"));
+    assert(presentation.find("max(vec3(0.0), ap1ToSrgbLinear(ap1))") != std::string::npos);
     assert(presentation.find(
         "vec3 linearColor = texture(uHDRInput, vUV).rgb;") != std::string::npos);
 }

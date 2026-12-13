@@ -977,10 +977,13 @@ void EditorEngine::DrawRenderSettings()
             if (editorWorld_) {
                 auto& pp = editorWorld_->PostProcessSettings;
                 float exposure = pp.HasExposureBiasEV() ? pp.GetExposureBiasEV() : rs.exposureEV;
-                if (ImGui::SliderFloat("Exposure EV", &exposure, -16.0f, 16.0f)) {
-                    if (!playing_) PushUndo();
-                    pp.SetExposureBiasEV(exposure);
-                }
+                ImGui::BeginDisabled(playing_);
+                const bool exposureChanged = ImGui::SliderFloat("Exposure EV", &exposure, -16.0f, 16.0f);
+                if (ImGui::IsItemActivated() && !playing_) PushUndo();
+                if (exposureChanged && !playing_) pp.SetExposureBiasEV(exposure);
+                ImGui::EndDisabled();
+                if (playing_ && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("World settings are locked during PIE");
             }
             changed |= ImGui::SliderFloat("Anisotropy", &rs.anisotropy, 1.0f, 16.0f, "%.0fx");
         }

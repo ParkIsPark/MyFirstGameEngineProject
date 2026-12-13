@@ -89,6 +89,10 @@ int main()
            legacy->PostProcessSettings.Contrast == 1.0f && legacy->PostProcessSettings.Saturation == 1.0f &&
            legacy->PostProcessSettings.VignetteRadius == 0.75f && legacy->PostProcessSettings.Filters.empty());
         delete legacy;
+        UWorld* flagOnly = FWorldSerializer::Load("WorldFormat = 3\n[PostProcess]\nbOverride_ExposureBiasEV = 1\n");
+        ck("postprocess", "override flag is sole exposure presence marker", flagOnly->PostProcessSettings.HasExposureBiasEV() &&
+           flagOnly->PostProcessSettings.GetExposureBiasEV() == 0.0f);
+        delete flagOnly;
     }
     UWorld* w  = buildWorld();
     std::string text = FWorldSerializer::Save(*w);

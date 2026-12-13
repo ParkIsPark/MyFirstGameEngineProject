@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
+& (Join-Path $PSScriptRoot 'RunPostProcessSequenceTest.ps1')
+if (!$?) { throw 'Post-process sequence test failed' }
 $evidence = '.superpowers/sdd/2026-12-07-engine-refactor-batch13-vulkan-v1/task3-evidence'
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 Add-Type -AssemblyName System.Drawing

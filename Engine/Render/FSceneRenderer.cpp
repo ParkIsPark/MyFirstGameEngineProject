@@ -412,12 +412,14 @@ private:
             return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
                                     &f.diagnostic, &f.request.scene.postProcessSettings, false, last);
         });
-        if (frame.request.scene.testPostProcessCopy)
+#ifdef ENGINE_TEST_HOOKS
+        if (frame.request.testPostProcessCopy)
             append("PostProcess.TestCopy", [](UHybridPresentationPass& renderer, FPassContext& f,
                                                FRHITexture& source, FRenderTarget& target, bool last) {
                 return renderer.Present(source, target, f.request.quality, source.Desc().width, source.Desc().height,
                                         &f.diagnostic, &f.request.scene.postProcessSettings, true, last);
             });
+#endif
         FRDGTextureHandle input = hdr;
         for (size_t index = 0; index < count; ++index) {
             const FPostProcessPass pass = sequence[index];
@@ -678,7 +680,11 @@ FSceneRenderer::FSceneRenderer(FRHIDevice& device) : FSceneRenderer()
     SetDevice(device);
 }
 
-bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error)
+bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error
+#ifdef ENGINE_TEST_HOOKS
+                                               , bool testPostProcessCopy
+#endif
+)
 {
     if (!comparisonDevice_ || !initialized_) { error="final comparison renderer is not initialized"; return false; }
     auto target=FRenderTarget::ExternalTexture(output,comparisonDevice_->ContextGeneration());
@@ -689,6 +695,9 @@ bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITex
         scene.pointLights.empty() && !scene.directionalLights.empty();
     if (needsFallback) { fallback = scene; fallback.EnsurePointLight(); }
     FWorldRenderRequest request{needsFallback ? fallback : scene,target,features,quality,output.Desc().width,output.Desc().height,backend,BuildRenderPipelinePlan(features)};
+#ifdef ENGINE_TEST_HOOKS
+    request.testPostProcessCopy = testPostProcessCopy;
+#endif
     const bool success=executor_->Execute(request);
     PublishStats();
     if (!success) error="final comparison rendering failed";

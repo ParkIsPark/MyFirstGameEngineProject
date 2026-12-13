@@ -25,7 +25,7 @@ SceneColorHDR
   → [BeforeTonemap 이웃 필터들]     (HDR, 사용자 필터 슬롯 1, 이웃을 보는 필터만 패스)
   → Histogram → EyeAdaptation      (화면 전체 휘도 히스토그램 → 노출값 1개, 히스토리)
   → Bloom 만들기                    (밝은 부분 추출 → 다운샘플 → 분리형 가우시안 → 업샘플 합)
-  → Tonemap                        (한 패스: 블룸 더하기 · 노출 · ACES · 대비 · 채도 · 비네트 · 점 연산 필터들)
+  → Tonemap                        (한 패스: 블룸 더하기 · 노출 · 비네트 · 대비 · 채도 · ACES · 점 연산 필터들)
   → FXAA                           (엣지 검출 + 엣지 방향 블러)
   → [AfterTonemap 이웃 필터들]      (LDR, 사용자 필터 슬롯 2, 이웃을 보는 필터만 패스)
   ⇒ 마지막으로 켜진 패스가 출력 타깃에 직접 씀(sRGB 인코딩 포함, 별도 Present 패스 없음)
@@ -46,7 +46,7 @@ SceneColorHDR
 |---|---|---|---|
 | 노출 | `ExposureMethod`(Manual / AutoHistogram), `ExposureBiasEV`, `AutoExposureMinEV`·`MaxEV`, `SpeedUp`·`SpeedDown` | Manual, 0, -4, 16, 3, 1 | AutoExposure, Tonemap |
 | 블룸 | `BloomIntensity`, `BloomThreshold`, `BloomSize` | 0(끔), 1.0, 1.0 | Bloom |
-| 톤매핑 | `Contrast`, `Saturation`, `VignetteIntensity`, `VignetteRadius` | 1, 1, 0, 0.75 | Tonemap |
+| 톤매핑 | `Contrast`, `Saturation`, `VignetteIntensity` | 1, 1, 0 | Tonemap |
 | AA | `bFXAA` | false | FXAA |
 | 필터 | `Filters[]` = `{ Type, Location(BeforeTonemap/AfterTonemap), Weight, Params }` | 비어 있음 | 필터 패스 |
 
@@ -79,7 +79,7 @@ SceneColorHDR
 
 1. **Bloom**: `BloomThreshold` 이상만 남기는 추출 → 1/2, 1/4, 1/8, 1/16 다운샘플 → 각 단계 분리형 가우시안 → 작은 것부터 업샘플하며 더해 블룸 텍스처를 만든다. SceneColor에 `BloomIntensity`로 **더하는 일은 Tonemap 패스가 한다**(언리얼과 같음, 패스 하나 절약). FFT 블룸(C14 p.23, 언리얼 `PostProcessFFTBloom.cpp`)은 이후 후보로만 둔다.
 2. **AutoExposure**: 휘도 로그 히스토그램(64칸) 컴퓨트 → 상·하위 일부를 버린 평균 → 이전 프레임 노출에서 `SpeedUp/SpeedDown`으로 지수 접근(히스토리는 06 "외부 리소스" `RegisterExternalTexture`/`QueueTextureExtraction`, 언리얼 TAA·Eye Adaptation과 같은 방식) → 1×1 노출 텍스처를 Tonemap이 읽음. CPU 리드백은 하지 않는다(C13 p.33 리드백 문제를 피함).
-3. **Tonemap**: 한 패스에서 블룸 더하기 → 노출(EyeAdaptation 결과 또는 Manual) → BeforeTonemap 점 연산 필터 → ACES → 대비·채도·비네트 → AfterTonemap 점 연산 필터. 지금 `PresentationFragment`의 노출·ACES와 `UPostProcessFilter`의 대비·채도·비네트 식을 옮긴다(감마는 sRGB 인코딩이 맡음). 대비·채도를 언리얼처럼 LUT로 먼저 구울지는 P2에서 코드 읽고 정한다. 출력은 LDR 선형. `uDepthView` 진단 모드는 Tonemap을 건너뛰는 분기로 유지.
+3. **Tonemap**: 블룸 더하기 → 노출 → 비네트 → BeforeTonemap 점 연산 필터 → AP1 대비·채도 → ACES → AfterTonemap 점 연산 필터. 비네트는 언리얼의 화면비 보정 cos⁴ 법칙을 따르며 `VignetteIntensity`가 세기를 정한다. 기존 월드의 `VignetteRadius`는 호환용으로 보존하되 이 방식에서는 사용하지 않는다. 출력은 LDR 선형이며 sRGB 인코딩은 마지막 패스가 맡는다. `uDepthView` 진단 모드는 Tonemap을 건너뛴다.
 4. **FXAA**: FXAA 3.11 콘솔판 수준. 휘도 대비로 엣지 판정 → 엣지 방향으로만 블러.
 5. **최종 출력**: 별도 패스가 아니다. 마지막으로 켜진 패스(FXAA나 이웃 필터가 꺼져 있으면 Tonemap)가 `linearToSRGB`까지 하고 출력 타깃(백버퍼/뷰포트)에 쓴다(언리얼 `PassSequence.AcceptOverrideIfLastPass`, `PostProcessing.cpp:760`).
 
@@ -131,8 +131,6 @@ SceneColorHDR
 - FFT 블룸, 피사계 심도, 모션 블러, TAA/TSR, 로컬 노출
 - `UPostProcessFilter`(CPU 소프트웨어 경로)는 교육용으로 그대로 둔다(제 판단, 지우라고 하면 지움)
 
-### P2 ???? ?? ?
+### P2 구현에서 정한 것
 
-Contrast? Saturation? LUT ?? ?? ?? Tonemap?? ?? ????. ? ?? ??? LUT ??? ?? ??? ???, ?????? ?? ?? ??? ??? ????. Unreal `PostProcessCombineLUTs.usf:97-98`? ?? ? 0.18 ?? ?? ??? ????, ? ??? ??? ?? ACES ?? ????. Unreal? `PostProcessTonemap.usf:190,545`?? LUT? ????.
-
-P2 ??: ??? ??? ??? ? Unreal `ACESCommon.ush:31-42,67-80,108-121`? ?? ? D65/D60 ? ?? ??? ?? sRGB? AP1? ????. ? ?? ????? ??? ??? ?? ??? ????.
+대비와 채도는 LUT 생성 패스 없이 Tonemap에서 직접 계산한다. 두 값만 사용하므로 LUT 자원과 추가 패스를 피하고, 기본값에서는 색공간 변환을 건너뛰어 기존 출력을 보존한다. Unreal `PostProcessCombineLUTs.usf:97-98,403,412`의 채도와 0.18 기준 대비를 필름 곡선 전에 적용한다. 선형 sRGB와 AP1은 `ACESCommon.ush:31-42,67-80,112-124`의 행렬과 D65/D60 색 적응을 사용해 변환한다. Unreal은 `PostProcessTonemap.usf:190,545`에서 LUT를 샘플한다.

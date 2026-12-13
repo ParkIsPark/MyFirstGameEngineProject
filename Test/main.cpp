@@ -8451,7 +8451,7 @@ static int RunVulkanRayCounters(int argc, char** argv) {
 }
 
 static int RunRHIFinalCompare(int argc, char** argv) {
-    std::string sceneName, output, deviceName; bool threaded=true, testPostProcessCopy=false;
+    std::string sceneName, output, deviceName, postVariant; bool threaded=true, testPostProcessCopy=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--scene=",0)==0) sceneName=arg.substr(8);
@@ -8460,6 +8460,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
         else if (arg=="--thread=0") threaded=false;
         else if (arg=="--thread=1") threaded=true;
         else if (arg=="--test-postprocess-copy") testPostProcessCopy=true;
+        else if (arg.rfind("--post-variant=",0)==0) postVariant=arg.substr(15);
         else { std::fprintf(stderr,"unknown final comparison argument: %s\n",arg.c_str()); return 2; }
     }
     const std::vector<std::string> scenes={"1","2","3","4a","4at","4b","4bt","4c","5","5d","6","6b","7","7d","7b","8","depth"};
@@ -8497,7 +8498,13 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             resolved.roughness = sceneName == "6" ? .12f : .22f;
         }
         if (sceneName == "5d") resolved.ao = 0.0f;
-        FRenderScene scene; scene.testPostProcessCopy=testPostProcessCopy; scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
+        FRenderScene scene;
+        if (postVariant == "contrast") scene.postProcessSettings.Contrast = 1.3f;
+        else if (postVariant == "saturation") scene.postProcessSettings.Saturation = 0.3f;
+        else if (postVariant == "vignette") scene.postProcessSettings.VignetteIntensity = 0.6f;
+        else if (postVariant == "world-exposure") scene.postProcessSettings.SetExposureBiasEV(1.0f);
+        else if (!postVariant.empty() && postVariant != "fallback-exposure") throw std::runtime_error("unknown post-process variant");
+        scene.camera.left=-.65f; scene.camera.rightPlane=.65f; scene.camera.bottom=-.4875f; scene.camera.top=.4875f;
         if (sceneName=="4a" || sceneName=="4at") scene.shadingModel=ERenderShadingModel::Flat;
         else if (sceneName=="4b" || sceneName=="4bt") scene.shadingModel=ERenderShadingModel::Gouraud;
         const int count=sceneName=="2" ? 100 : sceneName=="3" ? 2 : sceneName=="8" ? 1000 : 1;
@@ -8541,6 +8548,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             file.write(reinterpret_cast<const char*>(data),sizeof(data)); file.close(); scene.environment.skyPath=hdr.string();
         } else if(sceneName=="7b") scene.environment.skyPath=(std::filesystem::u8path(output)/"missing.hdr").string();
         FRenderQuality quality; quality.shadingModel=static_cast<int>(scene.shadingModel); quality.features.rayTracing=false;
+        if (postVariant == "fallback-exposure") quality.exposureEV = 1.0f;
         quality.depthView=sceneName=="depth";
         quality.shadowMapResolution=256;
         bool success=false; std::string error; std::vector<std::uint8_t> pixels;
@@ -8554,7 +8562,7 @@ static int RunRHIFinalCompare(int argc, char** argv) {
             auto target=device->CreateTexture(desc);
             if (!target) { error="final target allocation failed"; renderer.Shutdown(); return; }
             if (app.VulkanDevice() && !app.VulkanDevice()->BeginFrame()) { error="Vulkan frame unavailable"; renderer.Shutdown(); return; }
-            success=renderer.RenderFinalForComparison(scene,*target,quality,error);
+            success=renderer.RenderFinalForComparison(scene,*target,quality,error,testPostProcessCopy);
             if (app.VulkanDevice()) { app.VulkanDevice()->PresentRendered(); app.VulkanDevice()->WaitIdle(); }
             if(success) {
                 auto readback=std::make_shared<FRHIReadbackResult>();

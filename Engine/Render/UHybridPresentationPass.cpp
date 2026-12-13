@@ -116,7 +116,7 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
     if (settings) {
         if (settings->HasExposureBiasEV()) params.uExposureEV=settings->GetExposureBiasEV();
         params.uContrast=settings->Contrast; params.uSaturation=settings->Saturation;
-        params.uVignetteIntensity=settings->VignetteIntensity; params.uVignetteRadius=settings->VignetteRadius;
+        params.uVignetteIntensity=settings->VignetteIntensity;
     }
     commands->SetParameters(*pipeline,&params,shader.Layout()); commands->Draw(3); commands->EndRenderPass();
     if (!commands->CheckError("Hybrid presentation",error)) { if (diagnostic) *diagnostic=error; return false; }

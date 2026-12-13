@@ -6,28 +6,43 @@ Set-Location -LiteralPath $root
 $evidence = '.superpowers/sdd/batch2-plan9/sequence-test'
 New-Item -ItemType Directory -Force -Path $evidence | Out-Null
 $old = $env:VK_ADD_LAYER_PATH
+function Capture([string]$backend, [string]$scene, [int]$thread, [bool]$copy, [string]$variant) {
+    $kind = if ($copy) { 'copy' } elseif ($variant) { $variant } else { 'single' }
+    $dir = Join-Path $evidence "$backend-$scene-t$thread-$kind"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $arguments = @("--rhi=$backend", '--rhi-final-compare', "--scene=$scene", "--thread=$thread", "--output-dir=$dir")
+    if ($backend -eq 'vulkan') { $arguments += '--device=NVIDIA' }
+    if ($copy) { $arguments += '--test-postprocess-copy' }
+    if ($variant) { $arguments += "--post-variant=$variant" }
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & .\bin\Test.exe @arguments *> "$dir/capture.log"; $code = $LASTEXITCODE }
+    finally { $ErrorActionPreference = $saved }
+    $log = Get-Content -LiteralPath "$dir/capture.log" -Raw
+    if ($code -ne 0 -or $log -notmatch '\[RHI final comparison\] PASS' -or
+        $log -notmatch 'PostProcess\.Tonemap live' -or
+        $log -match '(?m)^\s*\d+\s+(Present|Composite)\s+(live|culled)' -or
+        ($copy -and $log -notmatch 'PostProcess\.TestCopy live') -or
+        (!$copy -and $log -match 'PostProcess\.TestCopy live')) { throw "$backend $scene $kind failed; see $dir/capture.log" }
+    return (Get-FileHash "$dir/final.bin").Hash
+}
 try {
     $env:VK_ADD_LAYER_PATH = (Resolve-Path 'Tools/VulkanLayers32/bin').Path
     foreach ($backend in @('gl', 'vulkan')) {
-        foreach ($copy in @($false, $true)) {
-            $kind = if ($copy) { 'copy' } else { 'single' }
-            $dir = Join-Path $evidence "$backend-$kind"
-            New-Item -ItemType Directory -Force -Path $dir | Out-Null
-            $arguments = @("--rhi=$backend", '--rhi-final-compare', '--scene=1', '--thread=0', "--output-dir=$dir")
-            if ($backend -eq 'vulkan') { $arguments += '--device=NVIDIA' }
-            if ($copy) { $arguments += '--test-postprocess-copy' }
-            $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            try { & .\bin\Test.exe @arguments *> "$dir/capture.log"; $code = $LASTEXITCODE }
-            finally { $ErrorActionPreference = $saved }
-            $log = Get-Content -LiteralPath "$dir/capture.log" -Raw
-            if ($code -ne 0 -or $log -notmatch '\[RHI final comparison\] PASS' -or
-                $log -notmatch 'PostProcess\.Tonemap live' -or
-                ($copy -and $log -notmatch 'PostProcess\.TestCopy live') -or
-                (!$copy -and $log -match 'PostProcess\.TestCopy live')) { throw "$backend $kind failed; see $dir/capture.log" }
+        foreach ($scene in @('1','4a','depth')) { foreach ($thread in @(0,1)) {
+            $one = Capture $backend $scene $thread $false ''
+            $two = Capture $backend $scene $thread $true ''
+            if ($one -ne $two) { throw "$backend $scene t$thread single/copy differs" }
+            Write-Host "$backend $scene t$thread single/copy byte-identical PASS"
+        } }
+        $baseline = Capture $backend '1' 0 $false ''
+        foreach ($variant in @('contrast','saturation','vignette','fallback-exposure')) {
+            $changed = Capture $backend '1' 0 $false $variant
+            if ($changed -eq $baseline) { throw "$backend $variant did not change bytes" }
+            Write-Host "$backend $variant changes output PASS"
         }
-        $one = (Get-FileHash "$evidence/$backend-single/final.bin").Hash
-        $two = (Get-FileHash "$evidence/$backend-copy/final.bin").Hash
-        if ($one -ne $two) { throw "$backend single/copy output differs: $one vs $two" }
-        Write-Host "$backend single/copy byte-identical PASS ($one)"
+        $fallback = Capture $backend '1' 0 $false 'fallback-exposure'
+        $world = Capture $backend '1' 0 $false 'world-exposure'
+        if ($fallback -ne $world) { throw "$backend exposure fallback differs from explicit world value" }
+        Write-Host "$backend exposure fallback PASS"
     }
 } finally { $env:VK_ADD_LAYER_PATH = $old }

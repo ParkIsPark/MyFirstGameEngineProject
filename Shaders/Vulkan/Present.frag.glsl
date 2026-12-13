@@ -7,7 +7,6 @@ layout(std140) uniform FSParams {
     float uContrast;
     float uSaturation;
     float uVignetteIntensity;
-    float uVignetteRadius;
 };
 layout(location=0) in vec2 vUV;
 layout(location = 0) out vec4 oColor;
@@ -42,22 +41,25 @@ vec3 ap1ToSrgbLinear(vec3 c) { return vec3(
 void main()
 {
     vec3 linearColor = texture(uHDRInput, vec2(vUV.x, 1.0-vUV.y)).rgb;
-    vec3 mapped = (uDepthView != 0 || uCopyOnly != 0) ? linearColor
-        : acesFitted(linearColor * exp2(uExposureEV));
-    if (uDepthView == 0 && uCopyOnly == 0) {
-        // The spec puts grading after ACES. Preserve the original path exactly at defaults.
+    vec3 mapped = linearColor;
+    if (!(uDepthView != 0 || uCopyOnly != 0)) {
+        vec3 exposed = linearColor * exp2(uExposureEV);
+        if (uVignetteIntensity > 0.0) {
+            vec2 size = vec2(textureSize(uHDRInput, 0));
+            float aspect = size.y / size.x;
+            vec2 pos = (vUV * 2.0 - 1.0) * vec2(1.0, aspect) * sqrt(2.0 / (1.0 + aspect * aspect));
+            pos *= uVignetteIntensity;
+            float cosine2 = 1.0 / (dot(pos, pos) + 1.0);
+            exposed *= cosine2 * cosine2;
+        }
         if (uSaturation != 1.0 || uContrast != 1.0) {
-            vec3 ap1 = srgbLinearToAP1(mapped);
+            vec3 ap1 = srgbLinearToAP1(exposed);
             float luma = dot(ap1, vec3(0.2722287168, 0.6740817658, 0.0536895174));
             ap1 = max(vec3(0.0), mix(vec3(luma), ap1, uSaturation));
             ap1 = pow(ap1 / 0.18, vec3(uContrast)) * 0.18;
-            mapped = ap1ToSrgbLinear(ap1);
+            exposed = max(vec3(0.0), ap1ToSrgbLinear(ap1));
         }
-        if (uVignetteIntensity > 0.0 && uVignetteRadius < 1.0) {
-            float dist = length(vUV - vec2(0.5)) * 1.4142;
-            float fade = clamp((dist - uVignetteRadius) / (1.0 - uVignetteRadius), 0.0, 1.0);
-            mapped *= 1.0 - uVignetteIntensity * fade * fade;
-        }
+        mapped = acesFitted(exposed);
     }
     oColor = vec4((uEncodeOutput != 0) ? linearToSRGB(mapped) : mapped, 1.0);
 }

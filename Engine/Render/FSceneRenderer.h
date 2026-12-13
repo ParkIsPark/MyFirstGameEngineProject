@@ -38,6 +38,9 @@ struct FWorldRenderRequest
     int internalHeight;
     FBackendSelection backendSelection;
     std::vector<ERenderPass> passPlan;
+#ifdef ENGINE_TEST_HOOKS
+    bool testPostProcessCopy = false;
+#endif
 };
 
 struct FWorldRendererStats
@@ -185,7 +188,11 @@ public:
     FRHIDevice* Device() const { return comparisonDevice_ ? comparisonDevice_ : renderDevice_.get(); }
     void Init();
     void Shutdown() noexcept;
-    bool RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error);
+    bool RenderFinalForComparison(const FRenderScene& scene, FRHITexture& output, const FRenderQuality& quality, std::string& error
+#ifdef ENGINE_TEST_HOOKS
+                                  , bool testPostProcessCopy = false
+#endif
+    );
     bool RenderGBufferForComparison(const FRenderScene& scene, int width, int height, std::string& error);
     bool ReadGBufferForComparison(std::vector<std::vector<std::uint8_t>>& attachments, std::string& error);
     std::uint64_t ComparisonGeometryUploads() const;

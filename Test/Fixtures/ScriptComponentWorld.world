@@ -15,6 +15,37 @@ RayTracedGI = 1
 RayTracedReflections = 1
 RayTracedTranslucency = 1
 
+[PostProcess]
+ExposureMethod = 0
+bOverride_ExposureMethod = 0
+bOverride_ExposureBiasEV = 0
+AutoExposureMinEV = -4
+bOverride_AutoExposureMinEV = 0
+AutoExposureMaxEV = 16
+bOverride_AutoExposureMaxEV = 0
+SpeedUp = 3
+bOverride_SpeedUp = 0
+SpeedDown = 1
+bOverride_SpeedDown = 0
+BloomIntensity = 0
+bOverride_BloomIntensity = 0
+BloomThreshold = 1
+bOverride_BloomThreshold = 0
+BloomSize = 1
+bOverride_BloomSize = 0
+Contrast = 1
+bOverride_Contrast = 0
+Saturation = 1
+bOverride_Saturation = 0
+VignetteIntensity = 0
+bOverride_VignetteIntensity = 0
+VignetteRadius = 0.75
+bOverride_VignetteRadius = 0
+bFXAA = 0
+bOverride_bFXAA = 0
+bOverride_Filters = 0
+FilterCount = 0
+
 [Camera]
 Position = 0 0 5
 Yaw = -90

@@ -24,13 +24,12 @@ struct FPostProcessSettings {
     bool bOverride_Contrast = false, bOverride_Saturation = false;
     bool bOverride_VignetteIntensity = false, bOverride_VignetteRadius = false;
     bool bOverride_bFXAA = false, bOverride_Filters = false;
-    void SetExposureBiasEV(float value) { exposureBiasEV_ = value; hasExposureBiasEV_ = true; bOverride_ExposureBiasEV = true; }
+    void SetExposureBiasEV(float value) { exposureBiasEV_ = value; bOverride_ExposureBiasEV = true; }
     float GetExposureBiasEV() const { return exposureBiasEV_; }
-    bool HasExposureBiasEV() const { return hasExposureBiasEV_; }
+    bool HasExposureBiasEV() const { return bOverride_ExposureBiasEV; }
 private:
     // An absent world value inherits the legacy project profile exposure.
     float exposureBiasEV_ = 0.0f;
-    bool hasExposureBiasEV_ = false;
 };
 
 // ---------------------------------------------------------------------------
