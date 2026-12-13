@@ -89,6 +89,8 @@
 #include "FScene.h"
 #include "FRenderTarget.h"
 #include "FRenderQuality.h"
+#include "FRenderQualityCVars.h"
+#include "UWorld.h"
 #include "FRenderMath.h"
 #include "UGL33RayTracingBackend.h"
 #include "UGL43RayTracingBackend.h"
@@ -7594,6 +7596,12 @@ static int RunVulkanSmoke(int argc, char** argv) {
 class FVulkanGameSmokeApp final : public GameEngine {
 public:
     explicit FVulkanGameSmokeApp(std::string world) : GameEngine(std::move(world)) {}
+    bool ExpectsDeferredLighting() const {
+        const auto profile = FRenderQualityCVars::Read("Game");
+        const auto resolved = ResolveRenderFeatures(profile.features, profile.shadingModel, std::nullopt,
+                                                    World()->GetScene().renderOverrides);
+        return !profile.depthView && IsDeferredShading(static_cast<ERenderShadingModel>(resolved.shadingModel));
+    }
     GLFWwindow* Window() const { return window_; }
 };
 static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
@@ -7633,6 +7641,10 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         }
         std::string error; const bool captured=app.FlushScreenshots(screenshot,error);
         const auto skipped=app.VulkanMinimizedFrameCount(); const auto stats=app.RendererStats();
+        const bool deferred = app.ExpectsDeferredLighting();
+        const bool rendered = stats.presentPasses > 0 && (stats.rasterLightingPasses > 0) == deferred;
+        std::printf("[Vulkan game smoke] path=%s presentations=%llu\n",
+                    deferred ? "deferred" : "forward", (unsigned long long)stats.presentPasses);
         bool reconstructionShadersAbsent=false;
         SubmitRenderingCommand("CheckRTOffShaders",[&] {
             auto* map=app.VulkanDevice()->GlobalShaderMap();
@@ -7641,7 +7653,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         });
         FlushRenderingCommands();
         loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
-        const bool ok=captured && skipped>0 && !validation && stats.rasterLightingPasses>0 && stats.rayFactoryCalls==0 && reconstructionShadersAbsent;
+        const bool ok=captured && skipped>0 && !validation && rendered && stats.rayFactoryCalls==0 && reconstructionShadersAbsent;
         std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
         std::printf("[Vulkan game smoke] RT-off reconstruction shaders absent=%d\n",reconstructionShadersAbsent);
         return ok ? 0 : 1;
