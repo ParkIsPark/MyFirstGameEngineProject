@@ -1024,6 +1024,7 @@ bool FSceneRenderer::RenderFinalForComparison(const FRenderScene& scene, FRHITex
 )
 {
     if (!comparisonDevice_ || !initialized_) { error="final comparison renderer is not initialized"; return false; }
+    if (hardwareRasterizer_) hardwareRasterizer_->ResetShadowCullStats();
     auto target=FRenderTarget::ExternalTexture(output,comparisonDevice_->ContextGeneration());
     FRenderFeatures features=quality.features; features.rayTracing=false;
     const FBackendSelection backend;
@@ -1271,6 +1272,7 @@ FSceneRenderFrame FSceneRenderer::BuildFrame(const UWorld& world, const ACamera&
 void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSceneRenderFrame& frame)
 {
     assert(IsInRenderingThread());
+    if (hardwareRasterizer_) hardwareRasterizer_->ResetShadowCullStats();
     const auto finish = [&](bool result) {
         if (!result && frame.pick && !frame.pick->submitted.load(std::memory_order_acquire))
             frame.pick->ready.store(true,std::memory_order_release);

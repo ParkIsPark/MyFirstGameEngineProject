@@ -112,10 +112,16 @@ try {
     # A finite point light outside every surface must match the same Vulkan
     # scene without a point light, byte for byte.
     foreach ($device in $devices) {
-        $without = Join-Path $evidence "vk-$device-radius-none"
-        $bounded = Join-Path $evidence "vk-$device-radius-bounded"
+        $captureId = [Guid]::NewGuid().ToString('N')
+        $without = Join-Path $evidence "vk-$device-radius-none-$captureId"
+        $bounded = Join-Path $evidence "vk-$device-radius-bounded-$captureId"
         $haveWithout = Invoke-Capture 'vulkan' '6b' 0 $device $without
         $haveBounded = Invoke-Capture 'vulkan' 'radius' 0 $device $bounded
+        if (!$haveWithout -or !$haveBounded -or
+            !(Test-Path -LiteralPath (Join-Path $without 'final.bin') -PathType Leaf) -or
+            !(Test-Path -LiteralPath (Join-Path $bounded 'final.bin') -PathType Leaf)) {
+            throw "finite point radius capture missing: $device"
+        }
         if ($haveWithout -and $haveBounded) {
             $a = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $without 'final.bin')))
             $b = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $bounded 'final.bin')))

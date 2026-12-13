@@ -151,6 +151,7 @@ void EditorEngine::RebuildActorNames()
 void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
 {
     if (!w) return;
+    CancelPendingPick();
     FlushRenderingCommands();
     FinalizeShapePreview();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
@@ -164,7 +165,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
     renderedWorld_ = nullptr;
     worldName_   = name;
     RebuildActorNames();
-    selected_    = editorWorld_->GetScene().Actors.empty() ? -1 : 0;
+    SetSelection(editorWorld_->GetScene().Actors.empty() ? -1 : 0);
 
     // Adopt the loaded world's camera into the editor fly-cam state.
     ACamera& cam = editorWorld_->GetCamera();
@@ -293,7 +294,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
     a->SetActorLocation(pos);
     editorWorld_->Spawn(a);
     actorNames_.push_back(name);
-    selected_ = (int)editorWorld_->GetScene().Actors.size() - 1;
+    SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     return a;
 }
 
@@ -315,7 +316,7 @@ void EditorEngine::PasteClipboard()
     a->SetActorLocation(a->GetActorLocation() + glm::vec3(1.0f, 0.0f, 0.0f));  // offset so it's visible
     editorWorld_->Spawn(a);
     actorNames_.push_back(a->name.empty() ? "Actor" : a->name);
-    selected_ = (int)editorWorld_->GetScene().Actors.size() - 1;
+    SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
 }
 
 void EditorEngine::DeleteSelected()
@@ -328,6 +329,7 @@ void EditorEngine::DeleteActorAt(int index)
     if (playing_ || !editorWorld_) return;
     auto& actors = editorWorld_->GetScene().Actors;
     if (index < 0 || index >= (int)actors.size()) return;
+    CancelPendingPick();
     PushUndo();
 
     AActor* removed = actors[index];
@@ -358,7 +360,7 @@ void EditorEngine::DeleteActorAt(int index)
 
     editorWorld_->Destroy(removed);
     actorNames_.erase(actorNames_.begin() + index);
-    if (selected_ >= (int)actors.size()) selected_ = (int)actors.size() - 1;
+    if (selected_ >= (int)actors.size()) SetSelection((int)actors.size() - 1);
 }
 
 void EditorEngine::ImportAsset(const std::string& path)
@@ -408,7 +410,7 @@ void EditorEngine::ImportAsset(const std::string& path)
 
     editorWorld_->Spawn(a);
     actorNames_.push_back(stem);
-    selected_ = (int)editorWorld_->GetScene().Actors.size() - 1;
+    SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     content_.clear(); ScanContent();          // show the newly copied asset
     std::printf("[Editor] Imported %s -> %s (%d tris, fit scale %.3g)\n",
                 path.c_str(), local.c_str(), mesh->triangleCount(), scale);
@@ -1339,19 +1341,61 @@ void EditorEngine::FinalizeShapePreview()
 
 
 
+void EditorEngine::CancelPendingPick()
+{
+    worldRenderer_.CancelQueuedPick(viewportPick_);
+    viewportPick_.reset();
+}
+
+void EditorEngine::SetSelection(int index)
+{
+    CancelPendingPick();
+    selected_ = index;
+}
+
 void EditorEngine::ApplyViewportPick()
 {
-    if (viewportPick_ && viewportPick_->ready.load(std::memory_order_acquire)) {
-        if (editorWorld_ && !playing_ && viewportPick_->worldId == editorWorld_->RenderHistoryId) {
-            if (viewportPick_->ok) {
-                selected_ = -1;
-                const auto& actors=editorWorld_->GetScene().Actors;
-                for (int i=0;i<static_cast<int>(actors.size());++i)
-                    if (reinterpret_cast<std::uintptr_t>(actors[i])==viewportPick_->owner && viewportPick_->owner) { selected_=i; break; }
-            } else PickActorAt(pickCamera_,pickX_,pickY_,pickWidth_,pickHeight_);
-        }
-        viewportPick_.reset();
+    if (!viewportPick_ || !viewportPick_->ready.load(std::memory_order_acquire)) return;
+    const auto pick = viewportPick_;
+    viewportPick_.reset();
+    if (!editorWorld_ || playing_ || pick->worldId != editorWorld_->RenderHistoryId) return;
+    if (!pick->ok) { PickActorAt(pickCamera_,pickX_,pickY_,pickWidth_,pickHeight_); return; }
+
+    const auto& actors = editorWorld_->GetScene().Actors;
+    int gpuIndex = -1;
+    for (int i = 0; i < static_cast<int>(actors.size()); ++i)
+        if (pick->owner && reinterpret_cast<std::uintptr_t>(actors[i]) == pick->owner) { gpuIndex = i; break; }
+
+    // Identity contains opaque surfaces. Compare the nearest alpha hit against
+    // that opaque owner's CPU intersection, preserving the GPU owner on ties.
+    URay ray; ray.origin = pickCamera_.eye;
+    const float sx = pickCamera_.l + (pickCamera_.r-pickCamera_.l)*(pickX_+.5f)/pickWidth_;
+    const float sy = pickCamera_.b + (pickCamera_.t-pickCamera_.b)*(pickY_+.5f)/pickHeight_;
+    ray.direction = glm::normalize(-pickCamera_.d*pickCamera_.w + sx*pickCamera_.u + sy*pickCamera_.v);
+    float best = 1e30f;
+    if (gpuIndex >= 0 && actors[gpuIndex]->mesh) {
+        float t,u,v; int tri;
+        if (actors[gpuIndex]->mesh->intersect(ray,t,tri,u,v)) best = t;
+        else best = 0.f; // A displaced GPU surface need not match its CPU base mesh.
     }
+    int chosen = gpuIndex;
+    FRenderCamera view; view.eye = pickCamera_.eye;
+    for (int i = 0; i < static_cast<int>(actors.size()); ++i) {
+        auto* actor = actors[i];
+        if (!actor || FEditorOutliner::IsActorHidden(actor) || !actor->mesh || !actor->mesh->mesh) continue;
+        auto* component = actor->mesh;
+        if (component->MaxDrawDistance > 0.f) {
+            auto snapshot = MakeRenderMeshSnapshot(*component);
+            snapshot.modelTransform = component->GetWorldMatrix();
+            if (!IsRenderMeshWithinDistance(view, snapshot)) continue;
+        }
+        float t,u,v; int tri;
+        if (!component->intersect(ray,t,tri,u,v) || t >= best) continue;
+        const Material* material = component->EffectiveOverride();
+        if (!material) material = &component->mesh->materialForTri(tri);
+        if (ResolveRenderMaterial(*material).IsAlphaBlended()) { best = t; chosen = i; }
+    }
+    SetSelection(chosen);
 }
 
 void EditorEngine::RenderViewport(FSceneRenderer& renderer)
@@ -1442,7 +1486,7 @@ void EditorEngine::DrawViewport()
             std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) ImportAsset(path);
         }
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { PickActor(w, h); ApplyMaterialToSelected(path); } }
+        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { PickActor(w, h, true); ApplyMaterialToSelected(path); } }
         ImGui::EndDragDropTarget();
     }
 
@@ -1593,7 +1637,7 @@ void EditorEngine::DrawViewport()
                 pick->x=fx; pick->y=fy; pick->worldId=world.RenderHistoryId;
                 pickCamera_=cam; pickWidth_=w; pickHeight_=h;
                 pickX_=static_cast<int>(fx*w); pickY_=h-1-static_cast<int>(fy*h);
-                viewportPick_=pick; worldRenderer_.QueuePick(std::move(pick));
+                CancelPendingPick(); viewportPick_=pick; worldRenderer_.QueuePick(std::move(pick));
             } else { worldRenderer_.CancelQueuedPick(viewportPick_); viewportPick_.reset(); PickActor(w,h); }
         }
 
@@ -1633,7 +1677,7 @@ void EditorEngine::UpdateEditorCamera(int /*w*/, int /*h*/)
     if (ImGui::IsKeyDown(ImGuiKey_Q)) camEye_ -= up    * speed;
 }
 
-void EditorEngine::PickActor(int w, int h)
+void EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
 {
     const ImVec2 mn(viewportImageX_, viewportImageY_);
     const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -1642,10 +1686,10 @@ void EditorEngine::PickActor(int w, int h)
     const int px = (int)(fx * w);
     const int py = h - 1 - (int)(fy * h);               // FBO/ray origin = bottom-left
 
-    PickActorAt(renderedCamera_,px,py,w,h);
+    PickActorAt(renderedCamera_,px,py,w,h,preserveOnMiss);
 }
 
-void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h)
+void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss)
 {
     // SetFOV already includes aspect in l/r; generateRay applies it again.
     URay ray;
@@ -1661,10 +1705,17 @@ void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h)
         if (!playing_ && FEditorOutliner::IsActorHidden(actors[i])) continue;
         UMeshComponent* mc = actors[i]->mesh;
         if (!mc || !mc->mesh) continue;
+        if (mc->MaxDrawDistance > 0.f) {
+            auto snapshot = MakeRenderMeshSnapshot(*mc);
+            snapshot.modelTransform = mc->GetWorldMatrix();
+            FRenderCamera view; view.eye = cam.eye;
+            if (!IsRenderMeshWithinDistance(view, snapshot)) continue;
+        }
         float t, u, v; int tri;
         if (mc->intersect(ray, t, tri, u, v) && t < best) { best = t; bestIdx = i; }
     }
-    selected_ = bestIdx;
+    if (bestIdx >= 0 || !preserveOnMiss) SetSelection(bestIdx);
+    else CancelPendingPick();
 }
 
 void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)
@@ -1777,7 +1828,7 @@ void EditorEngine::FocusActor(int idx)
     auto& actors = ActiveWorld().GetScene().Actors;
     if (idx < 0 || idx >= (int)actors.size()) return;
     AActor* a = actors[idx];
-    selected_ = idx;
+    SetSelection(idx);
 
     glm::vec3 target = a->GetActorLocation();
     float dist = 6.0f;

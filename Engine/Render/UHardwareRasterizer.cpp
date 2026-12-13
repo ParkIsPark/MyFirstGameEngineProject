@@ -126,7 +126,8 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         if (!instance.mesh || !ValidMesh(*instance.mesh) || (pass != EMeshDrawPass::Shadow && !instance.rasterVisible)) continue;
         const auto fallback = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : std::vector<FMeshDrawCommand>{};
         const auto& built = instance.drawCommands.empty() ? fallback : instance.drawCommands;
-        if (pass == EMeshDrawPass::Shadow && (!instance.castShadow || (lightPosition && !IsRenderMeshWithinRadius(instance, *lightPosition, radius)) ||
+        if (pass == EMeshDrawPass::Shadow && (!instance.castShadow || !IsRenderMeshWithinDistance(scene.camera, instance) ||
+            (lightPosition && !IsRenderMeshWithinRadius(instance, *lightPosition, radius)) ||
             (shadowClip && !IsRenderMeshInClipVolume(instance, *shadowClip)))) {
             if (culled) for (const auto& command : built) if (command.pass == pass) ++*culled;
             continue;

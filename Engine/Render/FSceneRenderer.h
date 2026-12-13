@@ -66,6 +66,7 @@ struct FWorldRendererStats
     std::uint64_t instanceBufferUploads = 0;
     std::uint64_t drawCommandRebuilds = 0;
     std::uint64_t shadowDrawCalls = 0;
+    // Culled command counts are for the most recent frame.
     std::uint64_t shadowCulledDraws = 0;
     std::uint64_t sunShadowCulledDraws = 0;
     std::array<std::uint64_t, 6> pointShadowCulledDrawsByFace{};

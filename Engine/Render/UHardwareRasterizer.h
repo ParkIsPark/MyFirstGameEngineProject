@@ -117,6 +117,7 @@ public:
     // Indexed BasePass and translucency draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
     std::uint64_t ShadowDrawCalls() const { return shadowDrawCalls_; }
+    void ResetShadowCullStats() { shadowCulledDraws_ = sunShadowCulledDraws_ = 0; pointShadowCulledDrawsByFace_.fill(0); }
     std::uint64_t ShadowCulledDraws() const { return shadowCulledDraws_; }
     std::uint64_t SunShadowCulledDraws() const { return sunShadowCulledDraws_; }
     const std::array<std::uint64_t, 6>& PointShadowCulledDrawsByFace() const { return pointShadowCulledDrawsByFace_; }

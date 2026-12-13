@@ -397,7 +397,14 @@ static bool CheckMaterialShading(FVulkanDevice& device, std::string& error)
 struct FEditorDeletionTestAccess {
     static UWorld& Prepare(EditorEngine& editor) { editor.editorWorld_=new UWorld(); return *editor.editorWorld_; }
     static void SetPending(EditorEngine& editor, const std::shared_ptr<FViewportPickRequest>& pick) { editor.viewportPick_=pick; }
-    static void Select(EditorEngine& editor, int index) { editor.selected_=index; }
+    static void Select(EditorEngine& editor, int index) { editor.SetSelection(index); }
+    static void Pick(EditorEngine& editor, const ACamera& camera, int x, int y, int width, int height, bool preserve = false) {
+        editor.PickActorAt(camera, x, y, width, height, preserve);
+    }
+    static void SetPickLocation(EditorEngine& editor, const ACamera& camera, int x, int y, int width, int height) {
+        editor.pickCamera_ = camera; editor.pickX_ = x; editor.pickY_ = y;
+        editor.pickWidth_ = width; editor.pickHeight_ = height;
+    }
     static int Selected(const EditorEngine& editor) { return editor.selected_; }
     static void Apply(EditorEngine& editor) { editor.ApplyViewportPick(); }
 };
@@ -411,9 +418,9 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     UWorld& world=FEditorDeletionTestAccess::Prepare(editor);
     for (int i=0;i<2;++i) {
         auto* actor=new AActor(); auto* component=new UMeshComponent(); component->mesh=mesh.get();
-        actor->SetMesh(component); actor->SetActorLocation(i ? glm::vec3(1.4f,0,-2.f) : glm::vec3(0,0,0)); world.Spawn(actor);
+        actor->SetMesh(component); actor->SetActorLocation(i ? glm::vec3(1.4f,.9f,-2.f) : glm::vec3(0,0,0)); world.Spawn(actor);
     }
-    auto& camera=world.GetCamera(); camera.eye={0,0,5}; camera.SetOrientation(0,0); camera.SetFOV(60.f,float(width)/height);
+    auto& camera=world.GetCamera(); camera.eye={0,0,5}; camera.SetOrientation(0,-7.f); camera.SetFOV(60.f,float(width)/height);
     auto* threadVar=FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode");
     threadVar->Set(threaded ? "1" : "0");
     if (threaded) {
@@ -426,20 +433,21 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     SubmitRenderingCommand("PickingTestTarget", [&] { target=FRenderTarget::TextureViewport(device,width,height,device.ContextGeneration()); });
     FlushRenderingCommands(); assert(target.IsValid());
     FRenderFeatures features; features.shadows=false; FRenderQuality quality; FBackendSelection backend;
-    const int xs[]={0,12,32,46,52,64}, ys[]={0,9,24,39,48};
+    const int xs[]={0,12,32,46,52,64}, ys[]={2,10,17,27,38};
     FRHIReadbackStats before, after;
     SubmitRenderingCommand("PickingTestStats", [&] { before=device.ReadbackStats(); }); FlushRenderingCommands();
-    const auto frame=[&](const std::shared_ptr<FViewportPickRequest>& pick, bool flush) {
+    const auto frame=[&](const std::shared_ptr<FViewportPickRequest>& pick, bool flush, int shading = 2) {
         renderer.QueuePick(pick);
         SubmitRenderingCommand("PickingTestBegin", [vk,threaded] {
             assert(IsInRenderingThread() && (!threaded || !IsInGameThread()));
             if(vk) assert(vk->BeginFrame());
         });
-        assert(renderer.Render(world,camera,target,features,quality,backend));
+        assert(renderer.Render(world,camera,target,features,quality,backend,0,nullptr,shading));
         SubmitRenderingCommand("PickingTestPresent", [&,flush] { if(vk) vk->PresentRendered(); if(flush) device.FlushReadbacks(); });
         FlushRenderingCommands();
     };
-    bool sawBackground=false, sawFirst=false, sawSecond=false;
+    bool sawBackground=false, sawFirst=false, sawSecond=false, flipRejected=false;
+    int flipX = -1, flipY = -1; std::uintptr_t flipExpected = 0;
     std::cerr << "[PickingTest] begin grid " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     for(int y:ys) for(int x:xs) {
         auto pick=std::make_shared<FViewportPickRequest>();
@@ -450,29 +458,38 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         pick->worldId=world.RenderHistoryId;
         frame(pick,true);
         assert(pick->ready.load(std::memory_order_acquire) && pick->ok);
-        URay ray; ray.origin=camera.eye;
-        const float sx=camera.l+(camera.r-camera.l)*(x+.5f)/width;
-        const float sy=camera.b+(camera.t-camera.b)*(height-y-.5f)/height;
-        ray.direction=glm::normalize(-camera.d*camera.w+sx*camera.u+sy*camera.v);
-        float best=1e30f; std::uintptr_t expected=0;
-        for(auto* actor:world.GetScene().Actors) {
-            float t,u,v; int tri;
-            if(actor->mesh->intersect(ray,t,tri,u,v) && t<best) { best=t; expected=reinterpret_cast<std::uintptr_t>(actor); }
-        }
+        FEditorDeletionTestAccess::Pick(editor,camera,x,height-1-y,width,height);
+        const int index = FEditorDeletionTestAccess::Selected(editor);
+        const auto expected = index < 0 ? std::uintptr_t(0) : reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[index]);
+        FEditorDeletionTestAccess::Pick(editor,camera,x,y,width,height);
+        const int flippedIndex = FEditorDeletionTestAccess::Selected(editor);
+        const auto flipped = flippedIndex < 0 ? std::uintptr_t(0) : reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[flippedIndex]);
+        if (expected != flipped && flipX < 0) { flipX=x; flipY=y; flipExpected=expected; }
         sawBackground |= expected==0;
         sawFirst |= expected==reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[0]);
         sawSecond |= expected==reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[1]);
         if(pick->owner!=expected) { std::cerr << "pick mismatch " << x << "," << y << " gpu=" << pick->owner << " cpu=" << expected << '\n'; std::abort(); }
     }
+    assert(flipX >= 0);
+    auto injectedFlip = std::make_shared<FViewportPickRequest>();
+    injectedFlip->x = (flipX+.5f)/width;
+    injectedFlip->y = (height-1-flipY+.5f)/height;
+    injectedFlip->worldId = world.RenderHistoryId;
+    frame(injectedFlip,true);
+    flipRejected = injectedFlip->ready.load(std::memory_order_acquire) && injectedFlip->ok &&
+        injectedFlip->owner != flipExpected;
+    assert(flipRejected);
     std::cerr << "[PickingTest] grid done " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     if (threaded) {
         auto first=std::make_shared<FViewportPickRequest>();
         first->x=32.5f/width; first->y=24.5f/height; first->worldId=world.RenderHistoryId;
-        FEditorDeletionTestAccess::Select(editor,1); FEditorDeletionTestAccess::SetPending(editor,first);
+        FEditorDeletionTestAccess::Select(editor,1); FEditorDeletionTestAccess::SetPickLocation(editor,camera,32,height-1-24,width,height);
+        FEditorDeletionTestAccess::SetPending(editor,first);
         frame(first,false);
         assert(first->submitted.load(std::memory_order_acquire) && !first->ready.load(std::memory_order_acquire));
         auto second=std::make_shared<FViewportPickRequest>();
         second->x=.5f/width; second->y=.5f/height; second->worldId=world.RenderHistoryId;
+        FEditorDeletionTestAccess::SetPickLocation(editor,camera,0,height-1,width,height);
         FEditorDeletionTestAccess::SetPending(editor,second); renderer.QueuePick(second);
         SubmitRenderingCommand("PickingTestFirstCompletion", [&] {
             assert(IsInRenderingThread() && !IsInGameThread()); device.FlushReadbacks();
@@ -486,11 +503,72 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         assert(second->ready.load(std::memory_order_acquire) && second->ok && second->owner==0);
         FEditorDeletionTestAccess::Apply(editor);
         assert(FEditorDeletionTestAccess::Selected(editor)==-1);
+        auto late = std::make_shared<FViewportPickRequest>();
+        late->x=32.5f/width; late->y=24.5f/height; late->worldId=world.RenderHistoryId;
+        FEditorDeletionTestAccess::SetPickLocation(editor,camera,32,height-1-24,width,height);
+        FEditorDeletionTestAccess::SetPending(editor,late); frame(late,false);
+        FEditorDeletionTestAccess::Select(editor,1);
+        SubmitRenderingCommand("PickingTestLateCompletion", [&] { device.FlushReadbacks(); }); FlushRenderingCommands();
+        FEditorDeletionTestAccess::Apply(editor);
+        assert(FEditorDeletionTestAccess::Selected(editor)==1);
         std::cout << (vk ? "Vulkan" : "GL") << " in-flight click superseded: PASS\n";
     }
+    // The alpha pane is absent from opaque Identity, so the game-thread merge
+    // must choose it over both sky and an opaque wall.
+    auto* pane = new AActor(); auto* paneMesh = new UMeshComponent();
+    paneMesh->mesh = mesh.get(); paneMesh->hasMaterialOverride = true;
+    paneMesh->materialOverride.blendMode = EMaterialBlendMode::Translucent;
+    paneMesh->materialOverride.opacity = .5f; paneMesh->materialOverride.rayTracedGlass = false;
+    pane->SetMesh(paneMesh); pane->SetActorScale({.42f,.42f,.03f}); world.Spawn(pane);
+    auto pickPane = [&](glm::vec3 position, std::uintptr_t opaqueOwner) {
+        pane->SetActorLocation(position);
+        const auto offset = position - camera.eye;
+        const float depth = glm::dot(offset, -camera.w);
+        const float sx = camera.d * glm::dot(offset,camera.u) / depth;
+        const float sy = camera.d * glm::dot(offset,camera.v) / depth;
+        const int x = static_cast<int>((sx-camera.l)/(camera.r-camera.l)*width);
+        const int top = height-1-static_cast<int>((sy-camera.b)/(camera.t-camera.b)*height);
+        assert(x >= 0 && x < width && top >= 0 && top < height);
+        for (const int shading : {2,3}) {
+            auto pick=std::make_shared<FViewportPickRequest>();
+            pick->x=(x+.5f)/width; pick->y=(top+.5f)/height; pick->worldId=world.RenderHistoryId;
+            FEditorDeletionTestAccess::SetPickLocation(editor,camera,x,height-1-top,width,height);
+            FEditorDeletionTestAccess::SetPending(editor,pick);
+            frame(pick,true,shading); assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==opaqueOwner);
+            FEditorDeletionTestAccess::Apply(editor);
+            assert(FEditorDeletionTestAccess::Selected(editor)==2);
+        }
+        // Flat and Gouraud share the editor's CPU picking path.
+        for (int shading : {0,1}) {
+            (void)shading;
+            FEditorDeletionTestAccess::Pick(editor,camera,x,height-1-top,width,height);
+            assert(FEditorDeletionTestAccess::Selected(editor)==2);
+        }
+        return glm::ivec2(x,height-1-top);
+    };
+    pickPane(camera.eye-camera.w*3.f-camera.u*1.8f,0);
+    const auto wallPixel=pickPane(camera.eye+(glm::vec3(0)-camera.eye)*.6f,
+        reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[0]));
+    pane->SetActorLocation(camera.eye+(glm::vec3(0)-camera.eye)*1.3f);
+    auto behind = std::make_shared<FViewportPickRequest>();
+    behind->x=(wallPixel.x+.5f)/width; behind->y=(height-1-wallPixel.y+.5f)/height;
+    behind->worldId=world.RenderHistoryId;
+    FEditorDeletionTestAccess::SetPickLocation(editor,camera,wallPixel.x,wallPixel.y,width,height);
+    FEditorDeletionTestAccess::SetPending(editor,behind); frame(behind,true);
+    FEditorDeletionTestAccess::Apply(editor);
+    assert(FEditorDeletionTestAccess::Selected(editor)==0);
+    pane->SetActorLocation(camera.eye+(glm::vec3(0)-camera.eye)*.6f);
+    paneMesh->MaxDrawDistance = .1f;
+    FEditorDeletionTestAccess::Pick(editor,camera,wallPixel.x,wallPixel.y,width,height);
+    assert(FEditorDeletionTestAccess::Selected(editor)==0);
+    FEditorDeletionTestAccess::Select(editor,1);
+    FEditorDeletionTestAccess::Pick(editor,camera,0,height-1,width,height,true);
+    assert(FEditorDeletionTestAccess::Selected(editor)==1);
+    std::cout << "Alpha pane over sky and wall, distance and empty material drop PASS\n";
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
-    assert(sawBackground && sawFirst && sawSecond);
-    assert(after.regionRequests-before.regionRequests==(threaded ? 32u : 30u) && after.fullTextureRequests==before.fullTextureRequests);
+    assert(sawBackground && sawFirst && sawSecond && flipRejected);
+    std::cout << "Picking vertical-flip negative control PASS\n";
+    assert(after.regionRequests-before.regionRequests==(threaded ? 39u : 36u) && after.fullTextureRequests==before.fullTextureRequests);
     target.Release(); renderer.Shutdown();
     std::cerr << "[PickingTest] released " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     if (threaded) { StopRenderingThread(); threadVar->Set("0"); }

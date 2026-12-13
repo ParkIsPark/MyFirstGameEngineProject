@@ -6464,7 +6464,7 @@ public:
             const bool ray=renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto healthy=renderer.Stats();
             const bool compute=backend.selected==ERayBackendKind::OpenGLCompute;
-            check(ray && healthy.shadowDrawCalls==first.shadowDrawCalls &&
+            check(ray && healthy.shadowDrawCalls==first.shadowDrawCalls && healthy.shadowCulledDraws==0 &&
                 (compute ? healthy.rayDispatches>first.rayDispatches : healthy.rayDraws>first.rayDraws),
                 "healthy ray shadows skip point shadow draws");
 
@@ -6539,7 +6539,7 @@ public:
             const bool outsideLight = renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto outsideStats = renderer.Stats();
             check(outsideLight && outsideStats.shadowDrawCalls == beforeRadius.shadowDrawCalls &&
-                outsideStats.shadowCulledDraws == beforeRadius.shadowCulledDraws + 6 &&
+                outsideStats.shadowCulledDraws == 6 &&
                 outsideStats.hardwareDrawCalls == beforeRadius.hardwareDrawCalls + 1,
                 "point radius culls shadow caster on every face but retains object");
             pointComponent->AttenuationRadius = 0.f;
@@ -6548,9 +6548,21 @@ public:
             const bool noShadowFrame = renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
             const auto noShadow = renderer.Stats();
             check(noShadowFrame && noShadow.shadowDrawCalls == beforeNoShadow.shadowDrawCalls &&
-                noShadow.shadowCulledDraws == beforeNoShadow.shadowCulledDraws + 6 &&
+                noShadow.shadowCulledDraws == 6 &&
                 noShadow.hardwareDrawCalls == beforeNoShadow.hardwareDrawCalls + 1,
                 "disabled cast shadow removes six face submissions but keeps object");
+            component->bCastShadow = true; component->MaxDrawDistance = .1f;
+            auto* receiverActor = new AActor; auto* receiver = new UMeshComponent;
+            receiver->mesh = cube.get(); receiver->bCastShadow = false;
+            receiverActor->SetMesh(receiver); receiverActor->SetActorLocation({0,0,-5}); world.Spawn(receiverActor);
+            const auto beforeDistance = renderer.Stats();
+            const bool distanceFrame = renderer.Render(world,world.GetCamera(),target,features,quality,backend,ContextGeneration());
+            const auto distanceStats = renderer.Stats();
+            const auto rayScene = ExtractRenderScene(world, world.GetCamera());
+            check(distanceFrame && distanceStats.shadowDrawCalls == beforeDistance.shadowDrawCalls &&
+                distanceStats.shadowCulledDraws == 12 && distanceStats.hardwareDrawCalls == beforeDistance.hardwareDrawCalls + 1 &&
+                rayScene.meshes.size() == 2 && rayScene.visibleMeshIndices.size() == 1,
+                "distance culls point-shadow caster and preserves ray instance");
             renderer.Shutdown(); target.Release();
         }
         std::printf("=== render performance gates: %d passed, %d failed ===\n", passed, failed);
@@ -8844,6 +8856,12 @@ static int RunRaySceneCapture(int argc, char** argv) {
                         if (int(withoutOffscreenShadow[i]) - int(offscreenShadow[i]) > 8) ++offscreenShadowPixels;
                     std::printf("[Sun offscreen caster] shadowed=%d\n", offscreenShadowPixels);
                     if (offscreenShadowPixels < 20) throw std::runtime_error("offscreen caster failed to shadow receiver");
+                    offscreenCaster.castShadow = true;
+                    offscreenCaster.maxDrawDistance = .1f;
+                    render();
+                    if (read() != withoutOffscreenShadow || frame.scene.meshes.size() != 2)
+                        throw std::runtime_error("distance-culled sun caster left a shadow");
+                    std::printf("[Sun distance culling] shadow removed, ray instance retained\n");
 
                     // The sun faces away from the primary surface. Only a hit
                     // on the large receiver behind the eye can return red.
