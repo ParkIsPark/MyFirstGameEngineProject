@@ -202,6 +202,7 @@ void EditorEngine::ClearHistory()
 
 void EditorEngine::PushUndo()
 {
+    if (landscapeDragUndo_) EndLandscapeDrag(false);
     FinalizeShapePreview();
     if (!editorWorld_) return;
     undoRevisions_.push_back(revision_);
@@ -1440,6 +1441,41 @@ bool EditorEngine::ProjectLandscapePoint(const ULandscapeComponent& landscape, c
     screen=origin+glm::vec2((ndc.x*.5f+.5f)*size.x,(.5f-ndc.y*.5f)*size.y);
     return true;
 }
+int EditorEngine::PickLandscapeControlPoint(const ULandscapeComponent& landscape, const ACamera& camera,
+                                             glm::vec2 origin, glm::vec2 size, glm::vec2 mouse)
+{
+    int result=-1; float best=9.f*9.f+1.e-3f;
+    for(int point=0;point<landscape.NumX*landscape.NumZ;++point) {
+        glm::vec2 screen; if(!ProjectLandscapePoint(landscape,camera,point,origin,size,screen)) continue;
+        const glm::vec2 delta=mouse-screen; const float distance2=glm::dot(delta,delta);
+        if(distance2>best) continue;
+        const int x=point%landscape.NumX,z=point/landscape.NumX;
+        const glm::vec3 local(x*landscape.Spacing,landscape.Heights[point]*landscape.HeightScale,z*landscape.Spacing);
+        const glm::vec3 world(landscape.GetWorldMatrix()*glm::vec4(local,1));
+        const glm::vec3 deltaWorld=world-camera.eye; const float length=glm::length(deltaWorld);
+        if(length<=1.e-5f) continue;
+        float t,u,v; int tri; const URay ray(camera.eye,deltaWorld/length);
+        const float bias=std::max(.01f,length*.001f);
+        if(landscape.intersect(ray,t,tri,u,v) && t<length-bias) continue;
+        best=distance2; result=point;
+    }
+    return result;
+}
+bool EditorEngine::HandleLandscapeViewportInput(ULandscapeComponent* landscape, const ACamera& camera,
+        glm::vec2 origin, glm::vec2 size, glm::vec2 mouse, bool clicked, bool down, bool escape,
+        bool blocked, bool gizmoBusy)
+{
+    if(landscapeDrag_) {
+        if(escape) EndLandscapeDrag(true);
+        else if(down) UpdateLandscapeDrag(mouse.y);
+        else EndLandscapeDrag(false);
+        return true;
+    }
+    if(!landscape || blocked || !clicked) return false;
+    const int point=PickLandscapeControlPoint(*landscape,camera,origin,size,mouse);
+    if(LandscapePickPriority(gizmoBusy,point)!=1) return false;
+    return BeginLandscapeDrag(landscape,point,mouse.y,camera,int(size.y));
+}
 bool EditorEngine::BeginLandscapeDrag(ULandscapeComponent* landscape, int point, float mouseY, const ACamera& camera, int height)
 {
     if(!landscape || point<0 || point>=landscape->NumX*landscape->NumZ || height<=0) return false;
@@ -1465,7 +1501,7 @@ void EditorEngine::UpdateLandscapeDrag(float mouseY)
             landscapeDragEvictedUndo_=undoStack_.front(); undoStack_.erase(undoStack_.begin());
             landscapeDragEvictedRevision_=undoRevisions_.front(); undoRevisions_.erase(undoRevisions_.begin());
         }
-        PushUndo(); landscapeDragUndo_=true;
+        PushUndo(); landscapeDragUndo_=true; landscapeDragUndoEntry_=undoStack_.back();
     }
     landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,height);
 }
@@ -1474,8 +1510,13 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
     if(!landscapeDrag_) return;
     if(cancel && landscapeDragUndo_) {
         landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,landscapeDragStartHeight_);
-        if(!undoStack_.empty() && !undoRevisions_.empty()) {
-            delete undoStack_.back(); undoStack_.pop_back(); revision_=undoRevisions_.back(); undoRevisions_.pop_back();
+        auto entry=std::find(undoStack_.begin(),undoStack_.end(),landscapeDragUndoEntry_);
+        if(entry!=undoStack_.end()) {
+            const auto index=static_cast<size_t>(entry-undoStack_.begin());
+            // A different action commits the drag before its own snapshot, so
+            // cancellation can only restore the revision for our own top entry.
+            if(index+1==undoStack_.size()) revision_=undoRevisions_[index];
+            delete *entry; undoStack_.erase(entry); undoRevisions_.erase(undoRevisions_.begin()+index);
         }
         for(auto* world : redoStack_) delete world;
         redoStack_.clear(); redoRevisions_.clear();
@@ -1490,7 +1531,7 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
         for(auto* world : landscapeDragRedo_) delete world;
         landscapeDragRedo_.clear(); landscapeDragRedoRevisions_.clear();
     }
-    landscapeDrag_=nullptr; landscapeDragUndo_=false;
+    landscapeDrag_=nullptr; landscapeDragUndo_=false; landscapeDragUndoEntry_=nullptr;
 }
 bool EditorEngine::BakeLandscape(ULandscapeComponent& landscape, std::string& savedPath)
 {
@@ -1671,6 +1712,12 @@ void EditorEngine::DrawViewport()
         // rendered image in screen space. Edits decompose back into actor TRS.
         bool gizmoBusy = false;
         auto& actors = world.GetScene().Actors;
+        ULandscapeComponent* selectedLandscape=nullptr;
+        if(!playing_ && selected_>=0 && selected_<int(actors.size()) && !FEditorOutliner::IsActorHidden(actors[selected_]))
+            selectedLandscape=dynamic_cast<ULandscapeComponent*>(actors[selected_]->mesh);
+        const bool pointClick=!overlayBlocked && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        const int pointUnderMouse=pointClick && selectedLandscape ? PickLandscapeControlPoint(*selectedLandscape,cam,
+            {imageMin.x,imageMin.y},{float(w),float(h)},{mouse.x,mouse.y}) : -1;
         if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size() && !FEditorOutliner::IsActorHidden(actors[selected_]))
         {
             ImGuizmo::SetOrthographic(false);
@@ -1694,7 +1741,7 @@ void EditorEngine::DrawViewport()
             const float translation[3] = { .5f, .5f, .5f };
             const float rotation[3] = { 15.f, 15.f, 15.f };
             const float* snap = gizmoOp_ == 0 && translationSnap_ ? translation : gizmoOp_ == 1 && rotationSnap_ ? rotation : nullptr;
-            ImGuizmo::Enable(!landscapeDrag_ && (!overlayBlocked || (!popupOpen && ImGuizmo::IsUsing())));
+            ImGuizmo::Enable(!landscapeDrag_ && pointUnderMouse<0 && (!overlayBlocked || (!popupOpen && ImGuizmo::IsUsing())));
             const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
                                                       op, mode, glm::value_ptr(model), nullptr, snap);
             ImGuizmo::Enable(true);
@@ -1720,33 +1767,20 @@ void EditorEngine::DrawViewport()
             gizmoBusy = ImGuizmo::IsOver() || ImGuizmo::IsUsing();
         }
 
-        // Control points are picked after the gizmo and before the actor surface.
-        int controlPoint=-1; float bestDistance=9.f*9.f;
-        ULandscapeComponent* selectedLandscape=nullptr;
-        if(!playing_ && selected_>=0 && selected_<int(actors.size()) && !FEditorOutliner::IsActorHidden(actors[selected_]))
-            selectedLandscape=dynamic_cast<ULandscapeComponent*>(actors[selected_]->mesh);
+        // Markers have priority over the gizmo at their screen-space radius.
         if(selectedLandscape) {
             draw->PushClipRect(imageMin,ImVec2(imageMin.x+w,imageMin.y+h),true);
             for(int point=0;point<selectedLandscape->NumX*selectedLandscape->NumZ;++point) {
                 glm::vec2 screen; if(!ProjectLandscapePoint(*selectedLandscape,cam,point,{imageMin.x,imageMin.y},{float(w),float(h)},screen)) continue;
-                const float dx=mouse.x-screen.x,dy=mouse.y-screen.y,dist=dx*dx+dy*dy;
-                if(dist<bestDistance) { bestDistance=dist; controlPoint=point; }
                 bool chosen=point==selectedLandscape->SelectedZ*selectedLandscape->NumX+selectedLandscape->SelectedX;
                 draw->AddCircleFilled(ImVec2(screen.x,screen.y),chosen?5.f:3.5f,chosen?IM_COL32(255,176,32,255):IM_COL32(225,235,245,230));
                 draw->AddCircle(ImVec2(screen.x,screen.y),chosen?5.f:3.5f,IM_COL32(25,30,35,255));
             }
             draw->PopClipRect();
         }
-        bool controlConsumed=false;
-        if(landscapeDrag_) {
-            controlConsumed=true;
-            if(ImGui::IsKeyPressed(ImGuiKey_Escape,false)) EndLandscapeDrag(true);
-            else if(ImGui::IsMouseDown(ImGuiMouseButton_Left)) UpdateLandscapeDrag(mouse.y);
-            else EndLandscapeDrag(false);
-        } else if(!overlayBlocked && imageHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                  LandscapePickPriority(gizmoBusy,controlPoint)==1) {
-            controlConsumed=BeginLandscapeDrag(selectedLandscape,controlPoint,mouse.y,cam,h);
-        }
+        const bool controlConsumed=HandleLandscapeViewportInput(selectedLandscape,cam,{imageMin.x,imageMin.y},
+            {float(w),float(h)},{mouse.x,mouse.y},pointClick,ImGui::IsMouseDown(ImGuiMouseButton_Left),
+            ImGui::IsKeyPressed(ImGuiKey_Escape,false),overlayBlocked,gizmoBusy);
 
         // Green collision wireframes over the viewport (box edges + sphere rings).
         if (showViewportColliders_ || !playing_) DrawColliders(cam, imageMin.x, imageMin.y, w, h);

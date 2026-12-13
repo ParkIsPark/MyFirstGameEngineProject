@@ -61,16 +61,27 @@ struct FEditorDeletionTestAccess {
    return true;
  }
  static bool Interaction() {
-   if(EditorEngine::LandscapePickPriority(true,3)!=0 || EditorEngine::LandscapePickPriority(false,3)!=1 || EditorEngine::LandscapePickPriority(false,-1)!=2) return false;
+   if(EditorEngine::LandscapePickPriority(true,3)!=1 || EditorEngine::LandscapePickPriority(true,-1)!=0 || EditorEngine::LandscapePickPriority(false,-1)!=2) return false;
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Terrain"; auto* landscape=new ULandscapeComponent; actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0;
    ACamera camera; camera.eye={3.5f,7.f,9.f}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
    glm::vec2 point; if(!EditorEngine::ProjectLandscapePoint(*landscape,camera,27,{10,20},{800,600},point) || point.x<10 || point.x>810 || point.y<20 || point.y>620) return false;
+   glm::vec2 corner; if(!EditorEngine::ProjectLandscapePoint(*landscape,camera,0,{10,20},{800,600},corner)) return false;
+   if(EditorEngine::PickLandscapeControlPoint(*landscape,camera,{10,20},{800,600},corner+glm::vec2(9,0))!=0 ||
+      EditorEngine::PickLandscapeControlPoint(*landscape,camera,{10,20},{800,600},corner+glm::vec2(9.1f,0))==0) return false;
+   if(!editor.HandleLandscapeViewportInput(landscape,camera,{10,20},{800,600},corner,true,true,false,false,true)) return false;
+   editor.HandleLandscapeViewportInput(landscape,camera,{10,20},{800,600},corner+glm::vec2(0,-10),false,true,false,false,true);
+   if(landscape->Heights[0]<=0) return false;
+   editor.HandleLandscapeViewportInput(landscape,camera,{10,20},{800,600},corner,false,false,true,false,true);
+   if(landscape->Heights[0]!=0 || !editor.undoStack_.empty()) return false;
+   landscape->SetHeight(3,3,-2); glm::vec2 hidden;
+   if(!EditorEngine::ProjectLandscapePoint(*landscape,camera,27,{10,20},{800,600},hidden) ||
+      EditorEngine::PickLandscapeControlPoint(*landscape,camera,{10,20},{800,600},hidden)==27) return false;
+   landscape->SetHeight(3,3,0);
    auto pending=std::make_shared<FViewportPickRequest>(); editor.viewportPick_=pending;
    if(!editor.BeginLandscapeDrag(landscape,27,300,camera,600) || editor.viewportPick_) return false;
    editor.UpdateLandscapeDrag(290); const float moved=landscape->Heights[27];
-   const float distance=glm::length(glm::vec3(3,0,3)-camera.eye);
-   const float expected=20.f*distance*std::tan(glm::radians(camera.fov)*.5f)/600.f;
-   if(std::abs(moved-expected)>1.e-5f || editor.undoStack_.size()!=1) return false;
+   // Independently precomputed from the camera and 10-pixel motion.
+   if(std::abs(moved-0.17769095f)>1.e-5f || editor.undoStack_.size()!=1) return false;
    editor.UpdateLandscapeDrag(280); if(editor.undoStack_.size()!=1 || landscape->Heights[27]<=moved) return false;
    editor.EndLandscapeDrag(true); if(landscape->Heights[27]!=0 || !editor.undoStack_.empty()) return false;
    landscape->HeightScale=-1; landscape->Rebuild(); editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(290);
@@ -85,6 +96,18 @@ struct FEditorDeletionTestAccess {
    std::unique_ptr<UMesh> baked(UMesh::LoadBinary(path.c_str())); bool ok=baked && baked->vertices.size()==r->mesh->vertices.size() && baked->indices==r->mesh->indices;
    if(ok) for(size_t i=0;i<baked->vertices.size();++i) if(baked->vertices[i].position!=r->mesh->vertices[i].position || baked->vertices[i].normal!=r->mesh->vertices[i].normal || baked->vertices[i].uv!=r->mesh->vertices[i].uv) {ok=false;break;}
    std::error_code ec; fs::remove(path,ec); fs::remove(dir,ec); return ok;
+ }
+ static bool OtherActionDuringDrag() {
+   EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Landscape"; auto* landscape=new ULandscapeComponent;
+   actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0; editor.CopySelected();
+   ACamera camera; camera.eye={3.5f,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(290); const float h=landscape->Heights[27];
+   editor.PasteClipboard(); editor.EndLandscapeDrag(true);
+   if(editor.editorWorld_->GetScene().Actors.size()!=2 || editor.undoStack_.size()!=2 || editor.revision_==editor.savedRevision_) return false;
+   editor.Undo(); auto* after=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
+   if(editor.editorWorld_->GetScene().Actors.size()!=1 || !after || after->Heights[27]!=h || editor.revision_==editor.savedRevision_) return false;
+   editor.Undo(); after=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
+   return after && after->Heights[27]==0 && editor.revision_==editor.savedRevision_;
  }
  static bool Clipboard() {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; auto* landscape=new ULandscapeComponent;
@@ -144,6 +167,7 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
+ check(FEditorDeletionTestAccess::OtherActionDuringDrag(),"paste commits drag and preserves undo revisions");
  check(FEditorDeletionTestAccess::Interaction(),"point picking, drag, cancel, undo, redo and bake");
  check(FEditorDeletionTestAccess::Clipboard(),"clipboard stores no mesh and pastes original heights");
  check(FEditorDeletionTestAccess::LandscapeHistory(),"64 landscape edits and complete undo redo");
@@ -163,3 +187,4 @@ int main() {
    std::printf("partial drag vertices=%zu cow_ms=%lld next_ms=%lld\n",large.LastUpdatedVertexCount(),(long long)partialMs,(long long)nextMs); }
  std::printf("LandscapeTest failures=%d\n",failures); return failures?1:0;
 }
+

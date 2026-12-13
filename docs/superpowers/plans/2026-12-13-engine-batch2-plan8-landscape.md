@@ -77,7 +77,7 @@ Review bundles are A = L1 and B = L2. Formal review is done by Claude opus. The 
 ### Task L2: Viewport control-point drag and Bake to Mesh
 
 - [ ] Draw control points as screen-space markers when a landscape actor is selected. The selected point is highlighted.
-- [ ] Picking order: gizmo > control point (screen-space radius test on the CPU) > the normal T3 GPU or CPU actor pick.
+- [ ] Picking order: a visible control point within its 9-pixel radius takes priority over gizmo axes; outside every marker radius, gizmo > the normal T3 GPU or CPU actor pick.
 - [ ] Vertical drag:
   - mouse Y maps to a world height change, scaled by the distance from the camera to the point;
   - the mesh rebuilds live;

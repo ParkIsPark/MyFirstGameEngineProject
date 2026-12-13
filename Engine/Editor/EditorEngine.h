@@ -131,7 +131,12 @@ private:
     void ApplyViewportPick();
     static bool ProjectLandscapePoint(const ULandscapeComponent& landscape, const ACamera& camera,
                                       int point, glm::vec2 origin, glm::vec2 size, glm::vec2& screen);
-    static int LandscapePickPriority(bool gizmoBusy, int point) { return gizmoBusy ? 0 : (point >= 0 ? 1 : 2); }
+    static int PickLandscapeControlPoint(const ULandscapeComponent& landscape, const ACamera& camera,
+                                         glm::vec2 origin, glm::vec2 size, glm::vec2 mouse);
+    static int LandscapePickPriority(bool gizmoBusy, int point) { return point >= 0 ? 1 : (gizmoBusy ? 0 : 2); }
+    bool HandleLandscapeViewportInput(ULandscapeComponent* landscape, const ACamera& camera,
+                                      glm::vec2 origin, glm::vec2 size, glm::vec2 mouse,
+                                      bool clicked, bool down, bool escape, bool blocked, bool gizmoBusy);
     bool BeginLandscapeDrag(ULandscapeComponent* landscape, int point, float mouseY, const ACamera& camera, int height);
     void UpdateLandscapeDrag(float mouseY);
     void EndLandscapeDrag(bool cancel);
@@ -200,6 +205,7 @@ private:
     int landscapeDragX_ = 0, landscapeDragZ_ = 0;
     float landscapeDragStartY_ = 0.f, landscapeDragStartHeight_ = 0.f, landscapeDragUnitsPerPixel_ = 0.f;
     bool landscapeDragUndo_ = false;
+    UWorld* landscapeDragUndoEntry_ = nullptr;
     UWorld* landscapeDragEvictedUndo_ = nullptr;
     unsigned long long landscapeDragEvictedRevision_ = 0;
     std::vector<UWorld*> landscapeDragRedo_;
