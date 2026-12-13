@@ -8823,6 +8823,28 @@ static int RunRaySceneCapture(int argc, char** argv) {
                     render();
                     if (read() == mixed) throw std::runtime_error("point mask suppressed sun mask");
 
+                    // A caster outside the camera frustum must still darken the visible receiver.
+                    frame.scene = scene;
+                    frame.scene.meshes.resize(2);
+                    frame.scene.visibleMeshIndices = {0};
+                    auto& offscreenCaster = frame.scene.meshes[1];
+                    offscreenCaster.modelTransform = glm::translate(offscreenCaster.modelTransform,
+                        -frame.scene.directionalLights.front().direction * 8.f);
+                    offscreenCaster.rasterVisible = IsRenderMeshVisible(frame.scene.camera, offscreenCaster);
+                    if (offscreenCaster.rasterVisible) throw std::runtime_error("offscreen sun caster remained in camera frustum");
+                    frame.features.rayTracing = false;
+                    frame.features.shadows = true;
+                    render();
+                    const auto offscreenShadow = read();
+                    offscreenCaster.castShadow = false;
+                    render();
+                    const auto withoutOffscreenShadow = read();
+                    int offscreenShadowPixels = 0;
+                    for (size_t i = 0; i < offscreenShadow.size(); i += 4)
+                        if (int(withoutOffscreenShadow[i]) - int(offscreenShadow[i]) > 8) ++offscreenShadowPixels;
+                    std::printf("[Sun offscreen caster] shadowed=%d\n", offscreenShadowPixels);
+                    if (offscreenShadowPixels < 20) throw std::runtime_error("offscreen caster failed to shadow receiver");
+
                     // The sun faces away from the primary surface. Only a hit
                     // on the large receiver behind the eye can return red.
                     scene.meshes.clear();
