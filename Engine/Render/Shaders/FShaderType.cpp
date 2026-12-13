@@ -31,6 +31,8 @@ void EnsureBuiltinShaderTypes() {
     (void)filtersRegistered;
     static const bool bloomRegistered = (RegisterLazyGlobalShader(&FPostProcessBloomShader::StaticType()), true);
     (void)bloomRegistered;
+    static const bool fxaaRegistered = (RegisterLazyGlobalShader(&FPostProcessFXAAShader::StaticType()), true);
+    (void)fxaaRegistered;
 }
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}}; return v; }
 static std::vector<ERHIPixelFormat> GBufferFormats()
@@ -108,6 +110,21 @@ std::vector<FShaderParameterField> FPostProcessBloomShader::Fields() {
     };
 }
 IMPLEMENT_GLOBAL_SHADER(FPostProcessBloomShader, HybridPresentationShaders, Graphics)
+
+FRHIGraphicsPipelineDesc FPostProcessFXAAShader::Description() {
+    auto d = FPresentShader::Description();
+    d.shaderName = "PostProcessFXAA";
+    d.fragmentSource = HybridPresentationShaders::FXAAFragment;
+    return d;
+}
+std::vector<FShaderParameterField> FPostProcessFXAAShader::Fields() {
+    using P = FParameters;
+    return {
+        {"uHDRInput", offsetof(P,uHDRInput), EShaderParameterType::Texture},
+        {"uEncodeOutput", offsetof(P,uEncodeOutput), EShaderParameterType::Int}
+    };
+}
+IMPLEMENT_GLOBAL_SHADER(FPostProcessFXAAShader, HybridPresentationShaders, Graphics)
 
 FRHIGraphicsPipelineDesc FPostProcessFilterShader::Description() {
     auto d = FPresentShader::Description();

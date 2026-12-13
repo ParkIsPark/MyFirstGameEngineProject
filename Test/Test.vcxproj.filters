@@ -379,6 +379,7 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\EditorGrid.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Tonemap.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessFilter.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessFXAA.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessEyeAdaptation.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessHistogram.comp.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\PostProcessBloom.frag.glsl" />

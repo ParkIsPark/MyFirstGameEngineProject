@@ -19,7 +19,7 @@ struct FPostProcessDraw {
     struct FRun { size_t begin = 0, end = 0; };
     FRun before, after;
     unsigned kernel = 0;
-    bool applyExposure = false;
+    bool applyExposure = false, fxaa = false;
     float weight = 1.0f, radius = 0.0f;
     FRHITexture* eyeAdaptation = nullptr;
     FRHITexture* bloom = nullptr;

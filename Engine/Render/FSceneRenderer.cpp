@@ -433,7 +433,7 @@ private:
         parameters.accesses.push_back({input, ERDGAccess::Read});
         const auto eye = draw.applyExposure ? frame.exposure : FRDGTextureHandle{};
         if (eye.IsValid()) parameters.accesses.push_back({eye, ERDGAccess::Read});
-        const auto bloom = !draw.kernel && !copy ? frame.bloom : FRDGTextureHandle{};
+        const auto bloom = !draw.kernel && !draw.fxaa && !copy ? frame.bloom : FRDGTextureHandle{};
         if (bloom.IsValid()) parameters.accesses.push_back({bloom, ERDGAccess::Read});
         if (original.IsValid()) parameters.accesses.push_back({original, ERDGAccess::Read});
         parameters.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::DontCare, ERHIStoreOp::Store});
@@ -638,7 +638,12 @@ private:
             needsExposure = false;
             const int width = before ? request.internalWidth : request.target.Width();
             const int height = before ? request.internalHeight : request.target.Height();
-            if (draw.kernel == FPostProcessFilterShader::Gaussian)
+            if (!draw.kernel && !request.quality.depthView && request.scene.postProcessSettings.bFXAA) {
+                input = AddPostPass(graph, frame, names[0], input, {}, width, height, draw);
+                FPostProcessDraw fxaa;
+                fxaa.fxaa = true;
+                input = AddPostPass(graph, frame, "PostProcess.FXAA", input, destination, width, height, fxaa);
+            } else if (draw.kernel == FPostProcessFilterShader::Gaussian)
                 input = AddGaussianBlurPasses(graph, frame, input, width, height, draw.radius,
                     "PostProcess.Filter.GaussianBlur.H", "PostProcess.Filter.GaussianBlur.V", draw, destination);
             else

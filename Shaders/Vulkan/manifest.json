@@ -155,6 +155,11 @@
       "permutations": [{ "id": 0, "defines": [] }]
     },
     {
+      "name": "PostProcessFXAA",
+      "stageSources": { "vert": "Present" },
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "PostProcessFilter",
       "stageSources": { "vert": "Present" },
       "permutations": [

@@ -116,8 +116,10 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         FRHIGraphicsPipeline* pipeline = &shader.Pipeline();
         // GL programs are format-independent. Vulkan PSOs include the attachment format.
         if (target && target->Desc().format != ERHIPixelFormat::RGBA8 && dynamic_cast<FVulkanDevice*>(device_)) {
-            // Slot zero is Present. The remaining slots are filter permutations.
-            const auto key = std::make_pair(target->Desc().format, &type == &FPresentShader::StaticType() ? 0u : id + 1);
+            // Reserve slots 0 and 1 for Present and FXAA.
+            const unsigned slot = &type == &FPresentShader::StaticType() ? 0u :
+                                  &type == &FPostProcessFXAAShader::StaticType() ? 1u : id + 2;
+            const auto key = std::make_pair(target->Desc().format, slot);
             auto& cached = formatPipelines_[key];
             if (!cached) {
                 auto desc = type.description();
@@ -136,7 +138,11 @@ bool UHybridPresentationPass::Present(FRHITexture& hdrInput, FRenderTarget& outp
         commands->EndRenderPass();
         return true;
     };
-    if (!filter || (!filter->eyeAdaptation && !filter->bloom && !filter->kernel && !filter->before.end && !filter->after.end)) {
+    if (filter && filter->fxaa) {
+        TShaderRef<FPostProcessFXAAShader> fxaa(*map, 0, diagnostic);
+        FPostProcessFXAAShader::FParameters p{&hdrInput, encodeOutput ? 1 : 0};
+        if (!fxaa || !draw(fxaa, &p, FPostProcessFXAAShader::StaticType(), 0)) return false;
+    } else if (!filter || (!filter->eyeAdaptation && !filter->bloom && !filter->kernel && !filter->before.end && !filter->after.end)) {
         if (!draw(shader,&params,FPresentShader::StaticType(),0)) return false;
     } else {
         using S = FPostProcessFilterShader;

@@ -1015,6 +1015,12 @@ void EditorEngine::DrawRenderSettings()
             slider("Bloom Intensity", pp.BloomIntensity, pp.bOverride_BloomIntensity, 0.f, 8.f);
             slider("Bloom Threshold", pp.BloomThreshold, pp.bOverride_BloomThreshold, -1.f, 16.f);
             slider("Bloom Size", pp.BloomSize, pp.bOverride_BloomSize, 0.f, 10.f);
+            bool fxaa = pp.bFXAA;
+            if (ImGui::Checkbox("FXAA", &fxaa) && !playing_) {
+                PushUndo();
+                pp.bFXAA = fxaa;
+                pp.bOverride_bFXAA = true;
+            }
             ImGui::EndDisabled();
         }
         if (editorWorld_ && ImGui::CollapsingHeader("World Filters")) {

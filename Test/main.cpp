@@ -8635,6 +8635,34 @@ static void Effects(FVulkanSmokeApp& app, const std::filesystem::path& folder) {
                 checkExposure("fallback-1", dark, 0.f);
                 checkExposure("fallback-2", brightScene, 0.f);
             }
+            pp = {};
+            const auto diagonal = [](int x, int y) {
+                return glm::vec3(3*x >= 5*y - 2 ? .55f : .035f);
+            };
+            const auto edge = render("fxaa-off", 97, 59, diagonal);
+            pp.bFXAA = true;
+            const auto aa = render("fxaa-on", 97, 59, diagonal);
+            const auto energy = [&](const auto& image) {
+                int sum = 0;
+                for (int y = 1; y < 59; ++y) for (int x = 1; x < 97; ++x) {
+                    const int i = 4*(y*97+x);
+                    const int dx = image[i] - image[i-4], dy = image[i] - image[i-4*97];
+                    sum += dx*dx + dy*dy;
+                    if (std::abs(3*x - 5*y + 2) > 40 && image[i] != edge[i])
+                        throw std::runtime_error("FXAA changed a flat region");
+                }
+                return sum;
+            };
+            const int initial = energy(edge), filtered = energy(aa);
+            std::cerr << "FXAA gradient energy " << initial << " -> " << filtered << '\n';
+            if (filtered >= initial) throw std::runtime_error("FXAA did not soften diagonal");
+            if (render("fxaa-copy", 97, 59, diagonal, true) != aa) throw std::runtime_error("FXAA display conversion");
+            pp.Filters = {{Type::GaussianBlur,Loc::AfterTonemap,1.f,1.f}};
+            if (render("fxaa-neighbour", 97, 59, diagonal) != aa) throw std::runtime_error("FXAA handoff to near-identity blur");
+            pp.BloomIntensity = 1.f;
+            pp.ExposureMethod = EExposureMethod::AutoHistogram;
+            render("combined-tiny", 1, 1, diagonal);
+            render("combined-odd", 37, 23, diagonal);
             renderer.Shutdown();
         } catch (const std::exception& e) { error = e.what(); }
     });
