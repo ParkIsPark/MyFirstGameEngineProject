@@ -97,7 +97,7 @@ FRHIGraphicsPipelineDesc FPostProcessBloomShader::Description() {
     auto d = FPresentShader::Description();
     d.shaderName = "PostProcessBloom";
     d.fragmentSource = HybridPresentationShaders::BloomFragment;
-    d.colorFormats = {ERHIPixelFormat::RGBA32F};
+    d.colorFormats = {ERHIPixelFormat::RGBA16F};
     return d;
 }
 std::vector<FShaderParameterField> FPostProcessBloomShader::Fields() {

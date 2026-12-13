@@ -116,6 +116,10 @@ public:
         auto* device=CurrentDevice();
         if (!device || !device->IsContextActive()) throw std::runtime_error(diagnostic.empty() ? "Renderer device unavailable" : diagnostic);
         if (!externalDevice_) rayBackendFactory_.BindGL();
+        // FP32 preserves exact copy/filter round trips where supported.
+        const auto* vk = dynamic_cast<FVulkanDevice*>(device);
+        postFormat_ = vk && !vk->SupportsLinearFiltering(ERHIPixelFormat::RGBA32F)
+            ? ERHIPixelFormat::RGBA16F : ERHIPixelFormat::RGBA32F;
         meshCache_.SetDevice(device);
         if (!rasterizer_.Init(*device,generation,&diagnostic) || !lighting_.Init(generation,*device,&diagnostic) ||
             !presentation_.Init(generation,*device,&diagnostic)) {
@@ -425,7 +429,7 @@ private:
         if (!last) {
             FRHITextureDesc desc;
             desc.width = width; desc.height = height;
-            desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
+            desc.format = postFormat_; desc.renderTarget = true;
             desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
             output = graph.CreateTexture(desc, "PostProcess.Linear");
         }
@@ -543,7 +547,7 @@ private:
                                    float z = 0, float w = 0, FRDGTextureHandle secondary = {}) {
         FRHITextureDesc desc;
         desc.width = width; desc.height = height;
-        desc.format = ERHIPixelFormat::RGBA32F; desc.renderTarget = true;
+        desc.format = ERHIPixelFormat::RGBA16F; desc.renderTarget = true;
         desc.minFilter = desc.magFilter = ERHITextureFilter::Linear;
         const auto output = graph.CreateTexture(desc, name);
         FRDGPassParameters pass;
@@ -892,6 +896,7 @@ private:
     std::uint64_t& framebufferAllocations_;
     std::uint64_t& framebufferReleases_;
     FRDGResourcePool& pool_;
+    ERHIPixelFormat postFormat_ = ERHIPixelFormat::RGBA32F;
     std::string lastGraphDump_;
     std::uint64_t editorGridFailureGeneration_ = 0;
     UGPUMeshCache& meshCache_;

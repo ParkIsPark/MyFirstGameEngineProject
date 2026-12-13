@@ -30,6 +30,7 @@ public:
     std::uint64_t GetUITextureHandle(FRHITexture&) override;
     FRHIUIUV UITextureUV() const override;
     FVulkanNativeInfo NativeInfo() const;
+    bool SupportsLinearFiltering(ERHIPixelFormat format) const;
     VkCommandBuffer CurrentFrameCommandBuffer() const;
     void InvalidateCachedCommandState();
     std::uint64_t CurrentFrameRetireSerial() const;

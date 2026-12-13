@@ -410,6 +410,11 @@ glm::mat4 FVulkanDevice::ClipSpaceCorrection() const {
     correction[2][2] = 0.5f; correction[3][2] = -0.5f; correction[3][3] = -1.0f;
     return correction;
 }
+bool FVulkanDevice::SupportsLinearFiltering(ERHIPixelFormat format) const {
+    VkFormatProperties properties{};
+    vkGetPhysicalDeviceFormatProperties(state_->physical, VulkanTextureFormat(format), &properties);
+    return (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0;
+}
 std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc& desc) {
     auto& s = *state_;
     if (!s.device || desc.width <= 0 || desc.height <= 0 || (desc.cube && (desc.width != desc.height || desc.arrayLayers))) return nullptr;
