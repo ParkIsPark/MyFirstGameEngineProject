@@ -1058,6 +1058,9 @@ void EditorEngine::DrawRenderSettings()
             slider("Bloom Intensity", pp.BloomIntensity, pp.bOverride_BloomIntensity, 0.f, 8.f);
             slider("Bloom Threshold", pp.BloomThreshold, pp.bOverride_BloomThreshold, -1.f, 16.f);
             slider("Bloom Size", pp.BloomSize, pp.bOverride_BloomSize, 0.f, 10.f);
+            slider("Contrast", pp.Contrast, pp.bOverride_Contrast, 0.f, 4.f);
+            slider("Saturation", pp.Saturation, pp.bOverride_Saturation, 0.f, 4.f);
+            slider("Vignette Intensity", pp.VignetteIntensity, pp.bOverride_VignetteIntensity, 0.f, 1.f);
             bool fxaa = pp.bFXAA;
             if (ImGui::Checkbox("FXAA", &fxaa) && !playing_) {
                 PushUndo();
