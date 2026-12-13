@@ -102,12 +102,20 @@ struct FEditorDeletionTestAccess {
    actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0; editor.CopySelected();
    ACamera camera; camera.eye={3.5f,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
    editor.BeginLandscapeDrag(landscape,27,300,camera,600); editor.UpdateLandscapeDrag(290); const float h=landscape->Heights[27];
-   editor.PasteClipboard(); editor.EndLandscapeDrag(true);
-   if(editor.editorWorld_->GetScene().Actors.size()!=2 || editor.undoStack_.size()!=2 || editor.revision_==editor.savedRevision_) return false;
+   editor.PasteClipboard(); if(!editor.landscapeDrag_ || h<=0) return false; editor.EndLandscapeDrag(true);
+   if(editor.editorWorld_->GetScene().Actors.size()!=2 || landscape->Heights[27]!=0 || editor.undoStack_.size()!=1 || editor.revision_==editor.savedRevision_) return false;
    editor.Undo(); auto* after=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
-   if(editor.editorWorld_->GetScene().Actors.size()!=1 || !after || after->Heights[27]!=h || editor.revision_==editor.savedRevision_) return false;
-   editor.Undo(); after=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
-   return after && after->Heights[27]==0 && editor.revision_==editor.savedRevision_;
+   if(editor.editorWorld_->GetScene().Actors.size()!=1 || !after || after->Heights[27]!=0 || editor.revision_!=editor.savedRevision_) return false;
+   editor.Redo(); after=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
+   return after && after->Heights[27]==0 && editor.editorWorld_->GetScene().Actors.size()==2 && editor.revision_!=editor.savedRevision_;
+ }
+ static bool OtherActionAtHistoryCap() {
+   EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Cap"; auto* landscape=new ULandscapeComponent;
+   landscape->Resize(4,4); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0; editor.CopySelected();
+   for(int i=0;i<64;++i) { editor.PushUndo(); actor->SetActorLocation({float(i),0,0}); }
+   auto* second=editor.undoStack_[1]; ACamera camera; camera.eye={3.5f,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   editor.BeginLandscapeDrag(landscape,5,300,camera,600); editor.UpdateLandscapeDrag(290); editor.PasteClipboard(); editor.EndLandscapeDrag(true);
+   return editor.undoStack_.size()==64 && editor.undoStack_.front()==second && landscape->Heights[5]==0 && editor.editorWorld_->GetScene().Actors.size()==2;
  }
  static bool Clipboard() {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; auto* landscape=new ULandscapeComponent;
@@ -145,6 +153,24 @@ int main() {
  { ULandscapeComponent corners; corners.Resize(6,9); corners.HeightScale=2; corners.SetHeight(0,0,1); corners.SetHeight(5,0,2); corners.SetHeight(0,8,3); corners.SetHeight(5,8,4);
    int width=(6-3)*8+1; int last=(9-3)*8*width; const auto& v=corners.mesh->vertices;
    check(v[0].position.y==2 && v[width-1].position.y==4 && v[last].position.y==6 && v.back().position.y==8,"four scaled corners"); }
+ { ULandscapeComponent live; ULandscapeComponent shared(live);
+   live.mesh->SetInteractiveEditing(true); live.SetHeight(3,3,1.f);
+   check(live.mesh->IsInteractiveEditing() && !shared.mesh->IsInteractiveEditing(),"interactive flag follows copy on write");
+   live.mesh->SetInteractiveEditing(false); }
+ { ULandscapeComponent terrain; FRenderScene scene; FRenderMeshInstance instance; instance.mesh=terrain.mesh; instance.objectIdentity=instance.componentIdentity=77; scene.meshes.push_back(instance);
+   FRaySceneCache cache; cache.Prepare(scene); const auto builds=cache.Stats().blasBuilds+cache.Stats().blasRebuilds;
+   terrain.mesh->SetInteractiveEditing(true);
+   for(int i=1;i<=5;++i) { terrain.SetHeight(3,3,float(i)); cache.Prepare(scene); check(cache.Stats().blasBuilds+cache.Stats().blasRebuilds==builds,"no per-frame interactive BLAS rebuild"); }
+   terrain.mesh->SetInteractiveEditing(false); cache.Prepare(scene); check(cache.Stats().blasBuilds+cache.Stats().blasRebuilds==builds+1,"one BLAS rebuild on release");
+   FRaySceneCache firstSeen; terrain.mesh->SetInteractiveEditing(true); firstSeen.Prepare(scene);
+   check(firstSeen.Stats().blasBuilds==0,"defer first BLAS seen mid-drag");
+   terrain.mesh->SetInteractiveEditing(false); firstSeen.Prepare(scene); check(firstSeen.Stats().blasBuilds==1,"build first BLAS on release");
+   auto& material=terrain.mesh->material; material.bTessellation=true; material.displacementMagnitude=.1f;
+   material.displacementPixels.width=2; material.displacementPixels.height=2; material.displacementPixels.channels=1; material.displacementPixels.data={0,255,255,0}; material.MarkRuntimeDirty();
+   scene.meshes[0].materialOverride=ResolveRenderMaterial(material); FRaySceneCache displaced; displaced.Prepare(scene,true);
+   const auto bakedBuilds=displaced.Stats().blasBuilds+displaced.Stats().blasRebuilds;
+   terrain.mesh->SetInteractiveEditing(true); for(int i=6;i<=8;++i) { terrain.SetHeight(3,3,float(i)); displaced.Prepare(scene,true); check(displaced.Stats().blasBuilds+displaced.Stats().blasRebuilds==bakedBuilds,"no interactive displaced BLAS rebuild"); }
+   terrain.mesh->SetInteractiveEditing(false); displaced.Prepare(scene,true); check(displaced.Stats().blasBuilds+displaced.Stats().blasRebuilds==bakedBuilds+1,"one displaced BLAS rebuild on release"); }
  c.SetHeight(0,0,2); c.SetHeight(7,7,3);
  c.Spacing=2; c.HeightScale=3; c.SamplesPerSpan=16; c.Rebuild();
  {int w=5*16+1, x=35,z=37; const auto& vs=c.mesh->vertices; const auto& n=vs[z*w+x].normal; float dx=(vs[z*w+x+1].position.y-vs[z*w+x-1].position.y)/(vs[z*w+x+1].position.x-vs[z*w+x-1].position.x); float dz=(vs[(z+1)*w+x].position.y-vs[(z-1)*w+x].position.y)/(vs[(z+1)*w+x].position.z-vs[(z-1)*w+x].position.z); check(glm::length(n-glm::normalize(glm::vec3(-dx,1,-dz)))<.003f,"normal finite difference"); }
@@ -167,7 +193,8 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
- check(FEditorDeletionTestAccess::OtherActionDuringDrag(),"paste commits drag and preserves undo revisions");
+ check(FEditorDeletionTestAccess::OtherActionAtHistoryCap(),"paste and cancel preserve correct capped history");
+ check(FEditorDeletionTestAccess::OtherActionDuringDrag(),"paste survives drag cancellation with correct undo revisions");
  check(FEditorDeletionTestAccess::Interaction(),"point picking, drag, cancel, undo, redo and bake");
  check(FEditorDeletionTestAccess::Clipboard(),"clipboard stores no mesh and pastes original heights");
  check(FEditorDeletionTestAccess::LandscapeHistory(),"64 landscape edits and complete undo redo");

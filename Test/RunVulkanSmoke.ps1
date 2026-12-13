@@ -240,3 +240,19 @@ try {
 if (!$?) { throw 'RHI editor comparison failed' }
 & (Join-Path $PSScriptRoot 'RunRHIEditorResizeSmoke.ps1')
 if (!$?) { throw 'RHI editor resize smoke failed' }
+
+# Real viewport events: point inside 9px wins over the origin gizmo;
+# just outside, the gizmo wins. The drag delta is checked independently.
+foreach($gpu in @('NVIDIA','AMD')) {
+    $dest=Join-Path ([IO.Path]::GetTempPath()) ("renderer-landscape-input-"+$gpu)
+    $log="$dest.log"; $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+    try { & .\bin\Test.exe --rhi=vulkan --editor-compare --landscape-input-test --thread=0 "--device=$gpu" "--output-dir=$dest" *> $log; $code=$LASTEXITCODE }
+    finally { $ErrorActionPreference=$oldPreference }
+    $output=Get-Content -Raw -LiteralPath $log
+    if($output -match '(?m)^SKIP:') { Write-Host "Landscape viewport $gpu SKIP"; continue }
+    if($code -ne 0 -or $output -notmatch '\[Landscape viewport input\] corner/gizmo/radius/drag PASS' -or
+       $output -notmatch '\[Editor comparison\] PASS validation=0' -or $output -notmatch 'validation layer enabled') {
+        throw "Landscape viewport $gpu failed; see $log"
+    }
+    Write-Host "Landscape viewport $gpu PASS"
+}

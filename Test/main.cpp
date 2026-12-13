@@ -35,6 +35,8 @@
 #include <array>
 #include <thread>
 #include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "ImGuizmo.h"
 #if defined(_MSC_VER) && defined(_DEBUG)
 #include <crtdbg.h>
 #endif
@@ -337,7 +339,7 @@ protected:
             return;
         }
 
-        // CPU rasterizer (Q1 path) — modes 1 (white silhouette) and 3 (depth view)
+        // CPU rasterizer (Q1 path) ??modes 1 (white silhouette) and 3 (depth view)
         UFrameBuffer fb;
         fb.Init(Width(), Height());
         fb.Clear(glm::vec3(0.0f));
@@ -6848,6 +6850,17 @@ struct FEditorDeletionTestAccess {
         editor.selected_=0; editor.camEye_={0,7,9}; editor.camYaw_=0; editor.camPitch_=-35;
         editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
     }
+    static glm::vec2 LandscapePoint(EditorEngine& editor,int point) {
+        auto* terrain=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); glm::vec2 result;
+        if(!terrain || !EditorEngine::ProjectLandscapePoint(*terrain,editor.renderedCamera_,point,
+             {editor.viewportImageX_,editor.viewportImageY_},{float(editor.viewportWidth_),float(editor.viewportHeight_)},result))
+            throw std::runtime_error("landscape control point is outside the viewport");
+        return result;
+    }
+    static void EnableInput(EditorEngine& editor) { editor.comparisonMode_=false; }
+    static bool LandscapeDragging(const EditorEngine& editor) { return editor.landscapeDrag_!=nullptr; }
+    static float LandscapeCorner(const EditorEngine& editor) { return static_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh)->Heights[0]; }
+    static int ViewportHeight(const EditorEngine& editor) { return editor.viewportHeight_; }
     static void ComparisonRect(const EditorEngine& editor, int& x,int& y,int& w,int& h) {
         x=static_cast<int>(editor.viewportImageX_); y=static_cast<int>(editor.viewportImageY_);
         w=editor.viewportWidth_; h=editor.viewportHeight_;
@@ -10703,7 +10716,7 @@ static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, 
 
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
-    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false, landscapeCapture=false;
+    std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false, landscapeCapture=false, landscapeInputTest=false;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
@@ -10715,6 +10728,7 @@ static int RunEditorCompare(int argc, char** argv) {
         else if (arg=="--rt-toggle") rtToggle=true;
         else if (arg=="--grid-occlusion") gridOcclusion=true;
         else if (arg=="--landscape-capture") landscapeCapture=true;
+        else if (arg=="--landscape-input-test") { landscapeCapture=true; landscapeInputTest=true; }
         else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
     }
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
@@ -10750,6 +10764,28 @@ static int RunEditorCompare(int argc, char** argv) {
         FEditorDeletionTestAccess::PrepareComparison(app);
         if(landscapeCapture) FEditorDeletionTestAccess::PrepareLandscapeCapture(app);
         for(int i=0;i<3;++i) loop.Tick();
+        if(landscapeInputTest) {
+            ImGuiIO& io=ImGui::GetIO(); io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse; io.ConfigInputTrickleEventQueue=false;
+            FEditorDeletionTestAccess::EnableInput(app);
+            ImGui_ImplGlfw_CursorEnterCallback(app.Window(),1);
+            const glm::vec2 corner=FEditorDeletionTestAccess::LandscapePoint(app,0);
+            const auto move=[&](glm::vec2 pos) { ImGui_ImplGlfw_CursorPosCallback(app.Window(),pos.x,pos.y); };
+            const auto button=[&](bool down) { io.AddMouseButtonEvent(0,down); };
+            // Outside the radius, the gizmo axis receives the press.
+            move(corner+glm::vec2(10.f,0)); loop.Tick(); button(true); loop.Tick();
+            if(FEditorDeletionTestAccess::LandscapeDragging(app) || !ImGuizmo::IsUsing())
+                throw std::runtime_error("outside marker radius did not select the gizmo");
+            button(false); loop.Tick();
+            // The corner lies at the gizmo origin. An in-radius press must start its point drag.
+            move(corner+glm::vec2(8.9f,0)); loop.Tick(); button(true); loop.Tick();
+            if(!FEditorDeletionTestAccess::LandscapeDragging(app)) throw std::runtime_error("corner marker lost to gizmo");
+            move(corner+glm::vec2(8.9f,-10.f)); loop.Tick();
+            const float expected=170.2938637f/FEditorDeletionTestAccess::ViewportHeight(app);
+            if(std::abs(FEditorDeletionTestAccess::LandscapeCorner(app)-expected)>0.002f)
+                throw std::runtime_error("viewport drag delta differs from independent camera projection");
+            button(false); loop.Tick();
+            std::printf("[Landscape viewport input] corner/gizmo/radius/drag PASS\n");
+        }
         if(rtToggle) {
             if(!app.VulkanDevice()) throw std::runtime_error("RT toggle requires Vulkan");
             FEditorDeletionTestAccess::SetRayTracing(app,true);
