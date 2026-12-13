@@ -34,6 +34,8 @@ public:
     virtual std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc&, std::uint64_t) { return {}; }
     virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
     virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;
+    // Update an existing in-bounds byte range without changing buffer size.
+    virtual bool UpdateBufferRange(FRHIBuffer&, std::size_t, const void*, std::size_t) { return false; }
     virtual FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) = 0;
     virtual FRHIShader* GetOrCreateComputeShader(const char*, std::uint32_t, std::string& diagnostic) {
         diagnostic = "Compute shaders are unavailable on this RHI device"; return nullptr;

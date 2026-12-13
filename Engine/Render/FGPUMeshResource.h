@@ -38,6 +38,9 @@ public:
                                     const FMeshGPUUploadView& upload,
                                     FMeshRenderData&, std::string& diagnostic) noexcept
     { return Reupload(resource, upload, diagnostic); }
+    virtual bool ReuploadVertexRange(FGPUMeshResource&, const FMeshGPUUploadView&,
+                                     FMeshRenderData&, std::size_t, std::size_t,
+                                     std::size_t&, std::string&) noexcept { return false; }
     virtual FGPUMeshResource CreateAndUpload(const FMeshGPUUploadView& upload,
                                              std::uint64_t contextGeneration) = 0;
     virtual bool Reupload(FGPUMeshResource& resource,
@@ -54,6 +57,7 @@ struct FMeshGPUCacheStats
     std::size_t residentResources = 0;
     std::uint64_t uploads = 0;
     std::uint64_t reuploads = 0;
+    std::uint64_t rangeReuploads = 0, vertexBytesUploaded = 0, indexBytesUploaded = 0, patchBytesUploaded = 0;
     std::uint64_t failedReuploads = 0;
     std::uint64_t releases = 0;
     std::uint64_t abandons = 0;

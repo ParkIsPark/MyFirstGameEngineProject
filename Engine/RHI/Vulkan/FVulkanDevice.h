@@ -48,6 +48,7 @@ public:
     std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) override;
     std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) override;
     bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) override;
+    bool UpdateBufferRange(FRHIBuffer&, std::size_t, const void*, std::size_t) override;
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
     FRHIShader* GetOrCreateComputeShader(const char*, std::uint32_t, std::string&) override;
     bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;

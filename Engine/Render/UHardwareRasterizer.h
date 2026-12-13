@@ -32,6 +32,8 @@ public:
     void TransferBuffers(FMeshRenderData& data) override;
     bool ReuploadRenderData(FGPUMeshResource&, const FMeshGPUUploadView&,
                             FMeshRenderData&, std::string&) noexcept override;
+    bool ReuploadVertexRange(FGPUMeshResource&, const FMeshGPUUploadView&, FMeshRenderData&,
+                             std::size_t, std::size_t, std::size_t&, std::string&) noexcept override;
     FGPUMeshResource CreateAndUpload(const FMeshGPUUploadView& upload,
                                      std::uint64_t contextGeneration) override;
     bool Reupload(FGPUMeshResource& resource,

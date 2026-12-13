@@ -181,6 +181,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         // Check source geometry before displacement can consume a NaN. Cache
         // the verdict by revision just like the BLAS, including failed meshes.
         auto& checked = geometryChecks_[mesh.AssetId()];
+        if(mesh.IsInteractiveEditing()) continue; // Existing ray geometry is held until release.
         if (!checked.initialized || checked.revision != mesh.GeometryRevision()) {
             bool finite = true;
             for (std::uint32_t index : mesh.indices)
@@ -215,6 +216,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     bakes_.Begin();
     std::set<FBLASKey> used, failedThisFrame;
     std::vector<FBLASKey> orderedAssets, instanceKeys;
+    std::unordered_set<std::uintptr_t> seenComponents;
     std::unordered_set<std::uint64_t> reduced;
     std::vector<const FRenderMeshInstance*> validInstances;
     validInstances.reserve(scene.meshes.size());
@@ -228,10 +230,20 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
         if (!std::isfinite(det) || det == 0.f) continue;
         const std::uint64_t asset = instance.mesh->AssetId();
         if (rejected.count(asset)) continue;
+        const auto component=instance.componentIdentity ? instance.componentIdentity : instance.owner;
+        if(component) seenComponents.insert(component);
+        if(instance.mesh->IsInteractiveEditing()) {
+            const auto held=interactiveKeys_.find(component);
+            if(held==interactiveKeys_.end() || held->second.asset!=asset || blas_.find(held->second)==blas_.end()) continue;
+            validInstances.push_back(&instance); instanceKeys.push_back(held->second);
+            if(used.insert(held->second).second) { orderedAssets.push_back(held->second); ++stats_.blasReuses; }
+            continue;
+        }
         const auto bakeStart = Clock::now();
         const auto* recipe = bakeDisplacement && backend_ == ERHIBackend::Vulkan
             ? bakes_.Resolve(instance) : nullptr;
         const FBLASKey key{asset, recipe ? recipe->id : 0};
+        if(component) interactiveKeys_[component]=key;
         // One bad displacement recipe must not hide valid instances sharing
         // the asset. Retry only after a key or geometry revision change.
         const auto skipBake = [&] {
@@ -360,6 +372,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
     }
 
     bakes_.End();
+    for(auto it=interactiveKeys_.begin();it!=interactiveKeys_.end();)
+        if(!seenComponents.count(it->first)) it=interactiveKeys_.erase(it); else ++it;
     for (auto it = failedBakes_.begin(); it != failedBakes_.end();)
         if (!failedThisFrame.count(it->first)) it = failedBakes_.erase(it); else ++it;
     for (auto it = blas_.begin(); it != blas_.end();)
@@ -747,6 +761,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene, bool b
 
 void FRaySceneCache::Clear()
 {
+    interactiveKeys_.clear();
     stats_.blasReleases += blas_.size();
     blas_.clear();
     geometryChecks_.clear();

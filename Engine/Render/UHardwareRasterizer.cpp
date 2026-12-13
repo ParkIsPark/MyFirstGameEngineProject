@@ -283,6 +283,28 @@ bool FRHIMeshUploadAdapter::ReuploadRenderData(FGPUMeshResource& resource, const
     data.patchVertices.reset(); data.patchIndices.reset();
     diagnostic.clear(); return true;
 }
+bool FRHIMeshUploadAdapter::ReuploadVertexRange(FGPUMeshResource& resource, const FMeshGPUUploadView& upload,
+        FMeshRenderData& data, std::size_t first, std::size_t count, std::size_t& patchBytes, std::string& diagnostic) noexcept
+{
+    patchBytes=0;
+    if(!device_ || !data.vertexBuffer || !data.indexBuffer || !upload.vertices || !count ||
+       first>upload.vertexCount || count>upload.vertexCount-first ||
+       upload.indexCount!=data.indexCount || data.vertexBuffer->Size()!=upload.vertexCount*sizeof(Vertex) ||
+       !device_->IsContextActive() || device_->ContextGeneration()!=resource.contextGeneration) return false;
+    try {
+        if(!device_->UpdateBufferRange(*data.vertexBuffer,first*sizeof(Vertex),upload.vertices+first,count*sizeof(Vertex))) return false;
+        if(data.patchVertices) {
+            // This path is only advertised by unique-position terrain updates;
+            // its patch stream contains exactly one FPatchVertex per vertex.
+            if(data.patchVertices->Size()!=upload.vertexCount*sizeof(FPatchVertex)) return false;
+            std::vector<FPatchVertex> patches; patches.reserve(count);
+            for(size_t i=first;i<first+count;++i) patches.push_back({upload.vertices[i]});
+            if(!device_->UpdateBufferRange(*data.patchVertices,first*sizeof(FPatchVertex),patches.data(),patches.size()*sizeof(FPatchVertex))) return false;
+            patchBytes=patches.size()*sizeof(FPatchVertex);
+        }
+        diagnostic.clear(); return true;
+    } catch (...) { diagnostic="GPU mesh range upload failed"; return false; }
+}
 void FRHIMeshUploadAdapter::Destroy(FGPUMeshResource& resource) noexcept
 {
     resource={};

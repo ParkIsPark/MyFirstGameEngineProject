@@ -438,6 +438,16 @@ bool FOpenGLDevice::UpdateBuffer(FRHIBuffer& b, const void* data, std::size_t by
     if (!reuse) buffer->capacity=bytes;
     buffer->SetSize(bytes); return true;
 }
+bool FOpenGLDevice::UpdateBufferRange(FRHIBuffer& b, std::size_t offset, const void* data, std::size_t bytes)
+{ assert(IsInRenderingThread());
+    auto* buffer=dynamic_cast<FBuffer*>(&b);
+    if (!buffer || !Current(generation_) || buffer->generation!=generation_ || !data || !bytes ||
+        offset>buffer->Size() || bytes>buffer->Size()-offset || !DrainGLErrors()) return false;
+    GLint prior=0; glGetIntegerv(GL_ARRAY_BUFFER_BINDING,&prior); glBindBuffer(GL_ARRAY_BUFFER,buffer->name);
+    glBufferSubData(GL_ARRAY_BUFFER,offset,bytes,data); glBindBuffer(GL_ARRAY_BUFFER,prior);
+    if(glGetError()!=GL_NO_ERROR) { DrainGLErrors(); return false; }
+    return true;
+}
 bool FOpenGLDevice::SupportsTessellation() const { return GLEW_VERSION_4_0 && glPatchParameteri; }
 
 FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipelineDesc& d, std::string& diagnostic)

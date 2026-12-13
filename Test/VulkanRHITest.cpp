@@ -604,6 +604,25 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==expected);
     }
     std::cout << (vk ? "Vulkan" : "GL") << " landscape silhouette identity after edit: PASS\n";
+    {
+        ULandscapeComponent editing; FRHIMeshUploadAdapter adapter; adapter.SetDevice(&device); UGPUMeshCache cache(adapter);
+        SubmitRenderingCommand("LandscapeRangeInitial",[&]{ cache.Acquire(*editing.mesh,device.ContextGeneration()); }); FlushRenderingCommands();
+        std::vector<FPatchVertex> patch; std::vector<uint32_t> patchIndices; editing.mesh->BuildPatchGeometry(patch,patchIndices);
+        SubmitRenderingCommand("LandscapePatchInitial",[&]{ auto* data=editing.mesh->RenderData();
+            data->patchVertices=device.CreateBuffer(ERHIBufferUsage::Vertex,patch.data(),patch.size()*sizeof(FPatchVertex));
+            data->patchIndices=device.CreateBuffer(ERHIBufferUsage::Index,patchIndices.data(),patchIndices.size()*sizeof(uint32_t));
+            assert(data->patchVertices && data->patchIndices); }); FlushRenderingCommands();
+        const auto beforeUpload=cache.Stats(); editing.SetHeight(3,3,2.f);
+        SubmitRenderingCommand("LandscapeRangeEdit",[&]{ cache.Acquire(*editing.mesh,device.ContextGeneration()); }); FlushRenderingCommands();
+        const auto afterUpload=cache.Stats();
+        assert(afterUpload.rangeReuploads==beforeUpload.rangeReuploads+1 && afterUpload.indexBytesUploaded==beforeUpload.indexBytesUploaded &&
+               afterUpload.vertexBytesUploaded>beforeUpload.vertexBytesUploaded &&
+               afterUpload.vertexBytesUploaded-beforeUpload.vertexBytesUploaded<editing.mesh->vertices.size()*sizeof(Vertex) &&
+               afterUpload.patchBytesUploaded>beforeUpload.patchBytesUploaded && editing.mesh->RenderData()->patchIndices);
+        std::cout << (vk ? "Vulkan" : "GL") << " landscape range upload bytes=" << afterUpload.vertexBytesUploaded-beforeUpload.vertexBytesUploaded
+                  << " patch_bytes=" << afterUpload.patchBytesUploaded-beforeUpload.patchBytesUploaded << " indices=0 PASS\n";
+        SubmitRenderingCommand("LandscapeRangeCleanup",[&]{ cache.Clear(); }); FlushRenderingCommands();
+    }
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";

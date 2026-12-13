@@ -134,7 +134,7 @@ struct FVulkanDevice::FState {
     std::map<std::string, VkSampler> samplers;
     uint64_t generation = 0;
     uint32_t lastDrainedMessages = 0;
-    struct FUpload { FBufferHandles staging; VkBuffer destination = VK_NULL_HANDLE; VkDeviceSize bytes = 0; };
+    struct FUpload { FBufferHandles staging; VkBuffer destination = VK_NULL_HANDLE; VkDeviceSize bytes = 0, offset = 0; };
     std::vector<FUpload> pendingUploads;
     uint32_t family = 0;
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
@@ -637,6 +637,38 @@ bool FVulkanDevice::UpdateBuffer(FRHIBuffer& buffer, const void* data, std::size
         return !active || active->ResumeAfterTransfer();
     }
     s.pendingUploads.push_back({staging, native->Handle(), static_cast<VkDeviceSize>(bytes)});
+    ++s.bufferOwner->pendingUploads; return true;
+}
+bool FVulkanDevice::UpdateBufferRange(FRHIBuffer& buffer, std::size_t offset, const void* data, std::size_t bytes) {
+    auto& s=*state_; auto* native=dynamic_cast<FVulkanBuffer*>(&buffer);
+    if(!s.device || !native || !native->IsValidFor(s.bufferOwner) || !data || !bytes ||
+       offset>native->Size() || bytes>native->Size()-offset) return false;
+    FBufferHandles staging{};
+    if(!CreateNativeBuffer(*s.bufferOwner,bytes,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,staging)) return false;
+    void* mapped=nullptr;
+    if(vkMapMemory(s.device,staging.memory,0,bytes,0,&mapped)!=VK_SUCCESS) { DestroyBuffer(s.device,staging); return false; }
+    std::memcpy(mapped,data,bytes); vkUnmapMemory(s.device,staging.memory);
+    if(s.begun) {
+        auto* active=s.activeCommands;
+        if(active && !active->SuspendForTransfer()) { DestroyBuffer(s.device,staging); return false; }
+        auto& slot=s.slots[s.slot];
+        VkBufferMemoryBarrier2 before{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        before.srcStageMask=VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; before.srcAccessMask=VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        before.dstStageMask=VK_PIPELINE_STAGE_2_TRANSFER_BIT; before.dstAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        before.srcQueueFamilyIndex=before.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        before.buffer=native->Handle(); before.offset=offset; before.size=bytes;
+        VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.bufferMemoryBarrierCount=1; dependency.pBufferMemoryBarriers=&before;
+        vkCmdPipelineBarrier2(slot.command,&dependency);
+        VkBufferCopy copy{0,static_cast<VkDeviceSize>(offset),static_cast<VkDeviceSize>(bytes)};
+        vkCmdCopyBuffer(slot.command,staging.buffer,native->Handle(),1,&copy);
+        VkBufferMemoryBarrier2 after=before; after.srcStageMask=VK_PIPELINE_STAGE_2_TRANSFER_BIT; after.srcAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        after.dstStageMask=VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT|VK_PIPELINE_STAGE_2_TRANSFER_BIT|VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        after.dstAccessMask=VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT|VK_ACCESS_2_INDEX_READ_BIT|VK_ACCESS_2_TRANSFER_WRITE_BIT|VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+        dependency.pBufferMemoryBarriers=&after; vkCmdPipelineBarrier2(slot.command,&dependency); slot.staged.push_back(staging);
+        return !active || active->ResumeAfterTransfer();
+    }
+    s.pendingUploads.push_back({staging,native->Handle(),static_cast<VkDeviceSize>(bytes),static_cast<VkDeviceSize>(offset)});
     ++s.bufferOwner->pendingUploads; return true;
 }
 FRHIShader* FVulkanDevice::GetOrCreateComputeShader(const char* name, std::uint32_t permutation, std::string& error) {
@@ -1184,14 +1216,21 @@ bool FVulkanDevice::BeginFrame() {
     if (vkBeginCommandBuffer(slot.command, &begin) != VK_SUCCESS) return false;
     s.bufferOwner->frameActive = true;
     for (const auto& upload : s.pendingUploads) {
-        VkBufferCopy copy{0, 0, upload.bytes};
+        VkBufferMemoryBarrier2 before{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        before.srcStageMask=VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; before.srcAccessMask=VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        before.dstStageMask=VK_PIPELINE_STAGE_2_TRANSFER_BIT; before.dstAccessMask=VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        before.srcQueueFamilyIndex=before.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+        before.buffer=upload.destination; before.offset=upload.offset; before.size=upload.bytes;
+        VkDependencyInfo beforeDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; beforeDependency.bufferMemoryBarrierCount=1; beforeDependency.pBufferMemoryBarriers=&before;
+        vkCmdPipelineBarrier2(slot.command,&beforeDependency);
+        VkBufferCopy copy{0, upload.offset, upload.bytes};
         vkCmdCopyBuffer(slot.command, upload.staging.buffer, upload.destination, 1, &copy);
         VkBufferMemoryBarrier2 bufferBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         bufferBarrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; bufferBarrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         bufferBarrier.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         bufferBarrier.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         bufferBarrier.srcQueueFamilyIndex = bufferBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        bufferBarrier.buffer = upload.destination; bufferBarrier.size = upload.bytes;
+        bufferBarrier.buffer = upload.destination; bufferBarrier.offset = upload.offset; bufferBarrier.size = upload.bytes;
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.bufferMemoryBarrierCount = 1; dependency.pBufferMemoryBarriers = &bufferBarrier;
         vkCmdPipelineBarrier2(slot.command, &dependency);
         slot.staged.push_back(upload.staging);

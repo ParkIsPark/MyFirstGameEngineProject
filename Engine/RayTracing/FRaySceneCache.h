@@ -118,6 +118,7 @@ private:
     };
     std::map<std::uint64_t, FGeometryCheck> geometryChecks_;
     std::map<FBLASKey, FBLAS> blas_;
+    std::unordered_map<std::uintptr_t, FBLASKey> interactiveKeys_;
     // Rejected recipe IDs have the same lifetime as successful BLAS keys.
     std::map<FBLASKey, std::uint64_t> failedBakes_;
     FDisplacementBake bakes_;

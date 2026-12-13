@@ -56,10 +56,17 @@ const FGPUMeshResource& UGPUMeshCache::Acquire(const UMesh& mesh, std::uint64_t 
             throw;
         }
         ++stats_.uploads; stats_.residentResources=entries_.size();
+        stats_.vertexBytesUploaded+=mesh.vertices.size()*sizeof(Vertex); stats_.indexBytesUploaded+=mesh.indices.size()*sizeof(std::uint32_t);
     } else if (data.resource.uploadedRevision!=mesh.GeometryRevision()) {
-        std::string diagnostic; bool success=false;
-        releaseQueue_->Submit([&] { success=uploadAdapter_.ReuploadRenderData(data.resource,UploadView(mesh),data,diagnostic); });
+        std::string diagnostic; bool success=false, ranged=false; std::size_t first=0,count=0,patchBytes=0;
+        const bool canRange=mesh.VertexRangeSince(data.resource.uploadedRevision,first,count);
+        releaseQueue_->Submit([&] {
+            if(canRange) ranged=uploadAdapter_.ReuploadVertexRange(data.resource,UploadView(mesh),data,first,count,patchBytes,diagnostic);
+            success=ranged || uploadAdapter_.ReuploadRenderData(data.resource,UploadView(mesh),data,diagnostic);
+        });
         if (!success) { ++stats_.failedReuploads; throw std::runtime_error(diagnostic.empty() ? "GPU mesh reupload failed" : diagnostic); }
+        if(ranged) { ++stats_.rangeReuploads; stats_.vertexBytesUploaded+=count*sizeof(Vertex); stats_.patchBytesUploaded+=patchBytes; }
+        else { stats_.vertexBytesUploaded+=mesh.vertices.size()*sizeof(Vertex); stats_.indexBytesUploaded+=mesh.indices.size()*sizeof(std::uint32_t); }
         data.resource.uploadedRevision=mesh.GeometryRevision(); data.resource.indexCount=mesh.indices.size();
         data.uploadedRevision=mesh.GeometryRevision(); data.indexCount=mesh.indices.size(); ++stats_.reuploads;
     }

@@ -21,6 +21,7 @@ public:
     std::size_t LastUpdatedVertexCount() const { return lastUpdatedVertexCount_; }
     std::weak_ptr<UMesh> SnapshotMesh() const { return snapshotMesh_; }
     bool IsUndoSnapshot() const { return isUndoSnapshot_; }
+    void InvalidateUndoSnapshotMesh() { if(isUndoSnapshot_) { snapshotMesh_.reset(); snapshotRevision_=0; } }
     int NumX=8, NumZ=8;
     float Spacing=1.f, HeightScale=1.f;
     int SamplesPerSpan=8;

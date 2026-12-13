@@ -117,7 +117,7 @@ std::unique_ptr<UMesh> UMesh::CloneFinalizedGeometry(const UMesh& source)
     result->vertices=source.vertices; result->indices=source.indices;
     result->material=source.material; result->materials=source.materials; result->triMaterial=source.triMaterial;
     result->sections_=source.sections_; result->positionIds_=source.positionIds_;
-    result->validGeometry_=source.validGeometry_;
+    result->validGeometry_=source.validGeometry_; result->interactiveEditing_=source.interactiveEditing_;
     return result;
 }
 
@@ -129,6 +129,7 @@ void UMesh::MarkGeometryDirty()
 
 void UMesh::MarkGeometryDirtyAfterFlush()
 {
+    vertexEdits_.clear();
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
     const std::size_t triangles = indices.size() / 3;
@@ -215,14 +216,32 @@ void UMesh::FinalizeGeometryAfterFlush()
 {
     MarkGeometryDirtyAfterFlush();
 }
-void UMesh::MarkUniqueVertexPositionsDirtyAfterFlush()
+void UMesh::MarkUniqueVertexPositionsDirtyAfterFlush(std::size_t first, std::size_t count)
 {
     if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
         throw std::overflow_error("UMesh geometry revision exhausted");
-    if (!validGeometry_ || positionIds_.size() != vertices.size())
-        throw std::logic_error("Partial update requires finalized topology");
+    if (!validGeometry_ || positionIds_.size() != vertices.size() || first>vertices.size() || count>vertices.size()-first || !count)
+        throw std::logic_error("Partial update requires finalized topology and a valid range");
     bvh.reset();
     ++geometryRevision_;
+    vertexEdits_.push_back({geometryRevision_,first,count});
+    if(vertexEdits_.size()>64) vertexEdits_.erase(vertexEdits_.begin());
+}
+bool UMesh::VertexRangeSince(std::uint64_t revision, std::size_t& first, std::size_t& count) const
+{
+    if (revision>=geometryRevision_ || vertexEdits_.empty() || vertexEdits_.front().revision>revision+1) return false;
+    std::uint64_t expected=revision+1; std::size_t begin=vertices.size(), end=0;
+    for(const auto& edit:vertexEdits_) if(edit.revision>=expected) {
+        if(edit.revision!=expected) return false;
+        begin=std::min(begin,edit.first); end=std::max(end,edit.first+edit.count); ++expected;
+    }
+    if(expected!=geometryRevision_+1 || end<=begin) return false;
+    first=begin; count=end-begin; return true;
+}
+void UMesh::SetInteractiveEditing(bool editing)
+{
+    if(interactiveEditing_==editing) return;
+    FlushRenderingCommands(); interactiveEditing_=editing;
 }
 
 

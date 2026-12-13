@@ -112,7 +112,12 @@ void ULandscapeComponent::SetHeight(int x,int z,float h) {
         replacement=UMesh::CloneFinalizedGeometry(*old);
     }
     FlushRenderingCommands();
-    if(detach) { ownedMesh_=std::move(replacement); mesh=ownedMesh_.get(); }
+    if(detach) {
+        // The edit flag belongs only to the detached live geometry. Do not
+        // leave other actors sharing the source mesh in interactive mode.
+        if(old->IsInteractiveEditing()) old->SetInteractiveEditing(false);
+        ownedMesh_=std::move(replacement); mesh=ownedMesh_.get();
+    }
     auto& vertices=ownedMesh_->vertices;
     const int x0=int(kx[x]*SamplesPerSpan), x1=int(kx[x+4]*SamplesPerSpan);
     const int z0=int(kz[z]*SamplesPerSpan), z1=int(kz[z+4]*SamplesPerSpan);
@@ -127,7 +132,7 @@ void ULandscapeComponent::SetHeight(int x,int z,float h) {
         vertex.displacementNormal=direction;
         ++lastUpdatedVertexCount_;
     }
-    ownedMesh_->MarkUniqueVertexPositionsDirtyAfterFlush(); MarkRenderStateDirty();
+    ownedMesh_->MarkUniqueVertexPositionsDirtyAfterFlush(size_t(z0)*width,size_t(z1-z0+1)*width); MarkRenderStateDirty();
 }
 void ULandscapeComponent::Resize(int nx,int nz) {
     nx=std::clamp(nx,4,64); nz=std::clamp(nz,4,64); if(nx==NumX&&nz==NumZ) { ClampSelection(); return; }

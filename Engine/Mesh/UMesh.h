@@ -64,7 +64,10 @@ public:
     void FinalizeGeometryAfterFlush();
     // For meshes with unchanged topology and unique positions; caller flushes
     // and updates displacement attributes on the modified vertices first.
-    void MarkUniqueVertexPositionsDirtyAfterFlush();
+    void MarkUniqueVertexPositionsDirtyAfterFlush(std::size_t first, std::size_t count);
+    bool VertexRangeSince(std::uint64_t revision, std::size_t& first, std::size_t& count) const;
+    void SetInteractiveEditing(bool editing);
+    bool IsInteractiveEditing() const { return interactiveEditing_; }
     uint32_t WeldedPositionId(uint32_t index) const { return positionIds_[index]; }
     void BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const;
     // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.
@@ -138,4 +141,7 @@ private:
     std::vector<FMeshSection> sections_;
     std::vector<uint32_t> positionIds_;
     bool validGeometry_ = false;
+    struct FVertexEdit { std::uint64_t revision; std::size_t first, count; };
+    std::vector<FVertexEdit> vertexEdits_;
+    bool interactiveEditing_ = false;
 };

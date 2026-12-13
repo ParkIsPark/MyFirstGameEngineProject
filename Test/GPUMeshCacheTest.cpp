@@ -4,6 +4,7 @@
 #include "UGPUMeshCache.h"
 
 #include "UMesh.h"
+#include "ULandscapeComponent.h"
 #include "UObjImporter.h"
 #include "UFbxImporter.h"
 
@@ -70,6 +71,11 @@ public:
         return true;
     }
 
+    bool ReuploadVertexRange(FGPUMeshResource&, const FMeshGPUUploadView& upload, FMeshRenderData&,
+                             std::size_t first, std::size_t count, std::size_t& patchBytes, std::string&) noexcept override {
+        if(!enableRanges) return false; assert(first+count<=upload.vertexCount); lastFirst=first; lastCount=count; ++rangeCalls; patchBytes=0; return true;
+    }
+
     void Destroy(FGPUMeshResource& resource) noexcept override
     {
         assert(resource.uploadIdentity != 0);
@@ -93,6 +99,7 @@ public:
     std::size_t destroyCalls = 0;
     std::size_t abandonCalls = 0;
     bool failNextReupload = false;
+    bool enableRanges = false; std::size_t rangeCalls = 0, lastFirst = 0, lastCount = 0;
     std::uint64_t activeGeneration = 0;
     std::uint64_t returnedGenerationOverride = 0;
     std::unordered_set<unsigned> liveHandles;
@@ -490,8 +497,25 @@ void CheckCreatedGenerationLabelIsValidated()
 }
 } // namespace
 
+void CheckLandscapeVertexRange()
+{
+    FFakeMeshUploadAdapter adapter(1); adapter.enableRanges=true; UGPUMeshCache cache(adapter);
+    ULandscapeComponent landscape; landscape.SamplesPerSpan=16; landscape.Resize(64,64);
+    cache.Acquire(*landscape.mesh,1); auto before=cache.Stats();
+    landscape.SetHeight(32,32,2); cache.Acquire(*landscape.mesh,1); auto after=cache.Stats();
+    const std::size_t expected=65u*977u*sizeof(Vertex);
+    assert(adapter.rangeCalls==1 && adapter.lastCount==65u*977u);
+    assert(after.rangeReuploads==before.rangeReuploads+1 && after.vertexBytesUploaded-before.vertexBytesUploaded==expected && after.indexBytesUploaded==before.indexBytesUploaded);
+    std::printf("landscape drag upload bytes=%zu patch_bytes=%zu index_bytes=0\n",expected,65u*977u*sizeof(FPatchVertex));
+    // Coalesce multiple revisions before a render and preserve full fallback when history is lost.
+    landscape.SetHeight(31,31,3); landscape.SetHeight(32,32,4); cache.Acquire(*landscape.mesh,1);
+    assert(adapter.rangeCalls==2 && adapter.lastCount>=65u*977u);
+    landscape.Rebuild(); cache.Acquire(*landscape.mesh,1); assert(adapter.reuploadCalls==1);
+}
+
 int main()
 {
+    CheckLandscapeVertexRange();
     CheckMeshIdentityAndRevisionContract();
     CheckBuiltInCompletionHooks();
     CheckAcquireAndRevisionUploads();
