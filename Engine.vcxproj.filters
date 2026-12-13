@@ -453,6 +453,8 @@
     <None Include="Shaders\Vulkan\Include\IBLSampling.glsl" />
     <None Include="Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="Shaders\Vulkan\Include\DirectionalShadow.glsl" />
+    <None Include="Shaders\Vulkan\Include\RasterEnvironment.glsl" />
+    <None Include="Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />

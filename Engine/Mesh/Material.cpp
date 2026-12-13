@@ -82,6 +82,10 @@ void Material::Serialize(FArchive& ar)
     if (ar.IsLoading())
         blendMode = blend == "Translucent"
             ? EMaterialBlendMode::Translucent : EMaterialBlendMode::Opaque;
+    // Before forward blending, serialized translucent optics always meant glass.
+    if (ar.IsLoading() && !ar.HasField("rayTracedGlass"))
+        rayTracedGlass = blendMode == EMaterialBlendMode::Translucent && ar.HasField("refraction");
+    ar.Field("rayTracedGlass", rayTracedGlass);
     ar.Field("opacity", opacity);
     ar.Field("refraction", refraction);
     ar.Color("transmittanceColor", transmittanceColor);

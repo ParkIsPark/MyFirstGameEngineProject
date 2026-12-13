@@ -11,6 +11,10 @@ layout(location = 0) in GS_OUT {
     flat vec4 emissiveTilingX;
     flat vec4 tilingY;
 } fsIn;
+#ifdef FORWARD_TRANSLUCENCY
+#extension GL_GOOGLE_include_directive : require
+#include "Translucency.glsl"
+#else
 layout(location = 0) out vec4 oPositionCoverage;
 layout(location = 1) out vec4 oGeometricNormal;
 layout(location = 2) out vec4 oShadingNormal;
@@ -19,6 +23,7 @@ layout(location = 4) out vec4 oMaterialProperties;
 layout(location = 5) out uvec2 oIdentity;
 layout(location = 6) out vec4 oPrecomputedLighting;
 layout(location = 7) out vec4 oEmissive;
+#endif
 layout(std140) uniform FSParams { int uHasDiffuseTexture; int uRepeatDiffuseTexture; int uHasNormalTexture; int uHasORMTexture; int uHasEmissiveTexture; } fsParams;
 uniform sampler2D uDiffuseTexture;
 uniform sampler2D uNormalTexture;
@@ -44,6 +49,9 @@ void main()
     vec3 orm = fsParams.uHasORMTexture != 0 ? texture(uORMTexture, addressed).rgb : vec3(1.0);
     vec3 emissive = fsIn.emissiveTilingX.rgb;
     if (fsParams.uHasEmissiveTexture != 0) emissive *= texture(uEmissiveTexture, addressed).rgb;
+#ifdef FORWARD_TRANSLUCENCY
+    oSceneColor = vec4(emissive + shadeTranslucency(baseColor, n, orm), fsIn.metallicMicroOcclusionAOOpacity.w);
+#else
     // Coverage is alpha > 0.5. Carry the height range above 1 on displaced receivers.
 #ifdef TESSELLATED
     oPositionCoverage = vec4(fsIn.worldPosition, 1.0 + fsIn.tilingY.y);
@@ -57,4 +65,5 @@ void main()
     oIdentity = fsIn.identities;
     oPrecomputedLighting = vec4(0.0);
     oEmissive = vec4(emissive, 0.0);
+#endif
 }

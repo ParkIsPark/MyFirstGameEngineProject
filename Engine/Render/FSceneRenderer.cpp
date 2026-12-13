@@ -161,6 +161,13 @@ public:
             try { Init(); } catch (const std::exception& e) { LogFailure(e.what()); return false; }
         }
         FPassContext frame{request, generation};
+        if (!request.quality.depthView && UHardwareRasterizer::HasTranslucency(request.scene)) {
+            frame.translucency = dynamic_cast<FVulkanDevice*>(CurrentDevice()) != nullptr;
+            if (!frame.translucency && !warnedGLTranslucency_) {
+                std::cerr << "[Renderer] warning: deprecated OpenGL skips forward translucency\n";
+                warnedGLTranslucency_ = true;
+            }
+        }
         if (history_.generation != generation) history_ = {};
         const bool ok = UseDeferredGraph(request) ? BuildDeferredGraph(frame) : BuildForwardGraph(frame);
         // Keep the old pin until Execute has finished reading it. The new
@@ -192,6 +199,7 @@ private:
         FRHICommandList* commands = nullptr;
         FRayEffectOutputs rayOutputs;
         FShadowParameters shadow;
+        bool translucency = false;
         FRDGTextureHandle bloom, exposure;
         FRHITexture* nextExposure = nullptr;
 
@@ -204,6 +212,7 @@ private:
     static bool UseDeferredGraph(const FWorldRenderRequest& request) {
         return IsDeferredShading(request.scene.shadingModel) && !request.quality.depthView;
     }
+    bool warnedGLTranslucency_ = false;
     bool warnedGLSun_ = false, warnedSunLimit_ = false, warnedSunShadow_ = false;
     FRDGTextureHandle AddSunDepthPass(FRDGBuilder& graph, FPassContext& frame) {
         const auto& request = frame.request;
@@ -234,7 +243,7 @@ private:
         depth.accesses.push_back({map, ERDGAccess::DepthWrite, ERHILoadOp::Clear, ERHIStoreOp::Store});
         const auto direction = -lights.positions[index];
         graph.AddPass("SunShadowDepth", &depth, ERDGPassFlags::None, [this,&frame,&graph,map,index,direction](FRHICommandList& commands) {
-            if (frame.RayShadowMask()) return;
+            if (frame.RayShadowMask() && !frame.translucency) return;
             const auto& scene = frame.request.scene;
             const auto fit = FitSunShadow(scene, direction, frame.request.quality.shadowMapResolution,
                                           CurrentDevice()->ClipSpaceCorrection());
@@ -284,7 +293,7 @@ private:
         FRDGPassParameters depth; depth.accesses.push_back({cube,ERDGAccess::DepthWrite,ERHILoadOp::Clear,ERHIStoreOp::Store});
         auto* f=&frame; auto* g=&graph;
         graph.AddPass("ShadowDepth",&depth,ERDGPassFlags::None,[this,f,g,cube,index](FRHICommandList& commands) {
-            if (f->RayShadowMask()) return;
+            if (f->RayShadowMask() && !f->translucency) return;
             f->shadow.uShadowLightIndex=index;
             f->shadow.uShadowCube=g->GetTexture(cube);
             if (!rasterizer_.RenderPointShadow(f->request.scene,meshCache_,*f->shadow.uShadowCube,
@@ -316,7 +325,7 @@ private:
     void AddBasePass(FRDGBuilder& graph, FPassContext& frame, const FSceneTextures& scene) {
         FRDGPassParameters base;
         for (auto handle:scene.GBuffer) base.accesses.push_back({handle,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
-        // The translucent BasePass variant writes depth.
+        // Only the clear-glass BasePass variant writes depth.
         base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
         auto* f=&frame;
         graph.AddPass("BasePass",&base,ERDGPassFlags::None,[this,f](FRHICommandList& commands) {
@@ -387,18 +396,26 @@ private:
         params.accesses.push_back({scene.SceneColorHDR, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
         graph.AddPass("LightPass", &params, ERDGPassFlags::None, [this, &frame, &graph, scene, mask, sunMask](FRHICommandList& commands) {
             auto* visibility = frame.RayShadowMask();
-            frame.shadow.uSunShadow = !visibility && sunMask.IsValid() ? graph.GetTexture(sunMask) : nullptr;
+            // Projected masks belong to opaque pixels. Keep the original maps
+            // and light indices intact for forward shading at a different depth.
+            auto directShadow = frame.shadow;
+            if (visibility) {
+                directShadow.uShadowLightIndex = -1;
+                directShadow.uSunShadowIndex = -1;
+            }
+            directShadow.uSunShadow = !visibility && sunMask.IsValid() ? graph.GetTexture(sunMask) : nullptr;
             if (!visibility && mask.IsValid()) visibility = graph.GetTexture(mask);
             RunLightingStage(frame, commands, ERasterLightingStage::Direct,
-                             *graph.GetTexture(scene.SceneColorHDR), visibility);
+                             *graph.GetTexture(scene.SceneColorHDR), visibility, nullptr, &directShadow);
             ++stats_.rasterLightingPasses;
         });
     }
     void RunLightingStage(FPassContext& frame, FRHICommandList& commands, ERasterLightingStage stage,
-                          FRHITexture& target, FRHITexture* mask = nullptr, FRHITexture* gi = nullptr) {
+                          FRHITexture& target, FRHITexture* mask = nullptr, FRHITexture* gi = nullptr,
+                          const FShadowParameters* directShadow = nullptr) {
         const auto& request = frame.request;
         if (!lighting_.Render(request.scene, request.quality, gbuffer_, target, *CurrentDevice(),
-                              commands, stage, &frame.diagnostic, &frame.shadow, mask, gi,
+                              commands, stage, &frame.diagnostic, directShadow ? directShadow : &frame.shadow, mask, gi,
                               frame.rayOutputs.opticalContributionResource && request.features.rayTracedReflections)) {
             LogFailure(frame.diagnostic);
             throw std::runtime_error("Lighting stage failed");
@@ -421,6 +438,25 @@ private:
                 throw std::runtime_error("Reflection pass failed");
             }
         });
+    }
+    void RenderTranslucency(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr,
+                            FRDGTextureHandle depth, FRDGTextureHandle cube, FRDGTextureHandle sun) {
+        if (!frame.translucency) return;
+        FRDGPassParameters params;
+        params.accesses.push_back({hdr, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
+        params.accesses.push_back({depth, ERDGAccess::DepthRead, ERHILoadOp::Load, ERHIStoreOp::Store});
+        if (cube.IsValid()) params.accesses.push_back({cube, ERDGAccess::Read});
+        if (sun.IsValid()) params.accesses.push_back({sun, ERDGAccess::Read});
+        graph.AddPass("RenderTranslucency", &params, ERDGPassFlags::None,
+            [this, &frame, &graph, hdr, depth](FRHICommandList& commands) {
+                if (!rasterizer_.RenderTranslucency(frame.request.scene, frame.request.quality, meshCache_,
+                        *graph.GetTexture(hdr), *graph.GetTexture(depth), lighting_.EnvironmentResource(),
+                        lighting_.IBLTextures(), frame.shadow, frame.generation, *CurrentDevice(), commands,
+                        &frame.diagnostic)) {
+                    LogFailure(frame.diagnostic);
+                    throw std::runtime_error("Forward translucency failed");
+                }
+            });
     }
     void AddEditorGridPass(FRDGBuilder& graph, FPassContext& frame, FRDGTextureHandle hdr, FRDGTextureHandle depth) {
         if (!frame.request.scene.showGrid || frame.request.quality.depthView ||
@@ -779,6 +815,7 @@ private:
             RenderLights(graph, frame, scene, cube, sun);
             if (std::find(request.passPlan.begin(), request.passPlan.end(), ERenderPass::Reflections) != request.passPlan.end())
                 RenderReflections(graph, frame, scene);
+            RenderTranslucency(graph, frame, scene.SceneColorHDR, scene.SceneDepth, cube, sun);
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPostProcessingPasses(graph,frame,scene.SceneColorHDR,output);
             const std::string dump=graph.Dump();
@@ -816,7 +853,7 @@ private:
             background.accesses.push_back({scene.SceneDepth,ERDGAccess::Read});
             background.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::DontCare,ERHIStoreOp::Store});
             base.accesses.push_back({scene.SceneColorHDR,ERDGAccess::Write,ERHILoadOp::Load,ERHIStoreOp::Store});
-            // Translucent surfaces use depth writes after the opaque equal-depth phase.
+            // Clear-glass surfaces use depth writes after the opaque equal-depth phase.
             base.accesses.push_back({scene.SceneDepth,ERDGAccess::DepthWrite,ERHILoadOp::Load,ERHIStoreOp::Store});
             if (sun.IsValid()) base.accesses.push_back({sun,ERDGAccess::Read});
             if (shadow.IsValid()) base.accesses.push_back({shadow,ERDGAccess::Read});
@@ -838,6 +875,7 @@ private:
                 bool ok=rasterizer_.RenderForwardBasePass(f->request.scene,f->request.quality,meshCache_,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),f->generation,*CurrentDevice(),commands,&f->diagnostic,&f->shadow);
                 meshCache_.ReleaseUnused(); if(!ok) { LogFailure(f->diagnostic); throw std::runtime_error("Forward base failed"); }
             });
+            RenderTranslucency(graph, frame, scene.SceneColorHDR, scene.SceneDepth, shadow, sun);
             }
             if(request.quality.depthView) graph.AddPass("DepthView",&debug,ERDGPassFlags::None,[this,f,g,scene](FRHICommandList& commands) {
                 if(!rasterizer_.RenderForwardBackground(f->request.scene,f->request.quality,*g->GetTexture(scene.SceneColorHDR),*g->GetTexture(scene.SceneDepth),lighting_.EnvironmentResource(),true,*CurrentDevice(),commands,&f->diagnostic)) { LogFailure(f->diagnostic); throw std::runtime_error("Depth view failed"); }

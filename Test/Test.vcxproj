@@ -416,6 +416,8 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\IBLSampling.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\EnvironmentLighting.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\DirectionalShadow.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RasterEnvironment.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />

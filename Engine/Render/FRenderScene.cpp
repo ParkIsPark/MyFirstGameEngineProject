@@ -57,6 +57,7 @@ FResolvedRenderMaterial ResolveRenderMaterial(const Material& material)
     optics.SanitizeOptics();
     result.blendMode = optics.blendMode;
     result.opacity = optics.opacity;
+    result.rayTracedGlass = material.rayTracedGlass;
     result.refraction = optics.refraction;
     result.transmittanceColor = optics.transmittanceColor;
     result.transmittanceDistance = optics.transmittanceDistance;

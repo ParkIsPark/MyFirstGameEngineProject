@@ -50,6 +50,7 @@ struct Material
 
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;
     float opacity = 1.0f;
+    bool rayTracedGlass = false;
     float refraction = 1.52f;
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;

@@ -35,10 +35,15 @@ std::vector<FMeshDrawCommand> FMeshDrawCommandBuilder::Build(
             const std::size_t slot = section.materialSlot < instance.materialSlots.size() ? section.materialSlot : 0;
             material = &instance.materialSlots[slot];
         }
+        if (material && material->IsAlphaBlended()) {
+            commands.push_back({EMeshDrawPass::Translucency, instance.mesh->AssetId(), instance.mesh, section,
+                material->source, material->twoSided, true, instanceSlot, material->bTessellation});
+            continue;
+        }
         for (auto pass : { EMeshDrawPass::Depth, EMeshDrawPass::Base, EMeshDrawPass::Shadow }) {
             commands.push_back({pass, instance.mesh->AssetId(), instance.mesh, section,
                 material ? material->source : nullptr, material && material->twoSided,
-                material && material->blendMode != EMaterialBlendMode::Opaque, instanceSlot,
+                material && material->IsGlass(), instanceSlot,
                 material && material->bTessellation});
         }
     }

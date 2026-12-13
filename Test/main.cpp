@@ -2887,6 +2887,7 @@ public:
         std::unique_ptr<UMesh> openGlass(UMesh::GeneratePlane(glm::vec2(2.0f)));
         Material openGlassMaterial;
         openGlassMaterial.blendMode = EMaterialBlendMode::Translucent;
+        openGlassMaterial.rayTracedGlass = true;
         openGlassMaterial.opacity = 0.0f;
         FRenderMeshInstance openGlassInstance;
         openGlassInstance.mesh = openGlass.get();
@@ -4057,6 +4058,7 @@ public:
         redMarker.FinalizeGeometry();
         Material glassMaterial;
         glassMaterial.blendMode = EMaterialBlendMode::Translucent;
+        glassMaterial.rayTracedGlass = true;
         glassMaterial.opacity = 0.0f;
         glassMaterial.refraction = 1.52f;
         glassMaterial.transmittanceColor = glm::vec3(0.25f, 0.5f, 1.0f);
@@ -4111,6 +4113,7 @@ public:
         std::unique_ptr<UMesh> tirVolume(UMesh::GenerateCube(glm::vec3(0.5f)));
         Material tirGlass;
         tirGlass.blendMode = EMaterialBlendMode::Translucent;
+        tirGlass.rayTracedGlass = true;
         tirGlass.opacity = 0.0f;
         tirGlass.refraction = 1.52f;
         FRenderMeshInstance tirInstance;
@@ -8158,6 +8161,99 @@ static bool WriteGridHDRI(const std::filesystem::path& path)
     return stbi_write_hdr(path.string().c_str(), width, height, 3, pixels.data()) != 0;
 }
 
+// The same three sheets and two opaque objects are viewed from both sides.
+// Use only emissive terms for the CPU oracle, then isolate each shadow map.
+template<class Render, class Read>
+static void CheckTranslucency(FSceneRenderFrame& frame, Render render, Read read)
+{
+    auto& scene = frame.scene;
+    scene.environment.horizon = scene.environment.zenith = glm::vec3(0);
+    scene.pointLights.clear();
+    scene.directionalLights.clear();
+    frame.quality.ambientStrength = 0.f;
+    frame.features.shadows = false;
+    frame.features.rayTracedReflections = false;
+    for (int view : {1, -1, 0}) {
+        const int side = view == 0 ? 1 : view;
+        if (!view) {
+            // Coplanar sheets require stable ties and would fail Less if an earlier sheet wrote depth.
+            for (int i = 0; i < 3; ++i) scene.meshes[i].modelTransform = glm::mat4(1);
+        }
+        scene.camera.eye = {0, 6.f * side, 0};
+        scene.camera.backward = {0, float(side), 0};
+        scene.camera.up = {0, 0, -float(side)};
+        render();
+        const auto pixels = read();
+        auto checkPixel = [&](int x, glm::vec3 linear, const char* label) {
+            const auto mapped = ACESFitted(linear);
+            for (int c = 0; c < 3; ++c) {
+                const float v = mapped[c];
+                const int expected = int(std::lround(255.f * (v <= .0031308f ? 12.92f*v :
+                    1.055f * std::pow(v, 1.f/2.4f) - .055f)));
+                const int actual = pixels[4*(320*120+x)+c];
+                if (std::abs(actual - expected) > 2)
+                    throw std::runtime_error(std::string(label) + " channel " + std::to_string(c) +
+                        " expected " + std::to_string(expected) + " got " + std::to_string(actual));
+            }
+        };
+        glm::vec3 composite(0);
+        for (int i = -1; i <= 1; ++i) {
+            const auto& sheet = *scene.meshes[1 + side*i].materialOverride;
+            composite = glm::mix(composite, sheet.emissive, sheet.opacity);
+        }
+        checkPixel(160, composite, "back-to-front alpha");
+        checkPixel(side > 0 ? 98 : 222, scene.meshes[side > 0 ? 3 : 4].materialOverride->emissive,
+                   "opaque occlusion");
+    }
+
+    scene.camera.eye = {0,6,0}; scene.camera.backward = {0,1,0}; scene.camera.up = {0,0,-1};
+    frame.features.shadows = true;
+    scene.meshes = {scene.meshes[1], scene.meshes[3]};
+    scene.visibleMeshIndices = {0};
+    auto& sheet = *scene.meshes[0].materialOverride;
+    sheet.emissive = glm::vec3(0);
+    sheet.baseColor = glm::vec3(.8f);
+    auto& blocker = scene.meshes[1];
+    blocker.modelTransform = glm::translate(glm::mat4(1), glm::vec3(0,2,0));
+    blocker.rasterVisible = false;
+    for (bool point : {false, true}) {
+        if (point) {
+            scene.directionalLights.clear();
+            scene.pointLights = {{{0,4,0}, glm::vec3(24)}};
+        } else scene.directionalLights = {{{0,-1,0},glm::vec3(1),true}};
+        const auto center = [&] { render(); return int(read()[4*(120*320+160)]); };
+        frame.features.shadows = true;
+        const int shadowed = center();
+        frame.features.shadows = false;
+        const int lit = center();
+        if (lit < 65 || shadowed > 5)
+            throw std::runtime_error(std::string(point ? "point" : "sun") +
+                " translucent receiver lit=" + std::to_string(lit) + " blocked=" + std::to_string(shadowed));
+        std::printf("[Translucency] %s lit=%d blocked=%d\n", point ? "point" : "sun", lit, shadowed);
+    }
+    if (frame.features.rayTracing) {
+        // Look through a zero-opacity surface at an opaque receiver. It must
+        // neither claim primary depth nor intercept a secondary shadow ray.
+        frame.features.shadows = true;
+        sheet.opacity = 1.f;
+        sheet.bTessellation = false;
+        blocker.rasterVisible = true;
+        blocker.materialOverride->blendMode = EMaterialBlendMode::Translucent;
+        blocker.materialOverride->opacity = 0.f;
+        scene.visibleMeshIndices.push_back(1);
+        render();
+        const auto through = read();
+        scene.meshes.pop_back();
+        scene.visibleMeshIndices.pop_back();
+        render();
+        const auto clear = read();
+        const auto center = 4 * (120 * 320 + 160);
+        if (clear[center] < 65 || std::abs(int(through[center]) - int(clear[center])) > 1)
+            throw std::runtime_error("zero-opacity object intercepted primary or shadow rays");
+    }
+    std::printf("[Translucency] PASS CPU blend both sides and ties, opaque occlusion, sun and point shadows\n");
+}
+
 static int RunRaySceneCapture(int argc, char** argv) {
     std::string config, output, deviceName, effect;
     bool tessProbe=false, tessPoint=false;
@@ -8191,11 +8287,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
             frames=static_cast<int>(parsed);
         } else { std::fprintf(stderr,"unknown ray capture argument: %s\n",arg.c_str()); return 2; }
     }
+    const bool alpha = config == "alpha-phong-off" || config == "alpha-phong-on" ||
+                       config == "alpha-pbr-off" || config == "alpha-pbr-on";
     const bool sun = config == "sun-phong" || config == "sun-pbr";
     if (tessProbe && !sun) return 2;
     const bool grid = config == "pbr-off" || config == "pbr-on";
-    if((!grid && !sun && config!="deterministic" && config!="stochastic") || output.empty()) {
-        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr and --output-dir\n"); return 2;
+    if((!grid && !sun && !alpha && config!="deterministic" && config!="stochastic") || output.empty()) {
+        std::fprintf(stderr,"ray capture requires --config=deterministic|stochastic|pbr-off|pbr-on|sun-phong|sun-pbr|alpha-{phong,pbr}-{on,off} and --output-dir\n"); return 2;
     }
     if(!effect.empty() && effect!="shadow" && effect!="gi" && effect!="reflection") return 2;
     const bool requestedVulkan = RequestedVulkan();
@@ -8250,7 +8348,35 @@ static int RunRaySceneCapture(int argc, char** argv) {
             map.width = map.height = 1; map.channels = 3; map.data = {128,192,255};
         }
         if (normalMap || ormMap || greenUpPlane) normalFixture.MarkRuntimeDirty();
-        if (greenUpPlane) {
+        if (alpha) {
+            scene.shadingModel = config.find("pbr") != std::string::npos ? ERenderShadingModel::Pbr : ERenderShadingModel::Phong;
+            scene.camera.eye = {0,6,0}; scene.camera.backward = {0,1,0}; scene.camera.up = {0,0,-1};
+            scene.camera.left = -.08f; scene.camera.rightPlane = .08f;
+            scene.camera.bottom = -.06f; scene.camera.top = .06f;
+            plane.reset(UMesh::GeneratePlane({5.f,3.2f}));
+            for (int i = 0; i < 3; ++i) {
+                FResolvedRenderMaterial sheet;
+                sheet.blendMode = EMaterialBlendMode::Translucent;
+                sheet.twoSided = true;
+                sheet.opacity = .3f + .15f*i;
+                sheet.bTessellation = i == 1;
+                sheet.emissive[i] = .4f;
+                sheet.baseColor = sheet.emissive + glm::vec3(.08f);
+                add(plane.get(), {(.8f-i)*.8f, .75f*(i-1), .65f*(i-1)}, sheet, i+1);
+            }
+            FResolvedRenderMaterial solid;
+            solid.baseColor = {.85f,.63f,.28f}; solid.emissive = {.08f,.04f,.01f};
+            add(cube.get(), {-1.25f,1.95f,0}, solid, 4);
+            solid.baseColor = {.17f,.55f,.75f}; solid.emissive = {.02f,.04f,.09f};
+            add(sphere.get(), {1.25f,-1.95f,0}, solid, 5);
+            for (auto& item : scene.meshes) {
+                item.hasBounds = true;
+                item.boundsMax = item.mesh == plane.get() ? glm::vec3(2.5f,0.f,1.6f) : glm::vec3(.8f);
+                item.boundsMin = -item.boundsMax;
+            }
+            scene.pointLights = {{{-2,5,-1}, glm::vec3(18.f)}};
+            scene.directionalLights = {{glm::normalize(glm::vec3(.9f,-1.f,-.45f)), glm::vec3(.8f), true}};
+        } else if (greenUpPlane) {
             scene.shadingModel = gouraud ? ERenderShadingModel::Gouraud : ERenderShadingModel::Pbr;
             scene.camera.eye = {0,1.7f,0}; scene.camera.right = {1,0,0};
             scene.camera.up = {0,0,-1}; scene.camera.backward = {0,1,0};
@@ -8307,7 +8433,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             scene.pointLights = {{glm::vec3(lightRight ? 3.f : -1.f, 3.f, 1.f), glm::vec3(35.f)}};
         } else {
             FResolvedRenderMaterial mirror; mirror.baseColor=glm::vec3(.9f,.56f,.32f); mirror.metallic=1.0f; mirror.roughness=.12f;
-            FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.opacity=.2f; glass.refraction=1.52f;
+            FResolvedRenderMaterial glass; glass.baseColor=glm::vec3(.7f,.85f,1.f); glass.blendMode=EMaterialBlendMode::Translucent; glass.rayTracedGlass=true; glass.opacity=.2f; glass.refraction=1.52f;
             FResolvedRenderMaterial floor; floor.baseColor=glm::vec3(.3f,.5f,.3f);
             add(cube.get(),glm::vec3(-.8f,0.f,-5.f),mirror,1);
             add(sphere.get(),glm::vec3(.8f,0.f,-5.f),glass,2);
@@ -8365,6 +8491,13 @@ static int RunRaySceneCapture(int argc, char** argv) {
             quality.ambientStrength = .45f;
             quality.shadowSoftness = 0.f;
         }
+        if (alpha) {
+            quality.shadingModel = static_cast<int>(scene.shadingModel);
+            quality.features.rayTracing = config.find("-on") != std::string::npos;
+            quality.features.rayTracedTranslucency = false;
+            quality.shadowSoftness = 0.f;
+            quality.shadowMapResolution = 512;
+        }
         if (greenUpPlane) { quality.ambientStrength=0.f; quality.features.shadows=false; }
         if(hardShadow) quality.shadowSoftness=0.0f;
         quality.features.rayTracedGI=config=="stochastic"; quality.giSamples=quality.features.rayTracedGI ? 4 : 0;
@@ -8418,6 +8551,16 @@ static int RunRaySceneCapture(int argc, char** argv) {
                 if(!effect.empty() && stats.liveRayOutputTextures!=1) {error="single effect must own exactly one ray output"; return;}
                 std::printf("[Ray capture] owned-outputs=%zu\n",stats.liveRayOutputTextures);
                 pixels = read();
+                if (alpha) {
+                    if (!stats.shadowDrawCalls) throw std::runtime_error("missing translucent shadow maps");
+                    if (app.VulkanDevice()) CheckTranslucency(frame, render, read);
+                    else {
+                        for (int i = 0; i < 3; ++i) frame.scene.meshes[i].rasterVisible = false;
+                        frame.scene.visibleMeshIndices = {3,4};
+                        render();
+                        if (read() != pixels) throw std::runtime_error("GL failed to skip translucent geometry");
+                    }
+                }
                 if (greenUpPlane) {
                     const auto topPixels = pixels;
                     frame.scene.pointLights[0].worldPosition.z = 1.f;
@@ -8710,6 +8853,7 @@ static int RunRaySceneCapture(int argc, char** argv) {
             bin.write(reinterpret_cast<const char*>(pixels.data()),pixels.size()); ppm<<"P6\n320 240\n255\n";
             for(std::size_t i=0;i<pixels.size();i+=4) ppm.write(reinterpret_cast<const char*>(pixels.data()+i),3);
             success=bool(bin)&&bool(ppm);
+            if (alpha) success = success && stbi_write_png((root/(config+".png")).string().c_str(),320,240,4,pixels.data(),320*4);
             if (grid) success = success && stbi_write_png((root/"grid.png").string().c_str(),320,240,4,pixels.data(),320*4);
         } else if(success) {success=false; error="invalid readback size";}
         loop.Exit(); started=false; const auto validation=app.VulkanValidationMessageCount();

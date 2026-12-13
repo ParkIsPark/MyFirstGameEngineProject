@@ -184,7 +184,10 @@ struct FForwardShader {
         glm::vec3 uEnvironmentTint{}, uSkyHorizon{}, uSkyZenith{};
         float uSkyExponent{}, uAmbientStrength{};
         FShadowParameters shadow;
+        int uHasIBL{};
+        FRHITexture *uIrradiance{}, *uPrefilteredEnvironment{}, *uBRDFLUT{};
     };
+    static std::vector<FShaderParameterField> TranslucencyFields(bool pbr);
     DECLARE_GLOBAL_SHADER(FForwardShader)
 };
 struct FForwardBackgroundShader {

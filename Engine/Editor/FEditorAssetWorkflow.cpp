@@ -194,6 +194,7 @@ namespace
         target.uvTiling = edited.uvTiling;
         target.blendMode = edited.blendMode;
         target.opacity = edited.opacity;
+        target.rayTracedGlass = edited.rayTracedGlass;
         target.refraction = edited.refraction;
         target.transmittanceColor = edited.transmittanceColor;
         target.transmittanceDistance = edited.transmittanceDistance;
@@ -226,6 +227,7 @@ FEditorMaterialDraft MakeEditorMaterialDraft(const Material& source)
     draft.uvTiling = source.uvTiling;
     draft.blendMode = source.blendMode;
     draft.opacity = source.opacity;
+    draft.rayTracedGlass = source.rayTracedGlass;
     draft.refraction = source.refraction;
     draft.transmittanceColor = source.transmittanceColor;
     draft.transmittanceDistance = source.transmittanceDistance;

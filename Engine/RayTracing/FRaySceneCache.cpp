@@ -143,6 +143,7 @@ void HashMaterial(std::uint64_t& hash, const FResolvedRenderMaterial& material,
     HashBytes(hash, &material.microOcclusion, sizeof(material.microOcclusion));
     HashBytes(hash, &material.emissive, sizeof(material.emissive));
     HashBytes(hash, &material.blendMode, sizeof(material.blendMode));
+    HashBytes(hash, &material.rayTracedGlass, sizeof(material.rayTracedGlass));
     HashBytes(hash, &material.opacity, sizeof(material.opacity));
     HashBytes(hash, &material.refraction, sizeof(material.refraction));
     HashBytes(hash, &material.transmittanceColor, sizeof(material.transmittanceColor));
@@ -545,7 +546,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                 material.transmittanceColor, material.opacity);
             packed_.primaryOpticsTexels.emplace_back(material.refraction,
                 material.transmittanceDistance,
-                material.blendMode == EMaterialBlendMode::Translucent ? 1.0f : 0.0f,
+                material.IsGlass() ? 1.0f : 0.0f,
                 material.castRayTracedShadows ? 1.0f : 0.0f);
         }
         for (const FRenderMeshInstance* instance : validInstances)
@@ -663,7 +664,8 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
                     material.transmittanceColor, material.opacity);
                 packed_.materialTexels.emplace_back(material.refraction,
                     material.transmittanceDistance,
-                    material.blendMode == EMaterialBlendMode::Translucent ? 1.0f : 0.0f,
+                    // Negative optics type excludes this slot even in a mixed-material BLAS.
+                    material.IsAlphaBlended() ? -1.0f : material.IsGlass() ? 1.0f : 0.0f,
                     material.castRayTracedShadows ? 1.0f : 0.0f);
                 ++packed_.materialCount;
             }
@@ -678,7 +680,7 @@ const FPackedRayScene& FRaySceneCache::Prepare(const FRenderScene& scene)
         for (std::size_t slot = 0; slot < MaterialCount(*instance); ++slot)
         {
             const FResolvedRenderMaterial& material = MaterialAt(*instance, slot);
-            if (material.blendMode != EMaterialBlendMode::Translucent) continue;
+            if (!material.IsGlass()) continue;
             const std::string key = std::to_string(instance->mesh->AssetId()) + ":" +
                 std::to_string(MaterialIdentityAt(*instance, slot));
             if (warningKeys.insert(key).second)

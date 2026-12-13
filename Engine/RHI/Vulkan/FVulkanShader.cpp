@@ -17,6 +17,8 @@ FShaderStages ShaderStages(const std::string& name) {
         {"TestCube", {false, true}},
         {"ReflectionProbe", {false, true}},
         {"TessDepth", {false, false, true}},
+        {"Translucency", {true, true}},
+        {"TessTranslucency", {true, true, true}},
         {"TessRaster", {true, true, true}},
         {"TessForward", {true, true, true}},
         {"HardwareDepth", {false, false}},

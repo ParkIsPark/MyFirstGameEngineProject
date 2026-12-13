@@ -51,6 +51,7 @@ struct FResolvedRenderMaterial
     glm::vec3 emissive = glm::vec3(0.0f);
     EMaterialBlendMode blendMode = EMaterialBlendMode::Opaque;
     float opacity = 1.0f;
+    bool rayTracedGlass = false;
     float refraction = 1.52f;
     glm::vec3 transmittanceColor = glm::vec3(1.0f);
     float transmittanceDistance = 1.0f;
@@ -61,6 +62,10 @@ struct FResolvedRenderMaterial
     std::uint64_t runtimeRevision = 0;
     std::string diffuseTexturePath;
 
+    bool IsGlass() const { return blendMode == EMaterialBlendMode::Translucent && rayTracedGlass; }
+    bool IsAlphaBlended() const {
+        return blendMode == EMaterialBlendMode::Translucent && !rayTracedGlass && opacity < 1.0f;
+    }
     FPhongMaterial Phong() const { return ToPhong(baseColor, metallic, roughness, ao, microOcclusion); }
 };
 

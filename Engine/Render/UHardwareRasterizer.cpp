@@ -2,6 +2,7 @@
 #include "UHardwareRasterizer.h"
 
 #include "FRenderScene.h"
+#include "FEnvironmentIBL.h"
 #include "FRenderQuality.h"
 #include "FRenderTarget.h"
 #include "FGlobalShaderMap.h"
@@ -87,6 +88,18 @@ const FRHIVertexLayout& PatchVertexLayout()
     }, sizeof(FPatchVertex)};
     return layout;
 }
+void ConfigureTranslucency(FRHIGraphicsPipelineDesc& desc, bool pbr, bool tessellated, std::size_t winding)
+{
+    desc.shaderName = tessellated ? "TessTranslucency" : "Translucency";
+    desc.permutationId = pbr ? 1u : 0u;
+    desc.colorFormats = {ERHIPixelFormat::RGBA16F};
+    desc.depthTest = true;
+    desc.depthWrite = false;
+    desc.depthCompare = ERHIDepthCompare::Less;
+    desc.blendMode = ERHIBlendMode::AlphaBlend;
+    desc.frontFace = winding == 1 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
+    desc.cullMode = winding == 2 ? ERHICullMode::None : ERHICullMode::Back;
+}
 struct FDrawItem {
     const FRenderMeshInstance* instance;
     FMeshDrawCommand command;
@@ -100,6 +113,7 @@ struct FDrawList {
     std::vector<FDrawItem> items;
     std::vector<FMeshInstanceData> instances;
     std::vector<FDrawBatch> batches;
+    bool hasTranslucency = false;
 };
 FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool includeTranslucent, FRHIDevice& device)
 {
@@ -111,6 +125,8 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         const auto fallback = instance.drawCommands.empty() ? FMeshDrawCommandBuilder::Build(instance, 0) : std::vector<FMeshDrawCommand>{};
         const auto& built = instance.drawCommands.empty() ? fallback : instance.drawCommands;
         for (const auto& command : built) {
+            if (pass == EMeshDrawPass::Base && command.pass == EMeshDrawPass::Translucency)
+                list.hasTranslucency = true;
             if (command.pass != pass || (!includeTranslucent && command.translucent)) continue;
             std::uint32_t identity = 0;
             const auto& material = MaterialFor(instance, command.section.materialSlot, identity);
@@ -145,7 +161,7 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
         data.model = item.instance->modelTransform;
         data.normal = item.instance->normalTransform;
         data.identities = {item.instance->objectIdentity, item.materialIdentity};
-        if (pass == EMeshDrawPass::Base || item.command.bTessellation) {
+        if (pass == EMeshDrawPass::Base || pass == EMeshDrawPass::Translucency || item.command.bTessellation) {
             if (vulkan) {
                 data.baseColorRoughness = {material.baseColor, material.roughness};
                 data.metallicMicroOcclusionAOOpacity = {material.metallic, material.microOcclusion, material.ao, material.opacity};
@@ -305,10 +321,10 @@ bool UHardwareRasterizer::Init(FRHIDevice& device, std::uint64_t generation, std
     if (opaquePipeline_ && contextGeneration_ == generation && device_ == &device) return true;
     if (opaquePipeline_) {
         ClearMaterialTextures();
-        depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
+        depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset(); alphaInstances_.reset();
         depthPipeline_=opaquePipeline_=nullptr;
     }
-    patches_ = {};
+    patches_ = {}; alphaPipelines_ = {};
     device_ = &device; contextGeneration_ = generation;
     int components=0, textureUnits=0; device.GeometryLimits(components,textureUnits);
     if (textureUnits < 2 || components < 160) {
@@ -354,9 +370,9 @@ void UHardwareRasterizer::Shutdown() noexcept
         return;
     }
     ClearMaterialTextures();
-    depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset();
+    depthInstances_.reset(); baseInstances_.reset(); shadowInstances_.reset(); alphaInstances_.reset();
     depthPipeline_=forwardDepthPipeline_=opaquePipeline_=translucentPipeline_=forwardOpaquePipeline_=forwardTranslucentPipeline_=nullptr;
-    patches_ = {};
+    patches_ = {}; alphaPipelines_ = {};
     depthVariants_={}; forwardDepthVariants_={}; shadowVariants_={}; opaqueVariants_={}; translucentVariants_={}; forwardOpaqueVariants_={}; forwardTranslucentVariants_={};
     contextGeneration_=0; pointLightLimit_=0; device_=nullptr; ownedDevice_.reset();
 }
@@ -386,6 +402,8 @@ void UHardwareRasterizer::BindPatch(const FRenderCamera& camera, EPatchPass pass
         desc.shaderName = depth ? "TessDepth" : forward ? "TessForward" : "TessRaster";
         desc.frontFace = winding == 1 ? ERHIFrontFace::CW : ERHIFrontFace::CCW;
         desc.cullMode = winding == 2 ? ERHICullMode::None : ERHICullMode::Back;
+        const bool alpha = pass == EPatchPass::AlphaPhong || pass == EPatchPass::AlphaPbr;
+        if (alpha) ConfigureTranslucency(desc, pass == EPatchPass::AlphaPbr, true, winding);
         desc.patchControlPoints = 3;
         desc.vertexLayout = PatchVertexLayout();
         desc.instanceLayout = MeshInstanceLayout(true);
@@ -407,6 +425,7 @@ void UHardwareRasterizer::BindPatch(const FRenderCamera& camera, EPatchPass pass
         if (!pipeline) throw std::runtime_error(error);
         auto fields = forward ? FForwardShader::Fields() : FBaseShader::Fields();
         if (depth) fields = FDepthShader::Fields();
+        if (alpha) fields = FForwardShader::TranslucencyFields(pass == EPatchPass::AlphaPbr);
         static_assert(offsetof(FParameters, draw) == 0 && offsetof(FForwardShader::FParameters, base) == 0 &&
                       offsetof(FBaseShader::FParameters, uViewProjection) == offsetof(FDepthShader::FParameters, uViewProjection));
         fields.push_back({"uLevelProjection", offsetof(FParameters, levelProjection), EShaderParameterType::Mat4});
@@ -709,24 +728,60 @@ bool UHardwareRasterizer::RenderForwardBasePass(const FRenderScene& scene, const
     pass.depth.texture=&depth; pass.depth.load=ERHILoadOp::Load;
     return RenderBaseToPass(scene,quality,cache,pass,sky,true,generation,device,commands,diagnostic,shadow);
 }
+bool UHardwareRasterizer::HasTranslucency(const FRenderScene& scene)
+{
+    for (const auto& instance : scene.meshes) {
+        if (!instance.mesh || !instance.rasterVisible) continue;
+        if (instance.materialOverride) {
+            if (instance.materialOverride->IsAlphaBlended()) return true;
+            continue;
+        }
+        for (const auto& section : instance.mesh->Sections()) {
+            std::uint32_t identity;
+            if (MaterialFor(instance, section.materialSlot, identity).IsAlphaBlended()) return true;
+        }
+    }
+    return false;
+}
+
+bool UHardwareRasterizer::RenderTranslucency(const FRenderScene& scene, const FRenderQuality& quality,
+    UGPUMeshCache& cache, FRHITexture& color, FRHITexture& depth, FRHITexture* sky,
+    const FEnvironmentIBLTextures& ibl, const FShadowParameters& shadow, std::uint64_t generation,
+    FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic)
+{
+    FRHIRenderPassDesc pass;
+    pass.width = color.Desc().width; pass.height = color.Desc().height;
+    pass.colors = {{&color, ERHILoadOp::Load}};
+    pass.depth.texture = &depth; pass.depth.load = ERHILoadOp::Load;
+    return RenderBaseToPass(scene, quality, cache, pass, sky, true, generation, device, commands,
+                            diagnostic, &shadow, &ibl);
+}
 bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRenderQuality& quality, UGPUMeshCache& cache,
                                            const FRHIRenderPassDesc& pass, FRHITexture* sky, bool forward, std::uint64_t generation,
-                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FShadowParameters* shadow)
+                                           FRHIDevice& device, FRHICommandList& commands, std::string* diagnostic, const FShadowParameters* shadow,
+                                           const FEnvironmentIBLTextures* translucency)
 {
     if ((!opaquePipeline_ || contextGeneration_!=generation || device_!=&device) && !Init(device,generation,diagnostic)) return false;
     if (!generation || generation!=device.ContextGeneration() || !device.IsContextActive()) { if(diagnostic) *diagnostic="Hardware raster context is invalid"; return false; }
     cache.SetDevice(&device);
     commands.BeginRenderPass(pass); FEndPass end{commands};
-    if (forward) commands.SetPipeline(*forwardOpaquePipeline_);
-    else commands.SetPipeline(*opaquePipeline_);
-    // Height maps are also touched outside BasePass. Close the previous
-    // epoch here, after its deferred shadows and before advancing the stamp.
-    // Forward shadows and the current prepass can also refresh that stamp.
-    ReleaseUnusedAdditionalTextures();
-    ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
-    if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
+    const bool pbr = scene.shadingModel == ERenderShadingModel::Pbr;
+    if (!translucency) {
+        if (forward) commands.SetPipeline(*forwardOpaquePipeline_);
+        else commands.SetPipeline(*opaquePipeline_);
+        // Share one texture epoch across BasePass, shadow maps and translucency.
+        ReleaseUnusedAdditionalTextures();
+        ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
+        if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
+    }
     FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; forwardParams.uEye=scene.camera.eye;
     if (shadow) forwardParams.shadow=*shadow;
+    if (translucency) {
+        forwardParams.uHasIBL = translucency->prefiltered ? 1 : 0;
+        forwardParams.uIrradiance = translucency->irradiance;
+        forwardParams.uPrefilteredEnvironment = translucency->prefiltered;
+        forwardParams.uBRDFLUT = translucency->brdfLUT;
+    }
     forwardParams.uSky=sky; forwardParams.uHasSky=sky ? 1 : 0;
     forwardParams.uEnvironmentTint=scene.environment.tint; forwardParams.uSkyHorizon=scene.environment.horizon;
     forwardParams.uSkyZenith=scene.environment.zenith; forwardParams.uSkyExponent=scene.environment.exponent;
@@ -736,15 +791,16 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
     TShaderRef<FBaseShader> shader(*device.GlobalShaderMap());
     TShaderRef<FForwardShader> forwardShader(*device.GlobalShaderMap());
     try {
-        const auto list = MakeDrawList(scene, EMeshDrawPass::Base, true, device);
-        if (!UploadInstances(device, baseInstances_, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
+        auto& instances = translucency ? alphaInstances_ : baseInstances_;
+        const auto list = MakeDrawList(scene, translucency ? EMeshDrawPass::Translucency : EMeshDrawPass::Base, true, device);
+        if (!UploadInstances(device, instances, list, instanceBufferUploads_)) throw std::runtime_error("Base instance upload failed");
         for (const auto& batch : list.batches) {
             const auto& item = list.items[batch.first];
             const auto& instance = *item.instance; const auto& material = *item.material;
             forwardParams.uShadingModel = static_cast<int>(instance.shadingModel);
             const auto& resource = cache.Acquire(*instance.mesh, generation);
             if (!resource.indexCount || !instance.mesh->RenderData() || !instance.mesh->RenderData()->vertexBuffer || !instance.mesh->RenderData()->indexBuffer) continue;
-            BindMesh(device, commands, *instance.mesh, *baseInstances_, batch.first, item.command.bTessellation);
+            BindMesh(device, commands, *instance.mesh, *instances, batch.first, item.command.bTessellation);
             FRHITexture* texture = nullptr; std::string error;
             if (!ResolveMaterialTexture(material.source, generation, quality.anisotropy, texture, device, commands, error)) {
                 ReleaseUnusedMaterialTextures(); if (diagnostic) *diagnostic = error; return false;
@@ -763,10 +819,24 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             params.uHasORMTexture = params.uORMTexture ? 1 : 0;
             params.uHasEmissiveTexture = params.uEmissiveTexture ? 1 : 0;
             if (item.command.bTessellation) {
-                const auto patchPass = forward
+                const auto patchPass = translucency ? (pbr ? EPatchPass::AlphaPbr : EPatchPass::AlphaPhong) : forward
                     ? (item.command.translucent ? EPatchPass::ForwardTranslucent : EPatchPass::Forward)
                     : (item.command.translucent ? EPatchPass::Translucent : EPatchPass::Base);
                 BindPatch(scene.camera, patchPass, item.variant, material, pass, params.uViewProjection, commands, &forwardParams);
+            } else if (translucency) {
+                auto& cached = alphaPipelines_[pbr][item.variant];
+                if (!cached.pipeline) {
+                    auto desc = FBaseShader::Description();
+                    ConfigureTranslucency(desc, pbr, false, item.variant);
+                    auto* pipeline = device.GetOrCreatePipeline(desc, error);
+                    if (!pipeline || !device.BuildShaderParameterLayout(*pipeline,
+                            FForwardShader::TranslucencyFields(pbr), cached.layout, error))
+                        throw std::runtime_error(error);
+                    cached.pipeline = pipeline;
+                }
+                commands.SetPipeline(*cached.pipeline);
+                commands.SetCullMode(item.variant == 2 ? ERHICullMode::None : ERHICullMode::Back);
+                commands.SetParameters(*cached.pipeline, &forwardParams, cached.layout);
             } else {
                 const bool opaque = !item.command.translucent;
                 auto& variants = forward ? (opaque ? forwardOpaqueVariants_ : forwardTranslucentVariants_) : (opaque ? opaqueVariants_ : translucentVariants_);
@@ -777,8 +847,11 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
             commands.DrawIndexedInstanced(item.command.section.indexCount, item.command.section.firstIndex, static_cast<std::uint32_t>(batch.count));
             ++indexedDrawCalls_; instancesDrawn_ += batch.count;
         }
+        // Retire after the last material draw so alpha-only textures survive the next BasePass.
+        if (!list.hasTranslucency || !dynamic_cast<FVulkanDevice*>(&device))
+            ReleaseUnusedMaterialTextures();
     } catch(const std::exception& error) { if(diagnostic) *diagnostic=std::string("Hardware raster geometry failed: ")+error.what(); return false; }
-    ReleaseUnusedMaterialTextures(); std::string error;
+    std::string error;
     if(!commands.CheckError("Hardware raster geometry",error)) { if(diagnostic) *diagnostic=error; return false; }
     if(diagnostic) diagnostic->clear(); return true;
 }

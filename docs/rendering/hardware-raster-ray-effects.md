@@ -14,13 +14,15 @@ UHardwareRasterizer::RenderDepthPrePass -> RenderBasePass
      emissive + ambient.b, depth)
 FRayEffectsScheduler::Execute and URayEffectsReconstruction::Reconstruct (optional)
   -> one backend execution, followed by reconstruction of shadow visibility and GI
-ShadowDepth (when the first eligible light needs a raster shadow)
+ShadowDepth and SunShadowDepth (when opaque or translucent lighting needs raster shadows)
 RenderDiffuseIndirect
   -> emissive + reconstructed GI or environment ambient into SceneColorHDR
 RenderLights
   -> ShadowProjection when the raster shadow is needed, then additive LightPass into SceneColorHDR
 RenderReflections (when optical output is valid)
   -> apply optical weighting and radiance to SceneColorHDR while preserving emissive
+RenderTranslucency (Vulkan, when alpha-blended sections are visible)
+  -> depth-test and alpha-blend into SceneColorHDR
 EditorGrid (when requested)
 UHybridPresentationPass::Present
   -> linear SSAA resolve -> exposure -> ACES fitted -> linearToSRGB once
@@ -45,7 +47,7 @@ light. An unmasked light contributes its full direct light.
 ```text
 I = reconstructedGI if available, otherwise environmentAmbient
 D = masked direct light from LightPass
-kt = translucent ? 1 - clamp(opacity,0,1) : 0
+kt = rayTracedGlass ? 1 - clamp(opacity,0,1) : 0
 kr = (1-kt) * clamp(LegacyMirror * ReflectionStrength,0,1)
 a = 1-kt-kr
 optical.rgb = kr*reflection + kt*(Fresnel*reflection + (1-Fresnel)*Beer*refraction)
@@ -112,7 +114,7 @@ frame -> EditorEngine::Render -> FEditorViewportClient::Draw -> RenderViewport
            -> factory -> Vulkan or the capability-selected OpenGL ray backend
            -> URayEffectsReconstruction::Reconstruct
         -> ShadowDepth -> RenderDiffuseIndirect -> ShadowProjection -> LightPass
-        -> optional RenderReflections -> optional EditorGrid
+        -> optional RenderReflections -> optional RenderTranslucency -> optional EditorGrid
         -> close command list -> Present -> target
      -> FRenderTarget::End (restore caller FBO/viewport)
   -> uiFrame_.BeginFrame -> DrawUI -> DrawViewport
@@ -168,7 +170,7 @@ Flat evaluates a face-oriented/precomputed lighting result; Gouraud interpolates
 
 `UMesh::AssetId` is an immutable cache key and `GeometryRevision` is an explicit invalidation signal. Generators/importers finalize geometry. Call `MarkGeometryDirty` or `FinalizeGeometry` after edits; changing transforms or materials does not imply changing vertices/indices. `Material::RuntimeRevision` is likewise runtime-only and monotonic. Engine loaders, imports, editor commits, and cache replacements call `MarkRuntimeDirty`; code that mutates the currently public `texData`, dimensions, channels, or texture metadata directly must call it after the mutation. Raster and ray steady-frame signatures use this revision plus identity, dimensions, channels, path, and file timestamp, and never scan texture payload bytes. No per-frame geometry hash or readback is used. Extraction borrows large texture and triangle-slot arrays for the duration of one render call while copying scalar/transform state.
 
-The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one instanced indexed BasePass draw and one depth-only batch for opaque geometry. `instancesDrawn` counts the submitted BasePass instances, while `hardwareDrawCalls` counts actual calls and `instanceBufferUploads` counts per-pass instance uploads separately from geometry uploads. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry uses one draw per compatible section and texture; translucent instances remain individually ordered back-to-front.
+The deterministic performance fixture creates exactly 1, 100 and 1000 Actors referencing **one** `GenerateCube` result. Its 24 vertices/36 indices produce one resident GPU mesh resource and one initial upload, then one instanced indexed BasePass draw and one depth-only batch for opaque geometry. `instancesDrawn` counts the submitted BasePass and forward translucency instances, while `hardwareDrawCalls` counts actual calls and `instanceBufferUploads` counts per-pass instance uploads separately from geometry uploads. Repeated/transform-only frames add no vertex/index uploads; one geometry revision adds one reupload. Separate clicks on Add/Cube currently create distinct UMesh assets; those have separate identities. Clones and shared resolved assets can reuse a mesh. Do not describe the shared-mesh fixture as automatic deduplication of independently generated meshes. Multi-material geometry uses one draw per compatible section and texture; translucent instances remain individually ordered back-to-front.
 
 Ray scene caching similarly keeps one mesh-local BLAS per identity/revision and separates instance, material and output-size updates. RT master off has no ray pass; turning it off after use stops work while previously created resources may stay cached. Geometry, material, HDRI, ray outputs and target attachments are released by their owning objects. Context changes invalidate generation-labelled GL names; renderers reject mismatched target generations.
 
@@ -178,7 +180,11 @@ GL3.3 stores exact object/material identity bits in instance texel 3 and reads t
 
 The reset-on-change history signature covers output/internal dimensions; camera view and projection; geometry, instance transform, material, and texture revisions; point-light positions/source values; environment texture/revision and environment settings; feature mask; shadow/GI/reflection/exposure/SSAA quality; selected backend; and OpenGL context generation. Backend failure/fallback, shutdown, resize, SSAA change, and context recreation also reset history. A reset contributes frame index 0; an unchanged signature advances toward the configured 32-frame running-average cap. There is no motion-vector reprojection, so camera/object changes reset immediately rather than ghosting prior pixels. Identity, depth, and geometric-normal rejection prevent reconstruction from crossing object and strong geometric edges. Mirror/refraction remains deterministic and is not spatially blurred.
 
-Clear glass uses `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`. The absorption conversion is `sigmaA=-log(clamp(color,.0001,1))/max(distance,.0001)` and `Beer=exp(-sigmaA*travelledDistance)`. Transport supports one closed-volume entry, same-instance/material exit search, one continuation hit/environment miss, Schlick Fresnel, and Snell refraction. Exit-boundary total internal reflection continues inside that same volume for at most four surface encounters, accumulating Beer distance, rather than substituting the unrelated camera-side entry reflection. An open/malformed volume or exhausted bounded search falls back to reflection and emits the existing deduplicated diagnostic. Transmissive shadows apply Fresnel and Beer attenuation without bending the shadow ray. Masked/general alpha blending, sorting, nested dielectrics, recursive mirrors, rough/frosted optics, metallic PBR, and caustics are out of scope.
+For forward alpha blending, select `Blend Mode = Translucent`, set `Opacity` below 1 and leave `Ray Traced Glass` off. At opacity 1 the section uses the ordinary opaque passes. Vulkan sorts the visible sections by decreasing squared distance from the eye to each instance origin, preserving submission order on ties. Each section draws separately with a strict Less depth test against the existing depth buffer and no depth writes. The HDR blend is `opacity * litSource + (1 - opacity) * destination`. This happens after reflections and before the grid and post-processing. Sorting operates per instance, so intersecting geometry and triangles within one mesh can still show ordering artifacts.
+
+The fragment shader evaluates Phong (also for Flat and Gouraud views) or the PBR permutation, including material maps, emissive, ambient sky or PBR IBL, and the packed point and directional lights. Shadowed lights use the existing first eligible point cube and first shadow-casting sun map even when opaque pixels use ray visibility. Tessellation and displacement use the same patch stages as BasePass. These surfaces receive shadows and cast none. They leave the G-buffer and picking IDs untouched. Secondary rays skip their material slots, including on mixed meshes, so reflections, GI and ray shadows ignore them. The deprecated GL renderer warns once and skips forward alpha blending.
+
+For clear glass enable `Ray Traced Glass`. Legacy translucent files containing `refraction` without the new flag load with glass enabled. This preserves the depth-writing G-buffer path and its local fallback with RT disabled. Clear glass uses `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`. The absorption conversion is `sigmaA=-log(clamp(color,.0001,1))/max(distance,.0001)` and `Beer=exp(-sigmaA*travelledDistance)`. Transport supports one closed-volume entry, same-instance/material exit search, one continuation hit/environment miss, Schlick Fresnel, and Snell refraction. Exit-boundary total internal reflection continues inside that same volume for at most four surface encounters, accumulating Beer distance, rather than substituting the unrelated camera-side entry reflection. An open/malformed volume or exhausted bounded search falls back to reflection and emits the existing deduplicated diagnostic. Transmissive shadows apply Fresnel and Beer attenuation without bending the shadow ray. Masked materials, order-independent transparency, nested dielectrics, recursive mirrors, rough/frosted optics and caustics are out of scope.
 
 `Legacy Mirror` is the transitional compatibility scalar `mirrorFactor`; a value of 1 replaces local light when ray reflections are available. Clear glass does not overload it. If the ray backend is unavailable or fails, mirror and glass weights fall back to local 1 / mirror 0 / transmission 0, and lighting uses environment ambient and raster shadows. A reconstruction failure uses the same ambient and shadow fallback while preserving valid ray optics. The raster surface remains visible.
 

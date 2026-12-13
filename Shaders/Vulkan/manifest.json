@@ -33,6 +33,15 @@
       "permutations": [{ "id": 0, "defines": ["TESSELLATED=1"] }]
     },
     {
+      "name": "TessTranslucency",
+      "stages": ["vert", "tesc", "tese", "geom", "frag"],
+      "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement", "geom": "HardwareRaster", "frag": "HardwareRaster" },
+      "permutations": [
+        { "id": 0, "defines": ["TESSELLATED=1", "FORWARD_TRANSLUCENCY=1", "SHADING_PBR=0"] },
+        { "id": 1, "defines": ["TESSELLATED=1", "FORWARD_TRANSLUCENCY=1", "SHADING_PBR=1"] }
+      ]
+    },
+    {
       "name": "TessRaster",
       "stages": ["vert", "tesc", "tese", "geom", "frag"],
       "stageSources": { "vert": "HardwareRaster", "tesc": "Displacement", "tese": "Displacement", "geom": "HardwareRaster", "frag": "HardwareRaster" },
@@ -54,6 +63,19 @@
           "id": 0,
           "defines": []
         }
+      ]
+    },
+    {
+      "name": "Translucency",
+      "stages": [
+        "vert",
+        "geom",
+        "frag"
+      ],
+      "stageSources": { "vert": "HardwareRaster", "geom": "HardwareRaster", "frag": "HardwareRaster" },
+      "permutations": [
+        { "id": 0, "defines": ["FORWARD_TRANSLUCENCY=1", "SHADING_PBR=0"] },
+        { "id": 1, "defines": ["FORWARD_TRANSLUCENCY=1", "SHADING_PBR=1"] }
       ]
     },
     {

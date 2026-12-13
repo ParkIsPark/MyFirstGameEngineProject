@@ -22,7 +22,7 @@ struct FMeshInstanceData {
 };
 FRHIVertexLayout MeshInstanceLayout(bool patches = false);
 
-enum class EMeshDrawPass { Depth, Base, Shadow };
+enum class EMeshDrawPass { Depth, Base, Shadow, Translucency };
 
 // A persistent command contains CPU identities only. GPU resources and the
 // winding-dependent pipeline are resolved when a frame is submitted.

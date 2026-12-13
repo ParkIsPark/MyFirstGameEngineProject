@@ -344,6 +344,21 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  f.push_back({"uAmbientStrength",offsetof(FParameters,uAmbientStrength),EShaderParameterType::Float});
  AppendShadowFields(f,offsetof(FParameters,shadow)); return f;
 }
+std::vector<FShaderParameterField> FForwardShader::TranslucencyFields(bool pbr) {
+    auto fields = Fields();
+    // The fragment shader selects its BxDF at compile time.
+    fields.erase(std::remove_if(fields.begin(), fields.end(), [](const FShaderParameterField& field) {
+        return std::strcmp(field.name, "uShadingModel") == 0;
+    }), fields.end());
+    if (pbr) {
+        using P = FParameters;
+        fields.push_back({"uHasIBL", offsetof(P, uHasIBL), EShaderParameterType::Int});
+        fields.push_back({"uIrradiance", offsetof(P, uIrradiance), EShaderParameterType::Texture});
+        fields.push_back({"uPrefilteredEnvironment", offsetof(P, uPrefilteredEnvironment), EShaderParameterType::Texture});
+        fields.push_back({"uBRDFLUT", offsetof(P, uBRDFLUT), EShaderParameterType::Texture});
+    }
+    return fields;
+}
 IMPLEMENT_GLOBAL_SHADER(FForwardShader, ForwardFragment, Graphics)
 FRHIGraphicsPipelineDesc FForwardBackgroundShader::Description() { FRHIGraphicsPipelineDesc d; d.shaderName="ForwardBackground"; d.vertexSource=RasterLightingShaders::FullscreenVertex; d.fragmentSource=ForwardBackgroundFragment().c_str(); d.colorFormats={ERHIPixelFormat::RGBA16F}; return d; }
 std::vector<FShaderParameterField> FForwardBackgroundShader::Fields() { using P=FParameters; return {

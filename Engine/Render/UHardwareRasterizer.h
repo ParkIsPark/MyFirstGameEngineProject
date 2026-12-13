@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 struct FRenderScene;
+struct FEnvironmentIBLTextures;
 struct FRenderCamera;
 struct FCompiledGlobalShader;
 struct FRenderQuality;
@@ -90,6 +91,11 @@ public:
                                FRHITexture& color, FRHITexture& depth, FRHITexture* sky,
                                std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr,
                                const FShadowParameters* shadow = nullptr);
+    static bool HasTranslucency(const FRenderScene&);
+    bool RenderTranslucency(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&,
+                            FRHITexture& color, FRHITexture& depth, FRHITexture* sky,
+                            const FEnvironmentIBLTextures&, const FShadowParameters&,
+                            std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*);
     bool RenderPointShadow(const FRenderScene&, UGPUMeshCache&, FRHITexture& cube,
                            const glm::vec3& light, float nearPlane, float farPlane, glm::ivec2 receiverSize,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, std::string* diagnostic = nullptr);
@@ -107,7 +113,7 @@ public:
     std::uint64_t MaterialTextureUploads() const { return materialTextureUploads_; }
     std::uint64_t MaterialTextureUploadFailures() const { return materialTextureUploadFailures_; }
     std::uint64_t MaterialTextureHashComputations() const { return materialTextureHashComputations_; }
-    // Indexed BasePass draws only; depth PrePass draws are excluded.
+    // Indexed BasePass and translucency draws only; depth PrePass draws are excluded.
     std::uint64_t IndexedDrawCalls() const { return indexedDrawCalls_; }
     std::uint64_t ShadowDrawCalls() const { return shadowDrawCalls_; }
     std::uint64_t InstancesDrawn() const { return instancesDrawn_; }
@@ -126,12 +132,13 @@ public:
     }
 
 private:
-    enum class EPatchPass { Depth, DepthOnly, Base, Translucent, Forward, ForwardTranslucent, Count };
+    enum class EPatchPass { Depth, DepthOnly, Base, Translucent, Forward, ForwardTranslucent, AlphaPhong, AlphaPbr, Count };
     struct FPatchPipeline {
         FRHIGraphicsPipeline* pipeline = nullptr;
         FShaderParameterLayout layout;
     };
     std::array<std::array<FPatchPipeline, 3>, static_cast<std::size_t>(EPatchPass::Count)> patches_{};
+    std::array<std::array<FPatchPipeline, 3>, 2> alphaPipelines_{};
     void BindPatch(const FRenderCamera&, EPatchPass, std::size_t winding, const FResolvedRenderMaterial&,
                    const FRHIRenderPassDesc&, const glm::mat4&, FRHICommandList&,
                    const FForwardShader::FParameters* base = nullptr,
@@ -139,7 +146,8 @@ private:
     bool RenderDepthToPass(const FRenderScene&, UGPUMeshCache&, const FRHIRenderPassDesc&,
                            std::uint64_t, FRHIDevice&, FRHICommandList&, bool includeTranslucent, std::string*);
     bool RenderBaseToPass(const FRenderScene&, const FRenderQuality&, UGPUMeshCache&, const FRHIRenderPassDesc&,
-                          FRHITexture* sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*, const FShadowParameters* shadow = nullptr);
+                          FRHITexture* sky, bool forward, std::uint64_t, FRHIDevice&, FRHICommandList&, std::string*,
+                          const FShadowParameters* shadow = nullptr, const FEnvironmentIBLTextures* translucency = nullptr);
     void UploadMaterial(const FResolvedRenderMaterial& material,
                         FRHITexture* texture, FBaseShader::FParameters& params) const;
     bool ResolveMaterialTexture(const Material* material,
@@ -182,7 +190,7 @@ private:
     std::uint64_t shadowDrawCalls_ = 0;
     std::uint64_t instancesDrawn_ = 0;
     std::uint64_t instanceBufferUploads_ = 0;
-    std::unique_ptr<FRHIBuffer> depthInstances_, baseInstances_, shadowInstances_;
+    std::unique_ptr<FRHIBuffer> depthInstances_, baseInstances_, shadowInstances_, alphaInstances_;
     std::uint64_t materialTextureUploadFailures_ = 0;
     std::uint64_t materialTextureHashComputations_ = 0;
     std::uint64_t resourceAllocations_ = 0;

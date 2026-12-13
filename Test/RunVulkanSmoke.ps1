@@ -60,6 +60,42 @@ try {
 } finally { $env:VK_LAYER_VALIDATE_SYNC = $previousSync }
 if ($GLTessellationOnly -or $TessellationOnly) { return }
 
+$alphaRoot = Join-Path ([IO.Path]::GetTempPath()) 'renderer-translucency-smoke'
+New-Item -ItemType Directory -Force -Path $alphaRoot | Out-Null
+try {
+    $env:VK_LAYER_VALIDATE_SYNC = '1'
+    $old = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & .\bin\Test.exe --rhi=gl --ray-scene-capture --config=alpha-phong-off --frames=3 "--output-dir=$alphaRoot/gl" *> "$alphaRoot/gl.log"
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $old }
+    $log = Get-Content "$alphaRoot/gl.log" -Raw
+    if ($code -ne 0 -or $log -notmatch 'PASS validation=0' -or
+        [regex]::Matches($log, 'deprecated OpenGL skips forward translucency').Count -ne 1) {
+        throw "GL translucency skip failed, see $alphaRoot/gl.log"
+    }
+    Write-Host 'Translucency GL skip and single warning PASS'
+    foreach ($gpu in @('NVIDIA','AMD')) {
+        foreach ($mode in @('alpha-phong-off','alpha-phong-on','alpha-pbr-off','alpha-pbr-on')) {
+            $stem = Join-Path $alphaRoot "$gpu-$mode"
+            $old = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                & .\bin\Test.exe --rhi=vulkan --ray-scene-capture "--device=$gpu" "--config=$mode" "--output-dir=$stem" *> "$stem.log"
+                $code = $LASTEXITCODE
+            } finally { $ErrorActionPreference = $old }
+            $log = Get-Content "$stem.log" -Raw
+            if ($code -ne 0 -or $log -notmatch 'validation layer enabled' -or
+                $log -notmatch 'PASS validation=0' -or $log -notmatch '\[Translucency\] PASS' -or
+                $log -notmatch 'RenderTranslucency') {
+                throw "Translucency $gpu $mode failed, see $stem.log"
+            }
+            Write-Host "Translucency $gpu $mode PASS"
+        }
+    }
+} finally { $env:VK_LAYER_VALIDATE_SYNC = $previousSync }
+
 $pickRoot = Join-Path ([IO.Path]::GetTempPath()) ('renderer-picking-gate-' + [Guid]::NewGuid())
 $previousPickDevice = $env:V7_READBACK_DEVICE
 try {
