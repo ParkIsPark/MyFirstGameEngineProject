@@ -18,14 +18,14 @@
 - **Tessellation level:**
   - Per edge, the level is the projected edge length ÷ 8 px.
   - The inner level is the max of the outer levels.
-  - Off-screen and back-facing patches get level 0.
+  - Cull off-screen and back-facing patches at level 0 after accounting for the displacement bound.
   - Use `fractional_even_spacing`.
-  - The shadow pass uses the light view and may use a lower level.
+  - Shadow passes share the camera edge levels and mip footprint, with light-space culling and depth output.
   - PrePass and BasePass must compute identical levels and positions (same code, same inputs, `invariant`).
 - **Displacement:**
   - Formula: `(h − Center) · Magnitude` along the normal. Defaults are Magnitude 4.0 and Center 0.5.
   - Read the height with `textureLod` in the TES, with the mip chosen from the sub-triangle's screen size.
-  - Bind the displacement texture to the TES too.
+  - Bind the displacement texture to the TES.
 - **Untessellated materials:** a material with tessellation off renders byte-identically to today (P0b/P3/P4/plan-9 references).
 - **RT-off contract:** unchanged. The bake and BVH work happen only when RT is on.
 - **Click selection:** an empty-space click clears the selection (user-confirmed).
@@ -45,6 +45,12 @@
   - Run the README real-GL gates and `RunVulkanSmoke.ps1`.
   - Never commit executables, objects, captures, `.spv`, `imgui.ini`, `demo_cube.obj`, `docs/index.bleve/` or `.superpowers/`.
   - No model names in commits.
+
+**구현에서 정한 것**
+
+점광원 여섯 면과 태양의 그림자 패스는 카메라의 투영과 내부 해상도로 모서리 레벨과 높이맵 밉을 정한다. 광원 뷰는 컬링과 깊이 기록에 쓴다. 카메라 근평면 안쪽의 모서리는 카메라까지의 거리로 투영 크기를 추정하며, 양 끝이 카메라 뒤에 있으면 최대 8단계, 그 밖에는 최대 16단계로 제한한다.
+
+변위 방향은 같은 위치의 법선을 평균해 정규화한다. 꼭짓점 높이는 해당 위치의 첫 UV에서 읽고, 공유 모서리 위에서는 그 모서리를 처음 사용한 삼각형의 UV 두 개를 한 쌍으로 보간한다. 면 내부와 셰이딩에는 원래 UV를 쓴다. RT용 메시를 구울 때도 같은 규칙을 쓴다. Vulkan G-buffer 위치의 알파는 배경 0, 일반 표면 1, 변위 표면 `1 + |Magnitude|`로 기록해 그림자 바이어스의 상한을 정한다.
 
 ## Review Focus
 

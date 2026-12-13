@@ -11,14 +11,20 @@
 
 ## 1. 하드웨어 테셀레이션 + displacement (결정)
 
-- **패스 순서는 그대로**(`FSceneRenderer.cpp:325-339`: ShadowDepth → DepthPrePass → BasePass → RasterLighting → RayEffects → Composite → EditorGrid → Present). 테셀레이션은 ShadowDepth·DepthPrePass·BasePass 안에서만 바뀌므로 [계획 10](15-unreal-lighting-order.md)(조명 단계, Composite 제거)과 [계획 9](14-postprocess-chain.md)(Present 자리를 `AddPostProcessingPasses`로)와 독립이다.
+- [계획 10](15-unreal-lighting-order.md)의 패스 순서를 유지한다. 지연 렌더링에서는 DepthPrePass와 BasePass 뒤에 조명 단계에서 그림자 깊이를 기록한다. 포워드 렌더링에서는 조명에 필요한 그림자 깊이를 BasePass 전에 기록한다.
 - ShadowDepth·DepthPrePass·BasePass 파이프라인에 **테셀 변형**을 더한다(`UHardwareRasterizer.cpp:282-294`). 드로우 명령에 테셀 플래그(`FMeshDrawCommand.h:27-36`).
 - 세 패스는 **같은 TCS/TES**를 쓰고 `gl_Position`을 `invariant`로 둔다. 그래야 PrePass 깊이와 BasePass equal depth가 어긋나지 않는다.
-- **레벨**: 모서리 두 끝점을 화면에 투영한 길이 ÷ 목표 픽셀(8px). 같은 모서리는 이웃 패치에서도 같은 값이 나와 균열이 안 생긴다. inner = 바깥 레벨의 최댓값. 화면 밖·뒷면 패치는 0(버림). `fractional_even_spacing`. 그림자 패스는 그 광원 뷰 기준으로 레벨을 구한다.
-- **displacement**: TES에서 `textureLod`로 높이맵을 읽어 법선 방향으로 (h − Center)·Magnitude만큼 민다. TES에는 픽셀 미분이 없으므로 밉 레벨은 쪼갠 삼각형의 화면 크기에서 직접 정한다. displacement 텍스처는 FS뿐 아니라 TES 단계에도 바인딩한다.
-- **패스별 레벨**: PrePass와 BasePass는 반드시 같은 레벨(같은 입력·같은 코드)이어야 equal depth가 맞는다. 그림자 깊이 그리기는 광원 뷰 기준이라 더 낮은 레벨을 써도 된다. [계획 10](15-unreal-lighting-order.md)으로 그림자 깊이가 RenderLights 안으로 들어가도, 그 안의 그림자 깊이 드로우에 같은 테셀 변형이 붙는다.
+- **레벨**: 모서리 두 끝점을 화면에 투영한 길이 ÷ 목표 픽셀(8px). 같은 모서리는 이웃 패치에서도 같은 값이 나와 균열이 안 생긴다. inner = 바깥 레벨의 최댓값. 최대 변위를 고려한 뒤에도 화면 밖이거나 뒷면인 패치는 0으로 둔다. `fractional_even_spacing`을 쓴다.
+- **displacement**: TES에서 `textureLod`로 높이맵을 읽어 법선 방향으로 (h − Center)·Magnitude만큼 민다. TES에는 픽셀 미분이 없으므로 밉 레벨은 쪼갠 삼각형의 화면 크기에서 직접 정한다. 높이맵은 TES에 바인딩한다.
+- **패스별 레벨**: PrePass와 BasePass는 반드시 같은 레벨(같은 입력·같은 코드)이어야 equal depth가 맞는다. 그림자 깊이에도 같은 테셀레이션 변형을 쓴다.
 - **머티리얼**: displacement 텍스처, `Magnitude`/`Center`(기본 4.0 / 0.5), 테셀레이션 켬 플래그.
 - **RHI**: 파이프라인에 tesc/tese 단계와 패치 정점 수, `VK_PRIMITIVE_TOPOLOGY_PATCH_LIST`, `tessellationShader` 장치 기능(`RHIResources.h:88-105`, `FVulkanDevice.cpp:732` 근처). GL은 `GL_PATCHES`. 셰이더 바인딩 스크립트(`Scripts/CompileVulkanShaders.ps1`·`RemapVulkanBindings.cpp`)가 tesc/tese 단계를 다루게 한다.
+
+**구현에서 정한 것**
+
+점광원 여섯 면과 태양의 그림자 패스는 카메라의 투영과 내부 해상도로 모서리 레벨과 높이맵 밉을 정한다. 광원 뷰는 컬링과 깊이 기록에 쓴다. 카메라 근평면 안쪽의 모서리는 카메라까지의 거리로 투영 크기를 추정하며, 양 끝이 카메라 뒤에 있으면 최대 8단계, 그 밖에는 최대 16단계로 제한한다.
+
+변위 방향은 같은 위치의 법선을 평균해 정규화한다. 꼭짓점 높이는 해당 위치의 첫 UV에서 읽고, 공유 모서리 위에서는 그 모서리를 처음 사용한 삼각형의 UV 두 개를 한 쌍으로 보간한다. 면 내부와 셰이딩에는 원래 UV를 쓴다. RT용 메시를 구울 때도 같은 규칙을 쓴다. Vulkan G-buffer 위치의 알파는 배경 0, 일반 표면 1, 변위 표면 `1 + |Magnitude|`로 기록해 그림자 바이어스의 상한을 정한다.
 
 ## 2. RT BVH 교체 (결정)
 
