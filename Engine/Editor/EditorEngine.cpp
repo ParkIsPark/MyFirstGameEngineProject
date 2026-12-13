@@ -157,9 +157,17 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
     FinalizeShapePreview();
     // Undo worlds have only weak mesh references until they become active.
     // Restore before deleting the current world so an unchanged mesh can be reused.
-    for (AActor* actor : w->GetScene().Actors)
-        for (const auto& component : actor->Components())
-            if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
+    const auto& incoming=w->GetScene().Actors;
+    const auto* current=editorWorld_ ? &editorWorld_->GetScene().Actors : nullptr;
+    for (size_t i=0;i<incoming.size();++i) {
+        auto* actor=incoming[i];
+        const auto& components=actor->Components();
+        AActor* prior=current && i<current->size() && (*current)[i]->name==actor->name ? (*current)[i] : nullptr;
+        for (size_t j=0;j<components.size();++j) if (auto* landscape=dynamic_cast<ULandscapeComponent*>(components[j].get())) {
+            auto* old=prior && j<prior->Components().size() ? dynamic_cast<ULandscapeComponent*>(prior->Components()[j].get()) : nullptr;
+            landscape->RestoreUndoSnapshot(old);
+        }
+    }
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
@@ -312,6 +320,8 @@ void EditorEngine::CopySelected()
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     delete clipboard_;
     clipboard_ = CloneActor(actors[selected_]);    // detached clone (not spawned)
+    for (const auto& component : clipboard_->Components())
+        if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->MakeUndoSnapshot();
     std::printf("[Editor] copied '%s'\n", clipboard_->name.c_str());
 }
 
@@ -320,6 +330,8 @@ void EditorEngine::PasteClipboard()
     if (!clipboard_) return;
     PushUndo();
     AActor* a = CloneActor(clipboard_);
+    for (const auto& component : a->Components())
+        if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
     a->SetActorLocation(a->GetActorLocation() + glm::vec3(1.0f, 0.0f, 0.0f));  // offset so it's visible
     editorWorld_->Spawn(a);
     actorNames_.push_back(a->name.empty() ? "Actor" : a->name);

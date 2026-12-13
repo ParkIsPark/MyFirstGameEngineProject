@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <vector>
 struct EditorAccess : EditorEngine { using EditorEngine::CloneActor; using EditorEngine::CopyWorld; };
@@ -35,7 +36,7 @@ struct FEditorDeletionTestAccess {
  }
  static bool LandscapeHistory() {
    EditorEngine editor; editor.editorWorld_=new UWorld;
-   auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(4,4); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
+   auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(12,12); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
    auto* liveMesh=landscape->mesh;
    for(int i=1;i<=64;++i) { editor.PushUndo(); landscape->SetHeight(1,1,float(i)); }
    if (editor.undoStack_.size()!=64 || landscape->mesh!=liveMesh) return false;
@@ -45,12 +46,23 @@ struct FEditorDeletionTestAccess {
    }
    for(int expected=63;expected>=0;--expected) {
        editor.Undo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
-       if(!current || !current->mesh || current->Heights[5]!=float(expected)) return false;
+       if(!current || !current->mesh || current->Heights[13]!=float(expected)) return false;
+       ULandscapeComponent reference(*current); reference.Rebuild();
+       if(current->LastUpdatedVertexCount()>=current->mesh->vertices.size() || current->mesh->vertices.size()!=reference.mesh->vertices.size()) return false;
+       for(size_t n=0;n<current->mesh->vertices.size();++n) if(current->mesh->vertices[n].position!=reference.mesh->vertices[n].position || current->mesh->vertices[n].normal!=reference.mesh->vertices[n].normal) return false;
        for(auto* world:editor.undoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
        for(auto* world:editor.redoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
    }
-   for(int expected=1;expected<=64;++expected) { editor.Redo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!current || !current->mesh || current->Heights[5]!=float(expected)) return false; }
+   for(int expected=1;expected<=64;++expected) { editor.Redo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!current || !current->mesh || current->Heights[13]!=float(expected) || current->LastUpdatedVertexCount()>=current->mesh->vertices.size()) return false; }
    return true;
+ }
+ static bool Clipboard() {
+   EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; auto* landscape=new ULandscapeComponent;
+   actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0;
+   landscape->SetHeight(1,1,3); editor.CopySelected(); auto* saved=dynamic_cast<ULandscapeComponent*>(editor.clipboard_->mesh);
+   if(!saved || saved->mesh || !saved->IsUndoSnapshot()) return false;
+   landscape->SetHeight(1,1,9); editor.PasteClipboard(); auto* copy=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors.back()->mesh);
+   return copy && copy->mesh && copy->Heights[9]==3 && !saved->mesh;
  }
  static bool UndoRestores() {
    EditorEngine editor; editor.editorWorld_=new UWorld;
@@ -102,9 +114,17 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
+ check(FEditorDeletionTestAccess::Clipboard(),"clipboard stores no mesh and pastes original heights");
  check(FEditorDeletionTestAccess::LandscapeHistory(),"64 landscape edits and complete undo redo");
  UWorld world; auto* a=new AActor; auto* l=new ULandscapeComponent; l->SetHeight(2,2,3); a->SetMesh(l); world.Spawn(a); std::unique_ptr<UWorld> pie(editor.CopyWorld(world,true)); auto* pl=dynamic_cast<ULandscapeComponent*>(pie->GetScene().Actors[0]->mesh); check(pl && pl->mesh==l->mesh && pl->Heights==l->Heights,"PIE clone"); std::unique_ptr<UWorld> round(FWorldSerializer::Load(FWorldSerializer::Save(world))); auto* rl=dynamic_cast<ULandscapeComponent*>(round->GetScene().Actors[0]->mesh); check(rl && rl->Heights==l->Heights,"world factory roundtrip");
  check(FEditorDeletionTestAccess::BoundedSnapshots(),"64 undo snapshots share mesh during cube moves");
  auto start=std::chrono::steady_clock::now(); ULandscapeComponent large; large.SamplesPerSpan=99; large.Resize(64,64); auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count(); std::printf("64x64 vertices=%zu build_ms=%lld vertex_bytes=%zu index_bytes=%zu\n",large.mesh->vertices.size(),(long long)ms,large.mesh->vertices.size()*sizeof(Vertex),large.mesh->indices.size()*sizeof(uint32_t)); check(large.mesh->vertices.size()==977u*977u && large.SamplesPerSpan==16,"max grid");
+ { auto startPartial=std::chrono::steady_clock::now(); large.SetHeight(32,32,4.f); auto partialMs=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-startPartial).count();
+   check(large.LastUpdatedVertexCount()<=65u*65u,"partial support count");
+   ULandscapeComponent reference(large); reference.Rebuild();
+   check(large.mesh->vertices.size()==reference.mesh->vertices.size(),"partial vertex count");
+   for(size_t i=0;i<large.mesh->vertices.size();++i) { const auto& a=large.mesh->vertices[i]; const auto& b=reference.mesh->vertices[i];
+     if(std::memcmp(&a.position,&b.position,sizeof(a.position)) || std::memcmp(&a.normal,&b.normal,sizeof(a.normal)) || std::memcmp(&a.uv,&b.uv,sizeof(a.uv)) || std::memcmp(&a.displacementNormal,&b.displacementNormal,sizeof(a.displacementNormal)) || std::memcmp(&a.displacementUV,&b.displacementUV,sizeof(a.displacementUV)) || std::memcmp(&a.tangent,&b.tangent,sizeof(a.tangent))) { check(false,"partial matches full vertices"); break; } }
+   std::printf("partial drag vertices=%zu ms=%lld\n",large.LastUpdatedVertexCount(),(long long)partialMs); }
  std::printf("LandscapeTest failures=%d\n",failures); return failures?1:0;
 }

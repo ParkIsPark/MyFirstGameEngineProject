@@ -62,6 +62,9 @@ public:
     void FinalizeGeometry();
     // Caller must first drain all rendering commands before mutating geometry.
     void FinalizeGeometryAfterFlush();
+    // For meshes with unchanged topology and unique positions; caller flushes
+    // and updates displacement attributes on the modified vertices first.
+    void MarkUniqueVertexPositionsDirtyAfterFlush();
     uint32_t WeldedPositionId(uint32_t index) const { return positionIds_[index]; }
     void BuildPatchGeometry(std::vector<FPatchVertex>& points, std::vector<uint32_t>& elements) const;
     // Rebuilds CPU tangents; call FinalizeGeometry after editing an existing mesh.

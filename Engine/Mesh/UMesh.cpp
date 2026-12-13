@@ -204,6 +204,16 @@ void UMesh::FinalizeGeometryAfterFlush()
 {
     MarkGeometryDirtyAfterFlush();
 }
+void UMesh::MarkUniqueVertexPositionsDirtyAfterFlush()
+{
+    if (geometryRevision_ == std::numeric_limits<std::uint64_t>::max())
+        throw std::overflow_error("UMesh geometry revision exhausted");
+    if (!validGeometry_ || positionIds_.size() != vertices.size())
+        throw std::logic_error("Partial update requires finalized topology");
+    bvh.reset();
+    ++geometryRevision_;
+}
+
 
 // Accumulate UV derivatives in index order, then orthogonalize against the normal.
 void UMesh::GenerateTangents()

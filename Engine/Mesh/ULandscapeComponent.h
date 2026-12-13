@@ -17,7 +17,8 @@ public:
     void ClampSelection();
     // Undo snapshots retain no mesh ownership; a matching live revision can be reused.
     void MakeUndoSnapshot();
-    void RestoreUndoSnapshot();
+    void RestoreUndoSnapshot(ULandscapeComponent* active = nullptr);
+    std::size_t LastUpdatedVertexCount() const { return lastUpdatedVertexCount_; }
     std::weak_ptr<UMesh> SnapshotMesh() const { return snapshotMesh_; }
     bool IsUndoSnapshot() const { return isUndoSnapshot_; }
     int NumX=8, NumZ=8;
@@ -30,5 +31,6 @@ private:
     std::weak_ptr<UMesh> snapshotMesh_;
     std::uint64_t snapshotRevision_ = 0;
     bool isUndoSnapshot_ = false;
+    std::size_t lastUpdatedVertexCount_ = 0;
 };
 void RegisterLandscapeComponentType();

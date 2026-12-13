@@ -21,6 +21,17 @@ std::vector<Sample> Samples(int count,int samples) {
     const int spans=count-3, total=spans*samples; auto knots=Knots(count); std::vector<Sample> out(total+1);
     for(int i=0;i<=total;++i) { float u=float(i)/samples; int span=BSplineBasis::FindSpan(knots,count,3,u); out[i].first=span-3; BSplineBasis::ComputeBasisDerivs(knots,span,u,3,out[i].b,out[i].d); for(int j=0;j<4;++j) { out[i].coordinate+=(span-3+j)*out[i].b[j]; out[i].derivative+=(span-3+j)*out[i].d[j]; } }
     return out;
+ }
+Vertex SurfaceVertex(const Sample& x, const Sample& z, int sx, int sz, int width, int depth,
+                     int numX, const std::vector<float>& heights, float spacing, float scale) {
+    float h=0, du=0, dw=0;
+    for(int b=0;b<4;++b) for(int a=0;a<4;++a) {
+        float H=heights[(z.first+b)*numX+x.first+a];
+        h+=x.b[a]*z.b[b]*H; du+=x.d[a]*z.b[b]*H; dw+=x.b[a]*z.d[b]*H;
+    }
+    glm::vec3 normal=glm::normalize(glm::vec3(-scale*du/(x.derivative*spacing),1.f,-scale*dw/(z.derivative*spacing)));
+    return Vertex(glm::vec3(x.coordinate*spacing,scale*h,z.coordinate*spacing),normal,
+                  glm::vec2(float(sx)/(width-1),float(sz)/(depth-1)));
 }
 }
 ULandscapeComponent::ULandscapeComponent(bool deferBuild) {
@@ -29,20 +40,33 @@ ULandscapeComponent::ULandscapeComponent(bool deferBuild) {
 ULandscapeComponent::ULandscapeComponent(const ULandscapeComponent& o)
     : UMeshComponent(o), NumX(o.NumX), NumZ(o.NumZ), Spacing(o.Spacing), HeightScale(o.HeightScale),
       SamplesPerSpan(o.SamplesPerSpan), Heights(o.Heights), SelectedX(o.SelectedX), SelectedZ(o.SelectedZ),
-      ownedMesh_(o.ownedMesh_) { mesh=ownedMesh_.get(); }
+      ownedMesh_(o.ownedMesh_), snapshotMesh_(o.snapshotMesh_), snapshotRevision_(o.snapshotRevision_), isUndoSnapshot_(o.isUndoSnapshot_) { mesh=ownedMesh_.get(); }
 void ULandscapeComponent::ClampSelection() { SelectedX=std::clamp(SelectedX,0,std::max(0,NumX-1)); SelectedZ=std::clamp(SelectedZ,0,std::max(0,NumZ-1)); }
 ULandscapeComponent::~ULandscapeComponent() = default;
 void ULandscapeComponent::MakeUndoSnapshot() {
     snapshotMesh_=ownedMesh_; snapshotRevision_=mesh ? mesh->GeometryRevision() : 0;
     isUndoSnapshot_=true; mesh=nullptr; ownedMesh_.reset();
 }
-void ULandscapeComponent::RestoreUndoSnapshot() {
+void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
     if (!isUndoSnapshot_) return;
     auto candidate=snapshotMesh_.lock();
     isUndoSnapshot_=false; snapshotMesh_.reset();
     if (candidate && candidate->GeometryRevision()==snapshotRevision_) {
         ownedMesh_=std::move(candidate); mesh=ownedMesh_.get(); MarkRenderStateDirty();
-    } else { ownedMesh_.reset(); mesh=nullptr; Rebuild(); }
+    } else {
+        candidate.reset();
+        int changed=-1, count=0;
+        if (active && active->ownedMesh_ && active->ownedMesh_.use_count()==1 &&
+            NumX==active->NumX && NumZ==active->NumZ && SamplesPerSpan==active->SamplesPerSpan &&
+            Spacing==active->Spacing && HeightScale==active->HeightScale && Heights.size()==active->Heights.size()) {
+            for(size_t i=0;i<Heights.size();++i) if(Heights[i]!=active->Heights[i]) { changed=int(i); if(++count>1) break; }
+        }
+        if(count==1) {
+            const float target=Heights[changed]; Heights[changed]=active->Heights[changed];
+            ownedMesh_=std::move(active->ownedMesh_); active->mesh=nullptr; mesh=ownedMesh_.get();
+            SetHeight(changed%NumX,changed/NumX,target);
+        } else { ownedMesh_.reset(); mesh=nullptr; Rebuild(); }
+    }
 }
 
 void ULandscapeComponent::Rebuild() {
@@ -62,20 +86,45 @@ void ULandscapeComponent::Rebuild() {
     mesh=ownedMesh_.get();
     auto& v=ownedMesh_->vertices; auto& indices=ownedMesh_->indices;
     v.clear(); indices.clear(); v.reserve(size_t(width)*depth); indices.reserve(size_t(width-1)*(depth-1)*6);
-    for(int z=0;z<depth;++z) for(int x=0;x<width;++x) {
-        float h=0, du=0, dw=0;
-        for(int b=0;b<4;++b) for(int a=0;a<4;++a) {
-            float H=Heights[(zs[z].first+b)*NumX+xs[x].first+a];
-            h+=xs[x].b[a]*zs[z].b[b]*H; du+=xs[x].d[a]*zs[z].b[b]*H; dw+=xs[x].b[a]*zs[z].d[b]*H;
-        }
-        float fx=float(x)/(width-1), fz=float(z)/(depth-1);
-        glm::vec3 normal=glm::normalize(glm::vec3(-HeightScale*du/(xs[x].derivative*Spacing),1.f,-HeightScale*dw/(zs[z].derivative*Spacing)));
-        v.emplace_back(glm::vec3(xs[x].coordinate*Spacing,HeightScale*h,zs[z].coordinate*Spacing),normal,glm::vec2(fx,fz));
-    }
+    for(int z=0;z<depth;++z) for(int x=0;x<width;++x)
+        v.push_back(SurfaceVertex(xs[x],zs[z],x,z,width,depth,NumX,Heights,Spacing,HeightScale));
+    lastUpdatedVertexCount_=v.size();
     for(int z=0;z<depth-1;++z) for(int x=0;x<width-1;++x) { unsigned a=z*width+x,b=a+1,c=a+width,d=c+1; indices.insert(indices.end(),{a,c,b,b,c,d}); }
     ownedMesh_->FinalizeGeometryAfterFlush(); MarkRenderStateDirty();
 }
-void ULandscapeComponent::SetHeight(int x,int z,float h) { if(x<0||x>=NumX||z<0||z>=NumZ||!std::isfinite(h)||Heights[z*NumX+x]==h)return; Heights[z*NumX+x]=h; Rebuild(); }
+void ULandscapeComponent::SetHeight(int x,int z,float h) {
+    if(x<0||x>=NumX||z<0||z>=NumZ||!std::isfinite(h)||Heights[z*NumX+x]==h)return;
+    Heights[z*NumX+x]=h;
+    if (!ownedMesh_ || SamplesPerSpan<1 || SamplesPerSpan>16 || !ownedMesh_->HasValidGeometry()) { Rebuild(); return; }
+    auto xs=Samples(NumX,SamplesPerSpan), zs=Samples(NumZ,SamplesPerSpan);
+    auto kx=Knots(NumX), kz=Knots(NumZ);
+    const int width=int(xs.size()), depth=int(zs.size());
+    if (ownedMesh_->vertices.size()!=size_t(width)*depth) { Rebuild(); return; }
+    const bool detach=ownedMesh_.use_count()!=1;
+    auto old=ownedMesh_;
+    std::shared_ptr<UMesh> replacement;
+    if(detach) {
+        replacement=std::make_shared<UMesh>(); replacement->material=old->material; replacement->materials=old->materials;
+        replacement->vertices=old->vertices; replacement->indices=old->indices; replacement->triMaterial=old->triMaterial;
+    }
+    FlushRenderingCommands();
+    if(detach) { ownedMesh_=std::move(replacement); mesh=ownedMesh_.get(); ownedMesh_->FinalizeGeometryAfterFlush(); }
+    auto& vertices=ownedMesh_->vertices;
+    const int x0=int(kx[x]*SamplesPerSpan), x1=int(kx[x+4]*SamplesPerSpan);
+    const int z0=int(kz[z]*SamplesPerSpan), z1=int(kz[z+4]*SamplesPerSpan);
+    lastUpdatedVertexCount_=0;
+    for(int j=z0;j<=z1;++j) for(int i=x0;i<=x1;++i) {
+        auto& vertex=vertices[size_t(j)*width+i];
+        vertex=SurfaceVertex(xs[i],zs[j],i,j,width,depth,NumX,Heights,Spacing,HeightScale);
+        const float len=glm::length(vertex.normal);
+        glm::vec3 direction=vertex.normal/len;
+        glm::vec3 sum(0.f); sum+=direction;
+        direction=sum/glm::length(sum);
+        vertex.displacementNormal=direction;
+        ++lastUpdatedVertexCount_;
+    }
+    ownedMesh_->MarkUniqueVertexPositionsDirtyAfterFlush(); MarkRenderStateDirty();
+}
 void ULandscapeComponent::Resize(int nx,int nz) {
     nx=std::clamp(nx,4,64); nz=std::clamp(nz,4,64); if(nx==NumX&&nz==NumZ) { ClampSelection(); return; }
     ResizeFromReference(nx,nz,NumX,NumZ,Heights);
