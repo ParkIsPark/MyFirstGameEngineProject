@@ -135,6 +135,16 @@ int main() {
       { UWorld world; auto* actor = new AActor(); actor->name = "Unstarted"; world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
         check(world.GetScene().Actors.empty() && count("startup destroy Unstarted")==1 && count("unexpected spawn")==0,"destroyed loaded actor emits callback before its BeginPlay"); world.EndPlay(); }
       scripts.Shutdown(); registrar.UnregisterAll(); }
+    write("DeferredStopWorld.lua", "return { OnActorSpawned=function(self, actor) if actor.Name=='' then Engine.Log('stop during deferred spawn') end end, Deinitialize=function(self) Engine.Log('deferred stop deinit') end }");
+    write("DeferredSpawnTwo.lua", "local done=false; return { Tick=function(self) if not done then done=true; World.Spawn('Actor'); World.Spawn('Actor') end end }");
+    check(UScriptWorldSubsystem::SaveSettings({"Scripts/DeferredStopWorld.lua"},false,error),"deferred stop fixture saved");
+    logs.clear();
+    { UWorld* current=nullptr; UScriptSubsystem scripts([&](std::string_view s){ logs.emplace_back(s); if (s=="stop during deferred spawn" && current) current->EndPlay(); });
+      scripts.SetProjectRoot(root); scripts.Init(); UWorld world; current=&world;
+      auto* actor=new AActor(); actor->name="driver"; actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/DeferredSpawnTwo.lua");
+      world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
+      check(count("stop during deferred spawn")==1 && count("deferred stop deinit")==1 && world.GetScene().Actors.size()==2 && !world.GetSubsystem<UScriptWorldSubsystem>(),"stop during deferred spawn cancels the remaining queued actors");
+      current=nullptr; scripts.Shutdown(); }
     bool saved=UScriptWorldSubsystem::SaveSettings({"Scripts/B.lua","Scripts/A.lua"},false,error);
     if (!saved) std::cout << "Save error: " << error << '\n';
     auto reloaded=UScriptWorldSubsystem::LoadSettings();

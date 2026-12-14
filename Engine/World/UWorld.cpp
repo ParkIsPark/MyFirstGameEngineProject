@@ -65,6 +65,7 @@ void UWorld::FlushLuaMutations()
     std::vector<AActor*> spawns; spawns.swap(luaSpawnQueue_);
     std::vector<FLuaActorHandle> destroys; destroys.swap(luaDestroyQueue_);
     for (AActor* actor : spawns) {
+        if (!playing_) { UnregisterLuaActor(*actor); delete actor; continue; }
         try { Spawn(actor); }
         catch (...) {
             if (std::find(scene_.Actors.begin(), scene_.Actors.end(), actor) != scene_.Actors.end()) {
@@ -72,8 +73,10 @@ void UWorld::FlushLuaMutations()
             } else { UnregisterLuaActor(*actor); delete actor; }
         }
     }
-    for (auto handle : destroys)
+    for (auto handle : destroys) {
+        if (!playing_) break;
         if (auto* actor = FindLuaActor(handle); actor && actor->GetWorld() == this) Destroy(actor);
+    }
 }
 
 void UWorld::MarkActorComponentForNeededEndOfFrameUpdate(UActorComponent* component)
