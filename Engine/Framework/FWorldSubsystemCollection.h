@@ -22,6 +22,7 @@ public:
     static void ApplySettings(const std::string& name, UWorldSubsystem& instance);
     static bool SaveSettings(const std::string& name, UWorldSubsystem& instance);
     void Initialize(EWorldKind kind);
+    bool IsInitialized() const noexcept { return initialized_; }
     void InitializeAgain() { Initialize(kind_); }
     void BeginPlay();
     void Tick(float dt);

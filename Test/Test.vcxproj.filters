@@ -490,4 +490,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.h"><Filter>Engine\Framework</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptWorldSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Script\UScriptWorldSubsystem.h"><Filter>Engine\Script</Filter></ClInclude>
+  </ItemGroup>
 </Project>

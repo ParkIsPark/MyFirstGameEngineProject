@@ -50,6 +50,7 @@ public:
     bool Destroy(AActor* actor);
     // Borrowed for subsequent Play sessions; may only change outside Play.
     void SetScriptSubsystem(UScriptSubsystem* subsystem);
+    UScriptSubsystem* GetScriptSubsystem() const { return scripts_; }
 
     FWidgetApplication* WidgetApp() const { return widgetApp_; }
     void SetWidgetApp(FWidgetApplication* app) { widgetApp_=app; }
@@ -57,7 +58,7 @@ public:
     void SetInput(const FInputState& input) { input_ = input; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
-    void InitializeSubsystems(EWorldKind kind) { subsystemCollection_.Initialize(kind); }
+    void InitializeSubsystems(EWorldKind kind);
 
     void SetRenderScene(FScene* scene);
     FScene* GetRenderScene() const { return renderScene_; }

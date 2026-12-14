@@ -59,7 +59,7 @@ Lua만으로 작은 게임 하나를 만들 수 있게 한다. 예: 공을 굴�
    - 무거운 일(물리, 렌더, 오디오 믹싱)은 C++에 둔다. Lua는 "언제 무엇을"만 정한다.
 2. **게임 스크립트**
    - 월드 하나에 하나다. 언리얼 GameMode나 Unity 매니저에 해당한다.
-   - 새 `UScriptWorldSubsystem`이 월드 설정의 `GameScript = "Scripts/Game.lua"`를 실행한다.
+   - 구현됨: `UScriptWorldSubsystem`이 `Config/GameSettings.ini`의 `[ScriptSubsystems] Scripts` 목록을 순서대로 실행한다. 각 파일은 수명주기 콜백을 담은 테이블을 반환한다.
    - 콜백: `OnStart`, `Tick`, `OnActorSpawned`, `OnActorDestroyed`, `OnLevelLoaded`.
    - 점수, 승패, 웨이브, 상태 머신이 여기 들어간다.
 3. **액터 스크립트**

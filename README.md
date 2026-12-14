@@ -100,3 +100,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunVulkanSmoke.ps1 -GLT
 These bounded gates cover import/revision, migration, Lua, deprecated isolation, real hardware shading, secondary ray effects, 1/100/1000 shared cubes, and production Editor/Game routes. The PPM gates deliberately read test images; normal rendering does not. `--demo` and `--hw6` are interactive educational/regression viewers of earlier coursework.
 
 Project-authored engine/integration work lives in the framework, world/components, rendering, import adapters, serialization, editor integration, scripting integration and tests. This is a code responsibility map, not a claim that every file or dependency was authored here. `ThirdParty`, `include`, libraries/DLLs, Dear ImGui/ImGuizmo, GLEW/GLFW/GLM/Assimp, stb and upstream Lua 5.4.9 retain their upstream authorship and licenses. See [CLAUDE.md](CLAUDE.md) for development conventions.
+
+## World subsystems (C++)
+
+Register a reflected world subsystem with `FModuleRegistrar::RegisterWorldSubsystem<T>`. The default world kinds are PIE and Game; override `ShouldCreateSubsystem` for editor worlds. Settings are edited under Project Settings ? Subsystems and saved in `Config/GameSettings.ini`.
+
+## Script subsystems
+
+Add Lua files beneath `Content/Scripts` in Project Settings ? Script Subsystems. Entries execute in order in PIE and packaged games; the list is locked while playing. Each file returns its own table with optional `Initialize(self)`, `Tick(self, dt)`, and `Deinitialize(self)` callbacks. Each script has an isolated environment. An initialization failure disables that script, a tick failure suppresses later ticks, and initialized scripts are deinitialized once. See the generated project's `Content/Scripts/ScoreLog.lua`.

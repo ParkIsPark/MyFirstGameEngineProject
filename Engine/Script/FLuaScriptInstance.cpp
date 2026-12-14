@@ -7,6 +7,7 @@
 namespace
 {
     const char* const CallbackNames[] = {"BeginPlay", "Tick", "EndPlay"};
+    const char* const WorldCallbackNames[] = {"Initialize", "Tick", "Deinitialize"};
 
     // All functions called inside Lua's protected frame use only trivial local
     // values; Lua allocation errors may longjmp, never bypass C++ destructors.
@@ -39,9 +40,9 @@ namespace
 
 FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
     std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
-    std::function<void(std::string_view)> errorSink)
+    std::function<void(std::string_view)> errorSink, bool worldSubsystem)
     : owner_(owner), state_(state), asset_(std::move(asset)),
-      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)) {}
+      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), worldSubsystem_(worldSubsystem) {}
 
 FLuaScriptInstance::~FLuaScriptInstance() { Release(); }
 
@@ -111,14 +112,22 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     if (!lua_setupvalue(state, chunk, 1))
         return luaL_error(state, "cached chunk has no _ENV upvalue");
     lua_pushvalue(state, chunk);
-    lua_call(state, 0, 0); // protected by Initialize's pcall
+    lua_call(state, 0, instance->worldSubsystem_ ? 1 : 0); // protected by Initialize's pcall
+    int callbackTable = environment;
+    if (instance->worldSubsystem_) {
+        if (!lua_istable(state, -1)) return luaL_error(state, "script subsystem must return a table");
+        lua_pushvalue(state, -1);
+        instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
+        callbackTable = lua_gettop(state);
+    }
     for (int index = 0; index != 3; ++index)
     {
-        lua_pushstring(state, CallbackNames[index]);
-        lua_rawget(state, environment);
+        const char* name = instance->worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index];
+        lua_pushstring(state, name);
+        lua_rawget(state, callbackTable);
         if (lua_isnil(state, -1)) { lua_pop(state, 1); continue; }
         if (!lua_isfunction(state, -1))
-            return luaL_error(state, "%s callback must be a function", CallbackNames[index]);
+            return luaL_error(state, "%s callback must be a function", name);
         instance->callbacks_[index] = luaL_ref(state, LUA_REGISTRYINDEX);
     }
     return 0;
@@ -138,7 +147,9 @@ void FLuaScriptInstance::Release() noexcept
             callback = LUA_NOREF;
         }
         luaL_unref(registry, LUA_REGISTRYINDEX, environment_);
+        luaL_unref(registry, LUA_REGISTRYINDEX, self_);
         environment_ = LUA_NOREF;
+        self_ = LUA_NOREF;
         state_ = nullptr;
     }
     if (owner_)
@@ -153,10 +164,11 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
     if (!state_) return false;
     if (callback == LUA_NOREF) return true;
     const int top = lua_gettop(state_);
-    if (!lua_checkstack(state_, 2)) { Report(phase, "cannot grow Lua stack"); return false; }
+    if (!lua_checkstack(state_, 3)) { Report(phase, "cannot grow Lua stack"); return false; }
     lua_rawgeti(state_, LUA_REGISTRYINDEX, callback);
+    if (worldSubsystem_) lua_rawgeti(state_, LUA_REGISTRYINDEX, self_);
     if (hasDelta) lua_pushnumber(state_, static_cast<lua_Number>(delta));
-    const int status = lua_pcall(state_, hasDelta ? 1 : 0, 0, 0);
+    const int status = lua_pcall(state_, (worldSubsystem_ ? 1 : 0) + (hasDelta ? 1 : 0), 0, 0);
     if (status != LUA_OK)
     {
         const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
@@ -166,14 +178,14 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
     return status == LUA_OK;
 }
 
-bool FLuaScriptInstance::BeginPlay() noexcept { return Call(callbacks_[0], "BeginPlay", false, 0); }
+bool FLuaScriptInstance::BeginPlay() noexcept { return Call(callbacks_[0], worldSubsystem_ ? "Initialize" : "BeginPlay", false, 0); }
 bool FLuaScriptInstance::Tick(float delta) noexcept { return Call(callbacks_[1], "Tick", true, delta); }
-void FLuaScriptInstance::EndPlay() noexcept { Call(callbacks_[2], "EndPlay", false, 0); }
+void FLuaScriptInstance::EndPlay() noexcept { Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0); }
 
 bool FLuaScriptInstance::HasFunction(std::string_view name) const
 {
     for (int index = 0; index != 3; ++index)
-        if (name == CallbackNames[index]) return state_ && callbacks_[index] != LUA_NOREF;
+        if (name == (worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index])) return state_ && callbacks_[index] != LUA_NOREF;
     return false;
 }
 

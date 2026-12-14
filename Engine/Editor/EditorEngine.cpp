@@ -66,6 +66,7 @@
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "../Script/UScriptWorldSubsystem.h"
 #include "UI/FReflectedDetails.h"
 #include "../Framework/FWorldSubsystemCollection.h"
 
@@ -937,6 +938,7 @@ void EditorEngine::OnStartup()
             std::printf("[GameMenu] add %s %s\n", type.c_str(), AddGameActor(type) ? "PASS" : "FAILED");
         }
         if (arg == "--auto-play-after-reload") autoPlay_ = true;
+        if (arg == "--auto-script-subsystem-settings") { showProjectSettings_ = true; autoScriptSettings_ = true; }
         if (arg == "--auto-pie-open-test") autoPieOpenTest_ = true;
         if (arg.rfind("--auto-play-frames=",0)==0) autoPlayFrames_ = (std::max)(1, std::atoi(arg.c_str()+19));
         if (arg.rfind("--auto-stress-a=",0)==0) stressA_ = arg.substr(16);
@@ -1866,12 +1868,16 @@ void EditorEngine::DrawProjectSettings()
     static char buf[128];
     static FRenderFeatures projectFeatures;
     static bool saveFailed = false;
+    static std::vector<std::string> scriptPaths;
+    static std::string scriptStatus;
     ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Project Settings", &showProjectSettings_))
     {
         if (ImGui::IsWindowAppearing())
         {
             saveFailed = false;
+            scriptPaths = UScriptWorldSubsystem::LoadSettings();
+            scriptStatus.clear();
             FIniFile ini; std::string def;
             if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", "");
             projectFeatures = FRenderQualityCVars::Read("Game").features;
@@ -1933,6 +1939,7 @@ void EditorEngine::DrawProjectSettings()
             if (playing_) ImGui::TextDisabled("Subsystem settings are locked during Play.");
             ImGui::BeginDisabled(playing_);
             for (const auto& type : FWorldSubsystemCollection::Types()) {
+                if (!FindClassInfo(type.name, EClassKind::WorldSubsystem)) continue;
                 ImGui::PushID(type.name.c_str());
                 if (ImGui::CollapsingHeader(type.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
                     try {
@@ -1951,6 +1958,68 @@ void EditorEngine::DrawProjectSettings()
                 ImGui::PopID();
             }
             ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Script Subsystems", nullptr,
+                autoScriptSettings_ ? ImGuiTabItemFlags_SetSelected : 0)) {
+            autoScriptSettings_ = false;
+            ImGui::TextDisabled("Scripts run in order when Play or Game starts.");
+            if (playing_) ImGui::TextDisabled("Script subsystem settings are locked during Play.");
+            ImGui::BeginDisabled(playing_);
+            auto save = [&](std::vector<std::string> next) {
+                if (UScriptWorldSubsystem::SaveSettings(next, playing_, scriptStatus)) scriptPaths = std::move(next);
+            };
+            auto add = [&](const fs::path& full) {
+                try {
+                    const fs::path root = fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+                    const fs::path relative = full.lexically_normal().lexically_relative(root);
+                    std::string normalized;
+                    if (ResolveEditorContentEntryForShell(root, relative).empty() ||
+                        !UScriptWorldSubsystem::NormalizeEntry(relative.generic_u8string(), normalized, scriptStatus)) {
+                        if (scriptStatus.empty()) scriptStatus = "Choose a .lua file inside Content/Scripts.";
+                        return;
+                    }
+                    if (std::find(scriptPaths.begin(), scriptPaths.end(), normalized) != scriptPaths.end()) {
+                        scriptStatus = "Script is already in the list."; return;
+                    }
+                    auto next = scriptPaths; next.push_back(normalized); save(std::move(next));
+                } catch (const std::exception& e) { scriptStatus = e.what(); }
+                catch (...) { scriptStatus = "Could not add the script."; }
+            };
+            ImGui::Button("Add script (choose / drop)", ImVec2(-1, 0));
+            if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickSubsystemScript");
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA"))
+                    add(fs::u8path(static_cast<const char*>(payload->Data)));
+                ImGui::EndDragDropTarget();
+            }
+            fs::path picked;
+            if (ImGui::BeginPopup("PickSubsystemScript")) {
+                for (size_t i = 0; i < content_.size(); ++i) {
+                    const auto& asset = content_[i];
+                    if (asset.category != "Script") continue;
+                    const auto label = asset.relativePath.generic_u8string();
+                    if (ImGui::MenuItem(label.c_str(), nullptr, false, asset.codePageSupported))
+                        picked = SelectEditorScriptAsset(contentDir_, content_, i);
+                }
+                ImGui::EndPopup();
+            }
+            if (!picked.empty()) add(picked);
+            for (size_t i = 0; i < scriptPaths.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                ImGui::TextUnformatted(scriptPaths[i].c_str());
+                ImGui::SameLine();
+                bool changed = false; auto next = scriptPaths;
+                if (ImGui::SmallButton("Up") && i > 0) { std::swap(next[i], next[i-1]); changed = true; }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Down") && i+1 < next.size()) { std::swap(next[i], next[i+1]); changed = true; }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) { next.erase(next.begin()+i); changed = true; }
+                ImGui::PopID();
+                if (changed) { save(std::move(next)); break; }
+            }
+            ImGui::EndDisabled();
+            if (!scriptStatus.empty()) ImGui::TextWrapped("%s", scriptStatus.c_str());
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();

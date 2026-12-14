@@ -556,4 +556,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptWorldSubsystem.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Script\UScriptWorldSubsystem.h" />
+  </ItemGroup>
 </Project>

@@ -28,12 +28,14 @@ public:
     std::shared_ptr<const FLuaScriptAsset> LoadScriptAsset(const std::filesystem::path& path);
     std::unique_ptr<FLuaScriptInstance> CreateScriptInstance(
         const std::filesystem::path& path, std::string diagnosticOwner);
+    std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path);
     void ClearScriptCache();
 
 private:
     friend class FLuaScriptInstance;
     static int Log(lua_State* state);
     void ReportInitFailure(std::string_view detail) noexcept;
+    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem);
 
     FLuaBindingRegistry bindings_;
     FLuaLogSink logSink_;

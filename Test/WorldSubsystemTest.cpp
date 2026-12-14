@@ -65,7 +65,7 @@ int main() {
         assert(!world.GetSubsystem<First>());
         assert((events==std::vector<std::string>{"bad tick end","second end","first end","bad tick end","second end","first end"}));
     }
-    assert(FWorldSubsystemCollection::Types().empty());
+    for (const auto& type : FWorldSubsystemCollection::Types()) assert(type.owner != &owner);
     events.clear();
     registrar.RegisterWorldSubsystem<First>("First");
     registrar.RegisterWorldSubsystem<PieOnly>("PieOnly");

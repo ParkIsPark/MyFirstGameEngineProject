@@ -191,6 +191,7 @@ private:
     bool showMatEditor_ = false;          // material editor window open
     std::string matEditPath_;             // Content path of the material being edited
     bool showProjectSettings_ = false;    // Project Settings window open
+    bool autoScriptSettings_ = false;
     // Render settings (ini-persisted): independent Editor + Game profiles. The
     // editor viewport uses editorRS_, the played game (PIE + standalone) uses
     // gameRS_, so the editing view and the game can render differently.

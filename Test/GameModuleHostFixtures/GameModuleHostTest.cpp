@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <fstream>
 #include <sstream>
+#include <algorithm>
 #include "../../Engine/Core/Reflection/FClassInfo.h"
 int main(int argc, char** argv) {
     assert(argc == 5);
@@ -25,8 +26,9 @@ int main(int argc, char** argv) {
     UWorld liveWorld;
     liveWorld.InitializeSubsystems(EWorldKind::Editor);
     auto types = FWorldSubsystemCollection::Types();
-    assert(types.size()==1);
-    std::unique_ptr<UWorldSubsystem> setting(types[0].create());
+    auto fixture=std::find_if(types.begin(),types.end(),[](const auto& type){ return type.name=="FixtureSubsystem"; });
+    assert(fixture!=types.end());
+    std::unique_ptr<UWorldSubsystem> setting(fixture->create());
     const auto* info=FindClassInfo("FixtureSubsystem", EClassKind::WorldSubsystem);
     assert(info && setting);
     float rate=7.5f;
@@ -55,7 +57,7 @@ int main(int argc, char** argv) {
     assert(!ec); // The build output is not the loaded image.
     host.Unload();
     assert(!FActorFactory::Has("TestSpinner"));
-    assert(FWorldSubsystemCollection::Types().empty());
+    for (const auto& type : FWorldSubsystemCollection::Types()) assert(type.name!="FixtureSubsystem");
     {
         std::unique_ptr<UWorld> placeholder(FWorldSerializer::Load(snapshot));
         assert(placeholder && placeholder->GetScene().Actors.size() == 1);

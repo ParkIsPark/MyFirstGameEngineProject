@@ -1,0 +1,22 @@
+﻿#pragma once
+#include "../World/UWorldSubsystem.h"
+#include "FLuaScriptInstance.h"
+#include <memory>
+#include <string>
+#include <vector>
+
+class ENGINE_API UScriptWorldSubsystem final : public UTickableWorldSubsystem {
+public:
+    ~UScriptWorldSubsystem() override;
+    void Initialize(UWorld& world) override;
+    void Deinitialize() override;
+    void Tick(float dt) override;
+    // Entries are UTF-8 paths relative to Content, with the Scripts/ prefix.
+    static std::vector<std::string> LoadSettings();
+    static bool SaveSettings(const std::vector<std::string>& paths, bool locked, std::string& error);
+    static bool NormalizeEntry(const std::string& value, std::string& normalized, std::string& error);
+private:
+    struct FEntry { std::unique_ptr<FLuaScriptInstance> instance; bool tickFailed = false; };
+    std::vector<FEntry> entries_;
+};
+ENGINE_API void RegisterScriptWorldSubsystem();

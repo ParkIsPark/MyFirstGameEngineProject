@@ -7,6 +7,7 @@
 #include "../Render/FPrimitiveSceneProxy.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "../Script/UScriptWorldSubsystem.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace
     };
 }
 
-UWorld::UWorld() : RenderHistoryId(nextWorldId.fetch_add(1, std::memory_order_relaxed)) { ++liveWorldCount; }
+UWorld::UWorld() : RenderHistoryId(nextWorldId.fetch_add(1, std::memory_order_relaxed)) { RegisterScriptWorldSubsystem(); ++liveWorldCount; }
 std::uint64_t UWorld::LiveWorldCount() { return liveWorldCount.load(std::memory_order_relaxed); }
 
 UWorld::~UWorld() {
@@ -145,6 +146,12 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
     scripts_ = subsystem;
 }
 
+void UWorld::InitializeSubsystems(EWorldKind kind)
+{
+    if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();
+    subsystemCollection_.Initialize(kind);
+}
+
 void UWorld::RegisterPostProcessVolume(FPostProcessVolumeProperties* volume)
 {
     assert(IsInGameThread());
@@ -235,9 +242,10 @@ void UWorld::EndActor(AActor* actor) noexcept
 void UWorld::BeginPlay()
 {
     if (playing_ || dispatching_ || ticking_) return;
+    // Clear before world subsystems create Lua instances.
+    if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();
     // Standalone worlds default to Game; an explicitly assigned kind survives EndPlay.
     subsystemCollection_.InitializeAgain();
-    if (scripts_) scripts_->ClearScriptCache();
     playing_ = true;
     subsystemCollection_.BeginPlay();
     DispatchScope scope(dispatching_);

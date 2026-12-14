@@ -574,4 +574,8 @@
     <ClCompile Include="Engine\Framework\FWorldSubsystemCollection.cpp"></ClCompile>
     <ClInclude Include="Engine\Framework\FWorldSubsystemCollection.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\Script\UScriptWorldSubsystem.cpp"></ClCompile>
+    <ClInclude Include="Engine\Script\UScriptWorldSubsystem.h" />
+  </ItemGroup>
 </Project>

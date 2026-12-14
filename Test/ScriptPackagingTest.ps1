@@ -96,7 +96,7 @@ Script = Content/Scripts/Referenced.lua
 </Project>
 "@
     Write-Utf8 (Join-Path $projectDir 'Fixture.proj') 'ProjectName = Fixture'
-    Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Render]`nShadows=0"
+    Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Render]`nShadows=0`n[ScriptSubsystems]`nScripts=Scripts/Referenced.lua;Scripts/Nested/Unreferenced.lua"
     Write-Utf8 (Join-Path $projectDir 'Config/EditorSettings.ini') 'editor-only'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Game.exe') 'game executable'
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
@@ -118,6 +118,7 @@ Script = Content/Scripts/Referenced.lua
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Config/GameSettings.ini') -Raw) -and
                  -not (Test-Path -LiteralPath (Join-Path $delivery 'Config/EditorSettings.ini'))) `
         'Game delivery preserves runtime settings and excludes editor settings'
+    Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'Content/Scripts/Referenced.lua')) -and (Test-Path -LiteralPath (Join-Path $delivery 'Content/Scripts/Nested/Unreferenced.lua'))) 'Game delivery includes both configured script subsystems'
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/Fixture-Game.exe')) -and
                  (Test-Path -LiteralPath (Join-Path $delivery 'bin/glfw3.dll')) -and
                  (Test-Path -LiteralPath (Join-Path $delivery 'RunGame.bat')) -and
@@ -232,7 +233,7 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($visibleLua.Count -eq 1) 'generated project files expose nested Lua content in Solution Explorer'
     $generatedManifest = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $generated 'Package.ps1') `
         -ScriptManifestOnly)
-    Assert-True ($LASTEXITCODE -eq 0 -and ($generatedManifest -join "`n") -ceq 'Content/Scripts/ExampleActor.lua') `
+    Assert-True ($LASTEXITCODE -eq 0 -and ($generatedManifest -join "`n") -ceq "Content/Scripts/ExampleActor.lua`nContent/Scripts/ScoreLog.lua") `
         'generated project package dry-run discovers its example through the same manifest policy'
 
     $engineProjectText = Get-Content -LiteralPath (Join-Path $repoRoot 'Engine.vcxproj') -Raw

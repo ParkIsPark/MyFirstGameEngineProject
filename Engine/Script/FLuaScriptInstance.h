@@ -27,7 +27,7 @@ private:
     friend class UScriptSubsystem;
     FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
         std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
-        std::function<void(std::string_view)> errorSink);
+        std::function<void(std::string_view)> errorSink, bool worldSubsystem);
     bool Initialize(int safeGlobals);
     void Release() noexcept;
     bool Call(int callback, const char* phase, bool hasDelta, float delta) noexcept;
@@ -40,5 +40,7 @@ private:
     std::string diagnosticOwner_;
     std::function<void(std::string_view)> errorSink_;
     int environment_ = -2; // LUA_NOREF, kept private to preserve ownership.
+    int self_ = -2;
+    bool worldSubsystem_ = false;
     int callbacks_[3] = {-2, -2, -2};
 };
