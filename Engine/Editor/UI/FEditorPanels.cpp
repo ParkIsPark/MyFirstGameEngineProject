@@ -69,6 +69,7 @@
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <cstring>
 #include <functional>
 #include <set>
 #include <unordered_set>
@@ -1223,6 +1224,27 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         if (ImGui::Button("Clear"))
         { PushUndo(); script.ClearScriptPath(); scriptValidation_.clear(); }
     }
+    }
+    if (!script.ScriptPath().empty()) {
+        auto* service=subsystems_.Get<UScriptSubsystem>();
+        if (!service || !script.RefreshEditorProperties(*service)) ImGui::TextDisabled("Could not inspect script Properties.");
+        else if (!script.Properties().empty()) {
+            ImGui::SeparatorText("Properties");
+            for (auto& entry : script.EditProperties()) {
+                if (!MatchesDetail(entry.first.c_str())) continue;
+                ImGui::PushID(entry.first.c_str()); auto next=entry.second; bool changed=false;
+                if (auto* value=std::get_if<double>(&next)) changed=ImGui::InputDouble(entry.first.c_str(),value);
+                else if (auto* value=std::get_if<bool>(&next)) changed=ImGui::Checkbox(entry.first.c_str(),value);
+                else if (auto* value=std::get_if<std::string>(&next)) {
+                    char buffer[4097]={}; const auto length=(std::min)(value->size(),sizeof(buffer)-1); std::memcpy(buffer,value->data(),length);
+                    if (ImGui::InputText(entry.first.c_str(),buffer,sizeof(buffer))) { *value=buffer; changed=true; }
+                }
+                else if (auto* value=std::get_if<glm::vec3>(&next)) changed=ImGui::DragFloat3(entry.first.c_str(),&value->x,.1f);
+                else if (auto* value=std::get_if<glm::vec4>(&next)) changed=ImGui::ColorEdit4(entry.first.c_str(),&value->x);
+                if(changed) { PushUndo(); entry.second=std::move(next); }
+                ImGui::PopID();
+            }
+        }
     }
     if (MatchesDetail("Remove Component") && ImGui::Button("Remove Component"))
     {

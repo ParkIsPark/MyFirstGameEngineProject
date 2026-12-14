@@ -221,6 +221,7 @@
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp" />
     <ClCompile Include="Engine\Script\FLuaEventBus.cpp" />
     <ClCompile Include="Engine\Script\FLuaActorHandle.cpp" />
+    <ClCompile Include="Engine\Script\FLuaProperties.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaCoreBindings.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaUIBindings.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaGameBindings.cpp" />
@@ -497,6 +498,7 @@
     <ClInclude Include="Engine\Script\FLuaBindingRegistry.h" />
     <ClInclude Include="Engine\Script\FLuaEventBus.h" />
     <ClInclude Include="Engine\Script\FLuaActorHandle.h" />
+    <ClInclude Include="Engine\Script\FLuaProperties.h" />
     <ClInclude Include="Engine\Script\FLuaSol.h" />
     <ClInclude Include="Engine\Script\Bindings\LuaCoreBindings.h" />
     <ClInclude Include="Engine\Script\UScriptSubsystem.h" />

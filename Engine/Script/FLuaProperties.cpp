@@ -1,0 +1,83 @@
+#include "FLuaProperties.h"
+#include "FLuaSol.h"
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+std::string Hex(const std::string& input) { static const char* d="0123456789abcdef"; std::string result; result.reserve(input.size()*2); for(unsigned char c:input) { result+=d[c>>4]; result+=d[c&15]; } return result; }
+std::string Unhex(const std::string& input) { if(input.size()%2) throw std::runtime_error("invalid script properties"); auto d=[](char c)->int { if(c>='0'&&c<='9') return c-'0'; if(c>='a'&&c<='f') return c-'a'+10; return -1; }; std::string result; result.reserve(input.size()/2); for(size_t i=0;i<input.size();i+=2) { int a=d(input[i]),b=d(input[i+1]); if(a<0||b<0) throw std::runtime_error("invalid script properties"); result+=static_cast<char>((a<<4)|b); } return result; }
+bool Finite(const glm::vec3& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
+bool Finite(const glm::vec4& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&std::isfinite(v.w); }
+}
+void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
+    module=lua_absindex(s,module); lua_pushliteral(s,"Properties"); lua_rawget(s,module);
+    if(lua_isnil(s,-1)) { lua_pop(s,1); return; }
+    if(!lua_istable(s,-1)) throw std::runtime_error("Properties must be a table");
+    const int table=lua_gettop(s); lua_pushnil(s);
+    while(lua_next(s,table)) {
+        if(lua_type(s,-2)!=LUA_TSTRING) throw std::runtime_error("property names must be strings");
+        size_t size=0; const char* name=lua_tolstring(s,-2,&size); if(!size || size>128 || out.size()>=256) throw std::runtime_error("invalid property name or count");
+        const std::string_view key(name,size);
+        if(key.find('\0')!=std::string_view::npos || key=="Actor" || key=="Properties" || key=="BeginPlay" || key=="Tick" || key=="EndPlay" || key=="OnHit" || key=="Initialize" || key=="Deinitialize" || key=="OnStart" || key=="OnLevelLoaded" || key=="OnActorSpawned" || key=="OnActorDestroyed") throw std::runtime_error("property name is reserved");
+        const int type=lua_type(s,-1);
+        if(type==LUA_TNUMBER) { double v=lua_tonumber(s,-1); if(!std::isfinite(v)) throw std::runtime_error("property number must be finite"); out.emplace(std::string(name,size),v); }
+        else if(type==LUA_TBOOLEAN) out.emplace(std::string(name,size),lua_toboolean(s,-1)!=0);
+        else if(type==LUA_TSTRING) { size_t n=0; const char* v=lua_tolstring(s,-1,&n); if(n>4096) throw std::runtime_error("property string too long"); out.emplace(std::string(name,size),std::string(v,n)); }
+        else if(type==LUA_TUSERDATA) {
+            if(auto v=sol::stack::check_get<glm::vec3>(s,-1)) { if(!Finite(*v)) throw std::runtime_error("property Vec3 must be finite"); out.emplace(std::string(name,size),*v); }
+            else if(auto v=sol::stack::check_get<glm::vec4>(s,-1)) { if(!Finite(*v)) throw std::runtime_error("property Color must be finite"); out.emplace(std::string(name,size),*v); }
+            else throw std::runtime_error("unsupported property userdata");
+        } else throw std::runtime_error("unsupported property value");
+        lua_pop(s,1);
+    }
+    lua_pop(s,1);
+}
+void ApplyLuaProperties(lua_State* s,int self,const FLuaProperties& defaults,const FLuaProperties& overrides) {
+    self=lua_absindex(s,self);
+    for(const auto& entry:defaults) {
+        const auto found=overrides.find(entry.first); const auto& value=found!=overrides.end() && found->second.index()==entry.second.index()?found->second:entry.second;
+        lua_pushlstring(s,entry.first.data(),entry.first.size());
+        switch(value.index()) {
+        case 0: lua_pushnumber(s,std::get<double>(value)); break;
+        case 1: lua_pushboolean(s,std::get<bool>(value)); break;
+        case 2: { const auto& text=std::get<std::string>(value); lua_pushlstring(s,text.data(),text.size()); break; }
+        case 3: sol::stack::push(s,std::get<glm::vec3>(value)); break;
+        case 4: sol::stack::push(s,std::get<glm::vec4>(value)); break;
+        }
+        lua_rawset(s,self);
+    }
+}
+std::string EncodeLuaProperties(const FLuaProperties& values) {
+    std::string result="v1;";
+    for(const auto& entry:values) {
+        std::ostringstream out; out<<std::setprecision(17); char type='n';
+        switch(entry.second.index()) {
+        case 0: out<<std::get<double>(entry.second); break;
+        case 1: type='b'; out<<(std::get<bool>(entry.second)?'1':'0'); break;
+        case 2: type='s'; out<<std::get<std::string>(entry.second); break;
+        case 3: { type='v'; const auto v=std::get<glm::vec3>(entry.second); out<<v.x<<' '<<v.y<<' '<<v.z; break; }
+        case 4: { type='c'; const auto v=std::get<glm::vec4>(entry.second); out<<v.x<<' '<<v.y<<' '<<v.z<<' '<<v.w; break; }
+        }
+        result+=Hex(entry.first); result+=','; result+=type; result+=','; result+=Hex(out.str()); result+=';';
+    }
+    return result;
+}
+FLuaProperties DecodeLuaProperties(const std::string& text) {
+    FLuaProperties result; if(text.empty()) return result;
+    if(text.size()>1024*1024 || text.compare(0,3,"v1;")!=0) throw std::runtime_error("invalid script properties");
+    size_t pos=3;
+    while(pos<text.size()) {
+        const auto end=text.find(';',pos), a=text.find(',',pos); if(end==std::string::npos || a==std::string::npos || a>=end || a+2>=end || text[a+2]!=',') throw std::runtime_error("invalid script properties");
+        auto name=Unhex(text.substr(pos,a-pos)), value=Unhex(text.substr(a+3,end-a-3)); const char type=text[a+1];
+        if(name.empty() || name.size()>128 || result.size()>=256 || result.count(name)) throw std::runtime_error("invalid script property name");
+        if(type=='s') { if(value.size()>4096) throw std::runtime_error("script property string too long"); result.emplace(std::move(name),std::move(value)); }
+        else if(type=='b') { if(value!="0" && value!="1") throw std::runtime_error("invalid boolean property"); result.emplace(std::move(name),value=="1"); }
+        else if(type=='n') { size_t used=0; const double n=std::stod(value,&used); if(used!=value.size() || !std::isfinite(n)) throw std::runtime_error("invalid number property"); result.emplace(std::move(name),n); }
+        else if(type=='v' || type=='c') { glm::vec4 v{}; std::istringstream in(value); if(!(in>>v.x>>v.y>>v.z) || (type=='c' && !(in>>v.w))) throw std::runtime_error("invalid vector property"); in>>std::ws; if(!in.eof() || !Finite(v)) throw std::runtime_error("invalid vector property"); if(type=='v') result.emplace(std::move(name),glm::vec3(v)); else result.emplace(std::move(name),v); }
+        else throw std::runtime_error("invalid script property type"); pos=end+1;
+    }
+    return result;
+}

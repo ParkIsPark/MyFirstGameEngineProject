@@ -61,9 +61,9 @@ namespace
 
 FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
     std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
-    std::function<void(std::string_view)> errorSink, bool worldSubsystem, std::function<void(lua_State*)> actorPusher)
+    std::function<void(std::string_view)> errorSink, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, FLuaProperties overrides)
     : owner_(owner), state_(state), asset_(std::move(asset)),
-      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), worldSubsystem_(worldSubsystem), actorPusher_(std::move(actorPusher)) {
+      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), propertyOverrides_(std::move(overrides)), worldSubsystem_(worldSubsystem), actorPusher_(std::move(actorPusher)) {
     diagnosticContext_ = "Lua " + diagnosticOwner_ + " Path=\"" + asset_->projectRelativePath.generic_string() + "\"";
     schedulerId_ = nextScheduler.fetch_add(1, std::memory_order_relaxed);
     Schedulers().emplace(schedulerId_, this);
@@ -178,6 +178,14 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     }
     lua_pushvalue(state, chunk);
     lua_call(state, 0, 1); // protected by Initialize's pcall
+    if (lua_istable(state,-1)) {
+        char propertyError[1024]={};
+        try { ReadLuaProperties(state,-1,instance->defaultProperties_); }
+        catch(const std::exception& e) { std::snprintf(propertyError,sizeof(propertyError),"%s",e.what()); }
+        catch(...) { std::snprintf(propertyError,sizeof(propertyError),"invalid Properties"); }
+        if(propertyError[0]) return luaL_error(state,"%s",propertyError);
+        ApplyLuaProperties(state,-1,instance->defaultProperties_,instance->propertyOverrides_);
+    }
     int callbackTable = environment;
     if (instance->worldSubsystem_) {
         if (!lua_istable(state, -1)) return luaL_error(state, "script subsystem must return a table");
@@ -199,6 +207,9 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
             lua_pushvalue(state, callbackTable);
             instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
             instance->actorTable_ = true;
+        }
+        else if (!instance->defaultProperties_.empty()) {
+            lua_getfield(state,environment,"self"); ApplyLuaProperties(state,-1,instance->defaultProperties_,instance->propertyOverrides_); lua_pop(state,1);
         }
     }
     for (int index = 0; index != (instance->worldSubsystem_ ? 7 : 4); ++index)

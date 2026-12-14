@@ -398,6 +398,23 @@ int main()
       if(result!=LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } }
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
+    { std::ofstream file(root / "Content/Scripts/Properties.lua"); file << R"lua(
+      local M={Properties={Speed=90,Enabled=true,Title='default',Offset=Vec3(1,2,3),Tint=Color(.1,.2,.3,1)}}
+      function M:BeginPlay()
+        assert(self.Speed==123.5 and not self.Enabled and self.Title=='line\nvalue')
+        assert(self.Offset==Vec3(4,5,6) and math.abs(self.Tint.r-.8)<.0001)
+        Engine.Log('properties applied')
+      end
+      return M
+    )lua"; }
+    { UWorld source; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/Properties.lua"); source.Spawn(actor);
+      const auto start=logs.size(); assert(component.RefreshEditorProperties(scripts)); assert(logs.size()==start && component.Properties().size()==5);
+      auto& values=component.EditProperties(); values["Speed"]=123.5; values["Enabled"]=false; values["Title"]=std::string("line\nvalue"); values["Offset"]=glm::vec3(4,5,6); values["Tint"]=glm::vec4(.8f,.2f,.3f,1.f);
+      const auto saved=FWorldSerializer::Save(source); std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved)); assert(loaded && loaded->GetScene().Actors.size()==1);
+      auto* restored=loaded->GetScene().Actors[0]->FindComponent<UScriptComponent>(); assert(restored && restored->Properties().size()==5 && std::get<double>(restored->Properties().at("Speed"))==123.5);
+      loaded->SetScriptSubsystem(&scripts); loaded->BeginPlay(); assert(logs.size()==start+1 && logs.back()=="properties applied"); loaded->EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/InfiniteProperties.lua"); file << "while true do end"; }
+    { FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InfiniteProperties.lua",defaults)); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";

@@ -10,7 +10,7 @@
 UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
 UScriptComponent::~UScriptComponent() { EndPlay(); }
 UScriptComponent::UScriptComponent(const UScriptComponent& other)
-    : UActorComponent(other), scriptPath_(other.scriptPath_) {}
+    : UActorComponent(other), scriptPath_(other.scriptPath_), properties_(other.properties_) {}
 
 void UScriptComponent::ConfigureRuntime(UScriptSubsystem* subsystem) noexcept
 {
@@ -37,7 +37,7 @@ void UScriptComponent::BeginPlay() noexcept
         instance_ = subsystem_->CreateScriptInstance(scriptPath_,
             "Actor=\"" + (actor ? actor->name : "(unowned)") +
             "\" Component=ScriptComponent[" + std::to_string(index) + "]",
-            [handle](lua_State* state) { PushLuaActorHandle(state, handle); }, actor->GetWorld()->RenderHistoryId);
+            [handle](lua_State* state) { PushLuaActorHandle(state, handle); }, actor->GetWorld()->RenderHistoryId, properties_);
         if (instance_ && !stopRequested_ && instance_->BeginPlay()) begun_ = true;
         else instance_.reset();
     }
@@ -103,12 +103,23 @@ void RegisterScriptComponentType()
 void UScriptComponent::SetScriptPath(std::filesystem::path projectRelativePath)
 {
     const std::filesystem::path normalized = NormalizeScriptProjectPath(projectRelativePath);
+    if (normalized != scriptPath_) { properties_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; }
     scriptPath_ = normalized;
 }
 
 void UScriptComponent::ClearScriptPath() noexcept
 {
     scriptPath_.clear();
+    properties_.clear(); propertiesAttempted_ = false; propertiesValid_ = false;
+}
+
+bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
+{
+    if (propertiesAttempted_) return propertiesValid_;
+    propertiesAttempted_ = true; if(scriptPath_.empty()) return propertiesValid_=true;
+    FLuaProperties defaults; try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return false; } catch (...) { return false; }
+    for(auto& entry:defaults) { auto saved=properties_.find(entry.first); if(saved!=properties_.end() && saved->second.index()==entry.second.index()) entry.second=saved->second; }
+    properties_=std::move(defaults); return propertiesValid_=true;
 }
 
 void UScriptComponent::Serialize(FArchive& ar)
@@ -122,6 +133,7 @@ void UScriptComponent::Serialize(FArchive& ar)
             std::string serialized = scriptPath_.generic_string();
             ar.Field("Script", serialized);
         }
+        if (!properties_.empty()) { auto encoded=EncodeLuaProperties(properties_); ar.Field("Properties",encoded); }
         return;
     }
 
@@ -139,4 +151,5 @@ void UScriptComponent::Serialize(FArchive& ar)
         SetEnabled(priorEnabled);
         throw;
     }
+    std::string encoded; ar.Field("Properties",encoded); properties_=DecodeLuaProperties(encoded); propertiesAttempted_=false; propertiesValid_=false;
 }

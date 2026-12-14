@@ -11,6 +11,7 @@
 
 namespace
 {
+    void PropertyInspectionLimit(lua_State* state, lua_Debug*) { luaL_error(state,"property inspection instruction limit exceeded"); }
     int CreateRegistryThread(lua_State* state)
     {
         lua_State* registry = lua_newthread(state);
@@ -222,9 +223,9 @@ std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::LoadScriptAsset(const s
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateScriptInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId)
+    const std::filesystem::path& path, std::string diagnosticOwner, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId, const FLuaProperties& properties)
 {
-    return CreateInstance(path, std::move(diagnosticOwner), false, std::move(actorPusher), worldId);
+    return CreateInstance(path, std::move(diagnosticOwner), false, std::move(actorPusher), worldId, properties);
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId)
@@ -233,13 +234,13 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId)
+    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId, const FLuaProperties& properties)
 {
     try
     {
         if (!cache_) throw std::runtime_error("script subsystem is not initialized");
         auto instance = std::unique_ptr<FLuaScriptInstance>(new FLuaScriptInstance(
-            this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem, std::move(actorPusher)));
+            this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem, std::move(actorPusher), properties));
         instances_.insert(instance.get());
         instance->worldId_ = worldId;
         instance->eventOwner_ = events_.AddOwner(worldId, "Lua " + diagnosticOwner + " Path=\"" +
@@ -266,6 +267,17 @@ void UScriptSubsystem::ClearScriptCache()
 {
     if (!instances_.empty()) throw std::logic_error("cannot clear Lua cache while instances are live");
     if (cache_) cache_->Clear();
+}
+
+bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults)
+{
+    if (!state_ || !instances_.empty()) return false;
+    const auto hook=lua_gethook(state_); const int mask=lua_gethookmask(state_), count=lua_gethookcount(state_);
+    struct HookRestore { lua_State* state; lua_Hook hook; int mask,count; ~HookRestore() { lua_sethook(state,hook,mask,count); } } restore{state_,hook,mask,count};
+    lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
+    auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0);
+    if(!instance) return false;
+    defaults=instance->DefaultProperties(); return true;
 }
 
 int UScriptSubsystem::Log(lua_State* state)

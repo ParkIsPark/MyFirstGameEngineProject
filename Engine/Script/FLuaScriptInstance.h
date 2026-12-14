@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FLuaScriptAsset.h"
+#include "FLuaProperties.h"
 #include <functional>
 #include <cstdint>
 #include <memory>
@@ -30,13 +31,14 @@ public:
     bool OnHit(const std::function<void(lua_State*)>& pushActor) noexcept;
     bool HasFunction(std::string_view name) const;
     const std::shared_ptr<const FLuaScriptAsset>& Asset() const noexcept { return asset_; }
+    const FLuaProperties& DefaultProperties() const noexcept { return defaultProperties_; }
 
 private:
     friend class UScriptSubsystem;
     FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
         std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
         std::function<void(std::string_view)> errorSink, bool worldSubsystem,
-        std::function<void(lua_State*)> actorPusher);
+        std::function<void(lua_State*)> actorPusher, FLuaProperties overrides);
     bool Initialize(int safeGlobals);
     void Release() noexcept;
     bool Call(int callback, const char* phase, bool hasDelta, float delta) noexcept;
@@ -65,6 +67,7 @@ private:
     struct FCoroutine { int reference; float remaining; std::string phase; };
     std::vector<FCoroutine> coroutines_;
     std::vector<int> idleThreads_;
+    FLuaProperties defaultProperties_, propertyOverrides_;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;

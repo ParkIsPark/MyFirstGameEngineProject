@@ -2,6 +2,7 @@
 #include "../Core/EngineAPI.h"
 
 #include "../World/UActorComponent.h"
+#include "FLuaProperties.h"
 #include <filesystem>
 #include <memory>
 
@@ -28,6 +29,9 @@ public:
     const std::filesystem::path& ScriptPath() const noexcept { return scriptPath_; }
     void SetScriptPath(std::filesystem::path projectRelativePath);
     void ClearScriptPath() noexcept;
+    const FLuaProperties& Properties() const noexcept { return properties_; }
+    FLuaProperties& EditProperties() noexcept { return properties_; }
+    bool RefreshEditorProperties(UScriptSubsystem& subsystem);
     void Serialize(FArchive& ar) override;
     void BeginPlay() noexcept override;
     void Tick(float deltaSeconds) noexcept override;
@@ -39,6 +43,9 @@ private:
     void ConfigureRuntime(UScriptSubsystem* subsystem) noexcept;
     void OnHit(AActor& other) noexcept;
     std::filesystem::path scriptPath_;
+    FLuaProperties properties_;
+    bool propertiesAttempted_ = false;
+    bool propertiesValid_ = false;
     UScriptSubsystem* subsystem_ = nullptr;
     std::unique_ptr<FLuaScriptInstance> instance_;
     bool attempted_ = false;

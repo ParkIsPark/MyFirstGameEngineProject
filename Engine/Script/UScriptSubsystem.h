@@ -35,9 +35,10 @@ public:
     std::shared_ptr<const FLuaScriptAsset> LoadScriptAsset(const std::filesystem::path& path);
     std::unique_ptr<FLuaScriptInstance> CreateScriptInstance(
         const std::filesystem::path& path, std::string diagnosticOwner,
-        std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
+        std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
     std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId = 0);
     void ClearScriptCache();
+    bool InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults);
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
     std::weak_ptr<FLuaCoreState> CoreState() const noexcept { return coreState_; }
@@ -50,7 +51,7 @@ private:
     friend class FLuaScriptInstance;
     static int Log(lua_State* state);
     void ReportInitFailure(std::string_view detail) noexcept;
-    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
+    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
 
     FLuaBindingRegistry bindings_;
     std::function<std::uint64_t(std::uint64_t)> worldTokenResolver_;

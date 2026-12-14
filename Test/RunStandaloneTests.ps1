@@ -123,7 +123,7 @@ foreach ($test in $tests) {
         }
         $cppArguments = @('-std=c++17','-Wall','-Wextra','-I./Engine/Script','-I./ThirdParty/Lua/5.4.9/src','-I./ThirdParty/sol2','-I./include',
             $test.FullName,'Engine/Script/FScriptPath.cpp','Engine/Script/FLuaBindingRegistry.cpp',
-            'Engine/Script/UScriptSubsystem.cpp','Engine/Script/FLuaEventBus.cpp','Engine/Script/Bindings/LuaCoreBindings.cpp','Engine/Script/FLuaScriptCache.cpp','Engine/Script/FLuaScriptInstance.cpp') +
+            'Engine/Script/UScriptSubsystem.cpp','Engine/Script/FLuaEventBus.cpp','Engine/Script/Bindings/LuaCoreBindings.cpp','Engine/Script/FLuaProperties.cpp','Engine/Script/FLuaScriptCache.cpp','Engine/Script/FLuaScriptInstance.cpp') +
             $luaObjects + @('-Wl,--wrap=__imp_GetFinalPathNameByHandleW','-o',$exe)
         $compileExit = Invoke-NativeCompiler -Executable 'C:/msys64/ucrt64/bin/g++.exe' -Arguments $cppArguments -LogPath $buildLog -Append
     } else {
