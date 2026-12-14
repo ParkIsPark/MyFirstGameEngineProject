@@ -9,6 +9,7 @@
 #include "UMeshComponent.h"
 #include "PointLightComponent.h"
 #include "UBoxComponent.h"
+#include "USphereComponent.h"
 #include "FArchive.h"
 #include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
@@ -209,6 +210,37 @@ int main()
       world.Spawn(a); world.SetScriptSubsystem(&scripts); world.BeginPlay();
       const auto start = logs.size(); world.Tick(.05f); world.EndPlay(); world.BeginPlay();
       world.Tick(.05f); assert(logs.size() == start); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Raycast.lua"); file << R"lua(
+      return { BeginPlay = function(self)
+        local hit=Physics.Raycast(Vec3(0,0,0), Vec3(2,0,0), 10)
+        assert(hit and hit.Actor.Name=='target' and math.abs(hit.Distance-4.5)<.001)
+        assert(hit.Location==Vec3(4.5,0,0) and hit.Normal==Vec3(-1,0,0))
+        assert(Physics.Raycast(Vec3(0,0,0), Vec3(-1,0,0), 10)==nil)
+        local sphere=Physics.Raycast(Vec3(0,2,0), Vec3(1,0,0), 10)
+        assert(sphere and sphere.Actor.Name=='sphere' and math.abs(sphere.Distance-4.5)<.001 and sphere.Normal==Vec3(-1,0,0))
+        assert(not pcall(Physics.Raycast, Vec3(0,0,0), Vec3(0,0,0), 10))
+        Engine.Log('raycast passed')
+      end }
+    )lua"; }
+    { UWorld world; auto* target = new AActor(); target->name = "target"; target->SetPhysics(new UBoxComponent());
+      target->physics->bSimulate = false; target->SetActorLocation(glm::vec3(5,0,0)); world.Spawn(target);
+      auto* sphere = new AActor(); sphere->name="sphere"; sphere->SetPhysics(new USphereComponent()); sphere->physics->bSimulate=false; sphere->SetActorLocation(glm::vec3(5,2,0)); world.Spawn(sphere);
+      auto* source = new AActor(); source->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Raycast.lua"); world.Spawn(source);
+      const auto start = logs.size(); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      assert(logs.size()==start+1 && logs.back()=="raycast passed"); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Hit.lua"); file << R"lua(
+      return { OnHit = function(self, other)
+        assert(other.Name=='wall' and self.Actor:IsValid()); self.Actor:Destroy(); assert(self.Actor:IsValid())
+        Engine.Log('hit passed')
+      end }
+    )lua"; }
+    { std::ofstream file(root / "Content/Scripts/HitOther.lua"); file << "return { OnHit = function(self, other) assert(other.Name == 'moving'); Engine.Log('other hit') end }"; }
+    { UWorld world; auto* wall = new AActor(); wall->name="wall"; wall->SetPhysics(new UBoxComponent()); wall->physics->bSimulate=false;
+      wall->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/HitOther.lua"); world.Spawn(wall);
+      auto* moving = new AActor(); moving->name="moving"; moving->SetPhysics(new UBoxComponent()); moving->physics->bAffectedByGravity=false; moving->SetActorLocation(glm::vec3(.75f,0,0));
+      moving->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Hit.lua"); world.Spawn(moving);
+      const auto start = logs.size(); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
+      assert(logs.size()==start+2 && logs[start]=="other hit" && logs.back()=="hit passed" && world.GetScene().Actors.size()==1); world.EndPlay(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";

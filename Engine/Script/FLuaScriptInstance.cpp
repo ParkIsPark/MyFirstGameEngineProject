@@ -10,7 +10,7 @@
 
 namespace
 {
-    const char* const CallbackNames[] = {"BeginPlay", "Tick", "EndPlay"};
+    const char* const CallbackNames[] = {"BeginPlay", "Tick", "EndPlay", "OnHit"};
     const char* const WorldCallbackNames[] = {"Initialize", "Tick", "Deinitialize", "OnStart", "OnActorSpawned", "OnActorDestroyed", "OnLevelLoaded"};
     struct FCoroutineCall { int callback, self, reference = LUA_NOREF, args = 0; bool hasSelf, hasDelta; float delta; const std::function<void(lua_State*)>* pushActor; };
     std::atomic<std::uint64_t> nextScheduler{1};
@@ -170,7 +170,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
         instance->actorTable_ = true;
     }
-    for (int index = 0; index != (instance->worldSubsystem_ ? 7 : 3); ++index)
+    for (int index = 0; index != (instance->worldSubsystem_ ? 7 : 4); ++index)
     {
         const char* name = instance->worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index];
         lua_pushstring(state, name);
@@ -230,6 +230,7 @@ bool FLuaScriptInstance::OnStart() noexcept { return Call(callbacks_[3], "OnStar
 bool FLuaScriptInstance::OnLevelLoaded() noexcept { return Call(callbacks_[6], "OnLevelLoaded", false, 0); }
 bool FLuaScriptInstance::OnActorSpawned(const std::function<void(lua_State*)>& pushActor) noexcept { return CallActor(callbacks_[4], "OnActorSpawned", pushActor); }
 bool FLuaScriptInstance::OnActorDestroyed(const std::function<void(lua_State*)>& pushActor) noexcept { return CallActor(callbacks_[5], "OnActorDestroyed", pushActor); }
+bool FLuaScriptInstance::OnHit(const std::function<void(lua_State*)>& pushActor) noexcept { return CallActor(callbacks_[3], "OnHit", pushActor); }
 
 bool FLuaScriptInstance::CallActor(int callback, const char* phase, const std::function<void(lua_State*)>& pushActor) noexcept
 {
@@ -343,7 +344,7 @@ int FLuaScriptInstance::TimerAfter(lua_State* state)
 
 bool FLuaScriptInstance::HasFunction(std::string_view name) const
 {
-    for (int index = 0; index != (worldSubsystem_ ? 7 : 3); ++index)
+    for (int index = 0; index != (worldSubsystem_ ? 7 : 4); ++index)
         if (name == (worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index])) return state_ && callbacks_[index] != LUA_NOREF;
     return false;
 }

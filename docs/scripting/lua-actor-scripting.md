@@ -256,6 +256,12 @@ call `Wait`. Pending work is cancelled when its script ends or Play stops.
 `Wait` reports an error outside a yieldable script callback, including inside
 an event handler.
 
+`Physics.Raycast(origin, direction, maxDistance)` returns nil or a table with
+`Actor`, `Location`, `Normal`, and `Distance`. It tests the engine's box and
+sphere colliders. An actor script can implement `OnHit(self, other)` to receive
+physics contacts on the game thread. `self.Actor:AddForce(Vec3(...))` and
+`self.Actor:SetVelocity(Vec3(...))` require a simulated physics body.
+
 ## Current limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.

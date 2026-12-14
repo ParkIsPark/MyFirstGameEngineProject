@@ -375,6 +375,7 @@ void UWorld::FinishTick() noexcept
     }
     physicsStepTask_ = nullptr;
     physicsBodies_.clear();
+    physicsContacts_.clear(); physicsActorHandles_.clear();
     FlushDeferredDestroy();
     ticking_ = false;
     if (playing_ && !pendingEndPlay_) {
@@ -401,12 +402,16 @@ void UWorld::SetupPhysicsTickFunctions(float)
 void UWorld::StartPhysics(float delta)
 {
     physicsBodies_ = physics_.GatherBodies(scene_);
+    physicsContacts_.clear(); physicsActorHandles_.clear();
+    physicsActorHandles_.reserve(physicsBodies_.size());
+    for (const auto& body : physicsBodies_) physicsActorHandles_.push_back(body.actor && HasLuaActorHandle(*body.actor) ? MakeLuaActorHandle(*body.actor) : FLuaActorHandle{});
     const auto params = physics_.StepParams();
     auto* bodies = &physicsBodies_;
     auto* start = &physicsStart_; auto* end = &physicsEnd_; auto* executed = &physicsExecuted_;
-    physicsStepTask_ = tickTaskManager_.CreateFrameTask([bodies, delta, params, start, end, executed] {
+    auto* contacts = &physicsContacts_;
+    physicsStepTask_ = tickTaskManager_.CreateFrameTask([bodies, contacts, delta, params, start, end, executed] {
         *start = FTickTaskManager::FClock::now();
-        UPhysicsWorld::Step(*bodies, delta, params);
+        UPhysicsWorld::Step(*bodies, delta, params, contacts);
         *end = FTickTaskManager::FClock::now();
         *executed = true;
     }, &EndPhysicsTickFunction);
@@ -416,6 +421,26 @@ void UWorld::EndPhysics()
     if (physicsStepTask_) FTaskGraph::Get().WaitUntilTasksComplete({physicsStepTask_});
     physics_.ApplyResults(scene_, physicsBodies_);
     physicsBodies_.clear();
+    const auto dispatch = [this](FLuaActorHandle targetHandle, FLuaActorHandle otherHandle) {
+        auto* target = FindLuaActor(targetHandle); auto* other = FindLuaActor(otherHandle);
+        if (!target || !other || target->GetWorld() != this || other->GetWorld() != this) return;
+        std::vector<std::uint64_t> scripts;
+        for (const auto& component : target->Components()) if (dynamic_cast<UScriptComponent*>(component.get())) scripts.push_back(component->RuntimeIdentity());
+        for (auto id : scripts) {
+            target = FindLuaActor(targetHandle); other = FindLuaActor(otherHandle);
+            if (!target || !other || pendingEndPlay_ || target->GetWorld() != this || other->GetWorld() != this) return;
+            for (const auto& component : target->Components()) if (component->RuntimeIdentity() == id) {
+                if (auto* script = dynamic_cast<UScriptComponent*>(component.get())) script->OnHit(*other);
+                break;
+            }
+        }
+    };
+    for (const auto& contact : physicsContacts_) {
+        if (pendingEndPlay_) break;
+        const auto first = physicsActorHandles_[contact.first], second = physicsActorHandles_[contact.second];
+        dispatch(first, second); dispatch(second, first);
+    }
+    physicsContacts_.clear(); physicsActorHandles_.clear();
 }
 
 void UWorld::EndPlay() noexcept

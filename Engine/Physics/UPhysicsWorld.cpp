@@ -48,9 +48,9 @@ void Impulse(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a, FPhys
     if (a.dynamic) a.velocity += normal*(j*ia);
     if (b.dynamic) b.velocity -= normal*(j*ib);
 }
-void BoxBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a, FPhysicsBodyState& b) {
+bool BoxBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a, FPhysicsBodyState& b) {
     const glm::vec3 d=a.center-b.center, over=(Half(a)+Half(b))-glm::abs(d);
-    if (over.x<=0 || over.y<=0 || over.z<=0) return;
+    if (over.x<=0 || over.y<=0 || over.z<=0) return false;
     glm::vec3 normal; float depth;
     if (over.x<over.y && over.x<over.z) { depth=over.x; normal={d.x>0?1.f:-1.f,0,0}; }
     else if (over.y<over.z) { depth=over.y; normal={0,d.y>0?1.f:-1.f,0}; }
@@ -62,11 +62,12 @@ void BoxBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a, FPhysi
         glm::vec3 tang=vel-glm::dot(vel,n)*n; vel-=tang*body.friction*.016f;
     };
     friction(a,normal); friction(b,-normal);
+    return true;
 }
-void SphereBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& sphere, FPhysicsBodyState& box) {
+bool SphereBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& sphere, FPhysicsBodyState& box) {
     float radius=Half(sphere).x; glm::vec3 half=Half(box);
     glm::vec3 local=sphere.center-box.center, closest=glm::clamp(local,-half,half), diff=local-closest;
-    float distSq=glm::dot(diff,diff); if (distSq>=radius*radius) return;
+    float distSq=glm::dot(diff,diff); if (distSq>=radius*radius) return false;
     float dist=glm::sqrt(distSq), depth=radius-dist; glm::vec3 normal;
     if (dist<1e-4f) {
         glm::vec3 over=half-glm::abs(local);
@@ -75,11 +76,13 @@ void SphereBox(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& sphere
         else { normal={0,0,local.z>0?1.f:-1.f}; depth=over.z; }
     } else normal=diff/dist;
     Impulse(bodies,sphere,box,normal,depth,Restitution(sphere,box));
+    return true;
 }
-void SphereSphere(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a,FPhysicsBodyState& b) {
+bool SphereSphere(std::vector<FPhysicsBodyState>& bodies, FPhysicsBodyState& a,FPhysicsBodyState& b) {
     glm::vec3 diff=a.center-b.center; float dist=glm::length(diff), minDist=Half(a).x+Half(b).x;
-    if (dist>=minDist || dist<1e-4f) return;
+    if (dist>=minDist || dist<1e-4f) return false;
     Impulse(bodies,a,b,diff/dist,minDist-dist,Restitution(a,b));
+    return true;
 }
 }
 std::vector<FPhysicsBodyState> UPhysicsWorld::GatherBodies(UScene& scene) {
@@ -114,7 +117,7 @@ std::vector<FPhysicsBodyState> UPhysicsWorld::GatherBodies(UScene& scene) {
     }
     return bodies;
 }
-void UPhysicsWorld::Step(std::vector<FPhysicsBodyState>& bodies,float dt,const FPhysicsStepParams& params) {
+void UPhysicsWorld::Step(std::vector<FPhysicsBodyState>& bodies,float dt,const FPhysicsStepParams& params,std::vector<FPhysicsContact>* contacts) {
     for (auto& b : bodies) if (b.dynamic) {
         if (b.gravity) b.force += params.gravity*b.mass;
         glm::vec3 acceleration=b.force/b.mass; b.velocity+=acceleration*dt;
@@ -123,10 +126,12 @@ void UPhysicsWorld::Step(std::vector<FPhysicsBodyState>& bodies,float dt,const F
     for (size_t i=0;i<bodies.size();++i) for (size_t j=i+1;j<bodies.size();++j) {
         auto& a=bodies[i]; auto& b=bodies[j]; if (!a.dynamic && !b.dynamic) continue;
         const int sphere=static_cast<int>(EShape::Sphere), box=static_cast<int>(EShape::Box);
-        if (a.shape==sphere && b.shape==sphere) SphereSphere(bodies,a,b);
-        else if (a.shape==box && b.shape==box) BoxBox(bodies,a,b);
-        else if (a.shape==sphere && b.shape==box) SphereBox(bodies,a,b);
-        else if (a.shape==box && b.shape==sphere) SphereBox(bodies,b,a);
+        bool hit = false;
+        if (a.shape==sphere && b.shape==sphere) hit=SphereSphere(bodies,a,b);
+        else if (a.shape==box && b.shape==box) hit=BoxBox(bodies,a,b);
+        else if (a.shape==sphere && b.shape==box) hit=SphereBox(bodies,a,b);
+        else if (a.shape==box && b.shape==sphere) hit=SphereBox(bodies,b,a);
+        if (hit && contacts) contacts->push_back({i,j});
     }
     if (params.enableFloor) for (auto& b : bodies) if (b.dynamic &&
         (b.shape==static_cast<int>(EShape::Sphere) || b.shape==static_cast<int>(EShape::Box))) {

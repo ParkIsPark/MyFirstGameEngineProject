@@ -22,6 +22,7 @@ struct FPhysicsStepParams {
     bool enableFloor = false;
     float floorY = 0.f;
 };
+struct FPhysicsContact { size_t first, second; };
 class UPhysicsWorld {
 public:
     glm::vec3 gravity = glm::vec3(0.f, -9.8f, 0.f);
@@ -29,7 +30,7 @@ public:
     float floorY = 0.f;
     void Tick(float dt, UScene& scene);
     std::vector<FPhysicsBodyState> GatherBodies(UScene& scene);
-    static void Step(std::vector<FPhysicsBodyState>& bodies, float dt, const FPhysicsStepParams& params);
+    static void Step(std::vector<FPhysicsBodyState>& bodies, float dt, const FPhysicsStepParams& params, std::vector<FPhysicsContact>* contacts = nullptr);
     void ApplyResults(UScene& scene, const std::vector<FPhysicsBodyState>& bodies);
     FPhysicsStepParams StepParams() const { return {gravity, enableFloor, floorY}; }
 };

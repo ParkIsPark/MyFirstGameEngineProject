@@ -9,6 +9,7 @@ class FArchive;
 class UWorld;
 class UScriptSubsystem;
 class FLuaScriptInstance;
+class AActor;
 
 // Explicit loader registration keeps the concrete component object reachable
 // when a consumer links the engine as a static library.
@@ -36,6 +37,7 @@ public:
 private:
     friend class UWorld;
     void ConfigureRuntime(UScriptSubsystem* subsystem) noexcept;
+    void OnHit(AActor& other) noexcept;
     std::filesystem::path scriptPath_;
     UScriptSubsystem* subsystem_ = nullptr;
     std::unique_ptr<FLuaScriptInstance> instance_;

@@ -72,6 +72,18 @@ void UScriptComponent::EndPlay() noexcept
     stopRequested_ = false;
 }
 
+void UScriptComponent::OnHit(AActor& other) noexcept
+{
+    if (!begun_ || !instance_ || callbackActive_ || !HasLuaActorHandle(other)) return;
+    callbackActive_ = true;
+    try {
+        const auto handle = MakeLuaActorHandle(other);
+        instance_->OnHit([handle](lua_State* state) { PushLuaActorHandle(state, handle); });
+    } catch (...) { /* isolate collision callbacks */ }
+    callbackActive_ = false;
+    if (stopRequested_) EndPlay();
+}
+
 // Preserve registration for consumers that directly link this concrete type
 // and query FComponentFactory before loading any world.
 REGISTER_COMPONENT("ScriptComponent", UScriptComponent)

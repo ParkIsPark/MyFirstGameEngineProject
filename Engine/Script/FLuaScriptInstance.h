@@ -26,6 +26,7 @@ public:
     bool OnLevelLoaded() noexcept;
     bool OnActorSpawned(const std::function<void(lua_State*)>& pushActor) noexcept;
     bool OnActorDestroyed(const std::function<void(lua_State*)>& pushActor) noexcept;
+    bool OnHit(const std::function<void(lua_State*)>& pushActor) noexcept;
     bool HasFunction(std::string_view name) const;
     const std::shared_ptr<const FLuaScriptAsset>& Asset() const noexcept { return asset_; }
 

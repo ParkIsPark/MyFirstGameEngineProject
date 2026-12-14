@@ -133,6 +133,8 @@ private:
     ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
     std::vector<FPhysicsBodyState> physicsBodies_;
+    std::vector<FPhysicsContact> physicsContacts_;
+    std::vector<FLuaActorHandle> physicsActorHandles_;
     FTask* physicsStepTask_ = nullptr;
     FTickTaskManager::FClock::time_point physicsStart_, physicsEnd_;
     bool physicsExecuted_ = false;

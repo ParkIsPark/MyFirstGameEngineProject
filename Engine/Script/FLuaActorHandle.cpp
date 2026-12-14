@@ -247,6 +247,48 @@ int WorldFindAll(lua_State* state) {
     for (auto* actor : world.GetScene().Actors) if (std::string_view(actor->TypeName()) == type && HasLuaActorHandle(*actor)) { PushLuaActorHandle(state, MakeLuaActorHandle(*actor)); lua_rawseti(state, -2, index++); }
     return 1;
 }
+int PhysicsRaycast(lua_State* state) {
+    auto& world = BoundWorld(state);
+    const auto origin = ReadValue<glm::vec3>(state, 1); auto direction = ReadValue<glm::vec3>(state, 2);
+    const double maxDistance = luaL_checknumber(state, 3);
+    const float length = glm::length(direction);
+    if (!std::isfinite(length) || length < 1.e-6f || !std::isfinite(maxDistance) || maxDistance < 0 ||
+        !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) throw std::runtime_error("invalid ray");
+    direction /= length;
+    float nearest = static_cast<float>(maxDistance); glm::vec3 normal{}; FLuaActorHandle result{};
+    {
+        const auto bodies = world.GetPhysics().GatherBodies(world.GetScene());
+        for (const auto& body : bodies) {
+            if (!body.actor || !HasLuaActorHandle(*body.actor)) continue;
+            float distance = 0.f; glm::vec3 hitNormal = -direction; bool hit = false;
+            if (body.shape == static_cast<int>(EShape::Sphere)) {
+                const auto delta = origin - body.center; const float c = glm::dot(delta, delta) - body.extent.x * body.extent.x;
+                if (c <= 0) hit = true;
+                else { const float b = glm::dot(delta, direction), disc = b*b-c;
+                    if (disc >= 0) { distance = -b - std::sqrt(disc); hit = distance >= 0; if (hit) hitNormal = glm::normalize(origin + direction * distance - body.center); }
+                }
+            } else if (body.shape == static_cast<int>(EShape::Box)) {
+                float enter = 0.f, exit = nearest; hit = true;
+                for (int axis=0; axis<3; ++axis) {
+                    const float lo = body.center[axis] - body.extent[axis], hi = body.center[axis] + body.extent[axis];
+                    if (std::abs(direction[axis]) < 1.e-8f) { if (origin[axis] < lo || origin[axis] > hi) { hit = false; break; } continue; }
+                    float a = (lo-origin[axis])/direction[axis], b = (hi-origin[axis])/direction[axis];
+                    float sign = -1.f; if (a>b) { std::swap(a,b); sign=1.f; }
+                    if (a > enter) { enter=a; hitNormal=glm::vec3(0.f); hitNormal[axis]=sign; }
+                    exit = (std::min)(exit,b); if (enter>exit) { hit=false; break; }
+                }
+                distance=enter;
+            }
+            if (hit && distance <= nearest) { nearest=distance; normal=hitNormal; result=MakeLuaActorHandle(*body.actor); }
+        }
+    }
+    if (!result.id) { lua_pushnil(state); return 1; }
+    lua_createtable(state, 0, 4);
+    PushLuaActorHandle(state, result); lua_setfield(state, -2, "Actor");
+    PushValue(state, origin + direction * nearest); lua_setfield(state, -2, "Location");
+    PushValue(state, normal); lua_setfield(state, -2, "Normal");
+    lua_pushnumber(state, nearest); lua_setfield(state, -2, "Distance"); return 1;
+}
 void WorldFunction(lua_State* state, std::uint64_t id, const char* name, lua_CFunction fn) {
     lua_pushinteger(state, static_cast<lua_Integer>(id)); lua_pushcclosure(state, fn, 1); lua_setfield(state, -2, name);
 }
@@ -335,4 +377,5 @@ void PushLuaWorldBindings(lua_State* state, std::uint64_t id) {
     lua_setfield(state, environment, "Key");
     lua_newtable(state); WorldFunction(state, id, "SetLocation", Protected<CameraLocation>); WorldFunction(state, id, "SetRotation", Protected<CameraRotation>); WorldFunction(state, id, "LookAt", Protected<CameraLookAt>); WorldFunction(state, id, "Follow", Protected<CameraFollow>); lua_setfield(state, environment, "Camera");
     lua_newtable(state); WorldFunction(state, id, "Spawn", Protected<WorldSpawn>); WorldFunction(state, id, "Find", Protected<WorldFind>); WorldFunction(state, id, "FindAll", Protected<WorldFindAll>); lua_setfield(state, environment, "World");
+    lua_newtable(state); WorldFunction(state, id, "Raycast", Protected<PhysicsRaycast>); lua_setfield(state, environment, "Physics");
 }
