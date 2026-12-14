@@ -42,7 +42,48 @@
 4. Holding a press on a button, then dragging off and releasing: `OnClicked` does not fire, and the game does not receive the press. Test: in U1.
 5. Text with non-ASCII input, a missing font or an empty string: no crash. Missing glyphs draw as a box, and text with no font draws nothing plus one warning. Test: in U3.
 
+## Branch and bookkeeping
+
+- Work on `feature/game-ui`, cut from `refactor/batch2` (which is pushed and awaiting a merge decision).
+- Before U1: add a `00-index.md` row quoting the user ("게임 UI도 만들자", "플레이 버튼을 누르면 빌드되게 만들기") and change spec 08's status line from "plan only" to "implementing (runtime only)".
+
 ---
+
+### Task U0: Play (Window) builds the Game configuration first
+
+**Model:** terra. Small editor change.
+
+**Facts:**
+- `BuildManager::Start(solution, config, target)` runs MSBuild on a worker thread.
+- In a generated project the editor is `bin/<Project>-Editor.exe` and the game is `bin/<Project>-Game.exe`. They are separate outputs, so the editor can build Game while running.
+- In this engine repo the editor is `bin/Test.exe`. It has no Game configuration and cannot relink itself while running.
+- PIE needs no build step: BeginPlay already clears the Lua script cache, so each Play reloads scripts.
+
+**Behaviour:**
+- **Generated project** (exe stem ends in `-Editor` and `<Project>.sln` exists in the exe's parent folder):
+  1. Play (Window) saves `__pie.world`.
+  2. It starts `BuildManager::Start("<Project>.sln", "Game", "<Project>")` and opens the Build Log.
+  3. The Play (Window) button shows "Building…" and is disabled while running.
+  4. On success it launches `bin/<Project>-Game.exe --game "<world>" --rhi=<current>`. On failure it launches nothing and leaves the log open with the error.
+- **Engine repo / anything else:** keep today's behaviour (launch the current exe with `--game`).
+  - Log one line that the Game build step is skipped because there is no separate Game target.
+
+**Files:** `Engine/Editor/EditorEngine.h/.cpp` (`LaunchGameProcess`, plus a pending-launch state polled each frame), `Engine/Editor/UI/FEditorPanels.cpp` (button state).
+
+- [ ] **Step 1: Add `static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe)`.**
+  - Return type: `struct FPlayTarget { bool buildFirst; std::string sln, project, gameExe; }`.
+  - Test it in `Test/PlayTargetTest.cpp` (standalone):
+    - `bin/Foo-Editor.exe` with `Foo.sln` present → buildFirst, `bin/Foo-Game.exe`;
+    - `bin/Test.exe` → not buildFirst;
+    - `bin/Foo-Editor.exe` without a `.sln` → not buildFirst.
+- [ ] **Step 2: Implement the pending launch.** Poll `buildMgr_.Done()/Succeeded()` in the editor tick and launch once.
+- [ ] **Step 3: Verify.**
+  - Generate a scratch project with `Scripts/GenerateProject.ps1` under `Common/Test/`.
+  - Build its Editor configuration and run it.
+  - Click Play (Window). The Build Log shows the Game build, then the Game window opens.
+  - Break a Game-only source and Play again: no launch, error in the log.
+  - Delete the scratch project afterwards.
+- [ ] **Step 4: Commit.**
 
 ### Task U1: Widget core, layout, input routing (no rendering)
 
@@ -61,6 +102,16 @@ struct FAnchors { glm::vec2 min{0}, max{0}; };              // 0..1 of parent
 struct FCanvasSlot { FAnchors anchors; glm::vec4 offsets; glm::vec2 alignment{0}; int zOrder=0; };
 enum class EVisibility { Visible, Hidden, Collapsed, HitTestInvisible };
 struct FPointerEvent { glm::vec2 pos; int button; };
+// Per-frame copy of what FInputState captured, extended for UI. Built in FEngineLoop
+// after FInputState::Capture; RouteInput clears consumed fields; the rest feeds world->SetInput.
+struct FInputSnapshot {
+  glm::vec2 cursor;                         // window pixels, top-left origin
+  bool down[3], pressed[3], released[3];    // mouse L/R/M: held, edge down, edge up
+  glm::vec2 scroll;
+  std::vector<FKeyEvent> keyDowns, keyUps;  // edges this frame
+  std::vector<unsigned> chars;              // codepoints from the GLFW char callback
+  FInputState world;                        // what the game sees; cleared fields stay cleared
+};
 struct FKeyEvent { int key; int mods; };
 
 class UWidget {
@@ -113,6 +164,7 @@ struct FWidgetDrawList { std::vector<FWidgetDrawElement> elements; glm::vec2 vie
   - `Focus_KeysGoToFocused`: click a focusable widget, send a key. Only that widget's path gets it.
   - `Clock_IgnoresWorldPause`: inject a time source that steps 1/60. Tick deltas are 1/60, and a 5 s jump is clamped to 0.1.
   - `Collapsed_NotHitNorPainted`, `HitTestInvisible_PaintedNotHit`.
+  - `QuitKey_ConsumedByFocusedWidget`: a focused widget that handles 'Q' and Esc means `RouteInput` clears them from `world`, so the Game-role quit check (moved after routing) does not fire. With no focus, Q still quits.
 - [ ] **Step 2:** Run `powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1`. Expected: WidgetCoreTest fails to compile or fails.
 - [ ] **Step 3: Implement the core.**
   - Layout is a top-down pass with the canvas slot math above.
@@ -146,10 +198,16 @@ public:
   void Render(FRHICommandList&, const FWidgetDrawList&, FRHITexture* target);  // Load/Store pass
   struct FStats { uint32_t elements, drawCalls, batches; } LastStats() const;
 };
+struct FGlyph { glm::vec2 size, bearing; float advance; glm::vec4 uv; };
 class FWidgetFontAtlas { public:
-  bool Load(const std::string& ttfPath, float pixelSize);   // Inter-Regular.ttf, own lookup (GAME_BUILD safe)
-  const FGlyph* Find(unsigned codepoint) const;              // nullptr -> caller draws box glyph
-  FRHITexture* Texture() const; };
+  // Fonts tried in order per codepoint. v1 ships Inter only (Latin); a Hangul-capable
+  // font added to the list later works without code changes.
+  bool AddFont(const std::string& ttfPath);
+  void SetPixelSize(float px);
+  const FGlyph* Find(unsigned codepoint);   // rasterises on first use into a 1024x1024 R8 page;
+                                            // nullptr if no font has it -> caller draws box glyph
+  FRHITexture* Texture() const;             // re-uploaded only when a new glyph was added
+  bool Dirty() const; };
 uint32_t FWidgetTextureCache::Acquire(const std::string& contentPath);  // 0 = missing
 ```
 
@@ -163,6 +221,12 @@ Shader contract:
   - Coverage: `smoothstep(0.5, -0.5, d)` (one pixel).
   - Image and glyph sample the bound texture: glyph alpha, image RGBA.
 - **Output:** premultiplied alpha, blended over the target.
+
+Font location:
+- At runtime the font is `Content/Engine/Fonts/Inter-Regular.ttf`. Copy it there from `Engine/Editor/External/fonts/` together with its OFL license file.
+- The lookup is the content directory first, then the engine root. It is `GAME_BUILD`-safe and does not use `FUIApplication`.
+- `Template/Package.ps1` copies that folder.
+- `Test/ScriptPackagingTest.ps1` asserts the font and license are in the package.
 
 - [ ] **Step 1: Write the failing tests.**
   - `Batch_SameTextureMerges`: 100 rects followed by 50 glyphs give 2 draw calls. Interleaving glyph, rect, glyph gives 3, because order is preserved.
@@ -228,7 +292,15 @@ Shader contract:
   - Inject a click at the button's mapped screen position. Assert OnClicked fired and the world did not receive the press.
   - Resize the window and assert the anchored health bar keeps its right margin.
   - Capture.
-- [ ] **Step 5: Run all gates** (as in U2). Capture game-mode and PIE PNGs.
+- [ ] **Step 5: Run all gates.**
+  - Run the U2 gates.
+  - Also run the Game-configuration gate:
+    - generate a scratch project under `Common/Test/`;
+    - build its Editor and Game configurations (both must compile with `GAME_BUILD`);
+    - run `<Project>-Game.exe --game <world> --demo-hud --capture=<png>`;
+    - run `Template/Package.ps1` on it and launch the packaged game with `--demo-hud`. The font must load and the text must be visible.
+  - Capture game-mode, packaged and PIE PNGs.
+  - Delete the scratch project.
 - [ ] **Step 6: Update the docs and commit.**
   - Docs: README usage (`--demo-hud`, PIE toggle), spec 08 status lines, and the repo CLAUDE.md sentence "the game UI described in 08 is not implemented". Each doc change goes through the conductor for the CLAUDE.md approval rule.
 
@@ -238,14 +310,15 @@ Shader contract:
 
 | Task | Model | Why |
 |---|---|---|
+| U0 | terra | Small editor change on the existing BuildManager |
 | U1 | terra | C++ structure plus standalone tests; low GPU risk |
 | U2 | Astra | Shader, pipeline and render-thread submission (user ruling: Astra for shader/GPU) |
 | U3 | terra | Widget classes and gates on top of a fixed core |
 | Review | Claude opus subagent | Formal review per bundle |
 | Recheck | opus plus terra | Different provider |
 
-- **Order:** U1 → U2 → U3, serial. Each task builds on the previous interfaces. Only one writer at a time.
-- **Bundles:** A = U1, B = U2, C = U3.
+- **Order:** U0 → U1 → U2 → U3, serial. Each task builds on the previous interfaces. Only one writer at a time.
+- **Bundles:** A = U0 + U1, B = U2, C = U3.
 - **Locks:**
   - `build:MyFirstGameEngineProject` for every build and gate.
   - `computer-use` only for the final hands-on look in the editor (SendInput, PID-checked).
