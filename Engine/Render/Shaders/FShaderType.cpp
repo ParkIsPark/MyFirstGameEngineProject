@@ -56,6 +56,7 @@ layout(location=4) in vec4 shape;
 layout(location=5) in vec4 uvRect;
 layout(location=6) in vec4 clipRect;
 uniform vec2 uViewport;
+uniform vec2 uPixelSize;
 
 out vec2 p;
 out vec2 uv;
@@ -68,7 +69,7 @@ flat out vec4 clip;
 void main() {
     extent = 0.5 * box.zw;
     // The border straddles the signed edge. Leave room for both it and AA.
-    float pad = shape.x < 3.0 ? 0.5 * (shape.y + 1.0) : 0.0;
+    vec2 pad = shape.x < 3.0 ? 0.5 * (shape.y + uPixelSize) : vec2(0.0);
     p = (2.0 * corner - 1.0) * (extent + pad);
     vec2 center = box.xy + extent;
     vec2 ndc = (center + p) / uViewport * 2.0 - 1.0;
@@ -101,8 +102,7 @@ float roundedBox(float limit) {
 void main() {
     int kind = int(params.x);
     vec4 c = color;
-    if (clip.z > clip.x && clip.w > clip.y &&
-        (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw)))) c.a = 0.0;
+    if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw))) c.a = 0.0;
     if (kind >= 3) {
         vec4 texel = texture(uTexture, uv);
         if (kind == 4) c.a *= texel.r;
@@ -124,7 +124,8 @@ void main() {
         }
         if (params.y > 0.0) d = abs(d) - params.y * 0.5;
         // Reversing smoothstep edges directly is undefined in GLSL.
-        c.a *= 1.0 - smoothstep(-0.5, 0.5, d);
+        float halfPixel = 0.5 * max(fwidth(d), 1e-5);
+        c.a *= 1.0 - smoothstep(-halfPixel, halfPixel, d);
     }
     outColor = vec4(c.rgb * c.a, c.a);
 }
@@ -133,6 +134,7 @@ void main() {
 }
 std::vector<FShaderParameterField> FWidgetSDFShader::Fields() {
     return {{"uViewport", offsetof(FParameters, uViewport), EShaderParameterType::Vec2},
+            {"uPixelSize", offsetof(FParameters, uPixelSize), EShaderParameterType::Vec2},
             {"uTexture", offsetof(FParameters, uTexture), EShaderParameterType::Texture}};
 }
 IMPLEMENT_GLOBAL_SHADER(FWidgetSDFShader, WidgetSDF, Graphics)

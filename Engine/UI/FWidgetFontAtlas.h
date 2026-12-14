@@ -19,6 +19,7 @@ public:
     const FGlyph* Find(unsigned codepoint);
     // Bind after Find. A later glyph cannot change pixels in an earlier draw list.
     uint32_t Bind(FWidgetDrawList& list) const;
+    // Borrowed upload status only. Dereference solely on the owning render thread.
     FRHITexture* Texture() const;
     bool Dirty() const;
 private:

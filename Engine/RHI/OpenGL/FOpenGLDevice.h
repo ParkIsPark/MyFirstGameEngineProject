@@ -62,6 +62,7 @@ public:
     FRHIGraphicsPipeline* GetOrCreatePipeline(const FRHIGraphicsPipelineDesc&, std::string&) override;
     bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
     FGlobalShaderMap* GlobalShaderMap() override;
+    bool UpdateR8Region(FRHITexture&, int, int, int, int, const uint8_t*) override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
     void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;

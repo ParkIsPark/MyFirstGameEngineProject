@@ -500,6 +500,23 @@ FRHIGraphicsPipeline* FOpenGLDevice::GetOrCreatePipeline(const FRHIGraphicsPipel
     auto e=std::unique_ptr<FPipelineEntry>(new FPipelineEntry); e->pipeline.reset(new FOpenGLPipeline(std::move(owner),generation_,d)); auto* result=e->pipeline.get(); pipelines_.push_back(std::move(e)); diagnostic.clear(); return result;
 }
 
+bool FOpenGLDevice::UpdateR8Region(FRHITexture& texture, int x, int y, int w, int h, const uint8_t* data)
+{
+    assert(IsInRenderingThread());
+    auto* t = dynamic_cast<FTexture*>(&texture);
+    const auto& d = texture.Desc();
+    if (!t || t->generation != generation_ || !Current(generation_) || !data ||
+        d.format != ERHIPixelFormat::R8 || d.cube || d.arrayLayers || d.generateMipmaps ||
+        x < 0 || y < 0 || w <= 0 || h <= 0 || x > d.width - w || y > d.height - h) return false;
+    FPixelUnpackGuard unpack;
+    GLint prior = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prior);
+    glBindTexture(GL_TEXTURE_2D, t->name);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, data);
+    glBindTexture(GL_TEXTURE_2D, prior);
+    return DrainGLErrors();
+}
+
 bool FOpenGLDevice::UpdateTextureAnisotropy(FRHITexture& texture, float value)
 { assert(IsInRenderingThread());
     auto* t=dynamic_cast<FTexture*>(&texture);

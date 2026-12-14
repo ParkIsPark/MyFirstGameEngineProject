@@ -8112,6 +8112,12 @@ public:
             return e;
         };
         add(E::Rect,24,24,264,96,rgb(17,30,48)).radii = glm::vec4(20);
+        // Either empty intersection leaking would turn the panel probe at (118,68) red.
+        for (auto clip : {glm::vec4(0), glm::vec4(120,60,110,80)}) {
+            auto& hidden = add(E::Rect,110,60,14,16,rgb(255,0,0));
+            hidden.clipEnabled = true;
+            hidden.clip = clip;
+        }
         add(E::Circle,48,48,48,48,rgb(30,117,105));
         for (float fill : {1.f, 0.65f}) {
             auto& ring = add(E::Ring,38,38,68,68,fill == 1.f ? track : mint);
@@ -8124,7 +8130,8 @@ public:
         add(E::Image,59,62,26,22,white).texture = heart_;
         float x = 125;
         const size_t firstGlyph = list.elements.size();
-        for (unsigned char c : std::string("HP 75")) {
+        // Add the digits after the first upload to exercise incremental atlas updates.
+        for (unsigned char c : std::string(firstPaint_ ? "HP" : "HP 75")) {
             const auto* g = atlas_.Find(c);
             if (!g) {
                 add(E::Rect,x,49,14,21,white).borderWidth = 1;
@@ -8135,11 +8142,13 @@ public:
                 add(E::Glyph,std::round(x)+g->bearing.x,71+g->bearing.y,g->size.x,g->size.y,white).uv = g->uv;
             x += g->advance;
         }
+        firstPaint_ = false;
         const auto page = atlas_.Bind(list);
         for (size_t i = firstGlyph; i < list.elements.size(); ++i)
             if (list.elements[i].kind == E::Glyph) list.elements[i].texture = page;
     }
 private:
+    mutable bool firstPaint_ = true;
     mutable FWidgetFontAtlas atlas_;
     FWidgetTextureCache images_;
     uint32_t heart_ = 0;
@@ -8147,7 +8156,53 @@ private:
 
 class FVulkanGameSmokeApp final : public GameEngine {
 public:
-    explicit FVulkanGameSmokeApp(std::string world) : GameEngine(std::move(world)) {}
+    FVulkanGameSmokeApp(std::string world, bool hud) : GameEngine(std::move(world)), hud_(hud) {}
+    bool UIProbesPassed() const { return viewportPixels_ == 2 && cleared_; }
+
+    void OnStartup() override {
+        GameEngine::OnStartup();
+        if (!hud_) return;
+        viewportRenderer_.SetDevice(*VulkanDevice());
+        viewportRenderer_.Init();
+        viewport_ = FRenderTarget::TextureViewport(*VulkanDevice(), 320, 240, ContextGeneration());
+        if (!viewport_.IsValid()) throw std::runtime_error("UI viewport allocation failed");
+    }
+    void Render() override {
+        if (!hud_) return GameEngine::Render();
+        const int frame = probeFrame_++;
+        if (frame == 2) {
+            // Simulate a scene that never stored the swapchain image. Probe outside the HUD.
+            SubmitRenderingCommand("CheckUIClear", [this] {
+                VulkanDevice()->RequestBackbufferReadback([this](FRHIReadbackResult&& r) {
+                    cleared_ = r.ok && r.bytes.size() >= 4 && std::abs(r.bytes[0]-13) <= 1 &&
+                               std::abs(r.bytes[1]-38) <= 1 && std::abs(r.bytes[2]-77) <= 1;
+                });
+            });
+            return;
+        }
+        GameEngine::Render();
+        if (frame > 1) return;
+        // PIE's texture target at half resolution, through both post-processing graphs.
+        FRenderQuality quality{};
+        quality.features.rayTracing = false;
+        if (!viewportRenderer_.Render(*World(), World()->GetCamera(), viewport_, quality.features, quality,
+                RayTracingBackendSelection(), ContextGeneration(), nullptr, frame ? 0 : 2, WidgetApp().TakeDrawList()))
+            throw std::runtime_error("UI viewport render failed");
+        SubmitRenderingCommand("CheckUIViewport", [this] {
+            VulkanDevice()->ReadbackTextureRegion(*viewport_.ColorResource(), 59, 34, 1, 1, [this](FRHIReadbackResult&& r) {
+                if (r.ok && r.bytes.size() == 3 && std::abs(r.bytes[0]-17) <= 2 &&
+                    std::abs(r.bytes[1]-30) <= 2 && std::abs(r.bytes[2]-48) <= 2) ++viewportPixels_;
+            });
+        });
+    }
+    void OnShutdown() override {
+        if (hud_) {
+            SubmitRenderingCommand("ReleaseUIViewport", [this] { VulkanDevice()->FlushReadbacks(); viewport_.Release(); });
+            FlushRenderingCommands();
+            viewportRenderer_.Shutdown();
+        }
+        GameEngine::OnShutdown();
+    }
     bool ExpectsDeferredLighting() const {
         const auto profile = FRenderQualityCVars::Read("Game");
         const auto resolved = ResolveRenderFeatures(profile.features, profile.shadingModel, std::nullopt,
@@ -8155,6 +8210,11 @@ public:
         return !profile.depthView && IsDeferredShading(static_cast<ERenderShadingModel>(resolved.shadingModel));
     }
     GLFWwindow* Window() const { return window_; }
+private:
+    bool hud_, cleared_ = false;
+    int probeFrame_ = 0, viewportPixels_ = 0;
+    FSceneRenderer viewportRenderer_;
+    FRenderTarget viewport_;
 };
 static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     bool hud = false;
@@ -8172,7 +8232,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
     if(capture.empty()) { std::fprintf(stderr,"game smoke requires --capture\n"); return 2; }
     FConsoleManager::Get().RegisterConsoleVariable("r.RenderThread",1,"Render thread mode")->Set(threaded ? "1":"0");
     FConsoleManager::Get().RegisterConsoleVariable("r.Vulkan.Device","","Vulkan device")->Set(deviceName.c_str());
-    FVulkanGameSmokeApp app(world);
+    FVulkanGameSmokeApp app(world, hud);
     if(!app.Init(640,480,"Vulkan game smoke")) return 1;
     if(app.RHIBackend()!=ERHIBackend::Vulkan) {
         if (VulkanDeviceUnavailable(app)) { std::printf("SKIP: Vulkan backend unavailable\n"); return 0; }
@@ -8210,8 +8270,10 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         });
         FlushRenderingCommands();
         loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
-        if (hud) std::printf("[Game UI] elements=%u batches=%u drawCalls=%u textures=2\n", ui.elements, ui.batches, ui.drawCalls);
-        const bool uiOK = hud ? ui.elements == 11 && ui.drawCalls == 3 && ui.batches == 3 : ui.drawCalls == 0;
+        if (hud) std::printf("[Game UI] elements=%u batches=%u drawCalls=%u textures=%u viewportAndClear=%d\n",
+                             ui.elements, ui.batches, ui.drawCalls, ui.textures, app.UIProbesPassed());
+        const bool uiOK = hud ? ui.elements == 13 && ui.drawCalls == 3 && ui.batches == 3 &&
+                                ui.textures == 2 && app.UIProbesPassed() : ui.drawCalls == 0;
         const bool ok=captured && skipped>0 && !validation && rendered && stats.rayFactoryCalls==0 && reconstructionShadersAbsent && uiOK;
         std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
         std::printf("[Vulkan game smoke] RT-off reconstruction shaders absent=%d\n",reconstructionShadersAbsent);

@@ -19,8 +19,7 @@ float roundedBox(float limit) {
 void main() {
     int kind = int(params.x);
     vec4 c = color;
-    if (clip.z > clip.x && clip.w > clip.y &&
-        (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw)))) c.a = 0.0;
+    if (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw))) c.a = 0.0;
     if (kind >= 3) {
         vec4 texel = texture(uTexture, uv);
         if (kind == 4) c.a *= texel.r;
@@ -42,7 +41,8 @@ void main() {
         }
         if (params.y > 0.0) d = abs(d) - params.y * 0.5;
         // Reversing smoothstep edges directly is undefined in GLSL.
-        c.a *= 1.0 - smoothstep(-0.5, 0.5, d);
+        float halfPixel = 0.5 * max(fwidth(d), 1e-5);
+        c.a *= 1.0 - smoothstep(-halfPixel, halfPixel, d);
     }
     outColor = vec4(c.rgb * c.a, c.a);
 }

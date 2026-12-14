@@ -247,7 +247,7 @@ try {
         if ($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
             $output -notmatch 'iconified=1' -or $output -notmatch 'restored=1' -or
             $output -notmatch '\[Vulkan game smoke\] PASS frames=120.*validation=0 capture=ok' -or
-            $output -notmatch '\[Game UI\] elements=11 batches=3 drawCalls=(\d+) textures=(\d+)' -or
+            $output -notmatch '\[Game UI\] elements=13 batches=3 drawCalls=(\d+) textures=(\d+) viewportAndClear=1' -or
             [int]$Matches[1] -gt (1 + [int]$Matches[2])) { throw "game UI $stem failed; see $uiLog" }
         $scene = [System.Drawing.Bitmap]::new((Resolve-Path $png).Path)
         $hud = [System.Drawing.Bitmap]::new((Resolve-Path $uiPng).Path)
@@ -285,6 +285,11 @@ try {
             foreach ($x in 125..225) { foreach ($y in 45..72) {
                 if ($hud.GetPixel($x,$y).R -gt 220) { ++$textPixels }
             } }
+            $digits = 0
+            foreach ($x in 180..210) { foreach ($y in 45..72) {
+                if ($hud.GetPixel($x,$y).R -gt 220) { ++$digits }
+            } }
+            if ($digits -lt 20) { throw "game UI $stem incremental glyphs missing" }
             if ($textPixels -lt 100) { throw "game UI $stem glyphs missing" }
             Write-Host "game UI $stem PASS validation=0 capture=$uiPng"
         } finally { $hud.Dispose(); $scene.Dispose() }

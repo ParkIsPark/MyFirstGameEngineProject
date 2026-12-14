@@ -5,7 +5,7 @@
 #include "imstb_truetype.h"
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
+#include <iostream>
 #include <fstream>
 #include <map>
 
@@ -21,7 +21,23 @@ struct FWidgetFontAtlas::FImpl {
     std::vector<std::unique_ptr<FFont>> fonts;
     std::map<std::pair<float, unsigned>, FGlyph> glyphs;
     std::shared_ptr<FWidgetTextureData> page;
-    bool published = false;
+    bool published = false, warnedFull = false;
+    // Reserve a box before packing any glyphs so exhaustion needs no new texels.
+    static constexpr int BoxW = 10, BoxH = 14;
+    void BeginPage() {
+        page = std::make_shared<FWidgetTextureData>(Page, Page, true);
+        auto box = std::make_shared<FWidgetGlyphBitmap>();
+        box->x = box->y = 1;
+        box->width = BoxW;
+        box->height = BoxH;
+        box->pixels.resize(BoxW * BoxH);
+        for (int j = 0; j < BoxH; ++j)
+            for (int i = 0; i < BoxW; ++i)
+                if (!i || !j || i == BoxW-1 || j == BoxH-1) box->pixels[j*BoxW+i] = 255;
+        page->glyphs.push_back(box);
+        x = BoxW + 2;
+        row = BoxH;
+    }
     float px = 18.f;
     int x = 1, y = 1, row = 0;
 };
@@ -30,12 +46,7 @@ FWidgetFontAtlas::FWidgetFontAtlas() : impl_(std::make_unique<FImpl>()) {}
 FWidgetFontAtlas::~FWidgetFontAtlas() = default;
 
 bool FWidgetFontAtlas::AddFont(const std::string& ttfPath) {
-    namespace fs = std::filesystem;
-    std::ifstream file(fs::path(ttfPath), std::ios::binary | std::ios::ate);
-#ifdef ENGINE_ROOT_DIR
-    if (!file && !fs::path(ttfPath).is_absolute())
-        file.open(fs::path(ENGINE_ROOT_DIR) / ttfPath, std::ios::binary | std::ios::ate);
-#endif
+    std::ifstream file(ResolveWidgetContent(ttfPath), std::ios::binary | std::ios::ate);
     if (!file || file.tellg() < 12 || file.tellg() > 64 * 1024 * 1024) return false;
     auto font = std::make_unique<FFont>();
     font->bytes.resize(static_cast<size_t>(file.tellg()));
@@ -68,20 +79,28 @@ const FGlyph* FWidgetFontAtlas::Find(unsigned codepoint) {
         const int w = x1 - x0, h = y1 - y0;
         FGlyph result{{float(w), float(h)}, {float(x0), float(y0)}, advance * scale, glm::vec4(0)};
         if (w && h) {
-            if (w + 2 > Page || h + 2 > Page) return nullptr;
+            if (!a.page) a.BeginPage();
             const bool wrap = a.x + w + 1 > Page;
             const int x = wrap ? 1 : a.x, y = wrap ? a.y + a.row + 1 : a.y;
-            if (y + h + 1 > Page) return nullptr;
-            // Keep old UVs stable for every size. Only copy on the first change
-            // since publishing a page to a draw list.
-            if (!a.page || a.published) {
-                auto page = std::make_shared<FWidgetTextureData>(Page, Page, true, a.page ? a.page->id : 0);
-                if (a.page) page->pixels = a.page->pixels;
-                else page->pixels.resize(Page * Page);
+            if (w + 2 > Page || y + h + 1 > Page) {
+                if (!a.warnedFull) std::cerr << "[WidgetFontAtlas] Page full, using fallback box\n";
+                a.warnedFull = true;
+                result.uv = glm::vec4(1, 1, 1 + a.BoxW, 1 + a.BoxH) / float(Page);
+                return &a.glyphs.emplace(key, result).first->second;
+            }
+            // Copy only references after publication. Queued lists keep their original prefix.
+            if (a.published) {
+                auto page = std::make_shared<FWidgetTextureData>(Page, Page, true, a.page->id);
+                page->glyphs = a.page->glyphs;
                 a.page = std::move(page);
                 a.published = false;
             }
-            stbtt_MakeGlyphBitmap(info, a.page->pixels.data() + y * Page + x, w, h, Page, scale, scale, glyph);
+            auto bitmap = std::make_shared<FWidgetGlyphBitmap>();
+            bitmap->x = x; bitmap->y = y;
+            bitmap->width = w; bitmap->height = h;
+            bitmap->pixels.resize(size_t(w) * h);
+            stbtt_MakeGlyphBitmap(info, bitmap->pixels.data(), w, h, w, scale, scale, glyph);
+            a.page->glyphs.push_back(std::move(bitmap));
             result.uv = glm::vec4(float(x), float(y), float(x+w), float(y+h)) / float(Page);
             a.x = x + w + 1;
             a.y = y;

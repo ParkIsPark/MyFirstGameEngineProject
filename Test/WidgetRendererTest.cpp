@@ -4,6 +4,7 @@
 #include "FWidgetTextureCache.h"
 #include <cassert>
 #include <iostream>
+#include <sstream>
 
 static void Batch_SameTextureMerges() {
     FWidgetDrawElement rect, glyph;
@@ -35,18 +36,50 @@ static void FontAtlas_LoadsInter() {
     assert(atlas.Find('B'));
     atlas.Bind(next);
     assert(first.textures.at(id) != next.textures.at(id)); // queued frame stays immutable
+    const auto& before = first.textures.at(id)->glyphs;
+    const auto& after = next.textures.at(id)->glyphs;
+    assert(after.size() == before.size() + 1 && before.back() == after[before.size()-1]);
     atlas.SetPixelSize(40);
     assert(atlas.Find('A')->advance > a->advance);
 }
 
+static void FontAtlas_Exhaustion() {
+    FWidgetFontAtlas atlas;
+    assert(atlas.AddFont("Engine/Fonts/Inter-Regular.ttf"));
+    atlas.SetPixelSize(1024);
+    std::ostringstream warning;
+    auto* previous = std::cerr.rdbuf(warning.rdbuf());
+    const auto* first = atlas.Find('W');
+    const auto* second = atlas.Find('M');
+    const auto* third = atlas.Find('N');
+    std::cerr.rdbuf(previous);
+    assert(first && second && third && first->uv != second->uv);
+    assert(second->uv == third->uv && second->advance > 0 && second->uv.z > second->uv.x);
+    assert(warning.str().find("Page full") != std::string::npos &&
+           warning.str().find("Page full") == warning.str().rfind("Page full"));
+}
+
 static void Texture_MissingReturnsZero() {
     FWidgetTextureCache cache;
+    assert(cache.Acquire("Engine/Textures/WidgetHeart.tga"));
+    // Run outside the project Content tree to require the engine-root fallback.
+    const auto root = std::filesystem::current_path();
+    std::filesystem::current_path(root / "Test");
+    assert(cache.Acquire("Content/Engine/Textures/WidgetHeart.tga"));
+    std::filesystem::current_path(root);
+    std::ostringstream warning;
+    auto* previous = std::cerr.rdbuf(warning.rdbuf());
     assert(!cache.Acquire("Content/Engine/Textures/no-such-image.png"));
+    const auto once = warning.str();
+    assert(!cache.Acquire("Content/Engine/Textures/no-such-image.png"));
+    std::cerr.rdbuf(previous);
+    assert(!once.empty() && warning.str() == once);
 }
 
 int main() {
     Batch_SameTextureMerges();
     FontAtlas_LoadsInter();
+    FontAtlas_Exhaustion();
     Texture_MissingReturnsZero();
     std::cout << "WidgetRendererTest PASS\n";
 }

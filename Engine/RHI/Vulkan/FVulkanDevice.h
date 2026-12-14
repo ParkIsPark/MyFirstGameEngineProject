@@ -27,6 +27,8 @@ public:
     glm::mat4 ClipSpaceCorrection() const override;
     static constexpr bool InvertsViewportY(bool cubeDepth) { return !cubeDepth; }
     FRHITexture* BackbufferTexture() override;
+    bool BackbufferStored() const;
+    bool UsesLegacyPresentCopy() const;
     std::uint64_t GetUITextureHandle(FRHITexture&) override;
     FRHIUIUV UITextureUV() const override;
     FVulkanNativeInfo NativeInfo() const;
@@ -53,6 +55,7 @@ public:
     FRHIShader* GetOrCreateComputeShader(const char*, std::uint32_t, std::string&) override;
     bool BuildShaderParameterLayout(FRHIGraphicsPipeline&, const std::vector<FShaderParameterField>&, FShaderParameterLayout&, std::string&) override;
     FGlobalShaderMap* GlobalShaderMap() override;
+    bool UpdateR8Region(FRHITexture&, int, int, int, int, const uint8_t*) override;
     bool UpdateTextureAnisotropy(FRHITexture&, float) override;
     void TextureAnisotropyLimit(bool&, float&) const override;
     bool DrainErrors() override;

@@ -31,6 +31,8 @@ public:
     virtual void FlushReadbacks() = 0;
     virtual FRHIReadbackStats ReadbackStats() const { return {}; }
     virtual std::unique_ptr<FRHITexture> CreateTexture(const FRHITextureDesc&) = 0;
+    // Tightly packed single-channel pixels, outside a render pass in the active frame.
+    virtual bool UpdateR8Region(FRHITexture&, int, int, int, int, const uint8_t*) { return false; }
     virtual std::unique_ptr<FRHITexture> RegisterExternalTexture(const FRHITextureDesc&, std::uint64_t) { return {}; }
     virtual std::unique_ptr<FRHIBuffer> CreateBuffer(ERHIBufferUsage, const void*, std::size_t) = 0;
     virtual bool UpdateBuffer(FRHIBuffer&, const void*, std::size_t) = 0;

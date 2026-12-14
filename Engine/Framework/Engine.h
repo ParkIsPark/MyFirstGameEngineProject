@@ -57,6 +57,7 @@ public:
     EVulkanInitResult VulkanInitResult() const { return vulkanInitResult_; }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
+    // Unsynchronized. Read inside a render command and flush before consuming its copy.
     FWidgetRenderer::FStats WidgetStats_RenderThread() const {
         return widgetRenderer_ ? widgetRenderer_->LastStats() : FWidgetRenderer::FStats{};
     }

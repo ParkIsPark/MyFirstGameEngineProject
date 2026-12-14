@@ -28,6 +28,8 @@
 #include <functional>
 
 namespace {
+void DestroyBuffer(VkDevice, FBufferHandles);
+bool CreateNativeBuffer(FBufferOwner&, VkDeviceSize, VkBufferUsageFlags, VkMemoryPropertyFlags, FBufferHandles&);
 class FVulkanBuffer final : public FRHIBuffer {
 public:
     FVulkanBuffer(std::size_t size, ERHIBufferUsage usage, std::shared_ptr<FBufferOwner> owner, FBufferHandles handles)
@@ -156,6 +158,32 @@ struct FVulkanDevice::FState {
         std::vector<FBufferHandles> staged;
         struct FUniformBlock { FBufferHandles handles; void* mapped = nullptr; VkDeviceSize capacity = 0, used = 0; };
         std::vector<FUniformBlock> uniformBlocks;
+        // Reuse coherent transfer blocks only after waiting for this slot's fence.
+        std::vector<FUniformBlock> transfers;
+        bool Stage(FBufferOwner& owner, const void* data, VkDeviceSize bytes, VkBuffer& buffer, VkDeviceSize& offset) {
+            FUniformBlock* block = nullptr;
+            for (auto& candidate : transfers) {
+                offset = (candidate.used + 3) & ~VkDeviceSize(3);
+                if (offset + bytes <= candidate.capacity) { block = &candidate; break; }
+            }
+            if (!block) {
+                FUniformBlock next{};
+                next.capacity = (std::max)(VkDeviceSize(64 * 1024), bytes);
+                if (!CreateNativeBuffer(owner, next.capacity, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, next.handles)) return false;
+                if (vkMapMemory(owner.device, next.handles.memory, 0, next.capacity, 0, &next.mapped) != VK_SUCCESS) {
+                    DestroyBuffer(owner.device, next.handles);
+                    return false;
+                }
+                transfers.push_back(next);
+                block = &transfers.back();
+                offset = 0;
+            }
+            std::memcpy(static_cast<uint8_t*>(block->mapped) + offset, data, size_t(bytes));
+            block->used = offset + bytes;
+            buffer = block->handles.buffer;
+            return true;
+        }
         std::vector<VkDescriptorPool> descriptorPools;
         uint64_t serial = 0;
     } slots[2];
@@ -507,6 +535,28 @@ std::unique_ptr<FRHITexture> FVulkanDevice::CreateTexture(const FRHITextureDesc&
     texture->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     return texture;
 }
+bool FVulkanDevice::UpdateR8Region(FRHITexture& texture, int x, int y, int w, int h, const uint8_t* data) {
+    auto& s = *state_;
+    auto* t = dynamic_cast<FVulkanTexture*>(&texture);
+    const auto& d = texture.Desc();
+    if (!s.begun || s.activeCommands || !t || !t->IsValidFor(s.bufferOwner) || !data ||
+        d.format != ERHIPixelFormat::R8 || d.cube || d.arrayLayers || d.generateMipmaps ||
+        x < 0 || y < 0 || w <= 0 || h <= 0 || x > d.width - w || y > d.height - h) return false;
+    auto& slot = s.slots[s.slot];
+    VkBuffer buffer{};
+    VkBufferImageCopy copy{};
+    if (!slot.Stage(*s.bufferOwner, data, VkDeviceSize(w) * h, buffer, copy.bufferOffset)) return false;
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageOffset = {x, y, 0};
+    copy.imageExtent = {uint32_t(w), uint32_t(h), 1};
+    TransitionImage(slot.command, t->handles_.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                    t->layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdCopyBufferToImage(slot.command, buffer, t->handles_.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    TransitionImage(slot.command, t->handles_.image, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1,
+                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t->layout);
+    return true;
+}
 bool FVulkanDevice::UpdateTextureAnisotropy(FRHITexture& texture, float requested) {
     auto* native = dynamic_cast<FVulkanTexture*>(&texture);
     if (!native || !native->IsValidFor(state_->bufferOwner)) return false;
@@ -614,15 +664,20 @@ bool FVulkanDevice::UpdateBuffer(FRHIBuffer& buffer, const void* data, std::size
         native->Replace(replacement, bytes);
     }
     FBufferHandles staging{};
-    if (!CreateNativeBuffer(*s.bufferOwner, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging)) return false;
-    void* mapped = nullptr;
-    if (vkMapMemory(s.device, staging.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) { DestroyBuffer(s.device, staging); return false; }
-    std::memcpy(mapped, data, bytes); vkUnmapMemory(s.device, staging.memory);
+    VkDeviceSize sourceOffset = 0;
+    if (s.begun && native->Usage() == ERHIBufferUsage::Instance) {
+        if (!s.slots[s.slot].Stage(*s.bufferOwner, data, bytes, staging.buffer, sourceOffset)) return false;
+    } else {
+        if (!CreateNativeBuffer(*s.bufferOwner, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, staging)) return false;
+        void* mapped = nullptr;
+        if (vkMapMemory(s.device, staging.memory, 0, bytes, 0, &mapped) != VK_SUCCESS) { DestroyBuffer(s.device, staging); return false; }
+        std::memcpy(mapped, data, bytes); vkUnmapMemory(s.device, staging.memory);
+    }
     native->SetSize(bytes);
     if (s.begun) {
         auto* active = s.activeCommands;
-        if (active && !active->SuspendForTransfer()) { DestroyBuffer(s.device, staging); return false; }
+        if (active && !active->SuspendForTransfer()) { if (staging.memory) DestroyBuffer(s.device, staging); return false; }
         auto& slot = s.slots[s.slot];
         VkBufferMemoryBarrier2 before{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
         before.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT; before.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -630,12 +685,12 @@ bool FVulkanDevice::UpdateBuffer(FRHIBuffer& buffer, const void* data, std::size
         before.srcQueueFamilyIndex = before.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED; before.buffer = native->Handle(); before.size = bytes;
         VkDependencyInfo dependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO}; dependency.bufferMemoryBarrierCount = 1; dependency.pBufferMemoryBarriers = &before;
         vkCmdPipelineBarrier2(slot.command, &dependency);
-        VkBufferCopy copy{0, 0, static_cast<VkDeviceSize>(bytes)}; vkCmdCopyBuffer(slot.command, staging.buffer, native->Handle(), 1, &copy);
+        VkBufferCopy copy{sourceOffset, 0, static_cast<VkDeviceSize>(bytes)}; vkCmdCopyBuffer(slot.command, staging.buffer, native->Handle(), 1, &copy);
         VkBufferMemoryBarrier2 after = before; after.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT; after.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
         after.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_TRANSFER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
         after.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
         dependency.pBufferMemoryBarriers = &after; vkCmdPipelineBarrier2(slot.command, &dependency);
-        slot.staged.push_back(staging);
+        if (staging.memory) slot.staged.push_back(staging);
         return !active || active->ResumeAfterTransfer();
     }
     s.pendingUploads.push_back({staging, native->Handle(), static_cast<VkDeviceSize>(bytes)});
@@ -1069,6 +1124,10 @@ void FVulkanDevice::Shutdown() {
                 if (block.mapped) vkUnmapMemory(s.device, block.handles.memory);
                 DestroyBuffer(s.device, block.handles);
             }
+            for (auto& block : slot.transfers) {
+                vkUnmapMemory(s.device, block.handles.memory);
+                DestroyBuffer(s.device, block.handles);
+            }
             for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
             slot.staged.clear();
             if (slot.acquired) vkDestroySemaphore(s.device, slot.acquired, nullptr);
@@ -1127,6 +1186,8 @@ void FVulkanDevice::InvalidateCachedCommandState() {
     // RHI command lists bind pipeline and descriptors explicitly for each pass;
     // there is no device-wide cached binding once the active pass has ended.
 }
+bool FVulkanDevice::BackbufferStored() const { return state_->begun && state_->swapchainRendered; }
+bool FVulkanDevice::UsesLegacyPresentCopy() const { return state_->begun && state_->offscreenRendered; }
 FRHITexture* FVulkanDevice::BackbufferTexture() {
     auto& s=*state_;
     return s.begun && s.image < s.backbuffers.size() ? s.backbuffers[s.image].get() : nullptr;
@@ -1199,6 +1260,7 @@ bool FVulkanDevice::BeginFrame() {
     if (vkWaitForFences(s.device, 1, &slot.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) return false;
     for (auto pool : slot.descriptorPools) vkResetDescriptorPool(s.device, pool, 0);
     for (auto& block : slot.uniformBlocks) block.used = 0;
+    for (auto& block : slot.transfers) block.used = 0;
     UpdateCompletedSerial();
     PumpReadbacks();
     for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
@@ -1492,6 +1554,9 @@ void FVulkanCommandList::EndRenderPass() {
     vkCmdEndRendering(device_.state_->slots[device_.state_->slot].command); rendering_ = false;
     device_.state_->activeCommands = nullptr;
     if (defaultTarget_) device_.state_->offscreenRendered = true;
+    else for (const auto& color : activePass_.colors)
+        if (color.texture == device_.BackbufferTexture())
+            device_.state_->swapchainRendered = color.store == ERHIStoreOp::Store;
 }
 bool FVulkanCommandList::SuspendForTransfer() {
     if (!rendering_ || defaultTarget_) return false;

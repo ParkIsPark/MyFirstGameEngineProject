@@ -7,6 +7,7 @@
 #include "FOpenGLStateScope.h"
 #endif
 #include <iostream>
+#include <algorithm>
 
 struct FWidgetRenderer::FResources {
     explicit FResources(FRHIDevice& d) : device(d) {}
@@ -19,6 +20,13 @@ struct FWidgetRenderer::FResources {
     struct FImage {
         std::weak_ptr<const FWidgetTextureData> source;
         std::unique_ptr<FRHITexture> gpu;
+        size_t glyphCount = 0;
+        bool bound = false;
+        void Unpublish() {
+            auto* ptr = gpu.get();
+            if (auto data = source.lock()) data->uploaded.compare_exchange_strong(ptr, nullptr);
+        }
+        ~FImage() { Unpublish(); }
     };
     std::unordered_map<uint32_t, FImage> images;
 
@@ -50,23 +58,42 @@ struct FWidgetRenderer::FResources {
         return corners && indices && instances && white;
     }
 
-    FRHITexture* Resolve(const std::shared_ptr<const FWidgetTextureData>& data) {
+    void Resolve(const std::shared_ptr<const FWidgetTextureData>& data) {
         auto& image = images[data->id];
-        if (image.source.lock() == data && image.gpu) return image.gpu.get();
-        FRHITextureDesc t;
-        t.width = data->width;
-        t.height = data->height;
-        t.format = data->alphaOnly ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA8;
-        t.minFilter = t.magFilter = ERHITextureFilter::Linear;
-        t.initialData = data->pixels.data();
-        image.gpu = device.CreateTexture(t);
-        if (!image.gpu) return nullptr;
+        image.bound = false;
+        if (image.source.lock() == data && image.gpu) return;
+        image.Unpublish();
+        image.source.reset();
+        if (!image.gpu) {
+            FRHITextureDesc t;
+            t.width = data->width;
+            t.height = data->height;
+            t.format = data->alphaOnly ? ERHIPixelFormat::R8 : ERHIPixelFormat::RGBA8;
+            t.minFilter = t.magFilter = ERHITextureFilter::Linear;
+            // A new device needs the whole published prefix, including zero gutters.
+            std::vector<uint8_t> page;
+            if (data->alphaOnly) {
+                page.resize(size_t(t.width) * t.height);
+                for (const auto& g : data->glyphs)
+                    for (int y = 0; y < g->height; ++y)
+                        std::copy_n(g->pixels.data() + y*g->width, g->width, page.data() + (g->y+y)*t.width + g->x);
+                t.initialData = page.data();
+            } else t.initialData = data->pixels.data();
+            image.gpu = device.CreateTexture(t);
+            if (!image.gpu) return;
+            image.glyphCount = data->glyphs.size();
+        }
+        // A renderer may skip snapshots. Replay each missing rectangle once.
+        while (image.glyphCount < data->glyphs.size()) {
+            const auto& g = *data->glyphs[image.glyphCount];
+            if (!device.UpdateR8Region(*image.gpu, g.x, g.y, g.width, g.height, g.pixels.data())) {
+                image.gpu.reset();
+                return;
+            }
+            ++image.glyphCount;
+        }
         image.source = data;
         data->uploaded.store(image.gpu.get());
-        image.gpu->OnDestroy([weak = image.source, ptr = image.gpu.get()](uint64_t) mutable {
-            if (auto page = weak.lock()) page->uploaded.compare_exchange_strong(ptr, nullptr);
-        });
-        return image.gpu.get();
     }
 };
 
@@ -84,7 +111,7 @@ std::vector<FWidgetRenderer::FBatch> FWidgetRenderer::BuildBatches(const FWidget
     return batches;
 }
 
-void FWidgetRenderer::Render(FRHICommandList& commands, const FWidgetDrawList& list, FRHITexture* target) {
+void FWidgetRenderer::Render(FRHICommandList& commands, const FWidgetDrawList& list, FRHITexture* target, glm::ivec2 framebufferSize) {
     stats_ = {};
     if (list.elements.empty() || list.viewportSize.x <= 0 || list.viewportSize.y <= 0) return;
     auto& r = *resources_;
@@ -95,25 +122,29 @@ void FWidgetRenderer::Render(FRHICommandList& commands, const FWidgetDrawList& l
     if (!vk) scope = std::make_unique<FOpenGLStateScope>();
 #endif
     FRHIRenderPassDesc pass;
-    pass.width = target ? target->Desc().width : int(list.viewportSize.x);
-    pass.height = target ? target->Desc().height : int(list.viewportSize.y);
+    if (!target && framebufferSize == glm::ivec2(0)) framebufferSize = glm::ivec2(list.viewportSize);
+    pass.width = target ? target->Desc().width : framebufferSize.x;
+    pass.height = target ? target->Desc().height : framebufferSize.y;
+    if (pass.width <= 0 || pass.height <= 0) return;
     if (target) pass.colors.push_back({target, ERHILoadOp::Load, ERHIStoreOp::Store});
 
     const auto batches = BuildBatches(list);
+    const glm::vec2 pixelSize = list.viewportSize / glm::vec2(pass.width, pass.height);
     std::vector<FWidgetSDFShader::FInstance> data;
     data.reserve(list.elements.size());
     for (const auto& e : list.elements) {
         const auto uv = e.uv == glm::vec4(0) ? glm::vec4(0,0,1,1) : e.uv;
         data.push_back({glm::vec4(e.pos, e.size), e.color, e.radii,
-                        {float(e.kind), e.borderWidth, e.ringInner, e.ringFill}, uv, e.clip});
+                        {float(e.kind), e.borderWidth, e.ringInner, e.ringFill}, uv, e.clipEnabled ? e.clip : glm::vec4(0, 0, list.viewportSize.x, list.viewportSize.y)});
     }
     if (!r.Prepare(target ? target->Desc().format : ERHIPixelFormat::RGBA8, data)) return;
-    for (auto it = r.images.begin(); it != r.images.end(); )
-        if (it->second.source.expired()) it = r.images.erase(it);
-        else ++it;
     // Upload before beginning dynamic rendering. A single texture can occur
     // in several non-contiguous runs; preserve their painter's order.
     for (const auto& item : list.textures) r.Resolve(item.second);
+    // Resolve first: a new atlas revision can outlive the last list holding its predecessor.
+    for (auto it = r.images.begin(); it != r.images.end(); )
+        if (it->second.source.expired()) it = r.images.erase(it);
+        else ++it;
     stats_.elements = uint32_t(data.size());
     stats_.batches = uint32_t(batches.size());
     commands.BeginRenderPass(pass);
@@ -124,11 +155,13 @@ void FWidgetRenderer::Render(FRHICommandList& commands, const FWidgetDrawList& l
         for (const auto& batch : batches) {
             FRHITexture* texture = r.white.get();
             if (batch.texture) {
-                if (!list.textures.count(batch.texture)) continue;
-                texture = r.images.at(batch.texture).gpu.get();
-                if (!texture) continue;
+                const auto it = r.images.find(batch.texture);
+                if (it == r.images.end() || !list.textures.count(batch.texture)) continue;
+                texture = it->second.gpu.get();
+                if (!it->second.bound) ++stats_.textures;
+                it->second.bound = true;
             }
-            const FWidgetSDFShader::FParameters params{list.viewportSize, texture};
+            const FWidgetSDFShader::FParameters params{list.viewportSize, pixelSize, texture};
             commands.SetParameters(*r.pipeline, &params, r.layout);
             commands.SetInstanceInput(*r.instances, r.desc.instanceLayout, batch.first * sizeof(data.front()));
             commands.DrawIndexedInstanced(6, 0, batch.count);

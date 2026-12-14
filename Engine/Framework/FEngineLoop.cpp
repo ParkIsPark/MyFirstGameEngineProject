@@ -41,17 +41,19 @@ int FEngineLoop::Init(Engine& engine)
     return 0;
 }
 
-bool FEngineLoop::SubmitGameWidgets(bool clearBackground)
+bool FEngineLoop::SubmitGameWidgets()
 {
     if (engine_->role_ != Engine::Role::Game) return false;
     auto list = engine_->WidgetApp().TakeDrawList();
     if (!list || list->elements.empty() || engine_->width_ <= 0 || engine_->height_ <= 0) return false;
-    SubmitRenderingCommand("DrawUI", [engine = engine_, list = std::move(list), clearBackground] {
-        FRHIDevice* device = engine->VulkanDevice();
+    SubmitRenderingCommand("DrawUI", [engine = engine_, list = std::move(list), width = engine_->width_, height = engine_->height_] {
+        auto* vk = engine->VulkanDevice();
+        FRHIDevice* device = vk;
         FRHITexture* target = nullptr;
         if (device) {
             target = device->BackbufferTexture();
-            if (!target) return; // minimized or failed acquisition
+            // Legacy default-target rendering copies over the swapchain at Present.
+            if (!target || vk->UsesLegacyPresentCopy()) return;
         }
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         else {
@@ -63,7 +65,7 @@ bool FEngineLoop::SubmitGameWidgets(bool clearBackground)
         if (!device) return;
         auto commands = device->CreateCommandList();
         if (!commands) return;
-        if (clearBackground && target) {
+        if (vk && !vk->BackbufferStored()) {
             FRHIRenderPassDesc pass;
             pass.width = target->Desc().width;
             pass.height = target->Desc().height;
@@ -72,7 +74,7 @@ bool FEngineLoop::SubmitGameWidgets(bool clearBackground)
             commands->EndRenderPass();
         }
         if (!engine->widgetRenderer_) engine->widgetRenderer_ = std::make_unique<FWidgetRenderer>(*device);
-        engine->widgetRenderer_->Render(*commands, *list, target);
+        engine->widgetRenderer_->Render(*commands, *list, target, {width, height});
     });
     return true;
 }
@@ -138,7 +140,7 @@ void FEngineLoop::Tick()
         });
         if (UWorld* world=engine_->TickWorld()) { engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
         engine_->Tick(dt);
-        const bool widgets = SubmitGameWidgets(!scene || !engine_->World());
+        const bool widgets = SubmitGameWidgets();
         SubmitRenderingCommand("VulkanPresent", [device,scene,widgets] {
             if (scene || widgets) device->PresentRendered();
             else { static constexpr float color[4]={0.05f,0.15f,0.30f,1.0f}; device->ClearAndPresent(color); }
@@ -159,7 +161,7 @@ void FEngineLoop::Tick()
         world->SetInput(worldInput);
     }
     engine_->Tick(dt);
-    SubmitGameWidgets(false);
+    SubmitGameWidgets();
     ui->EndFrame();
     GLFWwindow* const window = engine_->window_;
     EndGameWork(frameTiming);

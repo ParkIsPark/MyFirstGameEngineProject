@@ -33,7 +33,7 @@ private:
     FInputState input_;
     FFrameEndSync frameSync_;
     bool finalCapture_ = false;
-    bool SubmitGameWidgets(bool clearBackground);
+    bool SubmitGameWidgets();
 };
 
 int GuardedMain(Engine& engine, int argc, char** argv);

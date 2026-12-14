@@ -1,4 +1,6 @@
 #include "FWidgetTextureCache.h"
+#include <cstdio>
+#include <iostream>
 // Isolate top-first widget decoding from the global flip flag used by HDR skies.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -11,12 +13,33 @@ std::atomic<uint32_t> nextTexture{1}; // zero is the untextured shape batch
 FWidgetTextureData::FWidgetTextureData(int w, int h, bool mask, uint32_t existingId)
     : id(existingId ? existingId : nextTexture.fetch_add(1)), width(w), height(h), alphaOnly(mask) {}
 
+std::filesystem::path ResolveWidgetContent(const std::string& path) {
+    namespace fs = std::filesystem;
+    auto relative = fs::u8path(path);
+    if (relative.is_absolute() || relative.empty()) return relative;
+    if (*relative.begin() != "Content") relative = fs::path("Content") / relative;
+    std::error_code ec;
+    if (fs::is_regular_file(relative, ec)) return relative;
+#ifdef ENGINE_ROOT_DIR
+    return fs::path(ENGINE_ROOT_DIR) / relative;
+#else
+    return relative;
+#endif
+}
+
 uint32_t FWidgetTextureCache::Acquire(const std::string& path) {
     if (auto it = ids_.find(path); it != ids_.end()) return it->second;
     int w = 0, h = 0;
+    FILE* input = nullptr;
+    _wfopen_s(&input, ResolveWidgetContent(path).c_str(), L"rb");
+    std::unique_ptr<FILE, decltype(&std::fclose)> file(input, std::fclose);
     std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> rgba(
-        stbi_load(path.c_str(), &w, &h, nullptr, STBI_rgb_alpha), stbi_image_free);
-    if (!rgba) return 0;
+        file ? stbi_load_from_file(file.get(), &w, &h, nullptr, STBI_rgb_alpha) : nullptr, stbi_image_free);
+    if (!rgba) {
+        std::cerr << "[WidgetTexture] Cannot load " << path << '\n';
+        ids_.emplace(path, 0);
+        return 0;
+    }
     auto data = std::make_shared<FWidgetTextureData>(w, h, false);
     data->pixels.assign(rgba.get(), rgba.get() + size_t(w) * h * 4);
     images_.emplace(data->id, data);
