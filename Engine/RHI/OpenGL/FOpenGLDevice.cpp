@@ -508,13 +508,15 @@ bool FOpenGLDevice::UpdateR8Region(FRHITexture& texture, int x, int y, int w, in
     if (!t || t->generation != generation_ || !Current(generation_) || !data ||
         d.format != ERHIPixelFormat::R8 || d.cube || d.arrayLayers || d.generateMipmaps ||
         x < 0 || y < 0 || w <= 0 || h <= 0 || x > d.width - w || y > d.height - h) return false;
+    DrainGLErrors();
     FPixelUnpackGuard unpack;
     GLint prior = 0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &prior);
     glBindTexture(GL_TEXTURE_2D, t->name);
     glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RED, GL_UNSIGNED_BYTE, data);
+    const bool uploaded = glGetError() == GL_NO_ERROR;
     glBindTexture(GL_TEXTURE_2D, prior);
-    return DrainGLErrors();
+    return DrainGLErrors() && uploaded;
 }
 
 bool FOpenGLDevice::UpdateTextureAnisotropy(FRHITexture& texture, float value)

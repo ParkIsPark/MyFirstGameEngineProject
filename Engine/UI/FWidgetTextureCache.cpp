@@ -1,6 +1,8 @@
 #include "FWidgetTextureCache.h"
 #include <cstdio>
 #include <iostream>
+#include <algorithm>
+#include <cwctype>
 // Isolate top-first widget decoding from the global flip flag used by HDR skies.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -15,9 +17,11 @@ FWidgetTextureData::FWidgetTextureData(int w, int h, bool mask, uint32_t existin
 
 std::filesystem::path ResolveWidgetContent(const std::string& path) {
     namespace fs = std::filesystem;
-    auto relative = fs::u8path(path);
+    auto relative = fs::u8path(path).lexically_normal();
     if (relative.is_absolute() || relative.empty()) return relative;
-    if (*relative.begin() != "Content") relative = fs::path("Content") / relative;
+    auto first = relative.begin()->wstring();
+    std::transform(first.begin(), first.end(), first.begin(), [](wchar_t c) { return std::towlower(c); });
+    if (first != L"content") relative = fs::path("Content") / relative;
     std::error_code ec;
     if (fs::is_regular_file(relative, ec)) return relative;
 #ifdef ENGINE_ROOT_DIR

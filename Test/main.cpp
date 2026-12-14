@@ -8167,14 +8167,14 @@ public:
 
     void OnStartup() override {
         GameEngine::OnStartup();
-        if (!hud_) return;
+        if (!hud_ || !VulkanDevice()) return;
         viewportRenderer_.SetDevice(*VulkanDevice());
         viewportRenderer_.Init();
         viewport_ = FRenderTarget::TextureViewport(*VulkanDevice(), 320, 240, ContextGeneration());
         if (!viewport_.IsValid()) throw std::runtime_error("UI viewport allocation failed");
     }
     void Render() override {
-        if (!hud_) return GameEngine::Render();
+        if (!hud_ || !VulkanDevice()) return GameEngine::Render();
         const int frame = probeFrame_++;
         if (frame == 2) {
             // Simulate a scene that never stored the swapchain image. Probe outside the HUD.
@@ -8202,7 +8202,7 @@ public:
         });
     }
     void OnShutdown() override {
-        if (hud_) {
+        if (hud_ && VulkanDevice()) {
             SubmitRenderingCommand("ReleaseUIViewport", [this] { VulkanDevice()->FlushReadbacks(); viewport_.Release(); });
             FlushRenderingCommands();
             viewportRenderer_.Shutdown();
