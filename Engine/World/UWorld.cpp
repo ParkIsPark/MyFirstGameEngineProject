@@ -148,6 +148,7 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 
 void UWorld::InitializeSubsystems(EWorldKind kind)
 {
+    if (scripts_ && kind != EWorldKind::Editor && !subsystemCollection_.IsInitialized()) scripts_->ResetTime();
     if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();
     subsystemCollection_.Initialize(kind);
 }
@@ -242,6 +243,7 @@ void UWorld::EndActor(AActor* actor) noexcept
 void UWorld::BeginPlay()
 {
     if (playing_ || dispatching_ || ticking_) return;
+    if (scripts_) scripts_->ResetTime();
     // Clear before world subsystems create Lua instances.
     if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();
     // Standalone worlds default to Game; an explicitly assigned kind survives EndPlay.
@@ -262,6 +264,7 @@ void UWorld::Tick(float dt)
     try {
         spectator_.Tick(camera_, input_, dt);
         const float worldDelta = dt * TimeDilation;
+        if (scripts_) scripts_->AdvanceTime(paused_ ? 0.f : worldDelta);
         const ELevelTick tickType = paused_ ? LEVELTICK_PauseTick : LEVELTICK_All;
         SetupPhysicsTickFunctions(worldDelta);
         tickTaskManager_.StartFrame(worldDelta, tickType, paused_);

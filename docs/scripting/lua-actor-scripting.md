@@ -28,15 +28,20 @@ end
 
 `BeginPlay()` runs once after the runtime world starts. `Tick(deltaSeconds)` runs once per playing world frame and receives a Lua number in seconds. `EndPlay()` runs once only for an instance whose `BeginPlay()` completed successfully. A script with none of these functions is valid.
 
-The only engine binding is:
+Core bindings use sol2 v3.3.0 on the existing VM:
 
 ```lua
 Engine.Log(message) -- message must be a string
+Log.Info(message); Log.Warn(message); Log.Error(message)
+local v = Vec3(1, 2, 3) -- x/y/z, vector arithmetic, Dot, Cross, Length, Normalize
+local q = Quat.FromEuler(Vec3(0, 0, 90)) -- degrees; q:Rotate(v), q * q
+local c = Color(1, 0, 0, 1) -- r/g/b/a
+local delta, elapsed = Time.Delta, Time.Now -- read-only game seconds
 ```
 
 Future C++ modules register APIs through `FLuaBindingRegistry`; they must not bypass the subsystem's registry/lifetime boundary.
 
-The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. There are no Actor, transform, World, Input, render, physics, spawning, or reflection APIs. Consequently Lua cannot rotate or move an Actor in this milestone. The assignment cube rotation remains the C++ implementation in `AActor::Tick`, and click-to-place is not part of this feature.
+The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. There are no Actor, transform, World, Input, render, physics, spawning, or reflection APIs. Lua cannot rotate or move an Actor in this milestone; click-to-place is not part of this feature.
 
 ## Execution modes and lifecycle
 
@@ -209,8 +214,8 @@ Run the packaging acceptance harness (it generates a project in a path containin
 
 ## First-milestone limitations
 
-- Actor Script Components only; no Project or World scripts.
-- `Engine.Log` only; no gameplay object APIs, transforms, input, rendering, or physics bindings.
+- Actor attachments and configured world script subsystems; no Project scripts.
+- No gameplay object APIs, transforms, input, rendering, or physics bindings.
 - no hot reload; restart Play to observe source edits.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.
 - Windows/Visual Studio Win32 is the integrated target; UCRT64 tests are standalone GL-free acceptance binaries.

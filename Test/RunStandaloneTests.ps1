@@ -86,7 +86,7 @@ $failures = 0
 $oldPath = $env:Path
 try {
 [IO.File]::WriteAllText((Join-Path $logRoot 'runner-artifact.json'), (@{ ArtifactDirectory=$artifactRoot } | ConvertTo-Json))
-$includes = @('include', 'ThirdParty/Lua/5.4.9/src') + @((Get-ChildItem Engine -Directory -Recurse).FullName)
+$includes = @('include', 'ThirdParty/Lua/5.4.9/src', 'ThirdParty/sol2') + @((Get-ChildItem Engine -Directory -Recurse).FullName)
 $includeFlags = ($includes | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
 $tests = @(Get-ChildItem -LiteralPath Test -Filter '*.cpp' | Where-Object {
     $_.BaseName -ne 'main' -and (Get-Content -Raw -LiteralPath $_.FullName) -match '\bmain\s*\(' -and
@@ -121,9 +121,9 @@ foreach ($test in $tests) {
             }
             $luaObjects += $luaObj
         }
-        $cppArguments = @('-std=c++17','-Wall','-Wextra','-I./Engine/Script','-I./ThirdParty/Lua/5.4.9/src',
+        $cppArguments = @('-std=c++17','-Wall','-Wextra','-I./Engine/Script','-I./ThirdParty/Lua/5.4.9/src','-I./ThirdParty/sol2','-I./include',
             $test.FullName,'Engine/Script/FScriptPath.cpp','Engine/Script/FLuaBindingRegistry.cpp',
-            'Engine/Script/UScriptSubsystem.cpp','Engine/Script/FLuaScriptCache.cpp','Engine/Script/FLuaScriptInstance.cpp') +
+            'Engine/Script/UScriptSubsystem.cpp','Engine/Script/Bindings/LuaCoreBindings.cpp','Engine/Script/FLuaScriptCache.cpp','Engine/Script/FLuaScriptInstance.cpp') +
             $luaObjects + @('-Wl,--wrap=__imp_GetFinalPathNameByHandleW','-o',$exe)
         $compileExit = Invoke-NativeCompiler -Executable 'C:/msys64/ucrt64/bin/g++.exe' -Arguments $cppArguments -LogPath $buildLog -Append
     } else {

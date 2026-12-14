@@ -9,6 +9,11 @@
 #include <string_view>
 
 using FLuaLogSink = std::function<void(std::string_view)>;
+struct FLuaCoreState {
+    FLuaLogSink log;
+    float delta = 0;
+    double now = 0;
+};
 
 // Engine-owned VM. State() is borrowed by internal script services only;
 // callers must not close it or retain it past Shutdown().
@@ -30,6 +35,9 @@ public:
         const std::filesystem::path& path, std::string diagnosticOwner);
     std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path);
     void ClearScriptCache();
+    void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
+    void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
+    std::weak_ptr<FLuaCoreState> CoreState() const noexcept { return coreState_; }
 
 private:
     friend class FLuaScriptInstance;
@@ -38,6 +46,7 @@ private:
     std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem);
 
     FLuaBindingRegistry bindings_;
+    std::shared_ptr<FLuaCoreState> coreState_;
     FLuaLogSink logSink_;
     lua_State* state_ = nullptr;
     std::filesystem::path projectRoot_ = ".";

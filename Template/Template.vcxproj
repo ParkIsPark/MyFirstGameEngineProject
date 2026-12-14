@@ -58,7 +58,7 @@
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;ENGINE_DLL_IMPORT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;$(EngineRootDir)ThirdParty\sol2;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
@@ -75,7 +75,7 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;GAME_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;$(EngineRootDir)ThirdParty\sol2;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
     <Link>
@@ -198,6 +198,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptInstance.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
@@ -467,6 +468,8 @@
     <ClInclude Include="$(EngineRootDir)Engine\RayTracing\URay.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\LuaInclude.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaSol.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaScriptAsset.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.h" />

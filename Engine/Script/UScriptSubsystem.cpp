@@ -1,5 +1,6 @@
 #include "UScriptSubsystem.h"
 #include "LuaInclude.h"
+#include "Bindings/LuaCoreBindings.h"
 
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,8 @@ UScriptSubsystem::UScriptSubsystem(FLuaLogSink logSink) : logSink_(std::move(log
         [this] { Shutdown(); }, [this] { Init(); });
     if (!logSink_)
         logSink_ = [](std::string_view message) { std::cout << "[Lua] " << message << '\n'; };
+    coreState_ = std::make_shared<FLuaCoreState>();
+    coreState_->log = logSink_;
     bindings_.Register("Engine.Log", [this](lua_State* state) {
         lua_newtable(state);
         lua_pushlightuserdata(state, this);
@@ -97,6 +100,7 @@ UScriptSubsystem::UScriptSubsystem(FLuaLogSink logSink) : logSink_(std::move(log
         lua_setfield(state, -2, "Log");
         lua_setglobal(state, "Engine");
     });
+    bindings_.Register("Core", [this](lua_State* state) { InstallLuaCoreBindings(state, *this); });
 }
 
 UScriptSubsystem::~UScriptSubsystem() { Shutdown(); }

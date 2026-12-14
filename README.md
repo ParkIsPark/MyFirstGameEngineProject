@@ -73,7 +73,7 @@ Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Brows
 
 World saves now use **format 3** with named `[RenderFeatures]`. Legacy format 1 and 2 files migrate on load and re-save as format 3; old numeric renderer settings are migration input only. ScriptComponent order, enabled state and paths survive this migration.
 
-Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. The current public API is **`Engine.Log("message")` only**. There are no Lua Actor/transform/spawn/input/render APIs or hot reload. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md) and [upstream Lua provenance](ThirdParty/Lua/README.md).
+Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. Scripts have `Engine.Log`, `Log`, `Vec3`, `Quat`, `Color`, and `Time`. There are no Lua Actor/transform/spawn/input/render APIs or hot reload. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md), [Lua provenance](ThirdParty/Lua/README.md), and [sol2 provenance](ThirdParty/sol2/README.md).
 
 ## Game UI
 
