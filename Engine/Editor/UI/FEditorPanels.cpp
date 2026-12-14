@@ -60,6 +60,7 @@
 #include "../../Script/UScriptSubsystem.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <cmath>
 #include <sstream>
@@ -161,9 +162,9 @@ void EditorEngine::DrawMenuBar()
     if (!ImGui::BeginMainMenuBar()) { ImGui::PopStyleVar(); return; }
     if (ImGui::BeginMenu("File"))
     {
-        if (ImGui::MenuItem("New World")) NewWorld();
+        if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) NewWorld();
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
-        if (ImGui::BeginMenu("Open World"))
+        if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
         {
             bool any = false;
             for (const FEditorContentAsset& e : content_)
@@ -183,8 +184,8 @@ void EditorEngine::DrawMenuBar()
     }
     if (ImGui::BeginMenu("Edit"))
     {
-        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !undoStack_.empty())) Undo();
-        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !redoStack_.empty())) Redo();
+        if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !undoStack_.empty())) Undo();
+        if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !redoStack_.empty())) Redo();
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Window"))
@@ -266,7 +267,7 @@ void EditorEngine::DrawToolbar()
     ImGui::SameLine(); ImGui::Checkbox("Local", &gizmoLocal_);
     ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + ImGui::GetStyle().ItemSpacing.x, ImGui::GetWindowWidth() * .36f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.18f,.49f,.20f,1));
-    ImGui::BeginDisabled(playing_ || pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning());
+    ImGui::BeginDisabled(playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning());
     if (ImGui::Button(pendingPlayBuild_ ? u8"Building\u2026" : "Play", ImVec2(pendingPlayBuild_ ? 85 : 55,28))) OnPlay();
     ImGui::EndDisabled();
     ImGui::PopStyleColor();
@@ -278,7 +279,7 @@ void EditorEngine::DrawToolbar()
     ImGui::SameLine(); if (icon(u8"\ue167", "Stop", playing_)) OnStop();
     ImGui::SameLine();
     if (pendingPlayLaunch_) { ImGui::BeginDisabled(); ImGui::Button("Building...", ImVec2(85,28)); ImGui::EndDisabled(); }
-    else if (icon(u8"\ue426", "Play in Window", !playing_ && !buildMgr_.IsRunning())) LaunchGameProcess();
+    else if (icon(u8"\ue426", "Play in Window", !playing_ && !pendingPlayBuild_ && !buildMgr_.IsRunning())) LaunchGameProcess();
     auto& worldOverrides = editorWorld_->GetScene().renderOverrides;
     ImGui::SameLine(); ImGui::TextDisabled(worldOverrides.shadingModel ? "Shading *" : "Shading");
     if(worldOverrides.shadingModel && ImGui::IsItemHovered()) ImGui::SetTooltip("World shading override is active");
@@ -398,6 +399,17 @@ void EditorEngine::DrawOutliner()
         return false;
     };
     int toDelete=-1; AActor* reparentChild=nullptr; AActor* reparentParent=nullptr; bool doReparent=false;
+    auto resolvePayload = [&](const ImGuiPayload* payload) -> AActor* {
+        if (!payload || payload->DataSize <= 0) return nullptr;
+        const std::string data(static_cast<const char*>(payload->Data), payload->DataSize);
+        const auto separator = data.find('\n');
+        if (separator == std::string::npos) return nullptr;
+        char* end = nullptr;
+        const long index = std::strtol(data.c_str(), &end, 10);
+        if (end != data.c_str() + separator || index < 0 || static_cast<size_t>(index) >= actors.size()) return nullptr;
+        AActor* candidate = actors[static_cast<size_t>(index)];
+        return candidate && candidate->name == data.substr(separator + 1) ? candidate : nullptr;
+    };
     const float footer=ImGui::GetTextLineHeightWithSpacing()+4;
     ImGui::BeginChild("##actorTree", ImVec2(0,-footer), false);
     if (ImGui::BeginTable("##actors", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp)) {
@@ -426,8 +438,8 @@ void EditorEngine::DrawOutliner()
             ImGui::GetWindowDrawList()->AddText(ImVec2(rowMin.x+ImGui::GetTreeNodeToLabelSpacing(),rowMin.y+ImGui::GetStyle().FramePadding.y),ImGui::GetColorU32(ActorIconColor(actor)),ActorGlyph(actor));
             if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen() && ImGui::GetIO().MousePos.x<labelRight) SetSelection(idx);
             if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) FocusActor(idx);
-            if(!playing_ && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("OUTLINER_ACTOR",&actor,sizeof(actor)); ImGui::TextUnformatted(actorNames_[idx].c_str()); ImGui::EndDragDropSource(); }
-            if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=*(AActor**)pl->Data; reparentParent=actor; doReparent=true; } ImGui::EndDragDropTarget(); }
+            if(!playing_ && ImGui::BeginDragDropSource()) { const std::string payload=std::to_string(idx)+"\n"+actor->name; ImGui::SetDragDropPayload("OUTLINER_ACTOR",payload.data(),payload.size()); ImGui::TextUnformatted(actorNames_[idx].c_str()); ImGui::EndDragDropSource(); }
+            if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=actor; doReparent=true; } ImGui::EndDragDropTarget(); }
             if(!playing_ && ImGui::BeginPopupContextItem()) {
                 SetSelection(idx); if(ImGui::IsWindowAppearing()) std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str());
                 if(ImGui::InputText("Name",cbBuf_,sizeof(cbBuf_),ImGuiInputTextFlags_EnterReturnsTrue)) { PushUndo(); actorNames_[idx]=cbBuf_; actor->name=cbBuf_; ImGui::CloseCurrentPopup(); }
@@ -457,13 +469,13 @@ void EditorEngine::DrawOutliner()
         ImGui::TableNextRow(ImGuiTableRowFlags_None,24.0f); ImGui::TableSetColumnIndex(0);
         const std::string worldLabel=std::string(u8"\ue231 ")+worldName_+"###world";
         const bool worldOpen=ImGui::TreeNodeEx(worldLabel.c_str(),ImGuiTreeNodeFlags_DefaultOpen|ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_SpanAvailWidth);
-        if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=*(AActor**)pl->Data; reparentParent=nullptr; doReparent=true; } ImGui::EndDragDropTarget(); }
+        if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=nullptr; doReparent=true; } ImGui::EndDragDropTarget(); }
         ImGui::TableSetColumnIndex(1); ImGui::TextColored(ImVec4(.478f,.478f,.478f,1),"World");
         if(worldOpen) { for(AActor* actor:actors) if(actor && actor->RootComponent && !actor->RootComponent->attachParent) drawNode(actor); ImGui::TreePop(); }
         ImGui::EndTable();
     }
     ImGui::Dummy(ImVec2(-1,std::max(20.0f,ImGui::GetContentRegionAvail().y)));
-    if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=*(AActor**)pl->Data; reparentParent=nullptr; doReparent=true; } ImGui::EndDragDropTarget(); }
+    if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=nullptr; doReparent=true; } ImGui::EndDragDropTarget(); }
     ImGui::EndChild();
     ImGui::TextColored(ImVec4(.478f,.478f,.478f,1),"%s actors  \xc2\xb7  %d selected",FormatCount(actors.size()).c_str(),selected_>=0 && selected_<(int)actors.size()?1:0);
     if(doReparent && reparentChild) SetActorParent(reparentChild,reparentParent);
@@ -756,8 +768,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     if(meshOpen) {
     ImGui::BeginDisabled(playing_);
     if (auto* landscape = dynamic_cast<ULandscapeComponent*>(&mc)) {
-        struct GridDrag { ULandscapeComponent* owner=nullptr; int x=0, z=0; std::vector<float> heights; };
-        static GridDrag gridDrag;
+        auto& gridDrag = gridDrag_;
         if (landscape->NumX < 4 || landscape->NumX > 64 || landscape->NumZ < 4 || landscape->NumZ > 64 ||
             landscape->Heights.size() != size_t(landscape->NumX)*landscape->NumZ) landscape->Rebuild();
         landscape->ClampSelection();

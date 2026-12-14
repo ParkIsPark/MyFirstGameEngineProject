@@ -36,17 +36,15 @@ bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
     auto create = reinterpret_cast<IGameModule* (*)()>(GetProcAddress(dll, "CreateGameModule"));
     if (!create) { FreeLibrary(dll); return false; }
     library_ = dll;
+    bool started = false;
     try {
         registrar_ = std::make_unique<FModuleRegistrar>(dll);
         module_ = create();
-        if (!module_) { Unload(); return false; }
-        module_->Startup(*registrar_);
-        loadedStamp_ = static_cast<uint64_t>(stamp.time_since_epoch().count());
-        return true;
-    } catch (...) {
-        Unload();
-        return false;
-    }
+        if (module_) { module_->Startup(*registrar_); started = true; }
+    } catch (...) { /* The exception object must die before the DLL is unloaded. */ }
+    if (!started) { Unload(); return false; }
+    loadedStamp_ = static_cast<uint64_t>(stamp.time_since_epoch().count());
+    return true;
 }
 
 void FGameModuleHost::Unload() {

@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $env:TEMP ('game-module-test-' + [guid]::NewGuid())
 New-Item -ItemType Directory $work | Out-Null
@@ -10,6 +10,7 @@ $commands = @(
   "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /DTEST_VARIANT=`"`"`"A`"`"`" /LD $flags `"$fixture\TestGame.cpp`" /Fe:TestGameA.dll `"$root\bin\EngineDll.lib`"",
   "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /DTEST_VARIANT=`"`"`"B`"`"`" /LD $flags `"$fixture\TestGame.cpp`" /Fe:TestGameB.dll `"$root\bin\EngineDll.lib`"",
   "cl /nologo /LD `"$fixture\MissingEntry.cpp`" /Fe:MissingEntry.dll",
+  "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /LD $flags `"$fixture\ThrowStartup.cpp`" /Fe:ThrowStartup.dll `"$root\bin\EngineDll.lib`"",
   "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT $flags `"$fixture\GameModuleHostTest.cpp`" /Fe:GameModuleHostTest.exe `"$root\bin\EngineDll.lib`""
 )
 try {
@@ -20,7 +21,7 @@ try {
     }
     $oldPath = $env:PATH
     $env:PATH = "$root\bin;$env:PATH"
-    & .\GameModuleHostTest.exe (Join-Path $work 'TestGameA.dll') (Join-Path $work 'TestGameB.dll') (Join-Path $work 'MissingEntry.dll')
+    & .\GameModuleHostTest.exe (Join-Path $work 'TestGameA.dll') (Join-Path $work 'TestGameB.dll') (Join-Path $work 'MissingEntry.dll') (Join-Path $work 'ThrowStartup.dll')
     if ($LASTEXITCODE) { throw "Test failed: $LASTEXITCODE" }
 } finally {
     if ($oldPath) { $env:PATH = $oldPath }

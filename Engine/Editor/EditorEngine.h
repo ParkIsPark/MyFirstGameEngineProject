@@ -93,6 +93,8 @@ private:
     void RebuildActorNames();            // resync actorNames_ from scene actors
     void BeginPIE();
     void PollGameModule();
+    bool CanReloadNow() const;
+    void RunReloadTestHooks();
     void OnPlay();                       // Editor -> PIE: deep-copy + BeginPlay (in-window)
     void OnStop();                       // PIE -> Editor
     void LaunchGameProcess();            // save world -> spawn argv0 --game (new window)
@@ -194,13 +196,17 @@ private:
     BuildManager buildMgr_;
     bool pendingPlayLaunch_ = false;
     bool pendingPlayBuild_ = false;
-    bool reloadDeferred_ = false;
+    bool reloadDeferred_ = false, reloadSafePoint_ = false;
     FGameModuleHost* gameModule_ = nullptr;
     FDllWatcher dllWatcher_;
     uint64_t observedDllStamp_ = 0, engineDllStamp_ = 0;
     bool engineRestartReported_ = false;
     bool autoPlay_ = false, autoPlayTriggered_ = false;
     int autoPlayFrames_ = 120, autoPlayingFrames_ = 0, autoReloads_ = 0;
+    bool reloadTestPending_ = false;
+    bool autoPieOpenTest_ = false, autoPieOpenAwait_ = false;
+    std::string testMissingDll_, testInvalidDll_, testThrowDll_;
+    struct FGridDrag { ULandscapeComponent* owner = nullptr; int x = 0, z = 0; std::vector<float> heights; } gridDrag_;
     std::string pendingPlayExe_, pendingPlayArgs_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
     bool viewportMaximized_ = false;

@@ -8,10 +8,11 @@
 #include <memory>
 #include <cstdio>
 int main(int argc, char** argv) {
-    assert(argc == 4);
+    assert(argc == 5);
     namespace fs = std::filesystem;
     FGameModuleHost host;
     assert(!host.Load(argv[3]));
+    assert(!host.Load(argv[4]));
     assert(host.Load(argv[1]));
     assert(FActorFactory::Has("TestSpinner"));
     { std::unique_ptr<AActor> actor(FActorFactory::Create("TestSpinner")); assert(actor && actor->name == "A"); }

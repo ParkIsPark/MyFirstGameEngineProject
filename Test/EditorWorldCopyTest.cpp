@@ -74,6 +74,20 @@ struct FEditorDeletionTestAccess {
         }
         RegisterClassInfo(ATestSpinner::StaticClassInfo(), &owner);
         FActorFactory::Register("TestSpinner", []() -> AActor* { return new ATestSpinner; }, &owner);
+        {
+            EditorEngine guarded;
+            guarded.editorWorld_ = new UWorld();
+            guarded.pieWorld_ = new UWorld();
+            guarded.playing_ = true;
+            guarded.reloadDeferred_ = true;
+            UWorld* original = guarded.editorWorld_;
+            guarded.LoadWorld("missing-world.world");
+            guarded.Undo(); guarded.Redo(); guarded.NewWorld();
+            assert(guarded.editorWorld_ == original && guarded.playing_);
+            guarded.OnStop();
+            assert(!guarded.playing_ && guarded.reloadDeferred_ && guarded.editorWorld_ == original);
+            guarded.reloadDeferred_ = false;
+        }
         EditorEngine editor;
         editor.editorWorld_ = new UWorld();
         auto* parent = new ATestSpinner(); parent->name = "Parent";
