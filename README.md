@@ -73,6 +73,12 @@ World saves now use **format 3** with named `[RenderFeatures]`. Legacy format 1 
 
 Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. The current public API is **`Engine.Log("message")` only**. There are no Lua Actor/transform/spawn/input/render APIs or hot reload. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md) and [upstream Lua provenance](ThirdParty/Lua/README.md).
 
+## Game UI
+
+Run a standalone game with `--game <world> --demo-hud` to show the demo HUD. In the editor, enable **Window ? Demo HUD (PIE)** and start PIE. The demo includes an anchored health bar, button, slider, radial gauge and text input. Clicking the button changes health; dragging the slider changes the gauge.
+
+Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`; `Template/Source/SampleRotator.cpp` demonstrates this lifecycle. The widget editor, asset serialization and Lua bindings remain future work.
+
 ## Verification and authorship
 
 ```powershell
