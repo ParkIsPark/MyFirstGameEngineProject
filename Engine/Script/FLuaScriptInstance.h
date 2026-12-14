@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 struct lua_State;
 class UScriptSubsystem;
@@ -38,9 +39,15 @@ private:
     void Release() noexcept;
     bool Call(int callback, const char* phase, bool hasDelta, float delta) noexcept;
     bool CallActor(int callback, const char* phase, const std::function<void(lua_State*)>& pushActor) noexcept;
+    bool StartCoroutine(int callback, const char* phase, bool hasDelta, float delta, const std::function<void(lua_State*)>* pushActor) noexcept;
+    bool ResumeCoroutine(int threadRef, int args, const char* phase) noexcept;
+    void TickCoroutines(float delta) noexcept;
+    void CancelCoroutines() noexcept;
+    static int Wait(lua_State* state);
+    static int TimerAfter(lua_State* state);
+    static int PrepareCoroutine(lua_State* state);
     void Report(const char* phase, const char* detail) noexcept;
     static int InitializeProtected(lua_State* state);
-    static int CallActorProtected(lua_State* state);
 
     UScriptSubsystem* owner_;
     lua_State* state_;
@@ -51,6 +58,9 @@ private:
     int self_ = -2;
     std::uint64_t eventOwner_ = 0;
     std::uint64_t worldId_ = 0;
+    std::uint64_t schedulerId_ = 0;
+    struct FCoroutine { int reference; float remaining; std::string phase; };
+    std::vector<FCoroutine> coroutines_;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;

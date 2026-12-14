@@ -250,6 +250,12 @@ stopped Play session stays invalid when Play starts again.
 `Camera.LookAt(Vec3(...))`, and `Camera.Follow(actor, offset)` affect the
 current Play world. Setting the camera location cancels Follow.
 
+Callbacks may call `Wait(seconds)` to suspend until a later world tick.
+`Timer.After(seconds, function() ... end)` schedules a callback that can also
+call `Wait`. Pending work is cancelled when its script ends or Play stops.
+`Wait` reports an error outside a yieldable script callback, including inside
+an event handler.
+
 ## Current limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.

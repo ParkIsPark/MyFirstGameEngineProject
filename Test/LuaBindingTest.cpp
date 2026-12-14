@@ -184,6 +184,31 @@ int main()
       world.BeginPlay();
       if (luaL_dostring(state, "assert(not pcall(heldInput, 32))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
       world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Wait.lua"); file << R"lua(
+      local ok,err = pcall(Wait, 1); assert(not ok and err:find('coroutine%-capable'))
+      return { BeginPlay = function(self)
+        Events.On('no-yield', function() local ok,err=pcall(Wait, 0); assert(not ok and err:find('coroutine%-capable')) end)
+        Events.Emit('no-yield')
+        Timer.After(.1, function() Wait(.1); Engine.Log('timer finished') end)
+        Wait(.2); Engine.Log('wait finished')
+      end }
+    )lua"; }
+    { UWorld world; auto* a = new AActor();
+      a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Wait.lua");
+      world.Spawn(a); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      const auto start = logs.size(); world.Tick(.1f); assert(logs.size() == start);
+      world.Tick(.1f); assert(logs.size() == start + 2 && logs[start] == "timer finished" && logs[start+1] == "wait finished");
+      world.EndPlay(); }
+    { UWorld world; auto* a = new AActor();
+      a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Wait.lua");
+      world.Spawn(a); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      const auto start = logs.size(); world.Tick(.05f); assert(world.Destroy(a)); world.Tick(1.f); assert(logs.size() == start);
+      world.EndPlay(); }
+    { UWorld world; auto* a = new AActor();
+      a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Wait.lua");
+      world.Spawn(a); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      const auto start = logs.size(); world.Tick(.05f); world.EndPlay(); world.BeginPlay();
+      world.Tick(.05f); assert(logs.size() == start); world.EndPlay(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";
