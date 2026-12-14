@@ -17,7 +17,7 @@ std::vector<std::string> BuildManager::Snapshot() const
 }
 
 void BuildManager::Start(const std::string& solution, const std::string& config,
-                         const std::string& target, const std::string& iniPath)
+                         const std::string& target, const std::string& iniPath, bool projectOnly)
 {
     if (running_) return;
     if (worker_.joinable()) worker_.join();   // reap a finished previous build
@@ -44,6 +44,10 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
 
     std::string cmd = "\"" + msb + "\" \"" + solution + "\"";
     if (!target.empty()) cmd += " /t:" + target;
+    if (projectOnly) {
+        auto dir = std::filesystem::absolute(std::filesystem::path(solution)).parent_path().generic_string() + "/";
+        cmd += " /p:BuildProjectReferences=false /p:SolutionDir=\"" + dir + "\"";
+    }
     cmd += " /p:Configuration=" + config + " /p:Platform=Win32 /m:1 /nr:false /v:minimal /nologo 2>&1";
 
     worker_ = std::thread([this, cmd] { run(cmd); });

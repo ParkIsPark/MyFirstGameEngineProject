@@ -199,7 +199,8 @@ private:
     bool reloadDeferred_ = false, reloadSafePoint_ = false;
     FGameModuleHost* gameModule_ = nullptr;
     FDllWatcher dllWatcher_;
-    uint64_t observedDllStamp_ = 0, engineDllStamp_ = 0;
+    uint64_t observedDllStamp_ = 0, engineDllStamp_ = 0, engineImportStamp_ = 0;
+    uintmax_t observedDllSize_ = 0;
     bool engineRestartReported_ = false;
     bool autoPlay_ = false, autoPlayTriggered_ = false;
     int autoPlayFrames_ = 120, autoPlayingFrames_ = 0, autoReloads_ = 0;

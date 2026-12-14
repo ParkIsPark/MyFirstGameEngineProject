@@ -534,7 +534,12 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
 {
     namespace fs = std::filesystem;
     const fs::path root = fs::absolute(projectDir);
-    const std::string name = root.filename().string();
+    const std::string stem = argc > 0 && argv && argv[0] ? fs::path(argv[0]).stem().string() : std::string();
+    constexpr const char* suffix = "-Editor";
+    if (stem.size() <= 7 || stem.compare(stem.size()-7, 7, suffix) != 0) {
+        std::cerr << "[GameModule] Invalid editor launcher name\n"; return 1;
+    }
+    const std::string name = stem.substr(0, stem.size()-7);
     std::error_code ec;
     fs::current_path(root, ec);
     if (ec) { std::cerr << "[GameModule] Cannot enter project directory\n"; return 1; }
@@ -559,6 +564,21 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
             auto dll = copy; dll.replace_extension(".dll");
             std::error_code ignored;
             if (!fs::exists(dll, ignored) && !ignored) fs::remove(copy, ignored);
+        }
+        // New copies live in numeric directories so their PDB keeps the build name.
+        ec.clear();
+        for (fs::directory_iterator it(hot, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto& entry = *it;
+            const auto directory = entry.path().filename().string();
+            if (directory.empty() || !std::all_of(directory.begin(), directory.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) ||
+                entry.is_symlink(ec) || !entry.is_directory(ec)) continue;
+            const auto dll = entry.path() / (name + ".dll");
+            std::error_code ignored;
+            const bool exists = fs::exists(dll, ignored);
+            if (!ignored && (!exists || (fs::remove(dll, ignored) && !ignored))) {
+                fs::remove(entry.path() / (name + ".pdb"), ignored);
+                fs::remove(entry.path(), ignored);
+            }
         }
     }
     FGameModuleHost host;

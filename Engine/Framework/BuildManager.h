@@ -24,7 +24,8 @@ public:
     // Kick off `msbuild <solution> /t:<target> /p:Configuration=<config> ...` in a
     // worker thread. No-op if a build is already running. target "" = whole sln.
     void Start(const std::string& solution, const std::string& config,
-               const std::string& target = "", const std::string& iniPath = "Config/Engine.ini");
+               const std::string& target = "", const std::string& iniPath = "Config/Engine.ini",
+               bool projectOnly = false);
 
     bool IsRunning() const { return running_; }
     bool Done()      const { return done_; }

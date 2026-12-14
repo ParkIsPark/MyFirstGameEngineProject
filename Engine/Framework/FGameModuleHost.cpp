@@ -7,44 +7,88 @@
 #include <atomic>
 #include <cstdio>
 
+namespace {
+void RemoveCopy(const std::filesystem::path& copy) {
+    if (copy.empty()) return;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(copy, ec);
+    if (!ec && (!exists || (std::filesystem::remove(copy, ec) && !ec))) {
+        auto pdb = copy; pdb.replace_extension(L".pdb");
+        std::filesystem::remove(pdb, ec);
+        std::filesystem::remove(copy.parent_path(), ec);
+    }
+}
+}
 FGameModuleHost::FGameModuleHost() = default;
-FGameModuleHost::~FGameModuleHost() { Unload(); }
+FGameModuleHost::~FGameModuleHost() { Unload(); DiscardPrepared(); }
 
-bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
-    if (library_) return false;
-    builtDll_ = builtDll;
+bool FGameModuleHost::Prepare(const std::filesystem::path& builtDll) {
+    DiscardPrepared();
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto stamp = fs::last_write_time(builtDll, ec);
     if (ec) return false;
-    const fs::path dir = builtDll.parent_path() / L"HotReload";
-    fs::create_directories(dir, ec);
+    const auto size = fs::file_size(builtDll, ec);
+    if (ec || size == 0) return false;
+    HANDLE probe = CreateFileW(builtDll.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (probe == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(probe);
+    const fs::path base = builtDll.parent_path() / L"HotReload";
+    fs::create_directories(base, ec);
     if (ec) return false;
     static std::atomic<unsigned long> sequence{0};
-    fs::path copy;
-    // Include the process id to avoid another editor's active copies.
+    fs::path dir;
     do {
         const uint64_t number = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) | ++sequence;
-        copy = dir / (builtDll.stem().wstring() + L"-" + std::to_wstring(number) + L".dll");
-    } while (fs::exists(copy, ec) && !ec);
-    if (ec || !fs::copy_file(builtDll, copy, fs::copy_options::none, ec)) return false;
+        dir = base / std::to_wstring(number);
+    } while (!fs::create_directory(dir, ec) && !ec);
+    if (ec) return false;
+    const fs::path copy = dir / builtDll.filename();
+    preparedCopy_ = copy;
+    if (!fs::copy_file(builtDll, copy, fs::copy_options::none, ec) || ec) { DiscardPrepared(); return false; }
+    const auto after = fs::last_write_time(builtDll, ec);
+    if (ec || after != stamp || fs::file_size(builtDll, ec) != size || ec || fs::file_size(copy, ec) != size || ec) { DiscardPrepared(); return false; }
     auto pdb = builtDll; pdb.replace_extension(L".pdb");
     auto pdbCopy = copy; pdbCopy.replace_extension(L".pdb");
     if (fs::exists(pdb, ec)) fs::copy_file(pdb, pdbCopy, fs::copy_options::none, ec);
     HMODULE dll = LoadLibraryW(copy.c_str());
-    if (!dll) return false;
-    auto create = reinterpret_cast<IGameModule* (*)()>(GetProcAddress(dll, "CreateGameModule"));
-    if (!create) { FreeLibrary(dll); return false; }
-    library_ = dll;
+    if (!dll) { DiscardPrepared(); return false; }
+    auto create = GetProcAddress(dll, "CreateGameModule");
+    if (!create) { FreeLibrary(dll); DiscardPrepared(); return false; }
+    preparedLibrary_ = dll;
+    preparedCreate_ = reinterpret_cast<void*>(create);
+    preparedStamp_ = static_cast<uint64_t>(stamp.time_since_epoch().count());
+    preparedSize_ = size;
+    return true;
+}
+
+void FGameModuleHost::DiscardPrepared() {
+    if (preparedLibrary_) FreeLibrary(static_cast<HMODULE>(preparedLibrary_));
+    preparedLibrary_ = nullptr; preparedCreate_ = nullptr; preparedStamp_ = 0; preparedSize_ = 0;
+    RemoveCopy(preparedCopy_); preparedCopy_.clear();
+}
+
+bool FGameModuleHost::ActivatePrepared() {
+    if (!preparedLibrary_ || library_) return false;
+    library_ = preparedLibrary_; preparedLibrary_ = nullptr;
+    auto create = reinterpret_cast<IGameModule* (*)()>(preparedCreate_); preparedCreate_ = nullptr;
+    activeCopy_ = std::move(preparedCopy_); preparedCopy_.clear();
+    const auto stamp = preparedStamp_; const auto size = preparedSize_; preparedStamp_ = 0; preparedSize_ = 0;
     bool started = false;
     try {
-        registrar_ = std::make_unique<FModuleRegistrar>(dll);
+        registrar_ = std::make_unique<FModuleRegistrar>(library_);
         module_ = create();
         if (module_) { module_->Startup(*registrar_); started = true; }
-    } catch (...) { /* The exception object must die before the DLL is unloaded. */ }
+    } catch (...) { /* Exception metadata must remain mapped until catch exits. */ }
     if (!started) { Unload(); return false; }
-    loadedStamp_ = static_cast<uint64_t>(stamp.time_since_epoch().count());
+    loadedStamp_ = stamp; loadedSize_ = size;
     return true;
+}
+
+bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
+    if (library_) return false;
+    builtDll_ = builtDll;
+    return Prepare(builtDll) && ActivatePrepared();
 }
 
 void FGameModuleHost::Unload() {
@@ -57,5 +101,6 @@ void FGameModuleHost::Unload() {
     registrar_.reset();
     FreeLibrary(static_cast<HMODULE>(library_));
     library_ = nullptr;
-    loadedStamp_ = 0;
+    loadedStamp_ = 0; loadedSize_ = 0;
+    RemoveCopy(activeCopy_); activeCopy_.clear();
 }

@@ -1,0 +1,5 @@
+﻿# Game module debugger symbols
+
+The Editor game DLL is linked with `/PDBALTPATH:%_PDB%`. The PE debug record contains the PDB file name without the build directory. Each loaded image is copied to its own `bin/HotReload/<number>/` directory together with a PDB with the original name. A debugger resolves the symbols beside that copied DLL, leaving the build output PDB available for the next link. Old copies are removed after they are unloaded; a still-locked copy is left for a later startup cleanup.
+
+Play builds the game project directly with `BuildProjectReferences=false` and a project-specific `SolutionDir`, so it does not rebuild the running Engine DLL. Building an engine import library elsewhere causes the editor to request a restart.

@@ -25,6 +25,14 @@ public:
     const std::filesystem::path& BuiltDll() const { return builtDll_; }
 private:
     friend class EditorEngine;
+    bool Prepare(const std::filesystem::path& builtDll);
+    bool ActivatePrepared();
+    void DiscardPrepared();
+    void* preparedLibrary_ = nullptr;
+    void* preparedCreate_ = nullptr;
+    uint64_t preparedStamp_ = 0;
+    uintmax_t preparedSize_ = 0, loadedSize_ = 0;
+    std::filesystem::path preparedCopy_, activeCopy_;
     void* library_ = nullptr;
     IGameModule* module_ = nullptr;
     std::unique_ptr<FModuleRegistrar> registrar_;

@@ -79,18 +79,27 @@
 void EditorEngine::ConfigureGameModule(FGameModuleHost& host) {
     gameModule_ = &host;
     observedDllStamp_ = FDllWatcher::Stamp(host.BuiltDll());
+    observedDllSize_ = FDllWatcher::Size(host.BuiltDll());
     engineDllStamp_ = FDllWatcher::Stamp(host.BuiltDll().parent_path() / "Engine.dll");
+#ifdef ENGINE_ROOT_DIR
+    engineImportStamp_ = FDllWatcher::Stamp(std::filesystem::path(ENGINE_ROOT_DIR) / "bin/EngineDll.lib");
+#endif
 }
 
 FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& editor) {
     if (!editor.reloadSafePoint_ || editor.playing_ || !editor.editorWorld_ || builtDll_.empty()) return EReloadResult::Unchanged;
     const auto stamp = FDllWatcher::Stamp(builtDll_);
-    if (stamp == loadedStamp_ && stamp != 0) return EReloadResult::Unchanged;
+    const auto size = FDllWatcher::Size(builtDll_);
+    if (!stamp || !size || (stamp == loadedStamp_ && size == loadedSize_)) return EReloadResult::Unchanged;
+    if (!Prepare(builtDll_)) {
+        std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid; keeping current module\n");
+        return EReloadResult::LoadFailed;
+    }
     if (editor.landscapeDrag_) editor.EndLandscapeDrag(false);
     editor.FinalizeShapePreview();
     std::string snapshot;
     try { snapshot = FWorldSerializer::Save(*editor.editorWorld_); }
-    catch (...) { std::fprintf(stderr, "[GameModule] Snapshot failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
+    catch (...) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Snapshot failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
     const auto selection = editor.RememberSelection();
     const auto eye = editor.camEye_; const float yaw = editor.camYaw_, pitch = editor.camPitch_;
     editor.CancelPendingPick();
@@ -110,7 +119,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     FlushRenderingCommands();
     const auto dll = builtDll_;
     Unload();
-    bool loaded = Load(dll);
+    bool loaded = ActivatePrepared();
     UWorld* restored = nullptr;
     if (loaded) {
         bool restoreFailed = false;
@@ -134,13 +143,21 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
 void EditorEngine::PollGameModule() {
     if (!gameModule_ || !dllWatcher_.Due()) return;
     const auto engineStamp = FDllWatcher::Stamp(gameModule_->BuiltDll().parent_path() / "Engine.dll");
-    if (engineDllStamp_ && engineStamp && engineStamp > engineDllStamp_ && !engineRestartReported_) {
+    uint64_t importStamp = 0;
+#ifdef ENGINE_ROOT_DIR
+    importStamp = FDllWatcher::Stamp(std::filesystem::path(ENGINE_ROOT_DIR) / "bin/EngineDll.lib");
+#endif
+    if (!engineRestartReported_ && ((engineDllStamp_ && engineStamp && engineStamp > engineDllStamp_) ||
+        (importStamp && (!engineImportStamp_ || importStamp > engineImportStamp_)))) {
         engineRestartReported_ = true;
         std::fprintf(stderr, "[GameModule] restart the editor to apply engine changes\n");
     }
     if (pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning()) return;
     const auto stamp = FDllWatcher::Stamp(gameModule_->BuiltDll());
-    if (stamp == observedDllStamp_) return;
+    const auto size = FDllWatcher::Size(gameModule_->BuiltDll());
+    if (!stamp || !size) { dllWatcher_.Stable(gameModule_->BuiltDll()); return; }
+    if (stamp == observedDllStamp_ && size == observedDllSize_) { dllWatcher_.Reset(); return; }
+    if (!dllWatcher_.Stable(gameModule_->BuiltDll())) return;
     if (!reloadDeferred_) std::puts("[GameModule] DLL change deferred until safe point");
     reloadDeferred_ = true;
 }
@@ -154,24 +171,38 @@ void EditorEngine::TickEditorObjects(float dt) {
 #ifndef GAME_BUILD
     FTickableEditorObject::TickObjects(dt);
     struct FSafePointGuard { bool& flag; explicit FSafePointGuard(bool& f) : flag(f) { flag = true; } ~FSafePointGuard() { flag = false; } } guard(reloadSafePoint_);
-    if (pendingPlayBuild_ && buildMgr_.Done() && (!buildMgr_.Succeeded() || CanReloadNow())) {
+    if (pendingPlayBuild_ && buildMgr_.Done() && buildMgr_.Succeeded() && !FDllWatcher::Size(gameModule_->BuiltDll())) {
+        pendingPlayBuild_ = false; showBuildLog_ = true;
+        std::fprintf(stderr, "[GameModule] Built DLL missing; keeping current module\n");
+        if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    }
+    if (pendingPlayBuild_ && buildMgr_.Done() && (!buildMgr_.Succeeded() || (CanReloadNow() && dllWatcher_.Stable(gameModule_->BuiltDll())))) {
         pendingPlayBuild_ = false;
         if (buildMgr_.Succeeded()) {
-            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
             const auto result = gameModule_->ReloadIfChanged(*this);
+            if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) {
+                observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll()); observedDllSize_ = FDllWatcher::Size(gameModule_->BuiltDll());
+            }
             if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) { std::puts("[Editor] Play build succeeded; starting PIE"); BeginPIE(); }
             else { showBuildLog_ = true; std::puts("[Editor] Play cancelled: game module reload failed"); if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE); }
         } else {
-            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
+            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll()); observedDllSize_ = FDllWatcher::Size(gameModule_->BuiltDll());
             showBuildLog_ = true; std::puts("[Editor] Play cancelled: Editor build failed");
             if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE);
         }
     }
     PollGameModule();
-    if (reloadDeferred_ && !pendingPlayBuild_ && CanReloadNow()) {
+    if (reloadDeferred_ && !pendingPlayBuild_ && !playing_ && !FDllWatcher::Size(gameModule_->BuiltDll())) {
         reloadDeferred_ = false;
-        observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
-        gameModule_->ReloadIfChanged(*this);
+        dllWatcher_.Stable(gameModule_->BuiltDll());
+        std::fprintf(stderr, "[GameModule] Candidate unavailable; keeping current module\n");
+    }
+    if (reloadDeferred_ && !pendingPlayBuild_ && CanReloadNow() && dllWatcher_.Stable(gameModule_->BuiltDll())) {
+        reloadDeferred_ = false;
+        const auto result = gameModule_->ReloadIfChanged(*this);
+        if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) {
+            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll()); observedDllSize_ = FDllWatcher::Size(gameModule_->BuiltDll());
+        }
     }
     if (reloadTestPending_ && !pendingPlayBuild_ && CanReloadNow()) { reloadTestPending_ = false; RunReloadTestHooks(); }
     if (autoPieOpenAwait_ && !reloadDeferred_) {
@@ -692,7 +723,8 @@ void EditorEngine::OnPlay()
         if (target.buildFirst) {
             pendingPlayBuild_ = true; showBuildLog_ = true;
             std::printf("[Editor] Play: building %s Editor\n", target.project.c_str());
-            buildMgr_.Start(target.sln, "Editor", target.project);
+            const auto project = (std::filesystem::path(target.sln).parent_path() / (target.project + ".vcxproj")).string();
+            buildMgr_.Start(project, "Editor", "", "Config/Engine.ini", true);
             return;
         }
     }
@@ -870,7 +902,7 @@ void EditorEngine::RunReloadTestHooks() {
             ok = ok && FWorldSerializer::Save(*editorWorld_).find("Type = ThrowRestoreComponent") != std::string::npos;
             gameModule_->builtDll_ = original;
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Reloaded) && ok;
-            observedDllStamp_ = FDllWatcher::Stamp(original);
+            observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         }
         std::printf("[GameModule] DLL exception restoration %s\n", ok ? "PASS" : "FAILED");
     }
@@ -880,17 +912,21 @@ void EditorEngine::RunReloadTestHooks() {
         for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
         PushUndo();
         bool ok = selected_ >= 0;
+        const auto originalModule = gameModule_->module_;
+        const auto originalLibrary = gameModule_->library_;
+        UWorld* const originalWorld = editorWorld_;
         for (const auto& invalid : {testMissingDll_, testInvalidDll_}) {
             gameModule_->builtDll_ = invalid;
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
+            ok = ok && gameModule_->module_ == originalModule && gameModule_->library_ == originalLibrary && editorWorld_ == originalWorld;
             const auto& current = editorWorld_->GetScene().Actors;
-            ok = ok && selected_ >= 0 && (size_t)selected_ < current.size() && current[selected_]->unknownTypeName == "RotatingCube";
+            ok = ok && selected_ >= 0 && (size_t)selected_ < current.size() && std::string(current[selected_]->TypeName()) == "RotatingCube";
             ok = ok && FWorldSerializer::Save(*editorWorld_).find("Speed = 45") != std::string::npos;
         }
         gameModule_->builtDll_ = original;
-        ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Reloaded) && ok;
+        ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Unchanged) && ok;
         ok = ok && selected_ >= 0 && std::string(editorWorld_->GetScene().Actors[selected_]->TypeName()) == "RotatingCube" && !undoStack_.empty();
-        observedDllStamp_ = FDllWatcher::Stamp(original);
+        observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         std::printf("[GameModule] failure restoration %s\n", ok ? "PASS" : "FAILED");
     }
     if (autoReloads_ && gameModule_) {
@@ -915,7 +951,7 @@ void EditorEngine::RunReloadTestHooks() {
                 !FEditorOutliner::IsActorHidden(editorWorld_->GetScene().Actors[selected_])) {
                 stressOk = false; std::fprintf(stderr, "[GameModule] reload stress FAILED at %d\n", i+1); break;
             }
-            observedDllStamp_ = FDllWatcher::Stamp(path);
+            observedDllStamp_ = FDllWatcher::Stamp(path); observedDllSize_ = FDllWatcher::Size(path);
             std::printf("[GameModule] reload stress %d/%d\n", i+1, autoReloads_);
         }
         if (stressOk) {
