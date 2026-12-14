@@ -78,6 +78,13 @@
 void EditorEngine::TickEditorObjects(float dt) {
 #ifndef GAME_BUILD
     FTickableEditorObject::TickObjects(dt);
+    if (pendingPlayLaunch_ && buildMgr_.Done()) {
+        pendingPlayLaunch_ = false;
+        if (buildMgr_.Succeeded()) {
+            const bool ok = FProcess::LaunchDetached(pendingPlayExe_, pendingPlayArgs_);
+            std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
+        }
+    }
 #else
     (void)dt;
 #endif
@@ -605,19 +612,48 @@ void EditorEngine::OnStop()
     if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
 }
 
+FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorExe)
+{
+    namespace fs = std::filesystem;
+    FPlayTarget result;
+    const std::string stem = editorExe.stem().string();
+    constexpr const char* suffix = "-Editor";
+    if (stem.size() <= 7 || stem.compare(stem.size() - 7, 7, suffix) != 0) return result;
+    const std::string project = stem.substr(0, stem.size() - 7);
+    const fs::path solution = editorExe.parent_path().parent_path() / (project + ".sln");
+    std::error_code ec;
+    if (!fs::is_regular_file(solution, ec)) return result;
+    result.buildFirst = true;
+    result.sln = solution.string();
+    result.project = project;
+    result.gameExe = (editorExe.parent_path() / (project + "-Game.exe")).string();
+    return result;
+}
+
 void EditorEngine::LaunchGameProcess()
 {
+    if (pendingPlayLaunch_ || buildMgr_.IsRunning()) return;
     FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(contentDir_, ec);
-    const std::string tmp = contentDir_ + "/__pie.world";       // standalone snapshot
+    const std::string tmp = contentDir_ + "/__pie.world";
     FWorldSerializer::SaveToFile(*editorWorld_, tmp.c_str());
-
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
-    const bool ok = FProcess::LaunchDetached(exe, "--game \"" + tmp + "\" --rhi=" +
-        (RHIBackend() == ERHIBackend::Vulkan ? "vulkan" : "gl"));
+    const std::string args = "--game \"" + tmp + "\" --rhi=" +
+        (RHIBackend() == ERHIBackend::Vulkan ? "vulkan" : "gl");
+    const FPlayTarget target = ResolvePlayTarget(exe);
+    if (target.buildFirst) {
+        pendingPlayExe_ = target.gameExe;
+        pendingPlayArgs_ = args;
+        pendingPlayLaunch_ = true;
+        showBuildLog_ = true;
+        buildMgr_.Start(target.sln, "Game", target.project);
+        return;
+    }
+    std::printf("[Editor] Game build skipped: no separate Game target\n");
+    const bool ok = FProcess::LaunchDetached(exe, args);
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
 }
 

@@ -274,7 +274,9 @@ void EditorEngine::DrawToolbar()
     if (icon(u8"\ue12e", paused ? "Resume" : "Pause", playing_ && pieWorld_)) pieWorld_->SetPaused(!pieWorld_->IsPaused());
     if (paused) ImGui::PopStyleColor();
     ImGui::SameLine(); if (icon(u8"\ue167", "Stop", playing_)) OnStop();
-    ImGui::SameLine(); if (icon(u8"\ue426", "Play in Window", !playing_)) LaunchGameProcess();
+    ImGui::SameLine();
+    if (pendingPlayLaunch_) { ImGui::BeginDisabled(); ImGui::Button("Building...", ImVec2(85,28)); ImGui::EndDisabled(); }
+    else if (icon(u8"\ue426", "Play in Window", !playing_ && !buildMgr_.IsRunning())) LaunchGameProcess();
     auto& worldOverrides = editorWorld_->GetScene().renderOverrides;
     ImGui::SameLine(); ImGui::TextDisabled(worldOverrides.shadingModel ? "Shading *" : "Shading");
     if(worldOverrides.shadingModel && ImGui::IsItemHovered()) ImGui::SetTooltip("World shading override is active");

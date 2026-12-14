@@ -14,6 +14,9 @@
 #include <vector>
 #include <string>
 #include <memory>
+#include <filesystem>
+
+struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; };
 
 class UMesh;
 class AActor;
@@ -33,6 +36,7 @@ class ULandscapeComponent;
 class EditorEngine : public Engine
 {
 public:
+    static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe);
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
     FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
@@ -175,6 +179,8 @@ private:
     FRenderQuality& activeRS() { return playing_ ? gameRS_ : editorRS_; }
     FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
+    bool pendingPlayLaunch_ = false;
+    std::string pendingPlayExe_, pendingPlayArgs_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
     bool viewportMaximized_ = false;
     bool showViewportGrid_ = true, showViewportLights_ = true, showViewportColliders_ = true;
