@@ -63,6 +63,8 @@ public:
     const FInputState& GetInput() const { return input_; }
     FLuaActorHandle QueueLuaSpawn(AActor* actor);
     void QueueLuaDestroy(FLuaActorHandle actor);
+    void QueueLuaLevel(std::filesystem::path path) { pendingLuaLevel_ = std::move(path); }
+    std::filesystem::path TakeLuaLevel() { auto path=std::move(pendingLuaLevel_); pendingLuaLevel_.clear(); return path; }
     void FollowLuaActor(FLuaActorHandle actor, glm::vec3 offset) { followActor_ = actor; followOffset_ = offset; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
@@ -132,6 +134,7 @@ private:
     FInputState input_;
     std::vector<AActor*> luaSpawnQueue_;
     std::vector<FLuaActorHandle> luaDestroyQueue_;
+    std::filesystem::path pendingLuaLevel_;
     FLuaActorHandle followActor_{};
     glm::vec3 followOffset_{};
     ASpectatorCamera spectator_;

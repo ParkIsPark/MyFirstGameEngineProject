@@ -202,6 +202,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaUIBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaGameBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptInstance.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>

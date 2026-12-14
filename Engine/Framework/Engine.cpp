@@ -304,6 +304,22 @@ void Engine::Tick(float dt)
     subsystems_.Get<UAudioSubsystem>()->Update(dt);
 }
 
+bool Engine::SwitchRequestedLevel(UWorld*& world, EWorldKind kind)
+{
+    if (!world) return false;
+    const auto path=world->TakeLuaLevel(); if (path.empty()) return false;
+    std::unique_ptr<UWorld> next;
+    try { next.reset(FWorldSerializer::LoadFromFile(path.string().c_str(),proj_.defaultRenderFeatures)); }
+    catch (const std::exception& error) { std::cerr << "[Game] Level load failed: " << error.what() << '\n'; return false; }
+    if (!next) { std::cerr << "[Game] Level load failed: " << path.string() << '\n'; return false; }
+    FlushRenderingCommands(); world->EndPlay(); DetachRenderScene(); delete world; world=nullptr;
+    world=next.release(); world->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
+    world->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>()); world->SetWidgetApp(&WidgetApp());
+    AttachRenderScene(world); world->InitializeSubsystems(kind); world->BeginPlay();
+    return true;
+}
+void Engine::ProcessRequestedLevel() { if (role_==Role::Game) SwitchRequestedLevel(world_,EWorldKind::Game); }
+
 int Engine::Run(const char* projPath)
 {
     return GuardedMain(*this, 0, nullptr, projPath);

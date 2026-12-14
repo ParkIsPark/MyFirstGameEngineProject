@@ -182,7 +182,12 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 {
     RequireMutationAllowed();
     if (playing_) throw std::logic_error("Cannot change script subsystem during Play");
-    if (subsystem) { PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldBinder(PushLuaWorldBindings); subsystem->SetInstanceBinder(PushLuaUIBindings, RemoveLuaUIBindings); }
+    if (subsystem) {
+        PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldBinder(PushLuaWorldBindings);
+        subsystem->SetInstanceBinder([](lua_State* s,lua_State* r,std::uint64_t w,std::uint64_t id,const std::filesystem::path& root,const std::string& context,const FLuaLogSink& sink) {
+            PushLuaUIBindings(s,r,w,id,root,context,sink); PushLuaGameBindings(s,w,id,root);
+        }, [](std::uint64_t id) { RemoveLuaGameBindings(id); RemoveLuaUIBindings(id); });
+    }
     scripts_ = subsystem;
 }
 
@@ -455,7 +460,7 @@ void UWorld::EndPlay() noexcept
     if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
-    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); followActor_ = {};
+    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); followActor_ = {};
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);

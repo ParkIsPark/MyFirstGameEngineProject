@@ -12,6 +12,7 @@
 struct GLFWwindow;
 class  UWorld;
 class FScene;
+enum class EWorldKind;
 class FEngineLoop;
 class FVulkanDevice;
 class FOpenGLDevice;
@@ -70,6 +71,8 @@ protected:
     void BootWorld(const std::string& projectRoot);
     void AttachRenderScene(UWorld* world);
     void DetachRenderScene();
+    bool SwitchRequestedLevel(UWorld*& world, EWorldKind kind);
+    virtual void ProcessRequestedLevel();
     // ---- hooks (override in the app) ----
     virtual void    OnStartup() {}              // once, after GL is ready
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown

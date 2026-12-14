@@ -848,6 +848,11 @@ void EditorEngine::OnStop()
     if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
 }
 
+void EditorEngine::ProcessRequestedLevel()
+{
+    if (playing_ && SwitchRequestedLevel(pieWorld_,EWorldKind::PIE)) renderedWorld_=nullptr;
+}
+
 FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorExe)
 {
     namespace fs = std::filesystem;

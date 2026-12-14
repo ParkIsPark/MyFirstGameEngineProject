@@ -193,6 +193,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaUIBindings.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaGameBindings.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptInstance.cpp" />

@@ -223,6 +223,7 @@
     <ClCompile Include="Engine\Script\FLuaActorHandle.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaCoreBindings.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaUIBindings.cpp" />
+    <ClCompile Include="Engine\Script\Bindings\LuaGameBindings.cpp" />
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp" />
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp" />
     <ClCompile Include="Engine\Script\FLuaScriptInstance.cpp" />

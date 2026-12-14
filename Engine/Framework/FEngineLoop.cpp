@@ -81,6 +81,7 @@ bool FEngineLoop::SubmitGameWidgets()
 
 void FEngineLoop::Tick()
 {
+    engine_->ProcessRequestedLevel();
     const auto frameTiming = BeginRenderFrameTiming();
     const double now = glfwGetTime();
     const float dt = (std::min)(static_cast<float>(now - lastTime_), kMaxDeltaSeconds);

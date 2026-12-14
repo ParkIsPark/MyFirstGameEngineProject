@@ -14,6 +14,8 @@
 #include "FArchive.h"
 #include "UAudioSubsystem.h"
 #include "FWidgetApplication.h"
+#include "Engine.h"
+#include "FWorldSerializer.h"
 #include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
@@ -32,6 +34,14 @@ struct LuaFixtureActor : AActor {
 };
 struct FInputStateTestAccess {
     static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
+};
+struct TestLevelEngine : Engine {
+    void Prepare(const std::filesystem::path& root) {
+        auto* scripts=subsystems_.Get<UScriptSubsystem>(); scripts->SetProjectRoot(root); scripts->Init();
+        world_=new UWorld(); world_->SetScriptSubsystem(scripts); auto* actor=new AActor(); actor->name="old"; world_->Spawn(actor); world_->BeginPlay();
+    }
+    UWorld* Current() const { return world_; }
+    void Apply() { ProcessRequestedLevel(); }
 };
 REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
  PROP(Speed, PF_Editable | PF_Saved | PF_Script) PROP(Count, PF_Saved | PF_Script) PROP(Secret, PF_Saved) PROP(Active, PF_Saved | PF_Script)
@@ -321,6 +331,24 @@ int main()
       const auto click=[&](float x) { FInputSnapshot in; in.cursor={x,10}; in.pressed[0]=in.down[0]=true; app.RouteInput(in); in={}; in.cursor={x,10}; in.released[0]=true; app.RouteInput(in); };
       click(110); click(210); assert(logs.size()==start+2 && logs[start]=="button healthy" && logs.back()=="second owner");
       assert(world.Destroy(first) && app.HasRoots()); assert(world.Destroy(second) && !app.HasRoots()); world.EndPlay(); }
+    { UWorld target; auto* actor=new AActor(); actor->name="next level actor"; target.Spawn(actor);
+      std::ofstream file(root / "Content/Next.world"); file << FWorldSerializer::Save(target); }
+    { std::ofstream file(root / "Content/Scripts/Game.lua"); file << R"lua(
+      return { BeginPlay=function(self)
+        assert(Save.Get('missing')==nil); Save.Set('score',42.5); Save.Set('name','line\nvalue'); Save.Set('enabled',true)
+        assert(Save.Get('score')==42.5 and Save.Get('name')=='line\nvalue' and Save.Get('enabled')==true)
+        assert(not pcall(Save.Set,'bad',{}) and not pcall(Game.LoadLevel,'../escape.world'))
+        Game.LoadLevel('Content/Next.world'); assert(self.Actor:IsValid()); Engine.Log('level queued')
+      end }
+    )lua"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Game.lua"); world.Spawn(actor);
+      world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay();
+      assert(logs.size()==start+1 && logs.back()=="level queued" && world.GetScene().Actors.size()==1);
+      assert(world.TakeLuaLevel()==fs::canonical(root / "Content/Next.world")); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/SaveReload.lua"); file << "return { BeginPlay=function() assert(Save.Get('score')==42.5 and Save.Get('name')=='line\\nvalue' and Save.Get('enabled')); Engine.Log('save reload') end }"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveReload.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save reload"); world.EndPlay(); }
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
+      assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";
