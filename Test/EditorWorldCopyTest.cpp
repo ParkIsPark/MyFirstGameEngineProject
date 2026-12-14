@@ -5,6 +5,7 @@
 #include "AActor.h"
 #include "UScene.h"
 #include "UMeshComponent.h"
+#include "UBoxComponent.h"
 #include "UScriptComponent.h"
 #include "ULandscapeComponent.h"
 #include "UI/FEditorPanels.h"
@@ -23,6 +24,33 @@ public:
     UMeshComponent* builtin = nullptr;
     AConstructedMesh() { builtin = new UMeshComponent(); SetMesh(builtin); }
     const char* TypeName() const override { return "ConstructedMesh"; }
+};
+class ANativeLayoutA : public AActor {
+public:
+    UMeshComponent *head, *removed, *body;
+    ANativeLayoutA() {
+        head = CreateDefaultSubobject<UMeshComponent>("Head");
+        removed = CreateDefaultSubobject<UMeshComponent>("Removed");
+        body = CreateDefaultSubobject<UMeshComponent>("Body"); SetMesh(body);
+    }
+    const char* TypeName() const override { return "NativeLayout"; }
+};
+class ANativeLayoutB : public AActor {
+public:
+    UMeshComponent *body, *added, *head;
+    ANativeLayoutB() {
+        body = CreateDefaultSubobject<UMeshComponent>("Body"); SetMesh(body);
+        added = CreateDefaultSubobject<UMeshComponent>("Added");
+        head = CreateDefaultSubobject<UMeshComponent>("Head");
+        added->MaxDrawDistance = 44.f;
+    }
+    const char* TypeName() const override { return "NativeLayout"; }
+};
+class ANativeLayoutChanged : public AActor {
+public:
+    UBoxComponent* body;
+    ANativeLayoutChanged() { body = CreateDefaultSubobject<UBoxComponent>("Body"); SetPhysics(body); }
+    const char* TypeName() const override { return "NativeLayout"; }
 };
 class AThrowingActor : public AActor {
 public:
@@ -159,4 +187,56 @@ struct FEditorDeletionTestAccess {
         UnregisterClassInfoModule(&owner);
     }
 };
-int main() { FEditorDeletionTestAccess::Run(); }
+static void TestNamedSubobjectChanges() {
+    int owner = 0;
+    FActorFactory::Register("NativeLayout", []() -> AActor* { return new ANativeLayoutA; }, &owner);
+    std::string text;
+    {
+        UWorld world; auto* actor = new ANativeLayoutA();
+        actor->head->MaxDrawDistance = 11.f; actor->body->MaxDrawDistance = 22.f; actor->removed->MaxDrawDistance = 33.f;
+        auto* userMesh = new UMeshComponent(); userMesh->MaxDrawDistance = 55.f; actor->AdoptComponent(userMesh);
+        world.Spawn(actor); text = FWorldSerializer::Save(world);
+        assert(text.find("Subobject = Head") != std::string::npos);
+    }
+    FActorFactory::UnregisterModule(&owner);
+    FActorFactory::Register("NativeLayout", []() -> AActor* { return new ANativeLayoutChanged; }, &owner);
+    {
+        std::unique_ptr<UWorld> world(FWorldSerializer::LoadForReload(text));
+        auto* actor = dynamic_cast<ANativeLayoutChanged*>(world->GetScene().Actors[0]);
+        assert(actor && actor->body && actor->physics == actor->body);
+        bool preserved = false;
+        for (const auto& c : actor->Components())
+            if (c->unknownTypePlaceholder && c->defaultSubobjectName == "Body" && c->TypeName() == "Mesh") preserved = true;
+        assert(preserved && FWorldSerializer::Save(*world).find("MaxDrawDistance = 22") != std::string::npos);
+    }
+    FActorFactory::UnregisterModule(&owner);
+    FActorFactory::Register("NativeLayout", []() -> AActor* { return new ANativeLayoutB; }, &owner);
+    {
+        std::unique_ptr<UWorld> world(FWorldSerializer::LoadForReload(text));
+        auto* actor = dynamic_cast<ANativeLayoutB*>(world->GetScene().Actors[0]);
+        assert(actor && actor->mesh == actor->body && actor->head->MaxDrawDistance == 11.f && actor->body->MaxDrawDistance == 22.f);
+        assert(actor->added->MaxDrawDistance == 44.f && actor->Components().size() == 6);
+        bool orphan = false, user = false;
+        for (const auto& c : actor->Components()) {
+            if (c->unknownTypePlaceholder && c->defaultSubobjectName == "Removed") orphan = true;
+            if (auto* m = dynamic_cast<UMeshComponent*>(c.get())) if (m->defaultSubobjectName.empty() && m->MaxDrawDistance == 55.f) user = true;
+        }
+        assert(orphan && user);
+        text = FWorldSerializer::Save(*world);
+        assert(text.find("Subobject = Removed") != std::string::npos);
+    }
+    FActorFactory::UnregisterModule(&owner);
+    FActorFactory::Register("NativeLayout", []() -> AActor* { return new ANativeLayoutA; }, &owner);
+    {
+        std::unique_ptr<UWorld> world(FWorldSerializer::LoadForReload(text));
+        auto* actor = dynamic_cast<ANativeLayoutA*>(world->GetScene().Actors[0]);
+        assert(actor && actor->mesh == actor->body && actor->head->MaxDrawDistance == 11.f && actor->body->MaxDrawDistance == 22.f);
+        assert(actor->removed->MaxDrawDistance == 33.f && actor->Components().size() == 6);
+        bool user = false;
+        for (const auto& c : actor->Components()) if (auto* m = dynamic_cast<UMeshComponent*>(c.get())) if (m->defaultSubobjectName.empty() && m->MaxDrawDistance == 55.f) user = true;
+        assert(user);
+        assert(FWorldSerializer::Save(*world).find("Subobject = Added") != std::string::npos);
+    }
+    FActorFactory::UnregisterModule(&owner);
+}
+int main() { FEditorDeletionTestAccess::Run(); TestNamedSubobjectChanges(); }

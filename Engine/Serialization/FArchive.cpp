@@ -5,8 +5,22 @@
 #include <sstream>
 #include <iomanip>
 #include <cstdio>
+#ifdef ENGINE_DLL_EXPORT
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 
 namespace {
+#ifdef ENGINE_DLL_EXPORT
+void FactoryModuleAnchor() {}
+bool IsEngineCreator(const void* creator) {
+    HMODULE engine = nullptr, origin = nullptr;
+    constexpr DWORD flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    return GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(&FactoryModuleAnchor), &engine) &&
+           GetModuleHandleExW(flags, reinterpret_cast<LPCWSTR>(creator), &origin) && engine == origin;
+}
+#endif
 template<class Base> struct FFactoryEntry { typename TFactory<Base>::Creator creator; FModuleHandle owner; };
 template<class Base> auto& FactoryTable() {
     static std::unordered_map<std::string, FFactoryEntry<Base>> table;
@@ -14,6 +28,12 @@ template<class Base> auto& FactoryTable() {
 }
 }
 template<class Base> void TFactory<Base>::Register(const std::string& name, Creator creator, FModuleHandle owner) {
+#ifdef ENGINE_DLL_EXPORT
+    if (!owner && !IsEngineCreator(reinterpret_cast<const void*>(creator))) {
+        std::fputs("[Factory] Rejecting unowned external creator; use FModuleRegistrar in Startup.\n", stderr);
+        return;
+    }
+#endif
     FactoryTable<Base>()[name] = {creator, owner};
 }
 template<class Base> void TFactory<Base>::UnregisterModule(FModuleHandle owner) {

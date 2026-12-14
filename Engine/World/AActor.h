@@ -8,6 +8,7 @@
 #include <memory>
 #include <type_traits>
 #include <utility>
+#include <stdexcept>
 
 class UShapeComponent;
 class UMeshComponent;
@@ -31,6 +32,20 @@ public:
         auto component = std::make_unique<T>(std::forward<Args>(args)...);
         T& result = *component;
         AdoptComponent(component.get());
+        component.release();
+        return result;
+    }
+    template<class T, class... Args> T* CreateDefaultSubobject(const std::string& stableName, Args&&... args)
+    {
+        static_assert(std::is_base_of_v<UActorComponent, T>, "T must be an actor component");
+        RequireComponentMutationAllowed();
+        if (stableName.empty()) throw std::invalid_argument("default subobject name must not be empty");
+        for (const auto& component : components_)
+            if (component->defaultSubobjectName == stableName) throw std::invalid_argument("duplicate default subobject name");
+        auto component = std::make_unique<T>(std::forward<Args>(args)...);
+        component->defaultSubobjectName = stableName;
+        T* result = component.get();
+        AdoptComponent(result);
         component.release();
         return result;
     }

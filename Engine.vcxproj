@@ -522,7 +522,7 @@
   <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLContext.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="Engine\Render\OpenGL\FOpenGLReconstructionState.h" /></ItemGroup>
-  <ItemGroup><ClCompile Include="Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile></ItemGroup>
   <ItemGroup>
     <ClInclude Include="Engine\Mesh\MaterialShading.h"></ClInclude>
   </ItemGroup>

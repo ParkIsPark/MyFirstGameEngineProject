@@ -3,7 +3,7 @@
 #include "UMesh.h"
 #include "UMeshComponent.h"
 ARotatingCube::ARotatingCube() {
-    auto* m = new UMeshComponent();
+    auto* m = CreateDefaultSubobject<UMeshComponent>("Visual");
     m->meshRef = "/Engine/BasicShapes/Cube.mesh";
     m->mesh = UMesh::Resolve(m->meshRef);
     SetMesh(m);

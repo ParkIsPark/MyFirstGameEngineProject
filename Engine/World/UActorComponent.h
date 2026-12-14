@@ -20,6 +20,8 @@ public:
     std::vector<std::pair<std::string, std::string>> unknownProps;
     std::vector<std::string> serializedFieldOrder;
     bool unknownTypePlaceholder = false;
+    // Stable constructor-assigned identity, persisted as Subobject when nonempty.
+    std::string defaultSubobjectName;
     virtual ~UActorComponent();
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();

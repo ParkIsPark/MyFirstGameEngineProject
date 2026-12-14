@@ -1,0 +1,31 @@
+﻿WorldFormat = 3
+[Actor]
+Type = Actor
+Name = EngineTypes
+[Component]
+Type = Scene
+Root = 1
+[Component]
+Type = Mesh
+[Component]
+Type = PointLight
+[Component]
+Type = DirectionalLight
+[Component]
+Type = EnvLight
+[Component]
+Type = ScriptComponent
+[Component]
+Type = PostProcessComponent
+[Actor]
+Type = Light
+Name = LightActor
+[Component]
+Type = Scene
+Root = 1
+[Actor]
+Type = PostProcessVolume
+Name = VolumeActor
+[Component]
+Type = Scene
+Root = 1

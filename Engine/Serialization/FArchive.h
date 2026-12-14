@@ -107,6 +107,10 @@ class AActor;
 using FComponentFactory = TFactory<UActorComponent>;
 using FActorFactory     = TFactory<AActor>;
 
+#ifdef ENGINE_DLL_IMPORT
+#define REGISTER_COMPONENT(NAME, CLASS) static_assert(false, "Use FModuleRegistrar in IGameModule::Startup");
+#define REGISTER_ACTOR(NAME, CLASS) static_assert(false, "Use FModuleRegistrar in IGameModule::Startup");
+#else
 #define REGISTER_COMPONENT(NAME, CLASS)                                       \
     namespace {                                                               \
         struct CLASS##_Reg {                                                  \
@@ -122,3 +126,5 @@ using FActorFactory     = TFactory<AActor>;
                 NAME, []() -> AActor* { return new CLASS(); }); }             \
         } g_##CLASS##_AReg;                                                   \
     }
+
+#endif // ENGINE_DLL_IMPORT
