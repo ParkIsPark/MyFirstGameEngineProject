@@ -29,6 +29,8 @@ public:
     }
     FConsoleSinkHandle AddConsoleSink(std::function<void(const std::string&)> sink);
     void RegisterLuaBinding(FLuaBindingRegistry& registry, std::string name, FLuaBindingInstaller installer);
+    void RegisterLuaWorldBinding(FLuaBindingRegistry& registry, std::string name, FLuaWorldBindingInstaller installer);
+    void RegisterLuaWorldBinding(std::string name, FLuaWorldBindingInstaller installer);
     bool RegisterClassInfo(FClassInfo* info);
     void UnregisterAll();
 private:

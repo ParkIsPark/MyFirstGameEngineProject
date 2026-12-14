@@ -135,6 +135,11 @@ int main() {
       { UWorld world; auto* actor = new AActor(); actor->name = "Unstarted"; world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
         check(world.GetScene().Actors.empty() && count("startup destroy Unstarted")==1 && count("unexpected spawn")==0,"destroyed loaded actor emits callback before its BeginPlay"); world.EndPlay(); }
       scripts.Shutdown(); registrar.UnregisterAll(); }
+    write("TimerSurvives.lua", "return { Initialize=function(self) Timer.After(.1,function() Engine.Log('world timer survived') end) end, Tick=function(self) error('world tick failed') end }");
+    check(UScriptWorldSubsystem::SaveSettings({"Scripts/TimerSurvives.lua"},false,error),"world timer fixture saved"); logs.clear();
+    { UScriptSubsystem scripts([&](std::string_view s){ logs.emplace_back(s); }); scripts.SetProjectRoot(root); scripts.Init();
+      { UWorld world; world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.05f); world.Tick(.1f); world.EndPlay(); }
+      check(count("world timer survived")==1 && count("world tick failed")==1,"world timer continues after Tick failure"); scripts.Shutdown(); }
     write("DeferredStopWorld.lua", "return { OnActorSpawned=function(self, actor) if actor.Name=='' then Engine.Log('stop during deferred spawn') end end, Deinitialize=function(self) Engine.Log('deferred stop deinit') end }");
     write("DeferredSpawnTwo.lua", "local done=false; return { Tick=function(self) if not done then done=true; World.Spawn('Actor'); World.Spawn('Actor') end end }");
     check(UScriptWorldSubsystem::SaveSettings({"Scripts/DeferredStopWorld.lua"},false,error),"deferred stop fixture saved");

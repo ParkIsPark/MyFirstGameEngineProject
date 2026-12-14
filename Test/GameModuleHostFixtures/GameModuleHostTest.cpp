@@ -11,9 +11,13 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <crtdbg.h>
 #include "../../Engine/Core/Reflection/FClassInfo.h"
 #include "../../Engine/Script/UScriptWorldSubsystem.h"
+#include "../../Engine/Script/UScriptSubsystem.h"
+#include "../../Engine/Script/UScriptComponent.h"
 int main(int argc, char** argv) {
+    _CrtSetReportMode(_CRT_ASSERT,_CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT,_CRTDBG_FILE_STDERR);
     assert(argc == 5);
     namespace fs = std::filesystem;
     FActorFactory::Register("UnownedExternal", []() -> AActor* { return new AActor(); });
@@ -22,6 +26,13 @@ int main(int argc, char** argv) {
     assert(!host.Load(argv[3]));
     assert(!host.Load(argv[4]));
     assert(host.Load(argv[1]));
+    fs::create_directories("Content/Scripts");
+    { std::ofstream file("Content/Scripts/FixtureA.lua"); file << "return { BeginPlay=function() assert(FixtureWorldToken and FixtureVersion()=='A'); Engine.Log('module A') end }"; }
+    { std::ofstream file("Content/Scripts/FixtureNone.lua"); file << "return { BeginPlay=function() assert(FixtureVersion==nil); Engine.Log('module removed') end }"; }
+    { std::ofstream file("Content/Scripts/FixtureB.lua"); file << "return { BeginPlay=function() assert(FixtureWorldToken and FixtureVersion()=='B'); Engine.Log('module B') end }"; }
+    std::vector<std::string> luaLogs; UScriptSubsystem lua([&](std::string_view s){luaLogs.emplace_back(s);}); lua.SetProjectRoot(fs::current_path()); lua.Init();
+    auto luaWorld=std::make_unique<UWorld>(); auto* scripted=new AActor(); scripted->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/FixtureA.lua"); luaWorld->Spawn(scripted); luaWorld->SetScriptSubsystem(&lua); luaWorld->BeginPlay();
+    assert(luaLogs.size()==1 && luaLogs.back()=="module A");
     assert(FActorFactory::Has("TestSpinner"));
     { std::unique_ptr<AActor> actor(FActorFactory::Create("TestSpinner")); assert(actor && actor->name == "A"); }
     UWorld liveWorld;
@@ -69,6 +80,8 @@ int main(int argc, char** argv) {
     fs::copy_file(argv[2], argv[1], fs::copy_options::overwrite_existing, ec);
     assert(!ec); // The build output is not the loaded image.
     host.Unload();
+    luaWorld->Tick(.01f); luaWorld->EndPlay(); luaWorld.reset();
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/FixtureNone.lua"); world.Spawn(actor); world.SetScriptSubsystem(&lua); world.BeginPlay(); assert(luaLogs.back()=="module removed"); world.EndPlay(); }
     assert(!FActorFactory::Has("TestSpinner"));
     for (const auto& type : FWorldSubsystemCollection::Types()) assert(type.name!="FixtureSubsystem");
     {
@@ -78,6 +91,7 @@ int main(int argc, char** argv) {
         assert(FWorldSerializer::Save(*placeholder).find("Type = TestSpinner") != std::string::npos);
     }
     assert(host.Load(argv[1]));
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/FixtureB.lua"); world.Spawn(actor); world.SetScriptSubsystem(&lua); world.BeginPlay(); assert(luaLogs.back()=="module B"); world.EndPlay(); }
     info=FindClassInfo("FixtureSubsystem", EClassKind::WorldSubsystem);
     auto* recreated=liveWorld.GetSubsystem<UWorldSubsystem>();
     assert(info && recreated);

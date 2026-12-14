@@ -12,6 +12,7 @@
 #include "../Framework/FWorldSubsystemCollection.h"
 #include "../Script/FLuaActorHandle.h"
 #include <memory>
+#include <set>
 #include <type_traits>
 #include <vector>
 
@@ -66,6 +67,7 @@ public:
     void QueueLuaLevel(std::filesystem::path path) { pendingLuaLevel_ = std::move(path); }
     std::filesystem::path TakeLuaLevel() { auto path=std::move(pendingLuaLevel_); pendingLuaLevel_.clear(); return path; }
     void FollowLuaActor(FLuaActorHandle actor, glm::vec3 offset) { followActor_ = actor; followOffset_ = offset; }
+    void UseScriptCamera() noexcept { scriptCamera_ = true; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
     void InitializeSubsystems(EWorldKind kind);
@@ -128,6 +130,7 @@ private:
     bool ticking_ = false;
     bool pendingEndPlay_ = false;
     bool paused_ = false;
+    bool scriptCamera_ = false;
     FScene* renderScene_ = nullptr;
     UScene        scene_;
     ACamera       camera_;
@@ -142,6 +145,7 @@ private:
     std::vector<FPhysicsBodyState> physicsBodies_;
     std::vector<FPhysicsContact> physicsContacts_;
     std::vector<FLuaActorHandle> physicsActorHandles_;
+    std::set<std::pair<std::uint64_t,std::uint64_t>> previousContacts_;
     FTask* physicsStepTask_ = nullptr;
     FTickTaskManager::FClock::time_point physicsStart_, physicsEnd_;
     bool physicsExecuted_ = false;

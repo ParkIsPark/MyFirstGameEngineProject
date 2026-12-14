@@ -106,7 +106,7 @@ void UScriptWorldSubsystem::Initialize(UWorld& world) {
     }
 }
 void UScriptWorldSubsystem::Tick(float dt) {
-    for(auto& entry : entries_) if(!entry.tickFailed && !entry.instance->Tick(dt)) entry.tickFailed=true;
+    for(auto& entry : entries_) { if(entry.tickFailed) entry.instance->AdvanceTimers(dt); else if(!entry.instance->Tick(dt)) entry.tickFailed=true; }
 }
 void UScriptWorldSubsystem::OnWorldBeginPlay() {
     for (auto& entry : entries_) entry.instance->OnStart();

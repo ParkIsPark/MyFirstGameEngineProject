@@ -221,18 +221,18 @@ int InputMousePosition(lua_State* state) {
     const auto pos = BoundWorld(state).GetInput().Cursor(); lua_createtable(state, 0, 2);
     lua_pushnumber(state, pos.x); lua_setfield(state, -2, "x"); lua_pushnumber(state, pos.y); lua_setfield(state, -2, "y"); return 1;
 }
-int CameraLocation(lua_State* state) { auto& world = BoundWorld(state); world.FollowLuaActor({}, {}); world.GetCamera().eye = ReadValue<glm::vec3>(state, 1); return 0; }
-int CameraRotation(lua_State* state) { auto v = ReadValue<glm::vec3>(state, 1); BoundWorld(state).GetCamera().SetOrientation(v.y, v.x); return 0; }
+int CameraLocation(lua_State* state) { auto& world = BoundWorld(state); auto v=ReadValue<glm::vec3>(state, 1); world.UseScriptCamera(); world.FollowLuaActor({}, {}); world.GetCamera().eye = v; return 0; }
+int CameraRotation(lua_State* state) { auto v = ReadValue<glm::vec3>(state, 1); auto& world=BoundWorld(state); world.UseScriptCamera(); world.GetCamera().SetOrientation(v.y, v.x); return 0; }
 int CameraLookAt(lua_State* state) {
-    auto& camera = BoundWorld(state).GetCamera(); auto direction = ReadValue<glm::vec3>(state, 1) - camera.eye;
+    auto& world = BoundWorld(state); auto& camera = world.GetCamera(); auto direction = ReadValue<glm::vec3>(state, 1) - camera.eye;
     if (glm::length(direction) < 1.e-6f) throw std::runtime_error("camera target equals location");
     direction = glm::normalize(direction);
-    camera.SetOrientation(glm::degrees(std::atan2(direction.x, -direction.z)), glm::degrees(std::asin(direction.y))); return 0;
+    world.UseScriptCamera(); camera.SetOrientation(glm::degrees(std::atan2(direction.x, -direction.z)), glm::degrees(std::asin(direction.y))); return 0;
 }
 int CameraFollow(lua_State* state) {
     auto& world = BoundWorld(state); auto handle = Check<FLuaActorHandle>(state, 1, ActorMeta);
     if (Resolve(handle).GetWorld() != &world) throw std::runtime_error("actor belongs to another world");
-    world.FollowLuaActor(handle, ReadValue<glm::vec3>(state, 2)); return 0;
+    const auto offset=ReadValue<glm::vec3>(state, 2); world.UseScriptCamera(); world.FollowLuaActor(handle, offset); return 0;
 }
 int WorldSpawn(lua_State* state) {
     auto& world = BoundWorld(state); const char* type = Key(state, 1);
@@ -240,7 +240,8 @@ int WorldSpawn(lua_State* state) {
     if (lua_istable(state, 2)) { lua_getfield(state, 2, "Location"); if (!lua_isnil(state, -1)) { location=ReadValue<glm::vec3>(state, -1); hasLocation=true; } lua_pop(state, 1); }
     FLuaActorHandle handle;
     {
-        std::unique_ptr<AActor> actor(FActorFactory::Create(type));
+        std::unique_ptr<AActor> actor(CreateBasicActor(type));
+        if (!actor) actor.reset(FActorFactory::Create(type));
         if (!actor) throw std::runtime_error("unknown actor type");
         if (hasLocation) actor->SetActorLocation(location);
         handle = world.QueueLuaSpawn(actor.get()); actor.release();
@@ -336,6 +337,20 @@ int AudioPlay(lua_State* state) {
 void WorldFunction(lua_State* state, std::uint64_t id, const char* name, lua_CFunction fn) {
     lua_pushinteger(state, static_cast<lua_Integer>(id)); lua_pushcclosure(state, fn, 1); lua_setfield(state, -2, name);
 }
+int keyRegistryKey;
+int ImmutableKey(lua_State* state) { return luaL_error(state,"Key is read-only"); }
+void PushSharedKeys(lua_State* state) {
+    lua_rawgetp(state,LUA_REGISTRYINDEX,&keyRegistryKey);
+    if(!lua_isnil(state,-1)) return;
+    lua_pop(state,1); lua_newtable(state);
+    for (int key=GLFW_KEY_A;key<=GLFW_KEY_Z;++key) { char name[2]={static_cast<char>(key),0}; lua_pushinteger(state,key); lua_setfield(state,-2,name); }
+    for (int key=GLFW_KEY_0;key<=GLFW_KEY_9;++key) { char name[2]={static_cast<char>(key),0}; lua_pushinteger(state,key); lua_setfield(state,-2,name); }
+    const struct { const char* name; int key; } keys[]={{"Space",GLFW_KEY_SPACE},{"Enter",GLFW_KEY_ENTER},{"Escape",GLFW_KEY_ESCAPE},{"Left",GLFW_KEY_LEFT},{"Right",GLFW_KEY_RIGHT},{"Up",GLFW_KEY_UP},{"Down",GLFW_KEY_DOWN},{"Tab",GLFW_KEY_TAB},{"LeftShift",GLFW_KEY_LEFT_SHIFT},{"RightShift",GLFW_KEY_RIGHT_SHIFT}};
+    for(const auto& key:keys) { lua_pushinteger(state,key.key); lua_setfield(state,-2,key.name); }
+    lua_newtable(state); lua_newtable(state); lua_pushvalue(state,-3); lua_setfield(state,-2,"__index");
+    lua_pushcfunction(state,ImmutableKey); lua_setfield(state,-2,"__newindex"); lua_pushboolean(state,0); lua_setfield(state,-2,"__metatable"); lua_pushboolean(state,1); lua_setfield(state,-2,"__rawset_locked");
+    lua_setmetatable(state,-2); lua_remove(state,-2); lua_pushvalue(state,-1); lua_rawsetp(state,LUA_REGISTRYINDEX,&keyRegistryKey);
+}
 void Metatable(lua_State* state, const char* name, lua_CFunction index, lua_CFunction write) {
     luaL_newmetatable(state, name);
     lua_pushcfunction(state, index); lua_setfield(state, -2, "__index");
@@ -378,6 +393,8 @@ FLuaActorHandle MakeLuaActorHandle(AActor& actor) {
 bool HasLuaActorHandle(AActor& actor) noexcept { return ActorIds().find(&actor) != ActorIds().end(); }
 AActor* FindLuaActor(FLuaActorHandle handle) noexcept { return Find(handle); }
 UWorld* FindLuaWorld(std::uint64_t worldId) noexcept { const auto found=Worlds().find(worldId); return found==Worlds().end()?nullptr:found->second.world; }
+std::uint64_t LuaWorldToken(std::uint64_t worldId) { const auto found=Worlds().find(worldId); if(found==Worlds().end()) throw std::runtime_error("world has ended"); return found->second.token; }
+UWorld* ResolveLuaWorldToken(std::uint64_t token) noexcept { const auto found=WorldTokens().find(token); return found==WorldTokens().end()?nullptr:found->second; }
 void RegisterLuaWorld(UWorld& world) {
     if (Worlds().find(world.RenderHistoryId) != Worlds().end()) return;
     const auto token = nextWorldToken.fetch_add(1, std::memory_order_relaxed);
@@ -407,19 +424,13 @@ void PushLuaActorHandle(lua_State* state, FLuaActorHandle handle) {
     PushHandle(state, handle, ActorMeta);
 }
 void PushLuaWorldBindings(lua_State* state, std::uint64_t id) {
-    const auto found = Worlds().find(id);
-    if (found == Worlds().end()) throw std::runtime_error("world has ended");
-    id = found->second.token;
+    if (!ResolveLuaWorldToken(id)) throw std::runtime_error("world has ended");
     const int environment = lua_absindex(state, -1);
     lua_newtable(state);
     WorldFunction(state, id, "IsKeyDown", Protected<InputDown>); WorldFunction(state, id, "WasPressed", Protected<InputPressed>);
     WorldFunction(state, id, "MousePosition", Protected<InputMousePosition>); WorldFunction(state, id, "IsMouseDown", Protected<InputMouseDown>); WorldFunction(state, id, "WasMousePressed", Protected<InputMousePressed>);
     lua_setfield(state, environment, "Input");
-    lua_newtable(state);
-    for (int key = GLFW_KEY_A; key <= GLFW_KEY_Z; ++key) { char name[2] = {static_cast<char>(key), 0}; lua_pushinteger(state, key); lua_setfield(state, -2, name); }
-    for (int key = GLFW_KEY_0; key <= GLFW_KEY_9; ++key) { char name[2] = {static_cast<char>(key), 0}; lua_pushinteger(state, key); lua_setfield(state, -2, name); }
-    const struct { const char* name; int key; } keys[] = {{"Space", GLFW_KEY_SPACE}, {"Enter", GLFW_KEY_ENTER}, {"Escape", GLFW_KEY_ESCAPE}, {"Left", GLFW_KEY_LEFT}, {"Right", GLFW_KEY_RIGHT}, {"Up", GLFW_KEY_UP}, {"Down", GLFW_KEY_DOWN}, {"Tab", GLFW_KEY_TAB}, {"LeftShift", GLFW_KEY_LEFT_SHIFT}, {"RightShift", GLFW_KEY_RIGHT_SHIFT}};
-    for (const auto& key : keys) { lua_pushinteger(state, key.key); lua_setfield(state, -2, key.name); }
+    PushSharedKeys(state);
     lua_setfield(state, environment, "Key");
     lua_newtable(state); WorldFunction(state, id, "SetLocation", Protected<CameraLocation>); WorldFunction(state, id, "SetRotation", Protected<CameraRotation>); WorldFunction(state, id, "LookAt", Protected<CameraLookAt>); WorldFunction(state, id, "Follow", Protected<CameraFollow>); lua_setfield(state, environment, "Camera");
     lua_newtable(state); WorldFunction(state, id, "Spawn", Protected<WorldSpawn>); WorldFunction(state, id, "Find", Protected<WorldFind>); WorldFunction(state, id, "FindAll", Protected<WorldFindAll>); lua_setfield(state, environment, "World");

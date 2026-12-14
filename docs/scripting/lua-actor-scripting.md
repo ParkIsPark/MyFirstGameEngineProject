@@ -43,11 +43,11 @@ Future C++ modules register APIs through `FLuaBindingRegistry`; they must not by
 
 Actor scripts can also return a table whose methods receive `self`. `self.Actor` is a validated handle: `Name`, `IsValid()`, `Transform.Location/Rotation/Scale`, `GetComponent("Mesh" or "PointLight")`, and reflected `Get(name)` / `Set(name, value)` are available. Writing a reflected property requires `PF_Script`. Location is in world space; Rotation and Scale use the root component's relative values. Mesh components expose `Visible`; PointLight components expose scalar `Intensity`, `Color`, and `AttenuationRadius`. Handles become invalid at actor destruction or Play stop; access to an invalid actor raises `destroyed actor`. Existing global callbacks can access the same handle as `self.Actor`.
 
-The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. World spawning, Input and physics bindings and click-to-place are not part of this feature.
+The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`.
 
 ## World callbacks and events
 
-Configured world scripts return a table with optional `Initialize(self)`, `OnStart(self)`, `OnLevelLoaded(self)`, `OnActorSpawned(self, actor)`, `OnActorDestroyed(self, actor)`, `Tick(self, dt)`, and `Deinitialize(self)` methods. `OnStart` runs when Play begins; loaded actors then receive BeginPlay and OnActorSpawned before `OnLevelLoaded`. Destroy callbacks run after an actor's EndPlay while its handle is still valid. The current engine has no runtime level transition; `OnLevelLoaded` reports the world entering Play.
+Configured world scripts return a table with optional `Initialize(self)`, `OnStart(self)`, `OnLevelLoaded(self)`, `OnActorSpawned(self, actor)`, `OnActorDestroyed(self, actor)`, `Tick(self, dt)`, and `Deinitialize(self)` methods. `OnStart` runs when Play begins; loaded actors then receive BeginPlay and OnActorSpawned before `OnLevelLoaded`. Destroy callbacks run after an actor's EndPlay while its handle is still valid. `Game.LoadLevel` starts a new world at the next frame boundary and invokes its callbacks again.
 
 Every script has an `Events` table. `Events.On(name, fn)` returns a token; `Events.Off(token)` removes its subscription; `Events.Emit(name, ...)` passes all additional arguments to listeners in registration order. Listeners are scoped to the world, newly registered listeners begin with the next emission, and removed listeners are skipped. When a script ends or fails to initialize, its listeners are removed. A listener error is reported with the owning script and traceback; remaining listeners still run. Events can also be emitted from Lua coroutines. Listeners execute synchronously and cannot yield.
 
@@ -236,8 +236,9 @@ Run the packaging acceptance harness (it generates a project in a path containin
 ## World, input, and camera
 
 `Input.IsKeyDown(Key.Space)` and `Input.WasPressed(Key.Space)` read the
-world input after game UI consumption. `Input.MousePosition()` returns a
-table with `x` and `y`; `Input.IsMouseDown(button)` and
+world input after game UI consumption. `Input.MousePosition()` returns raw
+window-relative coordinates (`x` and `y`); in PIE these are relative to the
+editor window, not the viewport. `Input.IsMouseDown(button)` and
 `Input.WasMousePressed(button)` use GLFW button indices starting at zero.
 
 `World.Spawn(type, {Location = Vec3(...)})` queues a factory-registered actor
@@ -254,12 +255,15 @@ Callbacks may call `Wait(seconds)` to suspend until a later world tick.
 `Timer.After(seconds, function() ... end)` schedules a callback that can also
 call `Wait`. Pending work is cancelled when its script ends or Play stops.
 `Wait` reports an error outside a yieldable script callback, including inside
-an event handler.
+an event handler. A `Tick` that waits does not suppress later Tick callbacks;
+guard against overlap when necessary. Wait is unavailable during EndPlay and
+Deinitialize. Timers continue after the script's Tick callback fails.
 
 `Physics.Raycast(origin, direction, maxDistance)` returns nil or a table with
 `Actor`, `Location`, `Normal`, and `Distance`. It tests the engine's box and
 sphere colliders. An actor script can implement `OnHit(self, other)` to receive
-physics contacts on the game thread. `self.Actor:AddForce(Vec3(...))` and
+new physics contact pairs on the game thread, once until contact ends and
+begins again. `self.Actor:AddForce(Vec3(...))` and
 `self.Actor:SetVelocity(Vec3(...))` require a simulated physics body.
 
 `Audio.Play("Audio/file.wav", volume)` loads a PCM 16-bit mono or stereo WAV

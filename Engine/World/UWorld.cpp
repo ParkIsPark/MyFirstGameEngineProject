@@ -9,6 +9,7 @@
 #include "../Script/UScriptSubsystem.h"
 #include "../Script/UScriptWorldSubsystem.h"
 #include "../Script/FLuaActorHandle.h"
+#include "../Script/LuaInclude.h"
 #include "../Framework/UAudioSubsystem.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
@@ -183,7 +184,10 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
     RequireMutationAllowed();
     if (playing_) throw std::logic_error("Cannot change script subsystem during Play");
     if (subsystem) {
-        PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldBinder(PushLuaWorldBindings);
+        PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldTokenResolver(LuaWorldToken); subsystem->SetGameThreadCheck(IsInGameThread);
+        subsystem->Bindings().EnsureEngineWorldBinding("Engine.World", [](lua_State* state,int environment,std::uint64_t token) {
+            lua_pushvalue(state,environment); PushLuaWorldBindings(state,token); lua_pop(state,1);
+        });
         subsystem->SetInstanceBinder([](lua_State* s,lua_State* r,std::uint64_t w,std::uint64_t id,const std::filesystem::path& root,const std::string& context,const FLuaLogSink& sink) {
             PushLuaUIBindings(s,r,w,id,root,context,sink); PushLuaGameBindings(s,w,id,root);
         }, [](std::uint64_t id) { RemoveLuaGameBindings(id); RemoveLuaUIBindings(id); });
@@ -336,7 +340,7 @@ void UWorld::Tick(float dt)
     tickParallelStats_.physicsStepMs = tickParallelStats_.duringPhysicsGameThreadMs = tickParallelStats_.physicsOverlapMs = 0;
     tickParallelStats_.anyThreadTicks = 0;
     try {
-        spectator_.Tick(camera_, input_, dt);
+        if (!scriptCamera_) spectator_.Tick(camera_, input_, dt);
         const float worldDelta = dt * TimeDilation;
         if (scripts_) scripts_->AdvanceTime(paused_ ? 0.f : worldDelta);
         const ELevelTick tickType = paused_ ? LEVELTICK_PauseTick : LEVELTICK_All;
@@ -446,11 +450,16 @@ void UWorld::EndPhysics()
             }
         }
     };
+    std::set<std::pair<std::uint64_t,std::uint64_t>> currentContacts;
     for (const auto& contact : physicsContacts_) {
         if (pendingEndPlay_) break;
         const auto first = physicsActorHandles_[contact.first], second = physicsActorHandles_[contact.second];
-        dispatch(first, second); dispatch(second, first);
+        if (!first.id || !second.id || !FindLuaActor(first) || !FindLuaActor(second)) continue;
+        const auto pair=std::minmax(first.id,second.id); const std::pair<std::uint64_t,std::uint64_t> key{pair.first,pair.second};
+        currentContacts.insert(key);
+        if (!previousContacts_.count(key)) { dispatch(first, second); dispatch(second, first); }
     }
+    previousContacts_.swap(currentContacts);
     physicsContacts_.clear(); physicsActorHandles_.clear();
 }
 
@@ -460,7 +469,7 @@ void UWorld::EndPlay() noexcept
     if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
-    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); followActor_ = {};
+    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); followActor_ = {}; scriptCamera_ = false; previousContacts_.clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);
@@ -469,6 +478,7 @@ void UWorld::EndPlay() noexcept
     subsystemCollection_.Clear();
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear();
+    scriptCamera_ = false; followActor_ = {};
     if (audio_) audio_->StopWorld(RenderHistoryId);
     UnregisterLuaWorld(*this);
 }

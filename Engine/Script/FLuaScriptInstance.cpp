@@ -16,7 +16,8 @@ namespace
     struct FCoroutineCall { int callback, self, reference = LUA_NOREF, args = 0; bool hasSelf, hasDelta; float delta; const std::function<void(lua_State*)>* pushActor; };
     std::atomic<std::uint64_t> nextScheduler{1};
     std::unordered_map<std::uint64_t, FLuaScriptInstance*>& Schedulers() { static std::unordered_map<std::uint64_t, FLuaScriptInstance*> map; return map; }
-    std::unordered_map<lua_State*, FLuaScriptInstance*>& RunningCoroutines() { static std::unordered_map<lua_State*, FLuaScriptInstance*> map; return map; }
+    struct FRunning { FLuaScriptInstance* owner; bool canWait; };
+    std::unordered_map<lua_State*, FRunning>& RunningCoroutines() { static std::unordered_map<lua_State*, FRunning> map; return map; }
     int Traceback(lua_State* state)
     {
         const char* message = lua_type(state, 1) == LUA_TSTRING ? lua_tostring(state, 1) : "non-string Lua error";
@@ -136,17 +137,23 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_pushboolean(state, 0);
     lua_setfield(state, -2, "__metatable");
     lua_setmetatable(state, environment);
-    instance->owner_->events_.PushTable(state, instance->eventOwner_);
+    char eventError[1024]={};
+    try { instance->owner_->events_.PushTable(state, instance->eventOwner_); }
+    catch (const std::exception& e) { std::snprintf(eventError,sizeof(eventError),"%s",e.what()); }
+    catch (...) { std::snprintf(eventError,sizeof(eventError),"unknown event binding error"); }
+    if(eventError[0]) return luaL_error(state,"%s",eventError);
     lua_setfield(state, environment, "Events");
     lua_pushcfunction(state, Wait); lua_setfield(state, environment, "Wait");
     lua_newtable(state);
     lua_pushinteger(state, static_cast<lua_Integer>(instance->schedulerId_));
     lua_pushcclosure(state, TimerAfter, 1); lua_setfield(state, -2, "After");
     lua_setfield(state, environment, "Timer");
-    if (instance->owner_->worldBinder_ && instance->worldId_) {
-        lua_pushvalue(state, environment);
-        instance->owner_->worldBinder_(state, instance->worldId_);
-        lua_pop(state, 1);
+    if (instance->owner_->worldTokenResolver_ && instance->worldId_) {
+        char error[1024]={};
+        try { const auto token=instance->owner_->worldTokenResolver_(instance->worldId_); instance->owner_->bindings_.InstallWorld(state,environment,token); }
+        catch (const std::exception& e) { std::snprintf(error,sizeof(error),"%s",e.what()); }
+        catch (...) { std::snprintf(error,sizeof(error),"unknown world binding error"); }
+        if(error[0]) return luaL_error(state,"%s",error);
     }
     if (instance->owner_->instanceBinder_ && instance->worldId_) {
         lua_pushvalue(state, environment);
@@ -214,6 +221,8 @@ void FLuaScriptInstance::Release() noexcept
     if (state_)
     {
         CancelCoroutines();
+        for (int reference : idleThreads_) luaL_unref(owner_->registryState_, LUA_REGISTRYINDEX, reference);
+        idleThreads_.clear();
         if (eventOwner_) owner_->events_.RemoveOwner(eventOwner_);
         eventOwner_ = 0;
         // A private subsystem thread shares this VM's registry and always has
@@ -266,8 +275,9 @@ bool FLuaScriptInstance::CallActor(int callback, const char* phase, const std::f
 int FLuaScriptInstance::PrepareCoroutine(lua_State* state)
 {
     auto* call = static_cast<FCoroutineCall*>(lua_touserdata(state, 1));
-    lua_State* thread = lua_newthread(state);
-    call->reference = luaL_ref(state, LUA_REGISTRYINDEX);
+    lua_State* thread;
+    if (call->reference == LUA_NOREF) { thread = lua_newthread(state); call->reference = luaL_ref(state, LUA_REGISTRYINDEX); }
+    else { lua_rawgeti(state, LUA_REGISTRYINDEX, call->reference); thread=lua_tothread(state,-1); lua_pop(state,1); if(!thread) return luaL_error(state,"coroutine unavailable"); }
     if (!lua_checkstack(thread, 4) || !lua_checkstack(state, 5)) return luaL_error(state, "cannot grow coroutine stack");
     lua_rawgeti(state, LUA_REGISTRYINDEX, call->callback);
     if (call->hasSelf) { lua_rawgeti(state, LUA_REGISTRYINDEX, call->self); ++call->args; }
@@ -282,6 +292,7 @@ bool FLuaScriptInstance::StartCoroutine(int callback, const char* phase, bool ha
     const int top = lua_gettop(state_);
     if (!lua_checkstack(state_, 3)) { Report(phase, "cannot grow Lua stack"); return false; }
     FCoroutineCall call{callback, self_, LUA_NOREF, 0, worldSubsystem_ || actorTable_, hasDelta, delta, pushActor};
+    if (!idleThreads_.empty()) { call.reference=idleThreads_.back(); idleThreads_.pop_back(); }
     lua_pushcfunction(state_, PrepareCoroutine); lua_pushlightuserdata(state_, &call);
     const int status = lua_pcall(state_, 1, 0, 0);
     if (status != LUA_OK) {
@@ -300,7 +311,8 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     lua_rawgeti(registry, LUA_REGISTRYINDEX, reference);
     lua_State* thread = lua_tothread(registry, -1); lua_pop(registry, 1);
     if (!thread) { luaL_unref(registry, LUA_REGISTRYINDEX, reference); Report(phase, "coroutine is unavailable"); return false; }
-    try { RunningCoroutines().emplace(thread, this); }
+    const bool canWait=std::strcmp(phase,"EndPlay")!=0 && std::strcmp(phase,"Deinitialize")!=0;
+    try { RunningCoroutines().emplace(thread, FRunning{this,canWait}); }
     catch (...) { luaL_unref(registry, LUA_REGISTRYINDEX, reference); Report(phase, "cannot schedule coroutine"); return false; }
     int results = 0; const int status = lua_resume(thread, state_, args, &results);
     RunningCoroutines().erase(thread);
@@ -320,6 +332,9 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
             else Report(phase, "coroutine error (traceback unavailable)");
             lua_settop(state_, top);
         } else Report(phase, "coroutine error (traceback unavailable)");
+    }
+    if (status == LUA_OK && idleThreads_.empty() && lua_resetthread(thread)==LUA_OK) {
+        try { idleThreads_.push_back(reference); return true; } catch (...) {}
     }
     luaL_unref(registry, LUA_REGISTRYINDEX, reference);
     return status == LUA_OK;
@@ -346,6 +361,7 @@ int FLuaScriptInstance::Wait(lua_State* state)
 {
     const auto found = RunningCoroutines().find(state);
     if (found == RunningCoroutines().end() || !lua_isyieldable(state)) return luaL_error(state, "Wait requires a coroutine-capable script callback");
+    if (!found->second.canWait) return luaL_error(state, "Wait is not available during EndPlay or Deinitialize");
     const lua_Number seconds = luaL_checknumber(state, 1);
     if (!std::isfinite(seconds) || seconds < 0) return luaL_error(state, "Wait expects a non-negative finite duration");
     lua_pushnumber(state, seconds); return lua_yield(state, 1);

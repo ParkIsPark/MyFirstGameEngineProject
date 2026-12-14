@@ -22,6 +22,8 @@ ENGINE_API void UnregisterLuaWorld(UWorld& world) noexcept;
 ENGINE_API void PushLuaWorldBindings(lua_State* state, std::uint64_t worldId);
 ENGINE_API AActor* FindLuaActor(FLuaActorHandle handle) noexcept;
 ENGINE_API UWorld* FindLuaWorld(std::uint64_t worldId) noexcept;
+ENGINE_API std::uint64_t LuaWorldToken(std::uint64_t worldId);
+ENGINE_API UWorld* ResolveLuaWorldToken(std::uint64_t token) noexcept;
 ENGINE_API FLuaActorHandle ReserveLuaActor(AActor& actor);
 ENGINE_API void PushLuaUIBindings(lua_State*, lua_State*, std::uint64_t, std::uint64_t, const std::filesystem::path&, const std::string&, const std::function<void(std::string_view)>&);
 ENGINE_API void RemoveLuaUIBindings(std::uint64_t) noexcept;

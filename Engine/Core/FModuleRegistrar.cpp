@@ -11,6 +11,12 @@ bool FModuleRegistrar::RegisterClassInfo(FClassInfo* info) { return ::RegisterCl
 void FModuleRegistrar::RegisterLuaBinding(FLuaBindingRegistry& registry, std::string name, FLuaBindingInstaller installer) {
     registry.Register(std::move(name), std::move(installer), owner_);
 }
+void FModuleRegistrar::RegisterLuaWorldBinding(FLuaBindingRegistry& registry, std::string name, FLuaWorldBindingInstaller installer) {
+    registry.RegisterWorldBinding(std::move(name),std::move(installer),owner_);
+}
+void FModuleRegistrar::RegisterLuaWorldBinding(std::string name, FLuaWorldBindingInstaller installer) {
+    RegisterLuaWorldBindingForModule(std::move(name),std::move(installer),owner_);
+}
 void FModuleRegistrar::UnregisterAll() {
     if (!owner_) { std::fputs("[ModuleRegistrar] Cannot unregister the engine owner.\n", stderr); return; }
     FWorldSubsystemCollection::UnregisterModule(owner_);

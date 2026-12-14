@@ -104,7 +104,7 @@ void UAudioSubsystem::Init() {
         if (!impl_->warned) { std::fprintf(stderr,"[Audio] Headless mode; playback is disabled.\n"); impl_->warned=true; }
         return;
     }
-    const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    const HRESULT com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     impl_->comInitialized=SUCCEEDED(com);
     if ((SUCCEEDED(com) || com==RPC_E_CHANGED_MODE) && SUCCEEDED(XAudio2Create(&impl_->engine,0,XAUDIO2_DEFAULT_PROCESSOR)) &&
         SUCCEEDED(impl_->engine->CreateMasteringVoice(&impl_->master))) return;
@@ -112,6 +112,7 @@ void UAudioSubsystem::Init() {
     if (!impl_->warned) { std::fprintf(stderr,"[Audio] No audio device; playback is disabled.\n"); impl_->warned=true; }
 }
 bool UAudioSubsystem::HasDevice() const noexcept { return impl_->master!=nullptr; }
+size_t UAudioSubsystem::ActiveVoiceCount() const noexcept { return impl_->voices.size(); }
 std::uint64_t UAudioSubsystem::Play(const std::filesystem::path& path,float volume,std::uint64_t world) {
     CheckVolume(volume); auto wave=LoadWave(impl_->root,path); if (!impl_->initialized) Init();
     const auto id=impl_->next++;
@@ -139,7 +140,7 @@ void UAudioSubsystem::StopWorld(std::uint64_t world) noexcept {
         else ++it;
     }
 }
-void UAudioSubsystem::Update(float) {
+void UAudioSubsystem::Tick(float) {
     for (auto it=impl_->voices.begin(); it!=impl_->voices.end();) {
         XAUDIO2_VOICE_STATE state{}; it->second->source->GetState(&state,XAUDIO2_VOICE_NOSAMPLESPLAYED);
         if (!state.BuffersQueued) it=impl_->voices.erase(it); else ++it;

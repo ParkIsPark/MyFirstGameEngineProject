@@ -3,6 +3,10 @@
 #include "../Physics/UShapeComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "../Light/ALight.h"
+#include "../Light/PointLightComponent.h"
+#include "../Light/UDirectionalLightComponent.h"
+#include "../Light/EnvironmentLightComponent.h"
+#include "../Mesh/UMesh.h"
 #include "FArchive.h"
 #include "UWorld.h"
 #include "../Render/FScene.h"
@@ -14,6 +18,19 @@
 #include <iostream>
 
 REGISTER_ACTOR("Actor", AActor)
+
+AActor* CreateBasicActor(const std::string& type)
+{
+    if (type == "Light") return new ALight(new PointLightComponent(glm::vec3(1.f),glm::vec3(1.f)));
+    if (type == "DirectionalLight") { auto* a=new ALight(new UDirectionalLightComponent()); a->SetActorRotation(glm::vec3(-50.f,-35.f,0.f)); return a; }
+    if (type == "EnvLight") return new ALight(new EnvironmentLightComponent(glm::vec3(1.f),glm::vec3(1.f)));
+    if (type != "Cube" && type != "Sphere" && type != "Plane") return nullptr;
+    const char* ref=type=="Cube"?"/Engine/BasicShapes/Cube.mesh":type=="Plane"?"/Engine/BasicShapes/Plane.mesh":"/Engine/BasicShapes/Sphere.mesh";
+    auto actor=std::make_unique<AActor>(); auto component=std::make_unique<UMeshComponent>();
+    component->mesh=UMesh::Resolve(ref); component->meshRef=ref; component->hasMaterialOverride=true;
+    component->materialOverride.baseColor=glm::vec3(.7f); component->materialOverride.roughness=.2425356f;
+    actor->SetMesh(component.get()); component.release(); return actor.release();
+}
 
 namespace
 {

@@ -15,7 +15,7 @@ public:
     UAudioSubsystem& operator=(const UAudioSubsystem&) = delete;
     void Init() override;
     void Shutdown() override;
-    void Update(float deltaSeconds);
+    void Tick(float deltaSeconds) override;
     void SetProjectRoot(const std::filesystem::path& root);
     void SetHeadless(bool value);
     std::uint64_t Play(const std::filesystem::path& path, float volume, std::uint64_t world);
@@ -23,6 +23,7 @@ public:
     void SetVolume(std::uint64_t handle, float volume);
     void StopWorld(std::uint64_t world) noexcept;
     bool HasDevice() const noexcept;
+    size_t ActiveVoiceCount() const noexcept;
 private:
     struct FImpl;
     std::unique_ptr<FImpl> impl_;

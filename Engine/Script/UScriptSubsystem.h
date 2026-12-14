@@ -12,6 +12,7 @@
 using FLuaLogSink = std::function<void(std::string_view)>;
 struct FLuaCoreState {
     FLuaLogSink log;
+    std::function<bool()> isGameThread;
     float delta = 0;
     double now = 0;
 };
@@ -40,7 +41,8 @@ public:
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
     std::weak_ptr<FLuaCoreState> CoreState() const noexcept { return coreState_; }
-    void SetWorldBinder(std::function<void(lua_State*, std::uint64_t)> binder) { worldBinder_ = std::move(binder); }
+    void SetWorldTokenResolver(std::function<std::uint64_t(std::uint64_t)> resolver) { worldTokenResolver_ = std::move(resolver); }
+    void SetGameThreadCheck(std::function<bool()> check) { coreState_->isGameThread=check; events_.SetThreadCheck(std::move(check)); }
     using FInstanceBinder = std::function<void(lua_State*, lua_State*, std::uint64_t, std::uint64_t, const std::filesystem::path&, const std::string&, const FLuaLogSink&)>;
     void SetInstanceBinder(FInstanceBinder binder, std::function<void(std::uint64_t)> cleanup) { instanceBinder_ = std::move(binder); instanceCleanup_ = std::move(cleanup); }
 
@@ -51,7 +53,7 @@ private:
     std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
 
     FLuaBindingRegistry bindings_;
-    std::function<void(lua_State*, std::uint64_t)> worldBinder_;
+    std::function<std::uint64_t(std::uint64_t)> worldTokenResolver_;
     FInstanceBinder instanceBinder_;
     std::function<void(std::uint64_t)> instanceCleanup_;
     FLuaEventBus events_;

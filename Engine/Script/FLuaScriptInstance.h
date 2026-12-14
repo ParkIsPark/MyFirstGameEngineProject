@@ -21,6 +21,7 @@ public:
     FLuaScriptInstance& operator=(const FLuaScriptInstance&) = delete;
     bool BeginPlay() noexcept;
     bool Tick(float deltaSeconds) noexcept;
+    void AdvanceTimers(float deltaSeconds) noexcept { TickCoroutines(deltaSeconds); }
     void EndPlay() noexcept;
     bool OnStart() noexcept;
     bool OnLevelLoaded() noexcept;
@@ -63,6 +64,7 @@ private:
     std::uint64_t schedulerId_ = 0;
     struct FCoroutine { int reference; float remaining; std::string phase; };
     std::vector<FCoroutine> coroutines_;
+    std::vector<int> idleThreads_;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;

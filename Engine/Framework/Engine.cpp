@@ -301,7 +301,6 @@ void Engine::Tick(float dt)
     }
     if (role_ == Role::Game || TickWorld()) widgetApp_.Tick();
     Render();
-    subsystems_.Get<UAudioSubsystem>()->Update(dt);
 }
 
 bool Engine::SwitchRequestedLevel(UWorld*& world, EWorldKind kind)

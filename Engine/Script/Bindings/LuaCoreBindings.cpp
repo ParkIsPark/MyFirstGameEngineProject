@@ -15,6 +15,7 @@ int typeNamesKey;
 std::shared_ptr<FLuaCoreState> RequireCore(const std::weak_ptr<FLuaCoreState>& weak) {
     auto state = weak.lock();
     if (!state) throw std::runtime_error("script service is unavailable");
+    if (state->isGameThread && !state->isGameThread()) throw std::runtime_error("script services require the game thread");
     return state;
 }
 template<class T> void PinTypeNames(lua_State* state, int& index) {

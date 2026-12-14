@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <utility>
+#include <thread>
 
 namespace
 {
@@ -36,6 +37,16 @@ namespace
         if (lua_isnil(state, -1)) lua_pop(state, 1);
         return 1;
     }
+    int InstanceRawSet(lua_State* state)
+    {
+        luaL_checktype(state,1,LUA_TTABLE); luaL_checkany(state,2); luaL_checkany(state,3);
+        if(lua_getmetatable(state,1)) {
+            lua_pushliteral(state,"__rawset_locked"); lua_rawget(state,-2);
+            const bool protectedTable=lua_toboolean(state,-1)!=0; lua_pop(state,2);
+            if(protectedTable) return luaL_error(state,"cannot rawset a protected table");
+        }
+        lua_settop(state,3); lua_rawset(state,1); lua_settop(state,1); return 1;
+    }
 
     int BuildSafeGlobals(lua_State* state)
     {
@@ -63,6 +74,7 @@ namespace
         lua_pop(state, 1);
         lua_pushcfunction(state, InstanceGetMetatable);
         lua_setfield(state, safe, "getmetatable");
+        lua_pushcfunction(state, InstanceRawSet); lua_setfield(state, safe, "rawset");
         // Registry growth may allocate: keep it inside this protected frame.
         const int reference = luaL_ref(state, LUA_REGISTRYINDEX);
         lua_pushinteger(state, reference);
@@ -97,6 +109,7 @@ UScriptSubsystem::UScriptSubsystem(FLuaLogSink logSink) : logSink_(std::move(log
         logSink_ = [](std::string_view message) { std::cout << "[Lua] " << message << '\n'; };
     coreState_ = std::make_shared<FLuaCoreState>();
     coreState_->log = logSink_;
+    const auto thread=std::this_thread::get_id(); coreState_->isGameThread=[thread] { return std::this_thread::get_id()==thread; };
     bindings_.Register("Engine.Log", [this](lua_State* state) {
         lua_newtable(state);
         lua_pushlightuserdata(state, this);
@@ -260,6 +273,7 @@ int UScriptSubsystem::Log(lua_State* state)
     if (lua_type(state, 1) != LUA_TSTRING)
         return luaL_error(state, "Engine.Log expects a string message");
     auto* scripts = static_cast<UScriptSubsystem*>(lua_touserdata(state, lua_upvalueindex(1)));
+    if (scripts->coreState_->isGameThread && !scripts->coreState_->isGameThread()) return luaL_error(state,"script services require the game thread");
     size_t length = 0;
     const char* message = lua_tolstring(state, 1, &length);
     // No allocating Lua call may run inside a C++ catch scope: even pushing

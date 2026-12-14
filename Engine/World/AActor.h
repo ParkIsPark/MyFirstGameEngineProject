@@ -121,3 +121,5 @@ private:
     // Owns the root and all other components.
     std::vector<std::unique_ptr<UActorComponent>> components_;
 };
+// Editor and Lua share these engine-owned basic actor constructors.
+ENGINE_API AActor* CreateBasicActor(const std::string& type);

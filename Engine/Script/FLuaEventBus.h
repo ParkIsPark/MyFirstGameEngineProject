@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <unordered_map>
 
 struct lua_State;
@@ -24,6 +25,7 @@ public:
     void RemoveOwner(std::uint64_t owner) noexcept;
     // Pushes an owner-bound Events table inside an existing protected Lua call.
     void PushTable(lua_State* state, std::uint64_t owner);
+    void SetThreadCheck(std::function<bool()> check) { threadCheck_ = std::move(check); }
 private:
     struct Owner { std::uint64_t world; std::string context; Sink sink; };
     struct Handler { std::uint64_t owner; std::string name; int reference; };
@@ -38,6 +40,7 @@ private:
     lua_State* state_ = nullptr;
     lua_State* registry_ = nullptr;
     std::thread::id thread_;
+    std::function<bool()> threadCheck_;
     std::unordered_map<std::uint64_t, Owner> owners_;
     std::unordered_map<std::uint64_t, Handler> handlers_;
 };

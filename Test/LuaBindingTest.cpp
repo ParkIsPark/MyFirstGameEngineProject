@@ -16,6 +16,7 @@
 #include "FWidgetApplication.h"
 #include "Engine.h"
 #include "FWorldSerializer.h"
+#include "FModuleRegistrar.h"
 #include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
@@ -24,6 +25,11 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <objbase.h>
 #include <vector>
 
 struct LuaFixtureActor : AActor {
@@ -34,6 +40,7 @@ struct LuaFixtureActor : AActor {
 };
 struct FInputStateTestAccess {
     static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
+    static FInputState HoldW() { FInputState input; input.keys_[GLFW_KEY_W] = true; return input; }
 };
 struct TestLevelEngine : Engine {
     void Prepare(const std::filesystem::path& root) {
@@ -87,6 +94,8 @@ int main()
         lua_setglobal(state, "HoldInput");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldAudio"); return 0; });
         lua_setglobal(state, "HoldAudio");
+        lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s,1); lua_setglobal(s,"sharedKey"); return 0; }); lua_setglobal(state,"HoldKey");
+        lua_pushcfunction(state, [](lua_State* s) { lua_getglobal(s,"sharedKey"); lua_pushboolean(s,lua_rawequal(s,1,-1)); return 1; }); lua_setglobal(state,"SameKey");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldUI"); return 0; }); lua_setglobal(state, "HoldUI");
         const auto key = sol::usertype_traits<glm::vec3>::gc_table();
         lua_pushlstring(state, key.data(), key.size()); lua_setglobal(state, "StorageKey");
@@ -302,6 +311,13 @@ int main()
       audio.Shutdown(); }
     { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.SetHeadless(true); audio.Init(); assert(!audio.HasDevice());
       const auto sound=audio.Play("Audio/silence.wav", 1.f, 1); audio.SetVolume(sound,.5f); audio.Stop(sound); audio.StopWorld(1); audio.Shutdown(); }
+    { std::ofstream wav(root / "Content/Audio/short.wav", std::ios::binary);
+      const auto u16=[&](unsigned n){wav.put(static_cast<char>(n));wav.put(static_cast<char>(n>>8));}; const auto u32=[&](unsigned n){u16(n);u16(n>>16);};
+      wav.write("RIFF",4); u32(36+320); wav.write("WAVEfmt ",8); u32(16); u16(1); u16(1); u32(8000); u32(16000); u16(2); u16(16); wav.write("data",4); u32(320); for(int i=0;i<320;++i) wav.put(0); }
+    { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.Init(); APTTYPE apartment; APTTYPEQUALIFIER qualifier;
+      assert(SUCCEEDED(CoGetApartmentType(&apartment,&qualifier)) && (apartment==APTTYPE_STA || apartment==APTTYPE_MAINSTA)); audio.Play("Audio/short.wav",1.f,1);
+      if(audio.HasDevice()) { assert(audio.ActiveVoiceCount()==1); for(int i=0;i<150 && audio.ActiveVoiceCount();++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); audio.Tick(.02f); } assert(audio.ActiveVoiceCount()==0); }
+      audio.Shutdown(); }
     { std::ofstream image(root / "Content/ui.ppm",std::ios::binary); image << "P6\n1 1\n255\n"; image.put(0); image.put(0); image.put(0); }
     { std::ofstream file(root / "Content/Scripts/UI.lua"); file << R"lua(
       return { BeginPlay=function(self)
@@ -347,6 +363,39 @@ int main()
       assert(world.TakeLuaLevel()==fs::canonical(root / "Content/Next.world")); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/SaveReload.lua"); file << "return { BeginPlay=function() assert(Save.Get('score')==42.5 and Save.Get('name')=='line\\nvalue' and Save.Get('enabled')); Engine.Log('save reload') end }"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveReload.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save reload"); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/CameraOwner.lua"); file << "return { BeginPlay=function() Camera.SetLocation(Vec3(0,0,5)) end }"; }
+    { UWorld world; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/CameraOwner.lua"); world.Spawn(actor);
+      world.SetScriptSubsystem(&scripts); world.SetInput(FInputStateTestAccess::HoldW()); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye==glm::vec3(0,0,5));
+      world.EndPlay(); component.ClearScriptPath(); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye.z<5.f); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/BasicSpawns.lua"); file << "return { Tick=function(self) if not self.done then self.done=true; local c=World.Spawn('Cube'); assert(not c:IsValid()); HoldHandles(c,nil,nil); World.Spawn('Sphere'); World.Spawn('Plane'); World.Spawn('Light'); World.Spawn('DirectionalLight'); World.Spawn('EnvLight') end end }"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/BasicSpawns.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
+      assert(world.GetScene().Actors.size()==7); for(size_t i=1;i<=3;++i) assert(world.GetScene().Actors[i]->mesh && world.GetScene().Actors[i]->mesh->mesh);
+      for(size_t i=4;i<=6;++i) assert(dynamic_cast<ALight*>(world.GetScene().Actors[i]));
+      if(luaL_dostring(state,"assert(heldActor:IsValid())")!=LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/ContactOnce.lua"); file << "return { OnHit=function(self, other) Engine.Log(self.Actor.Name..' hit') end }"; }
+    { UWorld world; auto* wall=new AActor(); wall->name="wall"; wall->SetPhysics(new UBoxComponent()); wall->physics->bSimulate=false; wall->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ContactOnce.lua"); world.Spawn(wall);
+      auto* body=new AActor(); body->name="body"; body->SetPhysics(new UBoxComponent()); body->physics->bAffectedByGravity=false; body->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ContactOnce.lua"); world.Spawn(body);
+      world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size();
+      for(int i=0;i<3;++i) { body->SetActorLocation(glm::vec3(.75f,0,0)); world.Tick(.01f); }
+      assert(logs.size()==start+2 && logs[start]=="wall hit" && logs[start+1]=="body hit"); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/TimerAfterError.lua"); file << "return { BeginPlay=function(self) Timer.After(.1,function() Engine.Log('timer survived') end) end, Tick=function(self) error('tick failed') end, EndPlay=function(self) Wait(0) end }"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/TimerAfterError.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.05f); world.Tick(.1f); world.EndPlay();
+      assert(logs.size()==start+3 && logs[start].find("tick failed")!=std::string::npos && logs[start+1]=="timer survived" && logs[start+2].find("Wait is not available during EndPlay")!=std::string::npos); }
+    { std::ofstream file(root / "Content/Scripts/ThreadReuse.lua"); file << "local prior; return { Tick=function() local now=coroutine.running(); if prior then assert(prior==now); Engine.Log('thread reused') end; prior=now end }"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ThreadReuse.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.01f); world.Tick(.01f); assert(logs.size()==start+1 && logs.back()=="thread reused"); world.EndPlay(); }
+    { int owner; FModuleRegistrar registrar(&owner);
+      registrar.RegisterLuaWorldBinding("Test.WorldExtension",[](lua_State* vm,int env,std::uint64_t token) {
+          lua_newtable(vm); lua_pushinteger(vm,static_cast<lua_Integer>(token)); lua_pushcclosure(vm,[](lua_State* s)->int { auto token=static_cast<std::uint64_t>(lua_tointeger(s,lua_upvalueindex(1))); if(!ResolveLuaWorldToken(token)) return luaL_error(s,"world has ended"); lua_pushboolean(s,1); return 1; },1); lua_setfield(vm,-2,"Live"); lua_setfield(vm,env,"WorldExtension");
+      });
+      { std::ofstream file(root / "Content/Scripts/ExtensionA.lua"); file << "return { BeginPlay=function() assert(WorldExtension.Live()); assert(not pcall(function() Key.Space=1 end)); assert(not pcall(rawset,Key,'Space',1)); HoldKey(Key); HoldInput(WorldExtension.Live) end }"; }
+      { std::ofstream file(root / "Content/Scripts/ExtensionB.lua"); file << "return { BeginPlay=function() assert(WorldExtension.Live() and SameKey(Key) and Key.Space==32); Engine.Log('world extension') end }"; }
+      { UWorld world; auto* a=new AActor(); auto* b=new AActor(); a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ExtensionA.lua"); b->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ExtensionB.lua"); world.Spawn(a); world.Spawn(b); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="world extension"); world.EndPlay();
+        if(luaL_dostring(state,"assert(not pcall(heldInput))")!=LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } }
+      { std::ofstream file(root / "Content/Scripts/ExtensionLater.lua"); file << "return { BeginPlay=function() assert(WorldExtension.Live()); Engine.Log('later extension') end }"; }
+      { std::vector<std::string> laterLogs; UScriptSubsystem later([&](std::string_view s){laterLogs.emplace_back(s);}); later.SetProjectRoot(root); later.Init(); UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ExtensionLater.lua"); world.Spawn(actor); world.SetScriptSubsystem(&later); world.BeginPlay(); assert(laterLogs.size()==1 && laterLogs[0]=="later extension"); world.EndPlay(); }
+      registrar.UnregisterAll(); state=scripts.State(); assert(state); }
+    { int result=LUA_ERRRUN; std::thread worker([&] { result=luaL_dostring(state,"assert(not pcall(function() return Time.Now end)); assert(not pcall(Engine.Log,'wrong thread'))"); }); worker.join();
+      if(result!=LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } }
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
     UnregisterClassInfoModule(&reflectionOwner);

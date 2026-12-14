@@ -48,9 +48,10 @@ void UScriptComponent::BeginPlay() noexcept
 
 void UScriptComponent::Tick(float deltaSeconds) noexcept
 {
-    if (!begun_ || !instance_ || tickFailed_ || callbackActive_) return;
+    if (!begun_ || !instance_ || callbackActive_) return;
     callbackActive_ = true;
-    const bool success = instance_->Tick(deltaSeconds);
+    bool success = true;
+    if (tickFailed_) instance_->AdvanceTimers(deltaSeconds); else success = instance_->Tick(deltaSeconds);
     callbackActive_ = false;
     if (!success) tickFailed_ = true;
     if (stopRequested_) EndPlay();

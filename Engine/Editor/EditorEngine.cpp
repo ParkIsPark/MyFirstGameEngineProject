@@ -534,35 +534,8 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
         catch (const std::exception& error) { cbStatus_ = "Could not create " + t + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return nullptr; }
         catch (...) { cbStatus_ = "Could not create " + t + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return nullptr; }
     }
-    else if (t == "Light")
-    {
-        a = new ALight(new PointLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
-    }
-    else if (t == "DirectionalLight")
-    {
-        a = new ALight(new UDirectionalLightComponent());
-        a->SetActorRotation(glm::vec3(-50.f, -35.f, 0.f));
-    }
-    else if (t == "EnvLight")
-    {
-        a = new ALight(new EnvironmentLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
-    }
+    else if ((a = CreateBasicActor(t))) {}
     else if (t == "Landscape") { a = new AActor(); a->SetMesh(new ULandscapeComponent()); }
-    else if (t == "Cube" || t == "Sphere" || t == "Plane")
-    {
-        const char* ref = t == "Cube" ? "/Engine/BasicShapes/Cube.mesh" :
-                          t == "Plane" ? "/Engine/BasicShapes/Plane.mesh" :
-                                         "/Engine/BasicShapes/Sphere.mesh";
-        UMesh* mesh = UMesh::Resolve(ref);
-        a = new AActor();
-        UMeshComponent* mc = new UMeshComponent();
-        mc->mesh = mesh;
-        mc->meshRef = ref;
-        mc->hasMaterialOverride = true;
-        mc->materialOverride.baseColor = glm::vec3(0.7f);
-        mc->materialOverride.roughness = 0.2425356f;
-        a->SetMesh(mc);
-    }
     else if (t == "PostProcessVolume") a = new APostProcessVolume();
     else if (FActorFactory::Has(t)) a = FActorFactory::Create(t);
     else  // "Empty" / "Actor"

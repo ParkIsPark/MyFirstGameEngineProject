@@ -21,7 +21,7 @@ template<int (*Function)(lua_State*)> int Protected(lua_State* state) {
 FLuaEventBus::FLuaEventBus() : id_(nextBus.fetch_add(1)), thread_(std::this_thread::get_id()) { Buses().emplace(id_, this); }
 FLuaEventBus::~FLuaEventBus() { Reset(); Buses().erase(id_); }
 void FLuaEventBus::CheckThread() const {
-    if (thread_ != std::this_thread::get_id()) throw std::runtime_error("events require the game thread");
+    if (threadCheck_ ? !threadCheck_() : thread_ != std::this_thread::get_id()) throw std::runtime_error("events require the game thread");
 }
 void FLuaEventBus::Bind(lua_State* state, lua_State* registry) {
     CheckThread(); if (state_ || !state || !registry) throw std::logic_error("invalid event VM binding");

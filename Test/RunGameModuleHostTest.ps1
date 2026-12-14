@@ -3,7 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $env:TEMP ('game-module-test-' + [guid]::NewGuid())
 New-Item -ItemType Directory $work | Out-Null
 $vc = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat'
-$includes = @((Join-Path $root 'include')) + @((Get-ChildItem (Join-Path $root 'Engine') -Directory -Recurse).FullName)
+$includes = @((Join-Path $root 'include'),(Join-Path $root 'ThirdParty/Lua/5.4.9/src')) + @((Get-ChildItem (Join-Path $root 'Engine') -Directory -Recurse).FullName)
 $flags = ($includes | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
 $fixture = Join-Path $root 'Test\GameModuleHostFixtures'
 $commands = @(
