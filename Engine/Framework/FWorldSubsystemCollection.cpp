@@ -100,16 +100,19 @@ void FWorldSubsystemCollection::Initialize(EWorldKind kind) {
     Populate();
 }
 void FWorldSubsystemCollection::Populate() {
-    for (const auto& type : TypesTable()) {
+    auto types = TypesTable();
+    std::stable_partition(types.begin(), types.end(), [](const auto& type) { return type.owner == nullptr; });
+    for (const auto& type : types) {
         if (std::find(names_.begin(), names_.end(), type.name) != names_.end()) continue;
+        if (std::any_of(rejected_.begin(), rejected_.end(), [&](const auto& rejected) { return rejected.name == type.name && rejected.owner == type.owner && rejected.create == type.create; })) continue;
         std::unique_ptr<UWorldSubsystem> instance;
-        if (!Isolate(type.name,"construct",[&]{ instance.reset(type.create()); })) continue;
-        if (!instance) { LogFailure(type.name,"construct","null instance"); continue; }
+        if (!Isolate(type.name,"construct",[&]{ instance.reset(type.create()); })) { rejected_.push_back(type); continue; }
+        if (!instance) { LogFailure(type.name,"construct","null instance"); rejected_.push_back(type); continue; }
         bool create=false;
-        if (!Isolate(type.name,"ShouldCreateSubsystem",[&]{ create=instance->ShouldCreateSubsystem(kind_); }) || !create) continue;
+        if (!Isolate(type.name,"ShouldCreateSubsystem",[&]{ create=instance->ShouldCreateSubsystem(kind_); }) || !create) { rejected_.push_back(type); continue; }
         instance->World=&world_;
         if (auto* tickable=dynamic_cast<UTickableWorldSubsystem*>(instance.get())) tickable->collectionManaged_=true;
-        if (!Isolate(type.name,"Initialize",[&]{ ApplySettings(type.name,*instance); instance->Initialize(world_); })) continue;
+        if (!Isolate(type.name,"Initialize",[&]{ ApplySettings(type.name,*instance); instance->Initialize(world_); })) { rejected_.push_back(type); continue; }
         owners_.push_back(type.owner); names_.push_back(type.name); tickEnabled_.push_back(true); instances_.push_back(std::move(instance));
     }
 }
@@ -120,6 +123,7 @@ void FWorldSubsystemCollection::Tick(float dt) {
     }
 }
 void FWorldSubsystemCollection::RemoveOwner(FModuleHandle owner) noexcept {
+    rejected_.erase(std::remove_if(rejected_.begin(), rejected_.end(), [owner](const auto& type) { return type.owner == owner; }), rejected_.end());
     for(size_t i=instances_.size(); i-->0;) if(owners_[i]==owner) {
         Isolate(names_[i],"Deinitialize",[&]{ instances_[i]->Deinitialize(); });
         instances_.erase(instances_.begin()+i); names_.erase(names_.begin()+i); owners_.erase(owners_.begin()+i); tickEnabled_.erase(tickEnabled_.begin()+i);
@@ -132,6 +136,7 @@ void FWorldSubsystemCollection::Clear() noexcept {
         instances_.pop_back(); names_.pop_back(); owners_.pop_back(); tickEnabled_.pop_back();
     }
     initialized_ = false;
+    rejected_.clear();
 }
 UWorldSubsystem* FWorldSubsystemCollection::Find(const std::type_info& type) const {
     for(const auto& instance : instances_) if(typeid(*instance)==type) return instance.get(); return nullptr;

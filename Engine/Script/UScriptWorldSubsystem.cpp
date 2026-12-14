@@ -29,9 +29,8 @@ std::string Lower(std::string s) {
 }
 UScriptWorldSubsystem::~UScriptWorldSubsystem() { Deinitialize(); }
 void RegisterScriptWorldSubsystem() {
-    static int engineOwner;
     static const bool registered=[] {
-        FWorldSubsystemCollection::Register("ScriptWorldSubsystem", &engineOwner, []() -> UWorldSubsystem* { return new UScriptWorldSubsystem(); });
+        FWorldSubsystemCollection::Register("ScriptWorldSubsystem", nullptr, []() -> UWorldSubsystem* { return new UScriptWorldSubsystem(); });
         return true;
     }();
     (void)registered;

@@ -1,5 +1,6 @@
 ﻿#include "../Engine/Framework/FWorldSubsystemCollection.h"
 #include "../Engine/World/UWorld.h"
+#include "../Engine/World/AActor.h"
 #include "../Engine/Core/FModuleRegistrar.h"
 #include <cassert>
 #include <stdexcept>
@@ -32,6 +33,12 @@ struct EditorOnly : UWorldSubsystem {
 struct PieOnly : UWorldSubsystem {
     bool ShouldCreateSubsystem(EWorldKind kind) const override { return kind==EWorldKind::PIE; }
 };
+struct CachedSubsystemActor : AActor {
+    First* cached = nullptr;
+    void BeginPlay() override { cached = GetWorld()->GetSubsystem<First>(); assert(cached); }
+    void EndPlay() override { assert(cached && GetWorld()->GetSubsystem<First>() == cached); events.push_back("actor end"); }
+};
+struct BuiltinStable : UWorldSubsystem { void Initialize(UWorld&) override { events.push_back("builtin init"); } };
 int main() {
     int owner;
     FModuleRegistrar registrar(&owner);
@@ -51,6 +58,7 @@ int main() {
         world.InitializeSubsystems(EWorldKind::PIE);
         assert(world.GetSubsystem<First>() && world.GetSubsystem<Second>());
         assert(!world.GetSubsystem<BadInit>() && !world.GetSubsystem<EditorOnly>());
+        FWorldSubsystemCollection::RefreshAll();
         world.BeginPlay();
         assert((events==std::vector<std::string>{"first init","second init","bad init","first begin"}));
         FTickableGameObject::TickObjects(&world, LEVELTICK_All, false, .1f);
@@ -71,11 +79,12 @@ int main() {
     registrar.RegisterWorldSubsystem<PieOnly>("PieOnly");
     {
         UWorld world;
+        world.Spawn(new CachedSubsystemActor());
         world.BeginPlay();
         assert(world.GetSubsystem<First>());
         assert(!world.GetSubsystem<PieOnly>());
         world.EndPlay();
-        assert((events==std::vector<std::string>{"first init","first begin","first end"}));
+        assert((events==std::vector<std::string>{"first init","first begin","actor end","first end"}));
     }
     {
         UWorld world;
@@ -86,6 +95,20 @@ int main() {
         world.BeginPlay();
         assert(world.GetSubsystem<PieOnly>());
         world.EndPlay();
+    }
+    registrar.UnregisterAll();
+    registrar.RegisterWorldSubsystem<First>("First");
+    FWorldSubsystemCollection::Register("BuiltinStable", nullptr, []() -> UWorldSubsystem* { return new BuiltinStable; });
+    events.clear();
+    {
+        UWorld world; world.InitializeSubsystems(EWorldKind::Game);
+        assert((events==std::vector<std::string>{"builtin init", "first init"}));
+        registrar.UnregisterAll();
+        registrar.RegisterWorldSubsystem<First>("First");
+        FWorldSubsystemCollection::RefreshAll();
+        events.clear();
+        UWorld next; next.InitializeSubsystems(EWorldKind::Game);
+        assert((events==std::vector<std::string>{"builtin init", "first init"}));
     }
     registrar.UnregisterAll();
     return 0;

@@ -52,7 +52,6 @@ Generated projects use **Editor | Win32** and **Game | Win32**. Editor produces 
 
 Put game actors and components under the generated project's `Source/` directory. `Source/GameModule.cpp` implements `IGameModule` with `IMPLEMENT_GAME_MODULE` and registers the game types in `Startup` through `FModuleRegistrar`. The sample registers `ARotatingCube` and its class information. In a game DLL, use the registrar for actors, components, reflected classes, console sinks and Lua bindings; do not use the engine's static `REGISTER_*` macros.
 
-World subsystems can be registered with `registrar.RegisterWorldSubsystem<T>("TypeName")` and their reflected class information. The sample `UScoreSubsystem` ticks during Play and exposes `PointsPerSecond` in Project Settings → Subsystems. Settings are stored in `Config/GameSettings.ini` and shipped with the game. Subsystems default to PIE and Game worlds; override `ShouldCreateSubsystem` to opt into Editor worlds. Access an instance through `UWorld::GetSubsystem<T>()`.
 
 The sample exposes fields to Details and world saves with reflection:
 
@@ -77,7 +76,7 @@ Attach Lua through Details / Add Component / Script Component, then assign a `.l
 
 ## Game UI
 
-Run a standalone game with `--game <world> --demo-hud` to show the demo HUD. In the editor, enable **Window ? Demo HUD (PIE)** and start PIE. The demo includes an anchored health bar, button, slider, radial gauge and text input. Clicking the button changes health; dragging the slider changes the gauge.
+Run a standalone game with `--game <world> --demo-hud` to show the demo HUD. In the editor, enable **Window → Demo HUD (PIE)** and start PIE. The demo includes an anchored health bar, button, slider, radial gauge and text input. Clicking the button changes health; dragging the slider changes the gauge.
 
 Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`. The template rotating cube does not create a HUD. Do not keep widget shared pointers in static storage across a game-DLL reload. UI headers are available through the engine include path as `../UI/<header>`. The text box supports UTF-8 insertion, cursor movement and deletion; key repeat is not yet supported. The widget editor, asset serialization and Lua bindings remain future work.
 
@@ -103,8 +102,8 @@ Project-authored engine/integration work lives in the framework, world/component
 
 ## World subsystems (C++)
 
-Register a reflected world subsystem with `FModuleRegistrar::RegisterWorldSubsystem<T>`. The default world kinds are PIE and Game; override `ShouldCreateSubsystem` for editor worlds. Settings are edited under Project Settings ? Subsystems and saved in `Config/GameSettings.ini`.
+Register a reflected world subsystem with `FModuleRegistrar::RegisterWorldSubsystem<T>`. The default world kinds are PIE and Game; override `ShouldCreateSubsystem` for editor worlds. Settings are edited under Project Settings → Subsystems and saved in `Config/GameSettings.ini`.
 
 ## Script subsystems
 
-Add Lua files beneath `Content/Scripts` in Project Settings ? Script Subsystems. Entries execute in order in PIE and packaged games; the list is locked while playing. Each file returns its own table with optional `Initialize(self)`, `Tick(self, dt)`, and `Deinitialize(self)` callbacks. Each script has an isolated environment. An initialization failure disables that script, a tick failure suppresses later ticks, and initialized scripts are deinitialized once. See the generated project's `Content/Scripts/ScoreLog.lua`.
+Add Lua files beneath `Content/Scripts` in Project Settings → Script Subsystems. Entries execute in order in PIE and packaged games; the list is locked while playing. Each file returns its own table with optional `Initialize(self)`, `Tick(self, dt)`, and `Deinitialize(self)` callbacks. Each script has an isolated environment. An initialization failure disables that script, a tick failure suppresses later ticks, and initialized scripts are deinitialized once. See the generated project's `Content/Scripts/ScoreLog.lua`.

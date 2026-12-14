@@ -7,7 +7,10 @@
 #include "../Engine/World/AActor.h"
 #include "../Engine/World/UWorld.h"
 #include "../Engine/Core/UScene.h"
+#include "../Engine/Editor/EditorEngine.h"
 #include <memory>
+#include <chrono>
+#include <filesystem>
 #include <stdexcept>
 struct Base : AActor { float Speed=1.f; static FClassInfo* StaticClassInfo(); };
 struct Derived : Base { int Count=2; static FClassInfo* StaticClassInfo(); };
@@ -41,6 +44,9 @@ struct BadNameActor : AActor { int Type=0; static FClassInfo* StaticClassInfo();
 REFLECT_BEGIN(BadNameActor, AActor, "BadName") PROP(Type, PF_Saved) REFLECT_END()
 struct BadIdentityActor : AActor { int Subobject=0; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(BadIdentityActor, AActor, "BadIdentity") PROP(Subobject, PF_Saved) REFLECT_END()
+struct GameAttachment : UActorComponent { int Strength=7; std::string_view TypeName() const override { return "GameAttachment"; } static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(GameAttachment, UActorComponent, "GameAttachment") PROP(Strength, PF_Editable | PF_Saved) REFLECT_END()
+struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { return editor.AttachGameComponent(actor, type); } };
 int main() {
  assert(Base::StaticClassInfo()->sourceFile && std::string(Base::StaticClassInfo()->sourceFile).find("ReflectionTest.cpp") != std::string::npos);
  int owner;
@@ -63,6 +69,17 @@ int main() {
  Derived d; *reinterpret_cast<float*>(reinterpret_cast<char*>(&d)+props[0]->offset)=3.5f;
  assert(d.Speed==3.5f); assert(std::string(props[1]->name)=="Count");
  assert(RegisterClassInfo(GameTest::StaticClassInfo(), &owner));
+ assert(reg.RegisterClassInfo(GameAttachment::StaticClassInfo()));
+ reg.RegisterComponent<GameAttachment>("GameAttachment");
+ { EditorEngine editor; UWorld attachmentWorld; auto* actor = new AActor(); attachmentWorld.Spawn(actor);
+   assert(FEditorDeletionTestAccess::AddGame(editor, *actor, "GameAttachment"));
+   auto* component = actor->FindComponent<GameAttachment>(); assert(component); component->Strength = 31;
+   const auto path = std::filesystem::temp_directory_path() / ("game-attachment-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".world");
+   assert(FWorldSerializer::SaveToFile(attachmentWorld, path.string().c_str()));
+   std::unique_ptr<UWorld> copy(FWorldSerializer::LoadFromFile(path.string().c_str()));
+   assert(copy);
+   auto* restored = copy->GetScene().Actors.at(0)->FindComponent<GameAttachment>(); assert(restored && restored->Strength == 31);
+   assert(std::filesystem::remove(path)); }
  assert(RegisterClassInfo(MissingOverride::StaticClassInfo(), &owner));
  { UWorld warnings; auto* a=new MissingOverride; auto* b=new Misidentified; warnings.Spawn(a); warnings.Spawn(b);
    auto out=FWorldSerializer::Save(warnings); assert(b->sentinel==12345 && out.find("Missing = ")==std::string::npos); }

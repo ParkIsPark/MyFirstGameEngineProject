@@ -160,15 +160,19 @@ const char* AssetGlyph(const std::string& type) {
 }
 void EditorEngine::DrawMenuBar()
 {
-    FPlayTarget codeTarget;
-    try { codeTarget = ResolvePlayTarget(FProcess::ExecutablePathWide()); }
-    catch (const std::exception& error) { cbStatus_ = std::string("Could not locate project: ") + error.what(); }
-    catch (...) { cbStatus_ = "Could not locate project."; }
-    const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 7));
     if (!ImGui::BeginMainMenuBar()) { ImGui::PopStyleVar(); return; }
     if (ImGui::BeginMenu("File"))
     {
+        if (!fileMenuOpen_) {
+            menuPlayTarget_ = {};
+            try { menuPlayTarget_ = ResolvePlayTarget(FProcess::ExecutablePathWide()); }
+            catch (const std::exception& error) { cbStatus_ = std::string("Could not locate project: ") + error.what(); }
+            catch (...) { cbStatus_ = "Could not locate project."; }
+        }
+        fileMenuOpen_ = true;
+        const auto& codeTarget = menuPlayTarget_;
+        const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
         if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) NewWorld();
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
         if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
@@ -203,6 +207,7 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Quit")) glfwSetWindowShouldClose(window_, GLFW_TRUE);
         ImGui::EndMenu();
     }
+    else fileMenuOpen_ = false;
     if (ImGui::BeginMenu("Edit"))
     {
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !undoStack_.empty())) Undo();
@@ -1304,22 +1309,25 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
         const auto gameComponents = FComponentFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
         if (gameComponents.empty()) ImGui::TextDisabled("(no game classes)");
         ImGui::PushID("Game");
-        for (const auto& entry : gameComponents) if (ImGui::MenuItem(entry.displayName.c_str())) {
-            std::unique_ptr<UActorComponent> component;
-            try { component.reset(FComponentFactory::Create(entry.typeName)); }
-            catch (const std::exception& error) { cbStatus_ = "Could not create " + entry.typeName + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); continue; }
-            catch (...) { cbStatus_ = "Could not create " + entry.typeName + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); continue; }
-            if (component) {
-                PushUndo();
-                auto* scene = dynamic_cast<USceneComponent*>(component.get());
-                actor.AdoptComponent(component.get());
-                component.release();
-                if (scene) scene->AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent);
-            }
-        }
+        for (const auto& entry : gameComponents) if (ImGui::MenuItem(entry.displayName.c_str())) AttachGameComponent(actor, entry.typeName);
         ImGui::PopID();
         ImGui::EndPopup();
     }
+}
+
+bool EditorEngine::AttachGameComponent(AActor& actor, const std::string& typeName)
+{
+    std::unique_ptr<UActorComponent> component;
+    try { component.reset(FComponentFactory::Create(typeName)); }
+    catch (const std::exception& error) { cbStatus_ = "Could not create " + typeName + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
+    catch (...) { cbStatus_ = "Could not create " + typeName + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
+    if (!component) return false;
+    PushUndo();
+    auto* scene = dynamic_cast<USceneComponent*>(component.get());
+    actor.AdoptComponent(component.get());
+    component.release();
+    if (scene) scene->AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent);
+    return true;
 }
 
 void EditorEngine::DrawBuildLog()

@@ -355,10 +355,10 @@ void UWorld::EndPlay() noexcept
     if (!playing_ || dispatching_) return;
     if (ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
-    subsystemCollection_.Clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);
     for (AActor* a : scene_.Actors) EndActor(a);
     timerManager_.ClearAllTimers();
+    subsystemCollection_.Clear();
 }

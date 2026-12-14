@@ -15,7 +15,7 @@ static int ResizeString(ImGuiInputTextCallbackData* data) {
     }
     return 0;
 }
-bool DrawReflectedDetails(void* object, const std::string& type, EClassKind kind, const std::function<bool(const char*)>& filter, const std::function<void()>& beginEdit) {
+bool DrawReflectedDetails(void* object, const std::string& type, EClassKind kind, const std::function<bool(const char*)>& filter, const std::function<void()>& beginEdit, const std::function<void()>& endEdit) {
     bool anyChanged = false;
     const auto& actual = kind == EClassKind::Actor ? typeid(*static_cast<AActor*>(object)) : kind == EClassKind::Component ? typeid(*static_cast<UActorComponent*>(object)) : typeid(*static_cast<UWorldSubsystem*>(object));
     DiagnoseReflectionType(type,kind,actual);
@@ -25,7 +25,7 @@ bool DrawReflectedDetails(void* object, const std::string& type, EClassKind kind
         if (!(p->flags & PF_Editable) || (p->flags & PF_CustomUI) || !filter(p->name)) continue;
         if (!self) { ReportReflectionCastFailure(*resolved.declaring,actual); continue; }
         void* value=static_cast<char*>(self)+p->offset;
-        auto edit=[&](auto v, auto widget) { bool changed=widget(v); if(ImGui::IsItemActivated()) beginEdit(); if(changed) { WriteProp(*p,self,&v); anyChanged=true; } };
+        auto edit=[&](auto v, auto widget) { bool changed=widget(v); if(ImGui::IsItemActivated()) beginEdit(); if(changed) { WriteProp(*p,self,&v); anyChanged=true; } if (endEdit && ImGui::IsItemDeactivatedAfterEdit()) endEdit(); };
         switch(p->type) {
         case EPropType::Float: edit(*static_cast<float*>(value), [&](float& v){return ImGui::DragFloat(p->name,&v,.05f);}); break;
         case EPropType::Int: edit(*static_cast<int*>(value), [&](int& v){return ImGui::DragInt(p->name,&v);}); break;
@@ -36,7 +36,8 @@ bool DrawReflectedDetails(void* object, const std::string& type, EClassKind kind
             std::string next=*static_cast<std::string*>(value);
             bool changed=ImGui::InputText(p->name,next.data(),next.capacity()+1,ImGuiInputTextFlags_CallbackResize,ResizeString,&next);
             if(ImGui::IsItemActivated()) beginEdit();
-            if(changed) { next.resize(std::strlen(next.c_str())); WriteProp(*p,self,&next); anyChanged=true; } break;
+            if(changed) { next.resize(std::strlen(next.c_str())); WriteProp(*p,self,&next); anyChanged=true; }
+            if (endEdit && ImGui::IsItemDeactivatedAfterEdit()) endEdit(); break;
         }}
     }
     return anyChanged;

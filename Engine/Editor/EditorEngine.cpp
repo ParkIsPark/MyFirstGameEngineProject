@@ -111,6 +111,14 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
         return EReloadResult::LoadFailed;
     }
+    for (auto& entry : editor.subsystemSettings_) if (entry.dirty && entry.object) {
+        if (!FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) {
+            entry.error = "Could not save subsystem settings. Check file and folder permissions.";
+            DiscardPrepared();
+            return EReloadResult::BuildFailed;
+        }
+        entry.dirty = false;
+    }
     attemptedStamp_ = preparedStamp_; attemptedSize_ = preparedSize_;
     if (editor.landscapeDrag_) editor.EndLandscapeDrag(false);
     editor.FinalizeShapePreview();
@@ -135,6 +143,8 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     delete editor.editorWorld_; editor.editorWorld_ = nullptr;
     FlushRenderingCommands();
     const auto dll = builtDll_;
+    editor.subsystemSettings_.clear();
+    editor.subsystemSettingsLoaded_ = false;
     Unload();
     bool loaded = ActivatePrepared();
     UWorld* restored = nullptr;
@@ -293,6 +303,7 @@ namespace {
 
 EditorEngine::~EditorEngine()
 {
+    subsystemSettings_.clear();
     reloadDeferred_ = false; reloadTestPending_ = false;
     if (landscapeDrag_) EndLandscapeDrag(false);
     if (cbWatch_) FindCloseChangeNotification(static_cast<HANDLE>(cbWatch_));
@@ -795,6 +806,8 @@ void EditorEngine::BeginPIE()
 
 void EditorEngine::OnShutdown()
 {
+    subsystemSettings_.clear();
+    subsystemSettingsLoaded_ = false;
     reloadDeferred_ = false; reloadTestPending_ = false;
     OnStop();
     if (gQualityEditor == this) gQualityEditor = nullptr;
@@ -1883,6 +1896,7 @@ void EditorEngine::DrawProjectSettings()
             projectFeatures = FRenderQualityCVars::Read("Game").features;
             std::snprintf(buf, sizeof(buf), "%s", def.c_str());
         }
+        bool subsystemTabOpen = false;
         if (ImGui::BeginTabBar("ProjectSettingsTabs")) {
         if (ImGui::BeginTabItem("General")) {
         ImGui::TextDisabled("DefaultWorld: loaded on editor startup (and by a packaged game).");
@@ -1936,24 +1950,37 @@ void EditorEngine::DrawProjectSettings()
         ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Subsystems")) {
+            subsystemTabOpen = true;
             if (playing_) ImGui::TextDisabled("Subsystem settings are locked during Play.");
             ImGui::BeginDisabled(playing_);
-            for (const auto& type : FWorldSubsystemCollection::Types()) {
-                if (!FindClassInfo(type.name, EClassKind::WorldSubsystem)) continue;
-                ImGui::PushID(type.name.c_str());
-                if (ImGui::CollapsingHeader(type.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (!subsystemSettingsLoaded_) {
+                subsystemSettingsLoaded_ = true;
+                for (const auto& type : FWorldSubsystemCollection::Types()) {
+                    if (!FindClassInfo(type.name, EClassKind::WorldSubsystem)) continue;
+                    FSubsystemSettingsEntry entry; entry.name = type.name;
                     try {
-                        std::unique_ptr<UWorldSubsystem> settings(type.create());
-                        if (settings) {
-                            FWorldSubsystemCollection::ApplySettings(type.name, *settings);
-                            if (DrawReflectedDetails(settings.get(), type.name, EClassKind::WorldSubsystem,
-                                    [](const char*) { return true; }, [] {})) {
-                                if (!FWorldSubsystemCollection::SaveSettings(type.name, *settings))
-                                    std::fprintf(stderr, "[Editor] Could not save subsystem settings for %s\n", type.name.c_str());
-                            }
+                        entry.object.reset(type.create());
+                        if (entry.object) FWorldSubsystemCollection::ApplySettings(type.name, *entry.object);
+                        else entry.error = "Could not create subsystem settings.";
+                    } catch (const std::exception& error) { entry.error = std::string("Could not load settings: ") + error.what(); entry.object.reset(); }
+                    catch (...) { entry.error = "Could not load subsystem settings."; entry.object.reset(); }
+                    subsystemSettings_.push_back(std::move(entry));
+                }
+            }
+            for (auto& entry : subsystemSettings_) {
+                ImGui::PushID(entry.name.c_str());
+                if (ImGui::CollapsingHeader(entry.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (entry.object) {
+                        bool editEnded = false;
+                        const bool changed = DrawReflectedDetails(entry.object.get(), entry.name, EClassKind::WorldSubsystem,
+                            [](const char*) { return true; }, [] {}, [&] { editEnded = true; });
+                        entry.dirty = entry.dirty || changed;
+                        if (entry.dirty && editEnded) {
+                            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; entry.error.clear(); }
+                            else entry.error = "Could not save subsystem settings. Check file and folder permissions.";
                         }
-                    } catch (const std::exception& error) { ImGui::TextWrapped("Could not load settings: %s", error.what()); }
-                    catch (...) { ImGui::TextWrapped("Could not load subsystem settings."); }
+                    }
+                    if (!entry.error.empty()) ImGui::TextWrapped("%s", entry.error.c_str());
                 }
                 ImGui::PopID();
             }
@@ -2024,8 +2051,22 @@ void EditorEngine::DrawProjectSettings()
         }
         ImGui::EndTabBar();
         }
+        if (subsystemTabWasOpen_ && !subsystemTabOpen) {
+            for (auto& entry : subsystemSettings_) if (entry.dirty && entry.object) {
+                if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; entry.error.clear(); }
+                else entry.error = "Could not save subsystem settings. Check file and folder permissions.";
+            }
+        }
+        subsystemTabWasOpen_ = subsystemTabOpen;
     }
     ImGui::End();
+    if (!showProjectSettings_) {
+        for (auto& entry : subsystemSettings_) if (entry.dirty && entry.object) {
+            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) entry.dirty = false;
+            else { entry.error = "Could not save subsystem settings. Check file and folder permissions."; showProjectSettings_ = true; }
+        }
+        if (!showProjectSettings_) { subsystemSettings_.clear(); subsystemSettingsLoaded_ = false; subsystemTabWasOpen_ = false; }
+    }
 }
 
 // Material editor window: edits the SHARED material asset (UMaterial::Resolve),

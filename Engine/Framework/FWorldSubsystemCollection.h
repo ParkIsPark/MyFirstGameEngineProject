@@ -37,6 +37,7 @@ private:
     std::vector<FModuleHandle> owners_;
     std::vector<std::string> names_;
     std::vector<bool> tickEnabled_;
+    std::vector<FWorldSubsystemType> rejected_;
     bool initialized_ = false;
     EWorldKind kind_ = EWorldKind::Game;
 };

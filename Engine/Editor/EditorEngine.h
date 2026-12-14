@@ -127,6 +127,7 @@ private:
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
     void DrawAddComponentDetails(AActor& actor);
+    bool AttachGameComponent(AActor& actor, const std::string& typeName);
     void SnapshotDetailsEditStart();
     void DrawViewport();
     void RenderViewport(FSceneRenderer& renderer);
@@ -191,6 +192,12 @@ private:
     bool showMatEditor_ = false;          // material editor window open
     std::string matEditPath_;             // Content path of the material being edited
     bool showProjectSettings_ = false;    // Project Settings window open
+    struct FSubsystemSettingsEntry { std::string name, error; std::unique_ptr<UWorldSubsystem> object; bool dirty = false; };
+    std::vector<FSubsystemSettingsEntry> subsystemSettings_;
+    bool subsystemSettingsLoaded_ = false;
+    bool subsystemTabWasOpen_ = false;
+    FPlayTarget menuPlayTarget_;
+    bool fileMenuOpen_ = false;
     bool autoScriptSettings_ = false;
     // Render settings (ini-persisted): independent Editor + Game profiles. The
     // editor viewport uses editorRS_, the played game (PIE + standalone) uses
