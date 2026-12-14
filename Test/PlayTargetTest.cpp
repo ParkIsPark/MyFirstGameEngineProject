@@ -13,11 +13,14 @@ int main() {
     assert(target.buildFirst && target.project == "Foo" && fs::path(target.gameExe) == root / "bin/Foo-Game.exe");
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Test.exe").buildFirst);
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe").buildFirst);
+    std::ofstream(root / "Project.ini") << "[Project]\nName = Foo\n";
+    auto renamed = EditorEngine::ResolvePlayTarget(root / "bin/RenamedLauncher.exe");
+    assert(renamed.buildFirst && renamed.project == "Foo" && fs::path(renamed.gameExe) == root / "bin/Foo-Game.exe");
     if (const char* scratch = std::getenv("PLAY_TARGET_SCRATCH")) {
         fs::path project(scratch);
         auto real = EditorEngine::ResolvePlayTarget(project / "bin" / (project.filename().string() + "-Editor.exe"));
         assert(real.buildFirst && fs::is_regular_file(real.gameExe));
     }
-    fs::remove(root / "Foo.sln"); fs::remove(root / "bin"); fs::remove(root);
+    fs::remove(root / "Project.ini"); fs::remove(root / "Foo.sln"); fs::remove(root / "bin"); fs::remove(root);
     std::cout << "PlayTargetTest passed\n";
 }

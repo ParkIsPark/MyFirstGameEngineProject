@@ -5,3 +5,5 @@ The Editor game DLL is linked with `/PDBALTPATH:%_PDB%`. The PE debug record con
 Play builds the game project directly with `BuildProjectReferences=false` and a project-specific `SolutionDir`, so it does not rebuild the running Engine DLL. Building an engine import library elsewhere causes the editor to request a restart.
 
 Engine intermediates live under each consuming solution?s `Win32/Engine/<configuration>/` directory, so separate generated projects do not share compiler state. Linked projects import the live engine property sheet. BuildManager asks `vswhere` for MSBuild first, then falls back to standard VS 2022 locations, PATH, or the configured override.
+
+The generator writes the game module name to `Project.ini`; the editor reads it on startup, independently of the directory and launcher executable names.

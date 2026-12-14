@@ -154,6 +154,7 @@ if (Test-Path $settingSrc) {
 
 # <name>.proj manifest
 WriteText (Join-Path $dest "$Name.proj") "ProjectName = $Name`nEngineVersion = 1.0`n"
+WriteText (Join-Path $dest 'Project.ini') "[Project]`nName = $Name`n"
 
 # Package.bat / .ps1
 Copy-Item (Join-Path $TemplateDir 'Package.bat') (Join-Path $dest 'Package.bat')

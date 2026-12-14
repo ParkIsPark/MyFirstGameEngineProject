@@ -534,12 +534,14 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
 {
     namespace fs = std::filesystem;
     const fs::path root = fs::absolute(projectDir);
-    const std::string stem = argc > 0 && argv && argv[0] ? fs::path(argv[0]).stem().string() : std::string();
-    constexpr const char* suffix = "-Editor";
-    if (stem.size() <= 7 || stem.compare(stem.size()-7, 7, suffix) != 0) {
-        std::cerr << "[GameModule] Invalid editor launcher name\n"; return 1;
+    FIniFile projectConfig;
+    if (!projectConfig.LoadFromFile((root / "Project.ini").string().c_str())) {
+        std::cerr << "[GameModule] Cannot read Project.ini\n"; return 1;
     }
-    const std::string name = stem.substr(0, stem.size()-7);
+    const std::string name = projectConfig.GetString("Project", "Name", "");
+    if (name.empty() || name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
+        std::cerr << "[GameModule] Invalid project name in Project.ini\n"; return 1;
+    }
     std::error_code ec;
     fs::current_path(root, ec);
     if (ec) { std::cerr << "[GameModule] Cannot enter project directory\n"; return 1; }

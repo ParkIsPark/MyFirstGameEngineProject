@@ -206,6 +206,8 @@ Script = Content/Scripts/Referenced.lua
         'generated projects contain the byte-identical template ExampleActor script'
     [xml]$generatedProject = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.vcxproj') -Raw
     $generatedSolution = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.sln') -Raw
+    Assert-True ((Get-Content -LiteralPath (Join-Path $generated 'Project.ini') -Raw) -match '(?m)^Name\s*=\s*GeneratedLua\s*$') `
+        'generated project records its module name independently of folder and launcher names'
     Assert-True ((Test-Path -LiteralPath (Join-Path $generated 'GeneratedLuaLauncher.vcxproj')) -and
                  (Test-Path -LiteralPath (Join-Path $generated 'Launcher/main.cpp')) -and
                  (Test-Path -LiteralPath (Join-Path $generated 'Source/GameModule.cpp')) -and

@@ -783,11 +783,19 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
 {
     namespace fs = std::filesystem;
     FPlayTarget result;
-    const std::string stem = editorExe.stem().string();
-    constexpr const char* suffix = "-Editor";
-    if (stem.size() <= 7 || stem.compare(stem.size() - 7, 7, suffix) != 0) return result;
-    const std::string project = stem.substr(0, stem.size() - 7);
-    const fs::path solution = editorExe.parent_path().parent_path() / (project + ".sln");
+    const fs::path root = editorExe.parent_path().parent_path();
+    FIniFile projectConfig;
+    std::string project;
+    if (projectConfig.LoadFromFile((root / "Project.ini").string().c_str())) {
+        project = projectConfig.GetString("Project", "Name", "");
+        if (project.empty() || project.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) return result;
+    } else {
+        const std::string stem = editorExe.stem().string();
+        constexpr const char* suffix = "-Editor";
+        if (stem.size() <= 7 || stem.compare(stem.size() - 7, 7, suffix) != 0) return result;
+        project = stem.substr(0, stem.size() - 7);
+    }
+    const fs::path solution = root / (project + ".sln");
     std::error_code ec;
     if (!fs::is_regular_file(solution, ec)) return result;
     result.buildFirst = true;
