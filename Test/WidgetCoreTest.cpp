@@ -67,7 +67,7 @@ static void TestRound2() {
     auto out=app.RouteInput(in); assert(app.FocusedWidget()==edit.get() && edit->text=="q" && !ShouldQuitGame(out.world) && out.chars.empty());
     in={}; in.keyUps={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; app.RouteInput(in);
     in={}; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; in.chars={'q'}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true);
-    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && !out.world.Key(GLFW_KEY_Q) && !ShouldQuitGame(out.world) && out.chars.size()==1 && edit->text=="q");
+    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && !out.world.Key(GLFW_KEY_Q) && !ShouldQuitGame(out.world) && out.chars.empty() && out.world.Characters().empty() && edit->text=="q");
     in.keyDowns.clear(); in.chars.clear(); out=app.RouteInput(in); assert(!out.world.Key(GLFW_KEY_Q) && !ShouldQuitGame(out.world));
     in={}; in.keyUps={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; app.RouteInput(in);
     app.SetFocus(edit.get()); in={}; in.keyDowns={{GLFW_KEY_TAB,0},{GLFW_KEY_ESCAPE,0}}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_ESCAPE,true);

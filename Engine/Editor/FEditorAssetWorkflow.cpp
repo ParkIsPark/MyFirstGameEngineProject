@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cwctype>
 #include <system_error>
 #include <cstdio>
 #include <mutex>
@@ -26,14 +27,16 @@ namespace fs = std::filesystem;
 
 namespace {
 FEditorShellLauncher gShellLauncher;
-struct FVisualStudioDiscovery { std::mutex mutex; fs::path executable; bool complete = false; };
+FEditorShellVerbLauncher gShellVerbLauncher;
+struct FVisualStudioDiscovery { std::mutex mutex; fs::path executable; bool complete = false; bool testOverride = false; };
 FVisualStudioDiscovery& VisualStudioDiscovery() { static auto* state = new FVisualStudioDiscovery; return *state; }
-bool LaunchEditorFile(const fs::path& target, const std::wstring& args) {
+bool LaunchEditorFile(const fs::path& target, const std::wstring& args, const wchar_t* verb = L"open") {
+    if (gShellVerbLauncher) return gShellVerbLauncher(target, args, verb);
     if (gShellLauncher) return gShellLauncher(target, args);
 #ifdef _WIN32
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch); launch.fMask = SEE_MASK_FLAG_NO_UI;
-    launch.lpVerb = L"open"; launch.lpFile = target.c_str();
+    launch.lpVerb = verb; launch.lpFile = target.c_str();
     launch.lpParameters = args.empty() ? nullptr : args.c_str(); launch.nShow = SW_SHOWNORMAL;
     return ShellExecuteExW(&launch) != FALSE;
 #else
@@ -42,8 +45,14 @@ bool LaunchEditorFile(const fs::path& target, const std::wstring& args) {
 }
 }
 void SetEditorShellLauncherForTest(FEditorShellLauncher launcher) { gShellLauncher = std::move(launcher); }
+void SetEditorShellVerbLauncherForTest(FEditorShellVerbLauncher launcher) { gShellVerbLauncher = std::move(launcher); }
+void SetVisualStudioDiscoveryForTest(const fs::path& executable, bool enabled) {
+    auto& state=VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex);
+    state.executable=executable; state.complete=enabled; state.testOverride=enabled;
+}
 bool StartVisualStudioDiscovery() {
 #ifdef _WIN32
+    { auto& state=VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); if (state.testOverride) return true; }
     static std::once_flag started;
     std::call_once(started, [] {
         try { std::thread([] {
@@ -55,14 +64,27 @@ bool StartVisualStudioDiscovery() {
             const fs::path vswhere = fs::path(base) / L"Microsoft Visual Studio/Installer/vswhere.exe";
             std::error_code ec;
             if (!fs::is_regular_file(vswhere, ec)) return;
-            const std::wstring command = L"\"\"" + vswhere.wstring() + L"\" -latest -products * -find Common7\\IDE\\devenv.exe\"";
-            FILE* pipe = _wpopen(command.c_str(), L"rt");
-            if (!pipe) return;
-            wchar_t output[32768]{};
-            const bool found = fgetws(output, 32768, pipe) != nullptr;
-            _pclose(pipe);
-            if (!found) return;
-            std::wstring value(output); value.erase(value.find_last_not_of(L"\r\n") + 1);
+            SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
+            HANDLE reader=nullptr, writer=nullptr;
+            if (!CreatePipe(&reader, &writer, &security, 65536)) return;
+            SetHandleInformation(reader, HANDLE_FLAG_INHERIT, 0);
+            STARTUPINFOW startup{}; startup.cb=sizeof(startup); startup.dwFlags=STARTF_USESTDHANDLES;
+            startup.hStdOutput=writer; startup.hStdError=writer; startup.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
+            PROCESS_INFORMATION process{};
+            std::wstring command=L"\""+vswhere.wstring()+L"\" -latest -products * -utf8 -find Common7\\IDE\\devenv.exe";
+            const BOOL launched=CreateProcessW(vswhere.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
+            CloseHandle(writer);
+            if (!launched) { CloseHandle(reader); return; }
+            const DWORD wait=WaitForSingleObject(process.hProcess, 5000);
+            if (wait != WAIT_OBJECT_0) { TerminateProcess(process.hProcess, 1); WaitForSingleObject(process.hProcess, 1000); }
+            char output[32768]{}; DWORD count=0;
+            if (wait==WAIT_OBJECT_0) ReadFile(reader, output, sizeof(output)-1, &count, nullptr);
+            CloseHandle(reader); CloseHandle(process.hThread); CloseHandle(process.hProcess);
+            if (!count) return;
+            const int size=MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, output, static_cast<int>(count), nullptr, 0);
+            if (!size) return;
+            std::wstring value(size, L'\0'); MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, output, static_cast<int>(count), value.data(), size);
+            const auto end=value.find_last_not_of(L"\r\n"); if (end==std::wstring::npos) return; value.erase(end+1);
             fs::path exe(value);
             if (!fs::is_regular_file(exe, ec)) return;
             auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); state.executable = std::move(exe);
@@ -75,10 +97,23 @@ bool StartVisualStudioDiscovery() {
 #endif
 }
 bool OpenWithShell(const fs::path& path, std::string& status) {
+    auto extension=path.extension().wstring();
+    std::transform(extension.begin(), extension.end(), extension.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+    if (extension == L".lua") return EditScriptWithShell(path, status);
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) { status = "File does not exist: " + path.u8string(); return false; }
     if (!LaunchEditorFile(path, {})) { status = "No application could open: " + path.u8string(); return false; }
     status.clear(); return true;
+}
+bool EditScriptWithShell(const fs::path& path, std::string& status) {
+    try {
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec)) { status = "Script file does not exist."; return false; }
+        if (!LaunchEditorFile(path, {}, L"edit") && !LaunchEditorFile(path, {}, L"openas")) {
+            status = "Could not open a script editor."; return false;
+        }
+        status.clear(); return true;
+    } catch (...) { status = "Could not open a script editor."; return false; }
 }
 bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& status) {
     std::error_code ec;
@@ -86,24 +121,25 @@ bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& 
     if (!StartVisualStudioDiscovery()) { status = "Finding Visual Studio; try again shortly."; return false; }
     fs::path devenv;
     { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); devenv = state.executable; }
+    const bool missingSource=file && !file->empty() && !fs::is_regular_file(*file, ec);
     if (!devenv.empty()) {
-        std::wstring args = L"/edit \"" + sln.wstring() + L"\"";
-        if (file && !file->empty()) {
-            if (!fs::is_regular_file(*file, ec)) { status = "File does not exist: " + file->u8string(); return false; }
-            args += L" \"" + file->wstring() + L"\"";
+        std::wstring args = L"\"" + sln.wstring() + L"\"";
+        if (file && !file->empty() && !missingSource) {
+            args += L" /Command \"File.OpenFile \\\"" + file->wstring() + L"\\\"\"";
             fs::path header = *file; header.replace_extension(".h");
-            if (fs::is_regular_file(header, ec)) args += L" \"" + header.wstring() + L"\"";
+            if (fs::is_regular_file(header, ec)) args += L" /Command \"File.OpenFile \\\"" + header.wstring() + L"\\\"\"";
         }
         if (!LaunchEditorFile(devenv, args)) { status = "Could not launch Visual Studio."; return false; }
-        status.clear(); return true;
+        status = missingSource ? "Source file not found; opened the solution." : ""; return true;
     }
     if (!OpenWithShell(sln, status)) return false;
-    if (file && !file->empty()) {
+    if (file && !file->empty() && !missingSource) {
         if (!OpenWithShell(*file, status)) return false;
         fs::path header = *file; header.replace_extension(".h");
         std::error_code ec;
         if (fs::is_regular_file(header, ec) && !OpenWithShell(header, status)) return false;
     }
+    if (missingSource) status = "Source file not found; opened the solution.";
     return true;
 }
 

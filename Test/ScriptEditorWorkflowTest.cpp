@@ -141,6 +141,38 @@ int main()
         SetEditorShellLauncherForTest([](const fs::path&, const std::wstring&) { return false; });
         Check(!OpenWithShell(root / "open.lua", status) && !status.empty(), "shell failure returns a status");
         SetEditorShellLauncherForTest({});
+        std::vector<std::wstring> verbs;
+        SetEditorShellVerbLauncherForTest([&](const fs::path&, const std::wstring&, const wchar_t* verb) { verbs.emplace_back(verb); return verbs.size()==2; });
+        Check(EditScriptWithShell(root / "open.lua", status) && verbs==std::vector<std::wstring>{L"edit",L"openas"}, "script editing falls back from edit to openas without open");
+        SetEditorShellVerbLauncherForTest({});
+#ifdef _WIN32
+        const fs::path korean = root / fs::path(L"\ud55c\uae00");
+        Write(korean / "project.sln", "solution");
+        const fs::path fakeVisualStudio = root / "fake-devenv.exe";
+        Write(fakeVisualStudio, "not an executable");
+        SetVisualStudioDiscoveryForTest(fakeVisualStudio, true);
+        int solutionLaunches=0;
+        SetEditorShellLauncherForTest([&](const fs::path&, const std::wstring&) { ++solutionLaunches; return true; });
+        const fs::path missingSource=korean / "missing.cpp";
+        Check(OpenInVisualStudio(korean / "project.sln", &missingSource, status) && solutionLaunches==1 && status.find("Source file not found")!=std::string::npos,
+              "Korean solution opens despite stale source path");
+        Write(korean / "source with space.cpp", "source"); Write(korean / "source with space.h", "header");
+        std::vector<std::pair<fs::path,std::wstring>> opened;
+        SetEditorShellLauncherForTest([&](const fs::path& target, const std::wstring& args) { opened.emplace_back(target,args); return true; });
+        const fs::path source=korean / "source with space.cpp";
+        const bool openedProject=OpenInVisualStudio(korean / "project.sln", &source, status);
+        bool argumentsValid=!opened.empty();
+        if (argumentsValid && opened.front().first.extension()==L".exe") {
+            const auto& args=opened.front().second;
+            argumentsValid=args.find(L"/Edit")==std::wstring::npos && args.find(L"/Command")!=std::wstring::npos &&
+                args.find((korean / "project.sln").wstring())!=std::wstring::npos && args.find(source.wstring())!=std::wstring::npos &&
+                args.find((korean / "source with space.h").wstring())!=std::wstring::npos &&
+                args.find(L"\\\"" + source.wstring() + L"\\\"")!=std::wstring::npos;
+        } else argumentsValid=opened.size()==3;
+        Check(openedProject && argumentsValid, "solution and both source files use a project-opening launch");
+        SetEditorShellLauncherForTest({});
+        SetVisualStudioDiscoveryForTest({}, false);
+#endif
     }
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {

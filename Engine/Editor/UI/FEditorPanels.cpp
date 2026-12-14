@@ -160,7 +160,11 @@ const char* AssetGlyph(const std::string& type) {
 }
 void EditorEngine::DrawMenuBar()
 {
-    const bool visualStudioDiscoveryComplete = StartVisualStudioDiscovery();
+    FPlayTarget codeTarget;
+    try { codeTarget = ResolvePlayTarget(FProcess::ExecutablePathWide()); }
+    catch (const std::exception& error) { cbStatus_ = std::string("Could not locate project: ") + error.what(); }
+    catch (...) { cbStatus_ = "Could not locate project."; }
+    const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 7));
     if (!ImGui::BeginMainMenuBar()) { ImGui::PopStyleVar(); return; }
     if (ImGui::BeginMenu("File"))
@@ -179,8 +183,8 @@ void EditorEngine::DrawMenuBar()
             ImGui::EndMenu();
         }
         ImGui::Separator();
-        const auto codeTarget = ResolvePlayTarget(FProcess::ExecutablePath());
         if (ImGui::MenuItem("Open in Visual Studio", nullptr, false, codeTarget.buildFirst && visualStudioDiscoveryComplete)) {
+            try {
             const FClassInfo* info = nullptr;
             if (editorWorld_ && selected_ >= 0 && selected_ < static_cast<int>(editorWorld_->GetScene().Actors.size())) {
                 const auto* actor = editorWorld_->GetScene().Actors[selected_];
@@ -188,8 +192,10 @@ void EditorEngine::DrawMenuBar()
                     if (entry.typeName == actor->TypeName()) { info = FindClassInfo(entry.typeName, EClassKind::Actor); break; }
             }
             std::filesystem::path source;
-            if (info && info->sourceFile) source = std::filesystem::u8path(info->sourceFile);
-            OpenInVisualStudio(std::filesystem::u8path(codeTarget.sln), source.empty() ? nullptr : &source, cbStatus_);
+            if (info && info->sourceFile) source = std::filesystem::path(info->sourceFile);
+            OpenInVisualStudio(codeTarget.solutionPath, source.empty() ? nullptr : &source, cbStatus_);
+            } catch (const std::exception& error) { cbStatus_ = std::string("Could not open Visual Studio: ") + error.what(); }
+              catch (...) { cbStatus_ = "Could not open Visual Studio."; }
         }
         if (ImGui::MenuItem("Project Settings...")) showProjectSettings_ = true;
         if (ImGui::MenuItem("Developer Settings...")) showDeveloperSettings_ = true;
@@ -271,8 +277,10 @@ void EditorEngine::DrawToolbar()
         ImGui::Separator(); ImGui::TextDisabled("Game");
         const auto gameActors = FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
         if (gameActors.empty()) ImGui::TextDisabled("(no game classes)");
+        ImGui::PushID("Game");
         for (const auto& entry : gameActors)
             if (ImGui::MenuItem(entry.displayName.c_str())) AddGameActor(entry.typeName);
+        ImGui::PopID();
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -406,8 +414,10 @@ void EditorEngine::DrawOutliner()
         ImGui::Separator(); ImGui::TextDisabled("Game");
         const auto gameActors = FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
         if (gameActors.empty()) ImGui::TextDisabled("(no game classes)");
+        ImGui::PushID("Game");
         for (const auto& entry : gameActors)
             if (ImGui::MenuItem(entry.displayName.c_str())) AddGameActor(entry.typeName);
+        ImGui::PopID();
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -638,14 +648,23 @@ void EditorEngine::DrawDetails()
     ImGui::BeginDisabled(playing_);
     auto reflectedFilter=[](const char* name) { return MatchesDetail(name); };
     auto reflectedBegin=[&]() { PushUndo(); };
-    ImGui::PushID(a);
-    DrawReflectedDetails(a, a->TypeName(), EClassKind::Actor, reflectedFilter, reflectedBegin);
-    ImGui::PopID();
-    for (const auto& component : a->Components()) {
-        if (component->unknownTypePlaceholder) continue;
-        ImGui::PushID(component.get());
-        DrawReflectedDetails(component.get(), std::string(component->TypeName()), EClassKind::Component, reflectedFilter, reflectedBegin);
+    const auto hasProps=[&](const std::string& type, EClassKind kind) {
+        const auto props=AllProps(type,kind);
+        return std::any_of(props.begin(),props.end(),[&](const FPropInfo* prop){ return (prop->flags & PF_Editable) && !(prop->flags & PF_CustomUI) && reflectedFilter(prop->name); });
+    };
+    bool anyProps=hasProps(a->TypeName(), EClassKind::Actor);
+    for (const auto& component : a->Components()) if (!component->unknownTypePlaceholder)
+        anyProps = anyProps || hasProps(std::string(component->TypeName()), EClassKind::Component);
+    if (anyProps && ImGui::CollapsingHeader("Properties", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::PushID(a);
+        DrawReflectedDetails(a, a->TypeName(), EClassKind::Actor, reflectedFilter, reflectedBegin);
         ImGui::PopID();
+        for (const auto& component : a->Components()) {
+            if (component->unknownTypePlaceholder) continue;
+            ImGui::PushID(component.get());
+            DrawReflectedDetails(component.get(), std::string(component->TypeName()), EClassKind::Component, reflectedFilter, reflectedBegin);
+            ImGui::PopID();
+        }
     }
     ImGui::EndDisabled();
     gFilteringDetails=false;
@@ -1284,8 +1303,12 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
         ImGui::Separator(); ImGui::TextDisabled("Game");
         const auto gameComponents = FComponentFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
         if (gameComponents.empty()) ImGui::TextDisabled("(no game classes)");
+        ImGui::PushID("Game");
         for (const auto& entry : gameComponents) if (ImGui::MenuItem(entry.displayName.c_str())) {
-            std::unique_ptr<UActorComponent> component(FComponentFactory::Create(entry.typeName));
+            std::unique_ptr<UActorComponent> component;
+            try { component.reset(FComponentFactory::Create(entry.typeName)); }
+            catch (const std::exception& error) { cbStatus_ = "Could not create " + entry.typeName + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); continue; }
+            catch (...) { cbStatus_ = "Could not create " + entry.typeName + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); continue; }
             if (component) {
                 PushUndo();
                 auto* scene = dynamic_cast<USceneComponent*>(component.get());
@@ -1294,6 +1317,7 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
                 if (scene) scene->AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent);
             }
         }
+        ImGui::PopID();
         ImGui::EndPopup();
     }
 }
@@ -1352,6 +1376,7 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
         }
         ImGui::SameLine();
         ImGui::TextDisabled("| Build: %s", buildMgr_.IsRunning() ? "Running" : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "OK" : "FAIL") : "Idle");
+        if (!cbStatus_.empty()) { ImGui::SameLine(); ImGui::TextUnformatted(cbStatus_.c_str()); }
         ImGui::SameLine(ImGui::GetWindowWidth() - 100);
         ImGui::TextDisabled("%.0f FPS", ImGui::GetIO().Framerate);
     }

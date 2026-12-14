@@ -237,7 +237,7 @@ void EditorEngine::DrawContentBrowser()
         if ((e.codePageSupported || cat == "Script") && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
             std::string full;
-            if (cat == "Script") OpenWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_);
+            if (cat == "Script") { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             else if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), full)) {
                 if      (cat == "World")    deferredWorld = full;
                 else if (cat == "Mesh")     deferredImport = full;
@@ -253,7 +253,7 @@ void EditorEngine::DrawContentBrowser()
             if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredImport = full;
             if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) { matEditPath_ = full; showMatEditor_ = true; }
             if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_ && e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ApplyMaterialToSelected(full);
-            if (cat == "Script" && ImGui::MenuItem("Open")) OpenWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_);
+            if (cat == "Script" && ImGui::MenuItem("Open")) { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
             if (ImGui::MenuItem("Rename")) rename(name);

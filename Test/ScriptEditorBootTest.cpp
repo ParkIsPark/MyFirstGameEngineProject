@@ -12,6 +12,7 @@
 #include "UScriptSubsystem.h"
 #include "UScriptComponent.h"
 #include "FWorldSerializer.h"
+#include "FArchive.h"
 #include "ALight.h"
 #include "PointLightComponent.h"
 #include "UMeshComponent.h"
@@ -23,6 +24,7 @@
 #include <chrono>
 #include <sstream>
 #include <cmath>
+#include <stdexcept>
 
 template<class T> struct BootAdapter : T {
     using T::BootWorld;
@@ -37,6 +39,18 @@ struct EditorAdapter : BootAdapter<EditorEngine> {
 
 // Exercise the production deletion and snapshot path without an ImGui/GL boot.
 struct FEditorDeletionTestAccess {
+    template<class Check> static void CheckFailedGameSpawn(Check check) {
+        int owner=0;
+        FActorFactory::Register("NullGameActor", []() -> AActor* { return nullptr; }, &owner);
+        FActorFactory::Register("ThrowGameActor", []() -> AActor* { throw std::runtime_error("constructor failed"); }, &owner);
+        EditorEngine editor; editor.editorWorld_=new UWorld;
+        editor.redoStack_.push_back("sentinel");
+        check(!editor.AddActor("NullGameActor","null",true) && editor.undoStack_.empty() && editor.redoStack_.size()==1,
+              "null game actor does not change undo or redo");
+        check(!editor.AddActor("ThrowGameActor","throw",true) && editor.undoStack_.empty() && editor.redoStack_.size()==1 && editor.cbStatus_.find("constructor failed")!=std::string::npos,
+              "throwing game actor reports status without changing undo or redo");
+        FActorFactory::UnregisterModule(&owner);
+    }
     template<class Check> static void CheckViewportPick(Check check) {
         EditorEngine editor; editor.editorWorld_=new UWorld;
         auto* actor=new AActor(); editor.editorWorld_->Spawn(actor);
@@ -184,6 +198,7 @@ int main() {
     int failed = 0;
     auto check = [&](bool value, const char* name) { std::cout << (value ? "PASS " : "FAIL ") << name << std::endl; if (!value) ++failed; };
     FEditorDeletionTestAccess::CheckViewportPick(check);
+    FEditorDeletionTestAccess::CheckFailedGameSpawn(check);
     FEditorDeletionTestAccess::CheckPostProcessHistory(check);
     FEditorDeletionTestAccess::CheckVolumeTieOrder(check);
     FEditorDeletionTestAccess::CheckParentDeletion(check);

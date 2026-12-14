@@ -16,6 +16,13 @@ int main() {
     std::ofstream(root / "Project.ini") << "[Project]\nName = Foo\n";
     auto renamed = EditorEngine::ResolvePlayTarget(root / "bin/RenamedLauncher.exe");
     assert(renamed.buildFirst && renamed.project == "Foo" && fs::path(renamed.gameExe) == root / "bin/Foo-Game.exe");
+    const fs::path korean = root / fs::path(L"\ud55c\uae00");
+    fs::create_directories(korean / "bin");
+    std::ofstream(korean / "Project.ini") << "[Project]\nName = Foo\n";
+    std::ofstream(korean / "Foo.sln") << "test";
+    const auto unicode = EditorEngine::ResolvePlayTarget(korean / "bin/Foo-Editor.exe");
+    assert(unicode.buildFirst && unicode.solutionPath == korean / "Foo.sln");
+    fs::remove(korean / "Project.ini"); fs::remove(korean / "Foo.sln"); fs::remove(korean / "bin"); fs::remove(korean);
     if (const char* scratch = std::getenv("PLAY_TARGET_SCRATCH")) {
         fs::path project(scratch);
         auto real = EditorEngine::ResolvePlayTarget(project / "bin" / (project.filename().string() + "-Editor.exe"));

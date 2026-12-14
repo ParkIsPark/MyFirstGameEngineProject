@@ -12,9 +12,13 @@ class UMeshComponent;
 class UScriptComponent;
 
 using FEditorShellLauncher = std::function<bool(const std::filesystem::path&, const std::wstring&)>;
+using FEditorShellVerbLauncher = std::function<bool(const std::filesystem::path&, const std::wstring&, const wchar_t*)>;
 void SetEditorShellLauncherForTest(FEditorShellLauncher launcher);
+void SetEditorShellVerbLauncherForTest(FEditorShellVerbLauncher launcher);
+void SetVisualStudioDiscoveryForTest(const std::filesystem::path& executable, bool enabled);
 bool StartVisualStudioDiscovery();
 bool OpenWithShell(const std::filesystem::path& path, std::string& status);
+bool EditScriptWithShell(const std::filesystem::path& path, std::string& status);
 bool OpenInVisualStudio(const std::filesystem::path& sln, const std::filesystem::path* file, std::string& status);
 
 // Filesystem/editor operations kept independent from ImGui and OpenGL so the

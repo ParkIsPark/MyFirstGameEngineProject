@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <filesystem>
 
 // ---------------------------------------------------------------------------
 // FProcess — minimal Win32 process helpers, isolated in their own TU so
@@ -10,6 +11,7 @@ namespace FProcess
 {
     // Full path of the currently running executable (GetModuleFileName).
     std::string ExecutablePath();
+    std::filesystem::path ExecutablePathWide();
 
     // Launch `exe args` as a new, detached process (own window). Returns true if
     // the process was created. The child inherits this process's working dir, so

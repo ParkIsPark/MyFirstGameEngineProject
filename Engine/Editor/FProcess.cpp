@@ -7,6 +7,12 @@
 
 namespace FProcess
 {
+    std::filesystem::path ExecutablePathWide()
+    {
+        std::vector<wchar_t> buffer(32768);
+        DWORD n=GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        return n && n < buffer.size() ? std::filesystem::path(std::wstring(buffer.data(), n)) : std::filesystem::path{};
+    }
     std::string ExecutablePath()
     {
         char buf[MAX_PATH] = {};

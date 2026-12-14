@@ -496,7 +496,6 @@ AActor* EditorEngine::AddGameActor(const std::string& type)
 
 AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool gameFactory)
 {
-    PushUndo();                              // capture pre-add state
     // Spawn ~8 units in front of the editor camera so it lands in view.
     ACamera& cam = editorWorld_->GetCamera();
     glm::vec3 fwd = -cam.w;
@@ -505,7 +504,11 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
 
     AActor* a = nullptr;
     std::string t = type;
-    if (gameFactory) a = FActorFactory::Create(t);
+    if (gameFactory) {
+        try { a = FActorFactory::Create(t); }
+        catch (const std::exception& error) { cbStatus_ = "Could not create " + t + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return nullptr; }
+        catch (...) { cbStatus_ = "Could not create " + t + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return nullptr; }
+    }
     else if (t == "Light")
     {
         a = new ALight(new PointLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
@@ -542,6 +545,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
         a = new AActor();
     }
     if (!a) return nullptr;
+    PushUndo();                              // capture pre-add state
     a->name = name;
     a->SetActorLocation(pos);
     editorWorld_->Spawn(a);
@@ -823,7 +827,9 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
     const fs::path root = editorExe.parent_path().parent_path();
     FIniFile projectConfig;
     std::string project;
-    if (projectConfig.LoadFromFile((root / "Project.ini").string().c_str())) {
+    std::ifstream projectStream(root / "Project.ini");
+    if (projectStream) {
+        std::ostringstream contents; contents << projectStream.rdbuf(); projectConfig.Parse(contents.str());
         project = projectConfig.GetString("Project", "Name", "");
         if (project.empty() || project.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) return result;
     } else {
@@ -836,9 +842,10 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
     std::error_code ec;
     if (!fs::is_regular_file(solution, ec)) return result;
     result.buildFirst = true;
-    result.sln = solution.string();
+    result.solutionPath = solution;
+    try { result.sln = solution.string(); } catch (...) { result.sln.clear(); }
     result.project = project;
-    result.gameExe = (editorExe.parent_path() / (project + "-Game.exe")).string();
+    try { result.gameExe = (editorExe.parent_path() / (project + "-Game.exe")).string(); } catch (...) { result.gameExe.clear(); }
     return result;
 }
 

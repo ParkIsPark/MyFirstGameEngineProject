@@ -17,7 +17,12 @@ template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent,
     else { static_assert(std::is_base_of_v<UWorldSubsystem,T>); return {name,parent,std::move(props),EClassKind::WorldSubsystem,nullptr,nullptr,&typeid(T),sourceFile,[](UWorldSubsystem* p)->void* { return dynamic_cast<T*>(p); }}; }
 }
 // TypeName is the serialized factory name. Game modules register in Startup.
-#define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), __FILE__, {
+#ifdef GAME_BUILD
+#define REFLECT_SOURCE_FILE nullptr
+#else
+#define REFLECT_SOURCE_FILE __FILE__
+#endif
+#define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), REFLECT_SOURCE_FILE, {
 #define PROP(member, flags) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, nullptr},
 #define PROP_CB(member, flags, callback) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, callback},
 #define REFLECT_END() }); return &info; }
