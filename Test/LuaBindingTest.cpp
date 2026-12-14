@@ -415,6 +415,23 @@ int main()
       loaded->SetScriptSubsystem(&scripts); loaded->BeginPlay(); assert(logs.size()==start+1 && logs.back()=="properties applied"); loaded->EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/InfiniteProperties.lua"); file << "while true do end"; }
     { FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InfiniteProperties.lua",defaults)); }
+    fs::create_directories(root / "Content/Scripts/Folder");
+    { std::ofstream f(root / "Content/Scripts/Folder/Mod.lua"); f << "return { value=41 }"; }
+    { std::ofstream f(root / "Content/Scripts/CycleA.lua"); f << "return require('CycleB')"; }
+    { std::ofstream f(root / "Content/Scripts/CycleB.lua"); f << "return require('CycleA')"; }
+    { std::ofstream f(root / "Content/Scripts/RequireTest.lua"); f << R"lua(
+      local m=require('Folder.Mod'); assert(m==require('Folder.Mod')); m.value=m.value+1
+      assert(not pcall(require,'../escape') and not pcall(require,'C:/escape') and not pcall(require,'Missing'))
+      local ok, err=pcall(require,'CycleA'); assert(not ok and string.find(err,'cycle'))
+      return { BeginPlay=function() Engine.Log('module '..m.value) end }
+    )lua"; }
+    { UWorld requireWorld; const auto worldId=requireWorld.RenderHistoryId; const auto start=logs.size(); auto one=scripts.CreateScriptInstance("Content/Scripts/RequireTest.lua","require A",[](lua_State* L){lua_pushnil(L);},worldId);
+      auto two=scripts.CreateScriptInstance("Content/Scripts/RequireTest.lua","require B",[](lua_State* L){lua_pushnil(L);},worldId);
+      if (!one || !two) { for(size_t i=start;i<logs.size();++i) std::cerr << logs[i] << "\n"; return 1; }
+      assert(one->BeginPlay() && two->BeginPlay()); assert(logs.size()==start+2 && logs[start]=="module 43" && logs[start+1]=="module 43");
+      one.reset(); two.reset(); scripts.ClearRequireWorld(worldId);
+      auto fresh=scripts.CreateScriptInstance("Content/Scripts/RequireTest.lua","require new",[](lua_State* L){lua_pushnil(L);},worldId);
+      assert(fresh && fresh->BeginPlay() && logs.back()=="module 42"); fresh.reset(); scripts.ClearRequireWorld(worldId); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";

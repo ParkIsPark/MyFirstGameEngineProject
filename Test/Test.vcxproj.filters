@@ -188,6 +188,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaEventBus.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaProperties.cpp"><Filter>Engine\Script</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaRequire.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaUIBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaGameBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -411,6 +412,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaEventBus.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaProperties.h"><Filter>Engine\Script</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaRequire.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaSol.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.h"><Filter>Engine\Script</Filter></ClInclude>

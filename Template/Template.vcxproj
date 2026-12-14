@@ -201,6 +201,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaEventBus.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaProperties.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaRequire.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaUIBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaGameBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
@@ -476,6 +477,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaEventBus.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaProperties.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaRequire.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaSol.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.h" />

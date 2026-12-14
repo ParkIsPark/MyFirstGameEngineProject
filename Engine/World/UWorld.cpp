@@ -40,6 +40,7 @@ UWorld::~UWorld() {
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear();
     if (audio_) audio_->StopWorld(RenderHistoryId);
+    if (scripts_) scripts_->ClearRequireWorld(RenderHistoryId);
     UnregisterLuaWorld(*this);
     SetRenderScene(nullptr);
     for (auto& subsystem : subsystems_) subsystem->Deinitialize();
@@ -480,5 +481,6 @@ void UWorld::EndPlay() noexcept
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear();
     scriptCamera_ = false; followActor_ = {};
     if (audio_) audio_->StopWorld(RenderHistoryId);
+    if (scripts_) scripts_->ClearRequireWorld(RenderHistoryId);
     UnregisterLuaWorld(*this);
 }

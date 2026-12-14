@@ -165,6 +165,11 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         if (error[0]) return luaL_error(state,"%s",error);
         lua_pop(state, 1);
     }
+    char requireError[1024]={};
+    try { instance->owner_->require_->Install(state, environment, instance->worldId_, instance->schedulerId_); }
+    catch (const std::exception& e) { std::snprintf(requireError,sizeof(requireError),"%s",e.what()); }
+    catch (...) { std::snprintf(requireError,sizeof(requireError),"require initialization failed"); }
+    if (requireError[0]) return luaL_error(state,"%s",requireError);
     lua_pushvalue(state, environment);
     instance->environment_ = luaL_ref(state, LUA_REGISTRYINDEX);
     lua_pushvalue(state, environment);
@@ -228,6 +233,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
 void FLuaScriptInstance::Release() noexcept
 {
     if (owner_ && owner_->instanceCleanup_ && schedulerId_) { try { owner_->instanceCleanup_(schedulerId_); } catch (...) {} }
+    if (owner_ && owner_->require_ && !worldId_) owner_->require_->ClearOwner(schedulerId_);
     Schedulers().erase(schedulerId_); schedulerId_ = 0;
     if (state_)
     {

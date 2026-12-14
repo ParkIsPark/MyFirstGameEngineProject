@@ -156,6 +156,7 @@ void UScriptSubsystem::Init()
         safeGlobals_ = static_cast<int>(lua_tointeger(state_, -1));
         lua_pop(state_, 1);
         cache_ = std::make_unique<FLuaScriptCache>(state_, projectRoot_);
+        require_ = std::make_unique<FLuaRequire>(state_, registryState_, *cache_);
     }
     catch (const std::exception& error)
     {
@@ -176,6 +177,7 @@ void UScriptSubsystem::Shutdown()
     // handles and release their references before closing the borrowed VM.
     while (!instances_.empty()) (*instances_.begin())->Release();
     events_.Reset();
+    require_.reset();
     cache_.reset();
     // Only an early Init failure can lack this private stack; in that case no
     // subsystem registry references have been created yet.
@@ -203,7 +205,9 @@ void UScriptSubsystem::SetProjectRoot(std::filesystem::path projectRoot)
     if (!std::filesystem::is_directory(root)) throw std::invalid_argument("Lua project root must be a directory");
     auto cache = state_ ? std::make_unique<FLuaScriptCache>(state_, root) : nullptr;
     projectRoot_ = std::move(root);
+    require_.reset();
     cache_ = std::move(cache);
+    if (cache_) require_ = std::make_unique<FLuaRequire>(state_, registryState_, *cache_);
 }
 
 std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::LoadScriptAsset(const std::filesystem::path& path)
@@ -262,6 +266,8 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
     }
     return {};
 }
+
+void UScriptSubsystem::ClearRequireWorld(std::uint64_t world) noexcept { if (require_) require_->ClearWorld(world); }
 
 void UScriptSubsystem::ClearScriptCache()
 {

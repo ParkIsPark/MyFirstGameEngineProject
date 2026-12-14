@@ -4,6 +4,7 @@
 #include "../Framework/USubsystem.h"
 #include "FLuaBindingRegistry.h"
 #include "FLuaScriptCache.h"
+#include "FLuaRequire.h"
 #include "FLuaScriptInstance.h"
 #include "FLuaEventBus.h"
 #include <set>
@@ -38,6 +39,7 @@ public:
         std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
     std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId = 0);
     void ClearScriptCache();
+    void ClearRequireWorld(std::uint64_t world) noexcept;
     bool InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults);
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
@@ -63,6 +65,7 @@ private:
     lua_State* state_ = nullptr;
     std::filesystem::path projectRoot_ = ".";
     std::unique_ptr<FLuaScriptCache> cache_;
+    std::unique_ptr<FLuaRequire> require_;
     std::set<FLuaScriptInstance*> instances_;
     int safeGlobals_ = -2;
     // Private, never executed or exposed: one scratch stack for allocation-free
