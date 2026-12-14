@@ -1,7 +1,8 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "LightComponent.h"
 
-class UDirectionalLightComponent : public LightComponent
+class ENGINE_API UDirectionalLightComponent : public LightComponent
 {
 public:
     using LightComponent::LightComponent;

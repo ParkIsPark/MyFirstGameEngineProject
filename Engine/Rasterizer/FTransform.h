@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 
 class ACamera;
@@ -10,7 +11,7 @@ class ACamera;
 // and the projection bottom row is [0 0 1 0] (so clip.w = z_eye, negative for
 // visible points).
 // ---------------------------------------------------------------------------
-struct FTransform
+struct ENGINE_API FTransform
 {
     glm::mat4 model    = glm::mat4(1.0f);
     glm::mat4 view     = glm::mat4(1.0f);

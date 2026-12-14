@@ -1,6 +1,7 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "Tickable.h"
-class UWorldSubsystem {
+class ENGINE_API UWorldSubsystem {
 public:
     virtual ~UWorldSubsystem();
     virtual void Initialize(UWorld& World);
@@ -9,7 +10,7 @@ public:
 private:
     UWorld* World = nullptr;
 };
-class UTickableWorldSubsystem : public UWorldSubsystem, public FTickableGameObject {
+class ENGINE_API UTickableWorldSubsystem : public UWorldSubsystem, public FTickableGameObject {
 public:
     UWorld* GetTickableGameObjectWorld() const override { return GetWorld(); }
     ETickableTickType GetTickableTickType() const override { return GetWorld() ? ETickableTickType::Conditional : ETickableTickType::Never; }

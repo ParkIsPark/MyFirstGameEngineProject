@@ -1,8 +1,9 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "UShapeComponent.h"
 
 // Analytic sphere collider + rigid body. Center = owner->position.
-class USphereComponent : public UShapeComponent
+class ENGINE_API USphereComponent : public UShapeComponent
 {
 public:
     float radius = 0.5f;

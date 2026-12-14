@@ -5,6 +5,10 @@
       <Configuration>Debug</Configuration>
       <Platform>Win32</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="EditorDLL|Win32">
+      <Configuration>EditorDLL</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Release|Win32">
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
@@ -24,6 +28,9 @@
     <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v143</PlatformToolset><CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
     <ConfigurationType>StaticLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
@@ -40,6 +47,12 @@
     <Import Project="$(SolutionDir)EngineRoot.props" />
     <Import Project="$(SolutionDir)OpenglViewer.props" />
   </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(SolutionDir)EngineRoot.props" /><Import Project="$(SolutionDir)OpenglViewer.props" />
+  </ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'"><TargetName>Engine</TargetName><IntDir>$(Platform)\EditorDLL\Engine\</IntDir></PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'"><ClCompile><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck><PreprocessorDefinitions>WIN32;_DEBUG;ENGINE_DLL_EXPORT;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><ConformanceMode>true</ConformanceMode><RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary><DisableSpecificWarnings>4251;4275;%(DisableSpecificWarnings)</DisableSpecificWarnings></ClCompile></ItemDefinitionGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
     <Import Project="$(SolutionDir)EngineRoot.props" />
@@ -87,6 +100,7 @@
     <ClCompile Include="Engine\Render\FTextureSamplingPolicy.cpp" />
     <ClCompile Include="Engine\Render\FRenderQualitySettings.cpp" />
     <ClCompile Include="Engine\Core\FConsoleManager.cpp" />
+    <ClCompile Include="Engine\Core\FModuleRegistrar.cpp" />
     <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="Engine\Render\FScene.cpp" />
@@ -266,6 +280,9 @@
     <ClInclude Include="Engine\Render\FTextureSamplingPolicy.h" />
     <ClInclude Include="Engine\Render\FRenderQualitySettings.h" />
     <ClInclude Include="Engine\Core\FConsoleManager.h" />
+    <ClInclude Include="Engine\Core\EngineAPI.h" />
+    <ClInclude Include="Engine\Core\IGameModule.h" />
+    <ClInclude Include="Engine\Core\FModuleRegistrar.h" />
     <ClInclude Include="Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="Engine\Render\FRenderScene.h" />

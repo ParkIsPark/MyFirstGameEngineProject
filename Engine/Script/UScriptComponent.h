@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 
 #include "../World/UActorComponent.h"
 #include <filesystem>
@@ -15,7 +16,7 @@ void RegisterScriptComponentType();
 
 // Serializable Actor attachment selecting one project-relative Lua asset.
 // The VM belongs to UScriptSubsystem; this attachment owns its runtime handle.
-class UScriptComponent final : public UActorComponent
+class ENGINE_API UScriptComponent final : public UActorComponent
 {
 public:
     UScriptComponent();

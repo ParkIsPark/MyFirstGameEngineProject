@@ -1,10 +1,11 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "LightComponent.h"
 
 // Point light component. World position comes from the scene-graph transform
 // (GetWorldLocation()); color/intensity are inherited from LightComponent.
 // (Serialized TypeName stays "PointLight" for .world back-compat.)
-class PointLightComponent : public LightComponent
+class ENGINE_API PointLightComponent : public LightComponent
 {
 public:
     float AttenuationRadius = 0.f; // Zero preserves unlimited inverse-square light.

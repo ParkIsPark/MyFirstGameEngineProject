@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <functional>
 #include <string>
 #include <string_view>
@@ -20,13 +21,13 @@ struct FPostProcessSettings;
 // ---------------------------------------------------------------------------
 namespace FWorldSerializer
 {
-    void SerializePostProcess(FArchive& ar, FPostProcessSettings& settings, bool worldDefault = false);
+    ENGINE_API void SerializePostProcess(FArchive& ar, FPostProcessSettings& settings, bool worldDefault = false);
     using FWarningSink = std::function<void(std::string_view)>;
 
-    std::string Save(UWorld& world);
-    bool        SaveToFile(UWorld& world, const char* path);
-    UWorld*     Load(const std::string& text, const FRenderFeatures& defaults = FRenderFeatures{}); // caller owns
-    UWorld*     LoadFromFile(const char* path, const FRenderFeatures& defaults = FRenderFeatures{});
+    ENGINE_API std::string Save(UWorld& world);
+    ENGINE_API bool        SaveToFile(UWorld& world, const char* path);
+    ENGINE_API UWorld*     Load(const std::string& text, const FRenderFeatures& defaults = FRenderFeatures{}); // caller owns
+    ENGINE_API UWorld*     LoadFromFile(const char* path, const FRenderFeatures& defaults = FRenderFeatures{});
     // Empty restores the default stderr diagnostic behavior.
-    void        SetWarningSink(FWarningSink sink);
+    ENGINE_API void        SetWarningSink(FWarningSink sink);
 }

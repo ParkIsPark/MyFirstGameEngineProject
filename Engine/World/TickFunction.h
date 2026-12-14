@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 
 #include <cstdint>
 #include <atomic>
@@ -13,7 +14,7 @@ class FTask;
 enum ETickingGroup : uint8_t { TG_PrePhysics, TG_StartPhysics, TG_DuringPhysics, TG_EndPhysics, TG_PostPhysics, TG_PostUpdateWork, TG_MAX };
 enum ELevelTick { LEVELTICK_TimeOnly, LEVELTICK_ViewportsOnly, LEVELTICK_All, LEVELTICK_PauseTick };
 
-struct FTickFunction {
+struct ENGINE_API FTickFunction {
     FTickFunction() = default;
     FTickFunction(const FTickFunction&) = delete;
     FTickFunction& operator=(const FTickFunction&) = delete;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <string_view>
 #include <cstdint>
 #include <atomic>
@@ -10,7 +11,7 @@ class UWorld;
 enum ERenderDirty : uint8_t { RD_None = 0, RD_RenderState = 1, RD_Transform = 2, RD_DynamicData = 4 };
 
 // Non-spatial component state. Only actor adoption may change ownership.
-class UActorComponent
+class ENGINE_API UActorComponent
 {
 public:
     virtual ~UActorComponent();

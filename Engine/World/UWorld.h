@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "UScene.h"
 #include "../Render/FRenderQuality.h"
 #include "ACamera.h"
@@ -34,7 +35,7 @@ struct FTickParallelStats {
 //
 // WorldSetting() (an Engine hook) constructs a UWorld and Spawn()s the actors.
 // ---------------------------------------------------------------------------
-class UWorld
+class ENGINE_API UWorld
 {
 public:
     UWorld();

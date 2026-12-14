@@ -1,9 +1,10 @@
 ﻿#pragma once
+#include "../Core/EngineAPI.h"
 #include "UMeshComponent.h"
 #include <memory>
 #include <vector>
 
-class ULandscapeComponent : public UMeshComponent {
+class ENGINE_API ULandscapeComponent : public UMeshComponent {
 public:
     explicit ULandscapeComponent(bool deferBuild = false);
     ULandscapeComponent(const ULandscapeComponent& other);

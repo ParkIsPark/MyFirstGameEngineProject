@@ -1,11 +1,12 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <string>
 #include "LightComponent.h"
 
 // Environment (sky/ambient) light component. Position-less; drives the sky
 // gradient / HDRI used by the GPU shading paths' skyColor() + hemisphere ambient.
 // (Serialized TypeName stays "EnvLight" for .world back-compat.)
-class EnvironmentLightComponent : public LightComponent
+class ENGINE_API EnvironmentLightComponent : public LightComponent
 {
 public:
     glm::vec3 horizonColor = glm::vec3(0.95f, 0.92f, 0.82f); // warm hazy horizon

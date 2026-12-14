@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <functional>
 #include <future>
 #include <cstdint>
@@ -7,9 +8,9 @@
 enum class ERenderThreadMode { Off, On };
 void StartRenderingThread(ERenderThreadMode mode, std::function<void()> makeContextCurrentOnRenderThread);
 void StopRenderingThread();
-bool IsRenderingThreadRunning();
-bool IsInGameThread();
-bool IsInRenderingThread();
+ENGINE_API bool IsRenderingThreadRunning();
+ENGINE_API bool IsInGameThread();
+ENGINE_API bool IsInRenderingThread();
 void FlushRenderingCommands();
 void SubmitRenderingCommand(const char* name, std::function<void()> command);
 

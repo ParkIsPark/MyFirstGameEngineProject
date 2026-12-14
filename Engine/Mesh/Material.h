@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <vector>
@@ -17,7 +18,7 @@ struct FMaterialTexturePixels
 };
 
 // Authoring values are linear PBR material properties.
-struct Material
+struct ENGINE_API Material
 {
     Material();
 

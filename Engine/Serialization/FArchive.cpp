@@ -1,7 +1,34 @@
 #include "FArchive.h"
+#include "../World/AActor.h"
+#include "../World/UActorComponent.h"
 
 #include <sstream>
 #include <iomanip>
+
+namespace {
+template<class Base> struct FFactoryEntry { typename TFactory<Base>::Creator creator; FModuleHandle owner; };
+template<class Base> auto& FactoryTable() {
+    static std::unordered_map<std::string, FFactoryEntry<Base>> table;
+    return table;
+}
+}
+template<class Base> void TFactory<Base>::Register(const std::string& name, Creator creator, FModuleHandle owner) {
+    FactoryTable<Base>()[name] = {creator, owner};
+}
+template<class Base> void TFactory<Base>::UnregisterModule(FModuleHandle owner) {
+    auto& table = FactoryTable<Base>();
+    for (auto it = table.begin(); it != table.end(); )
+        if (it->second.owner == owner) it = table.erase(it); else ++it;
+}
+template<class Base> Base* TFactory<Base>::Create(const std::string& name) {
+    auto& table = FactoryTable<Base>(); auto it = table.find(name);
+    return it == table.end() ? nullptr : it->second.creator();
+}
+template<class Base> bool TFactory<Base>::Has(const std::string& name) {
+    return FactoryTable<Base>().find(name) != FactoryTable<Base>().end();
+}
+template class TFactory<AActor>;
+template class TFactory<UActorComponent>;
 
 // ---- formatting helpers ---------------------------------------------------
 static std::string f2s(float v)

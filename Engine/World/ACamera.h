@@ -1,8 +1,9 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "URay.h"
 #include <glm/glm.hpp>
 
-class ACamera
+class ENGINE_API ACamera
 {
 public:
     // --- View-plane frustum (used directly by ray generation) ---

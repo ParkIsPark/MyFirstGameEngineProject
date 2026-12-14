@@ -57,12 +57,20 @@ IConsoleVariable* FConsoleManager::RegisterConsoleVariable(const char* name, con
 IConsoleVariable* FConsoleManager::FindConsoleVariable(const char* Name) const {
     auto it = variables_.find(Name); return it == variables_.end() ? nullptr : it->second.get();
 }
-void FConsoleManager::RegisterConsoleVariableSink(std::function<void()> Sink) { sinks_.push_back(std::move(Sink)); }
+FConsoleSinkHandle FConsoleManager::RegisterConsoleVariableSink(std::function<void()> Sink) {
+    const auto handle = nextSinkHandle_++;
+    sinks_.push_back({handle, std::make_shared<std::function<void()>>(std::move(Sink))});
+    return handle;
+}
+void FConsoleManager::UnregisterSink(FConsoleSinkHandle handle) {
+    for (auto& sink : sinks_) if (sink.handle == handle) { sink.callback = {}; break; }
+}
 void FConsoleManager::CallAllConsoleVariableSinks() {
     if (!dirty_) return;
     dirty_ = false;
     const auto count = sinks_.size();
     for (size_t i = 0; i < count; ++i) {
-        sinks_[i]();
+        auto callback = sinks_[i].callback;
+        if (callback) (*callback)();
     }
 }

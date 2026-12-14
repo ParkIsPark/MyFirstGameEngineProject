@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include <string>
 #include <unordered_map>
@@ -15,7 +16,7 @@
 // A future editor archive (P8) adds an Edit(UI) mode by subclassing FArchive
 // and rendering ImGui widgets in Field()/Color() — the core stays GL-free.
 // ---------------------------------------------------------------------------
-class FArchive
+class ENGINE_API FArchive
 {
 public:
     virtual ~FArchive() = default;
@@ -37,7 +38,7 @@ public:
 };
 
 // ----- Save: accumulates "key = value" lines -------------------------------
-class FSaveArchive : public FArchive
+class ENGINE_API FSaveArchive : public FArchive
 {
 public:
     bool IsLoading() const override { return false; }
@@ -55,7 +56,7 @@ private:
 };
 
 // ----- Load: parses "key = value" lines, reads on demand (robust) ----------
-class FLoadArchive : public FArchive
+class ENGINE_API FLoadArchive : public FArchive
 {
 public:
     explicit FLoadArchive(const std::string& block);
@@ -82,18 +83,10 @@ class TFactory
 {
 public:
     using Creator = Base* (*)();
-    static void  Register(const std::string& name, Creator c) { table()[name] = c; }
-    static Base* Create(const std::string& name)
-    {
-        auto it = table().find(name);
-        return it == table().end() ? nullptr : it->second();
-    }
-private:
-    static std::unordered_map<std::string, Creator>& table()
-    {
-        static std::unordered_map<std::string, Creator> t;
-        return t;
-    }
+    static ENGINE_API void Register(const std::string& name, Creator c, FModuleHandle owner = nullptr);
+    static ENGINE_API void UnregisterModule(FModuleHandle owner);
+    static ENGINE_API Base* Create(const std::string& name);
+    static ENGINE_API bool Has(const std::string& name);
 };
 
 class UActorComponent;

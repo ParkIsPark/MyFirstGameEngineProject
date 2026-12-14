@@ -103,6 +103,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FModuleRegistrar.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp" />
@@ -280,6 +281,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Core\FConsoleManager.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Core\EngineAPI.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Core\IGameModule.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Core\FModuleRegistrar.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\FRenderScene.h" />

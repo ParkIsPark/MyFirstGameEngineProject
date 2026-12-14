@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include <cassert>
 #include <string>
@@ -17,7 +18,7 @@ class FArchive;
 // is the parent chain composed top-down: world = parent.world * relative.
 // Setters immediately recompute this matrix and propagate to descendants.
 // ---------------------------------------------------------------------------
-class USceneComponent : public UActorComponent
+class ENGINE_API USceneComponent : public UActorComponent
 {
 public:
     std::string name;

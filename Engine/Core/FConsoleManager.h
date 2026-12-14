@@ -1,11 +1,14 @@
 #pragma once
+#include "EngineAPI.h"
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <deque>
 
-class IConsoleVariable {
+using FConsoleSinkHandle = std::uint64_t;
+class ENGINE_API IConsoleVariable {
 public:
     virtual ~IConsoleVariable() = default;
     virtual void Set(const char* Value) = 0;
@@ -14,18 +17,24 @@ public:
     virtual bool GetBool() const = 0;
     virtual std::string GetString() const = 0;
 };
-class FConsoleManager {
+class ENGINE_API FConsoleManager {
 public:
+    FConsoleManager() = default;
+    FConsoleManager(const FConsoleManager&) = delete;
+    FConsoleManager& operator=(const FConsoleManager&) = delete;
     static FConsoleManager& Get();
     IConsoleVariable* RegisterConsoleVariable(const char* Name, int Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, float Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, bool Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, const char* Default, const char* Help);
     IConsoleVariable* FindConsoleVariable(const char* Name) const;
-    void RegisterConsoleVariableSink(std::function<void()> Sink);
+    FConsoleSinkHandle RegisterConsoleVariableSink(std::function<void()> Sink);
+    void UnregisterSink(FConsoleSinkHandle handle);
     void CallAllConsoleVariableSinks();
 private:
     std::unordered_map<std::string, std::unique_ptr<IConsoleVariable>> variables_;
-    std::deque<std::function<void()>> sinks_;
+    struct FSink { FConsoleSinkHandle handle; std::shared_ptr<std::function<void()>> callback; };
+    std::deque<FSink> sinks_;
+    FConsoleSinkHandle nextSinkHandle_ = 1;
     bool dirty_ = false;
 };

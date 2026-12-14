@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include "../World/USceneComponent.h"
 
@@ -20,7 +21,7 @@ enum class EShape { Sphere, Box, Capsule };
 //
 // Principle: collision shape != render mesh. One component = shape + body.
 // ---------------------------------------------------------------------------
-class UPrimitiveComponent : public USceneComponent
+class ENGINE_API UPrimitiveComponent : public USceneComponent
 {
 public:
     // --- rigid-body dynamics (moved verbatim from PhysicalComponent) ---

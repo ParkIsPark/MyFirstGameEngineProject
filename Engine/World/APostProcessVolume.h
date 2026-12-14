@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "AActor.h"
 #include "../Render/FRenderQuality.h"
 
@@ -10,14 +11,14 @@ struct FPostProcessVolumeProperties {
     void Serialize(FArchive& ar);
 };
 
-class APostProcessVolume : public AActor, public FPostProcessVolumeProperties {
+class ENGINE_API APostProcessVolume : public AActor, public FPostProcessVolumeProperties {
 public:
     glm::vec3 HalfExtents = glm::vec3(1.f);
     const char* TypeName() const override { return "PostProcessVolume"; }
     void Serialize(FArchive& ar) override;
 };
 
-class UPostProcessComponent : public USceneComponent, public FPostProcessVolumeProperties {
+class ENGINE_API UPostProcessComponent : public USceneComponent, public FPostProcessVolumeProperties {
 public:
     UPostProcessComponent() { bUnbound = true; }
     std::string_view TypeName() const override { return "PostProcessComponent"; }

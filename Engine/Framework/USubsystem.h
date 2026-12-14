@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 
 // ---------------------------------------------------------------------------
 // USubsystem — base for engine-level services (renderer, input, profiler, …)
@@ -6,7 +7,7 @@
 // GL-resource subsystems must do their GL work in Init() (after the context
 // exists), never in the constructor.
 // ---------------------------------------------------------------------------
-class USubsystem
+class ENGINE_API USubsystem
 {
 public:
     virtual ~USubsystem() = default;

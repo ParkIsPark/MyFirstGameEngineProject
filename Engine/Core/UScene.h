@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "EngineAPI.h"
 #include <vector>
 #include <string>
 #include "AActor.h"
@@ -6,7 +7,7 @@
 #include "UPostProcessFilter.h"
 #include "../Render/FRenderFeatures.h"
 
-class UScene
+class ENGINE_API UScene
 {
 public:
     /** Screen dimensions */

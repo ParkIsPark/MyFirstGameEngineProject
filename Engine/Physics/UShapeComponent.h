@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "UPrimitiveComponent.h"
 
 // ---------------------------------------------------------------------------
@@ -7,7 +8,7 @@
 // primitive that has an analytic shape" as one category, mirroring Unreal's
 // UShapeComponent under UPrimitiveComponent.
 // ---------------------------------------------------------------------------
-class UShapeComponent : public UPrimitiveComponent
+class ENGINE_API UShapeComponent : public UPrimitiveComponent
 {
 public:
     using UPrimitiveComponent::UPrimitiveComponent;

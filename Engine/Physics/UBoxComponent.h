@@ -1,8 +1,9 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "UShapeComponent.h"
 
 // Analytic axis-aligned box collider + rigid body. Center = owner->position.
-class UBoxComponent : public UShapeComponent
+class ENGINE_API UBoxComponent : public UShapeComponent
 {
 public:
     glm::vec3 halfExtents = glm::vec3(0.5f);

@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include "../Physics/UPrimitiveComponent.h"
 #include "Material.h"          // per-instance material override
@@ -14,7 +15,7 @@ struct URay;
 // parent (the owning actor's root component); the world transform comes from
 // USceneComponent::GetWorldMatrix() walking the attachment chain.
 // ---------------------------------------------------------------------------
-class UMeshComponent : public UPrimitiveComponent
+class ENGINE_API UMeshComponent : public UPrimitiveComponent
 {
 public:
     UMeshComponent() { bSimulate = false; }

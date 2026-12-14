@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -40,7 +41,7 @@ struct FMeshSection
 //
 // Shared by multiple actors through UMeshComponent (added in a later stage).
 // ---------------------------------------------------------------------------
-class UMesh
+class ENGINE_API UMesh
 {
 public:
     // Source compatibility keeps geometry public. Call MarkGeometryDirty() or

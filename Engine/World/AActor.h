@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include "USceneComponent.h"
 #include <atomic>
@@ -9,7 +10,7 @@
 class UShapeComponent;
 class UMeshComponent;
 
-class AActor
+class ENGINE_API AActor
 {
 public:
     AActor();

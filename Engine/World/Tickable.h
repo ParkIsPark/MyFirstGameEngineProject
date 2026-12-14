@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "TickFunction.h"
 #include <functional>
 
@@ -10,7 +11,7 @@ public:
     virtual bool IsTickable() const { return true; }
     virtual ETickableTickType GetTickableTickType() const { return ETickableTickType::Conditional; }
 };
-class FTickableGameObject : public FTickableObjectBase {
+class ENGINE_API FTickableGameObject : public FTickableObjectBase {
 public:
     FTickableGameObject();
     ~FTickableGameObject() override;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 
 #include "../Framework/USubsystem.h"
 #include "FLuaBindingRegistry.h"
@@ -11,7 +12,7 @@ using FLuaLogSink = std::function<void(std::string_view)>;
 
 // Engine-owned VM. State() is borrowed by internal script services only;
 // callers must not close it or retain it past Shutdown().
-class UScriptSubsystem final : public USubsystem
+class ENGINE_API UScriptSubsystem final : public USubsystem
 {
 public:
     explicit UScriptSubsystem(FLuaLogSink logSink = {});

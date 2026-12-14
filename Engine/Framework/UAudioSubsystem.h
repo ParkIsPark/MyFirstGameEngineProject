@@ -1,9 +1,10 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 
 #include "USubsystem.h"
 
 // R8 placeholder for the engine audio service.
-class UAudioSubsystem final : public USubsystem
+class ENGINE_API UAudioSubsystem final : public USubsystem
 {
 public:
     void Init() override;

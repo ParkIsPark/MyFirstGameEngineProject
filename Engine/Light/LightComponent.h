@@ -1,4 +1,5 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
 #include "USceneComponent.h"
 
@@ -10,7 +11,7 @@ class FArchive;
 // GetWorldLocation(). (The old getGLSLInfo() GPU shader-assembly machinery was
 // dead code -- no callers -- and was removed in P5.)
 // ---------------------------------------------------------------------------
-class LightComponent : public USceneComponent
+class ENGINE_API LightComponent : public USceneComponent
 {
 public:
     glm::vec3 LightColor     = glm::vec3(1.0f);

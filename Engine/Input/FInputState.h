@@ -1,11 +1,12 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include <array>
 #include <vector>
 #include <glm/glm.hpp>
 
 struct GLFWwindow;
 
-struct FInputState
+struct ENGINE_API FInputState
 {
     bool Key(int glfwKey) const;
     bool KeyPressed(int glfwKey) const;

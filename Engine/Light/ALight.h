@@ -1,8 +1,9 @@
 #pragma once
+#include "../Core/EngineAPI.h"
 #include "AActor.h"
 #include "LightComponent.h"
 
-class ALight : public AActor
+class ENGINE_API ALight : public AActor
 {
 public:
     LightComponent* lightComp;   // non-owning alias into AActor::Components()
