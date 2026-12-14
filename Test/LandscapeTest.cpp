@@ -20,6 +20,14 @@
 #include <vector>
 struct EditorAccess : EditorEngine { using EditorEngine::CloneActor; using EditorEngine::CopyWorld; };
 struct FEditorDeletionTestAccess {
+ static bool OpenKeepsOwnMesh() {
+   EditorEngine editor; editor.editorWorld_=new UWorld;
+   auto* oldActor=new AActor; oldActor->name="Terrain"; oldActor->SetMesh(new ULandscapeComponent); editor.editorWorld_->Spawn(oldActor);
+   auto* incoming=new UWorld; auto* newActor=new AActor; newActor->name="Terrain"; auto* terrain=new ULandscapeComponent;
+   newActor->SetMesh(terrain); incoming->Spawn(newActor); auto* loadedMesh=terrain->mesh;
+   editor.SetEditorWorld(incoming, "Opened");
+   return terrain->mesh==loadedMesh;
+ }
  static bool BoundedSnapshots() {
    const auto existingWorlds=UWorld::LiveWorldCount();
    EditorEngine editor; editor.editorWorld_=new UWorld;
@@ -40,7 +48,7 @@ struct FEditorDeletionTestAccess {
  static bool LandscapeHistory() {
    const auto existingWorlds=UWorld::LiveWorldCount();
    EditorEngine editor; editor.editorWorld_=new UWorld;
-   auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(12,12); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
+   auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(12,12); landscape->SelectedX=4; landscape->SelectedZ=6; actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
    auto* liveMesh=landscape->mesh;
    for(int i=1;i<=64;++i) { editor.PushUndo(); landscape->SetHeight(1,1,float(i)); }
    if (editor.undoStack_.size()!=64 || landscape->mesh!=liveMesh) return false;
@@ -48,7 +56,7 @@ struct FEditorDeletionTestAccess {
    for(const auto& snapshot:editor.undoStack_) if(snapshot.empty()) return false;
    for(int expected=63;expected>=0;--expected) {
        editor.Undo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
-       if(!current || !current->mesh || current->Heights[13]!=float(expected)) return false;
+       if(!current || !current->mesh || current->Heights[13]!=float(expected) || current->SelectedX!=4 || current->SelectedZ!=6) return false;
        ULandscapeComponent reference(*current); reference.Rebuild();
        if(current->LastUpdatedVertexCount()>=current->mesh->vertices.size() || current->mesh->vertices.size()!=reference.mesh->vertices.size()) return false;
        for(size_t n=0;n<current->mesh->vertices.size();++n) if(current->mesh->vertices[n].position!=reference.mesh->vertices[n].position || current->mesh->vertices[n].normal!=reference.mesh->vertices[n].normal) return false;
@@ -190,6 +198,7 @@ int main() {
    check(drag.Heights[4*16+15]==9,"grid drag retains initial heights"); }
  AActor actor; auto* land=new ULandscapeComponent; land->SetHeight(3,3,7); actor.SetMesh(land); EditorAccess editor; std::unique_ptr<AActor> clone(editor.CloneActor(&actor)); auto* cl=dynamic_cast<ULandscapeComponent*>(clone->mesh); check(cl && cl->Heights==land->Heights && cl->mesh==land->mesh,"undo clone shares mesh"); if(cl) { cl->SetHeight(3,3,9); check(land->Heights[27]==7 && cl->mesh!=land->mesh && cl->mesh->AssetId()!=land->mesh->AssetId(),"clone independence"); }
  check(FEditorDeletionTestAccess::UndoRestores(),"undo redo");
+ check(FEditorDeletionTestAccess::OpenKeepsOwnMesh(),"file open retains loaded landscape mesh");
  check(FEditorDeletionTestAccess::OtherActionAtHistoryCap(),"paste and cancel preserve correct capped history");
  check(FEditorDeletionTestAccess::OtherActionDuringDrag(),"paste survives drag cancellation with correct undo revisions");
  check(FEditorDeletionTestAccess::Interaction(),"point picking, drag, cancel, undo, redo and bake");

@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include <iomanip>
+#include <cstdio>
 
 namespace {
 template<class Base> struct FFactoryEntry { typename TFactory<Base>::Creator creator; FModuleHandle owner; };
@@ -16,6 +17,7 @@ template<class Base> void TFactory<Base>::Register(const std::string& name, Crea
     FactoryTable<Base>()[name] = {creator, owner};
 }
 template<class Base> void TFactory<Base>::UnregisterModule(FModuleHandle owner) {
+    if (!owner) { std::fputs("[Factory] Cannot unregister engine-owned types.\n", stderr); return; }
     auto& table = FactoryTable<Base>();
     for (auto it = table.begin(); it != table.end(); )
         if (it->second.owner == owner) it = table.erase(it); else ++it;
@@ -64,7 +66,7 @@ void FSaveArchive::Field(const char* key, std::string& v)
 }
 
 // ---- FLoadArchive ---------------------------------------------------------
-FLoadArchive::FLoadArchive(const std::string& block)
+FLoadArchive::FLoadArchive(const std::string& block, bool deferLandscapeBuild) : deferLandscapeBuild_(deferLandscapeBuild)
 {
     std::istringstream in(block);
     std::string line;

@@ -239,7 +239,7 @@ bool FWorldSerializer::SaveToFile(UWorld& world, const char* path)
     return !f.fail();
 }
 
-UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& defaults)
+UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& defaults, bool deferLandscapeBuild)
 {
     // A direct symbol reference forces the concrete script component TU from a
     // static Engine.lib before factory lookup.
@@ -265,7 +265,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     auto flush = [&](const std::string& hdr, const std::string& body)
     {
         if (hdr.empty()) return;                       // top-level (WorldFormat) -> ignore
-        FLoadArchive a(body);
+        FLoadArchive a(body, deferLandscapeBuild);
 
         if (hdr == "World")
         {

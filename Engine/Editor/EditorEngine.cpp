@@ -154,7 +154,7 @@ void EditorEngine::RebuildActorNames()
     }
 }
 
-void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
+void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo)
 {
     if (!w) return;
     CancelPendingPick();
@@ -165,13 +165,12 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
     // Restore before deleting the current world so an unchanged mesh can be reused.
     const auto& incoming=w->GetScene().Actors;
     const auto* current=editorWorld_ ? &editorWorld_->GetScene().Actors : nullptr;
-    for (size_t i=0;i<incoming.size();++i) {
+    if (restoreUndo) for (size_t i=0;i<incoming.size();++i) {
         auto* actor=incoming[i];
         const auto& components=actor->Components();
         AActor* prior=current && i<current->size() && (*current)[i]->name==actor->name ? (*current)[i] : nullptr;
         for (size_t j=0;j<components.size();++j) if (auto* landscape=dynamic_cast<ULandscapeComponent*>(components[j].get())) {
             auto* old=prior && j<prior->Components().size() ? dynamic_cast<ULandscapeComponent*>(prior->Components()[j].get()) : nullptr;
-            landscape->MakeUndoSnapshot();
             landscape->RestoreUndoSnapshot(old);
         }
     }
@@ -259,8 +258,8 @@ void EditorEngine::Undo()
     redoRevisions_.push_back(revision_);
     revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
     redoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
-    UWorld* prev = FWorldSerializer::Load(undoStack_.back()); undoStack_.pop_back();
-    SetEditorWorld(prev, worldName_);                   // adopts prev (takes ownership)
+    UWorld* prev = FWorldSerializer::Load(undoStack_.back(), FRenderFeatures{}, true); undoStack_.pop_back();
+    SetEditorWorld(prev, worldName_, true);                   // adopts prev (takes ownership)
     RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
@@ -274,8 +273,8 @@ void EditorEngine::Redo()
     undoRevisions_.push_back(revision_);
     revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
     undoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
-    UWorld* next = FWorldSerializer::Load(redoStack_.back()); redoStack_.pop_back();
-    SetEditorWorld(next, worldName_);                   // adopts next (takes ownership)
+    UWorld* next = FWorldSerializer::Load(redoStack_.back(), FRenderFeatures{}, true); redoStack_.pop_back();
+    SetEditorWorld(next, worldName_, true);                   // adopts next (takes ownership)
     RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
@@ -492,7 +491,7 @@ AActor* EditorEngine::CloneActor(AActor* source, bool resetPhysics)
     UWorld container;
     container.GetScene().Actors.push_back(source);
     struct FBorrowedActorGuard { UScene& scene; ~FBorrowedActorGuard() { scene.Actors.clear(); } } guard{container.GetScene()};
-    auto copy = CopyWorldViaText(container);
+    auto copy = std::unique_ptr<UWorld>(FWorldSerializer::Load(FWorldSerializer::Save(container), FRenderFeatures{}, true));
     if (copy->GetScene().Actors.empty()) return nullptr;
     auto* actor = copy->GetScene().Actors.front();
     const auto& sourceComponents = source->Components(); const auto& components = actor->Components();
@@ -505,9 +504,11 @@ AActor* EditorEngine::CloneActor(AActor* source, bool resetPhysics)
         auto* dstMesh = dynamic_cast<UMeshComponent*>(components[i].get());
         if (!srcMesh || !dstMesh) continue;
         if (auto* landscape = dynamic_cast<ULandscapeComponent*>(dstMesh)) {
-            if (auto* original = dynamic_cast<ULandscapeComponent*>(srcMesh)) landscape->ShareMeshFrom(*original);
+            if (auto* original = dynamic_cast<ULandscapeComponent*>(srcMesh)) landscape->RestoreUndoSnapshot(original);
         } else if (dstMesh->meshRef.empty()) dstMesh->mesh = srcMesh->mesh;
     }
+    for (const auto& component : components)
+        if (auto* landscape = dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
     return copy->ReleaseActor(actor);
 }
 
@@ -519,7 +520,7 @@ std::unique_ptr<UWorld> EditorEngine::CopyWorldViaText(const UWorld& src)
 UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapshot)
 {
     (void)undoSnapshot;
-    auto dst = CopyWorldViaText(src);
+    auto dst = std::unique_ptr<UWorld>(FWorldSerializer::Load(FWorldSerializer::Save(src), FRenderFeatures{}, true));
     dst->GetCamera() = src.GetCamera();
     const auto& originals = src.GetScene().Actors;
     const auto& copies = dst->GetScene().Actors;
@@ -534,10 +535,13 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapsho
             auto* copyMesh = dynamic_cast<UMeshComponent*>(b[j].get());
             if (!sourceMesh || !copyMesh) continue;
             if (auto* landscape = dynamic_cast<ULandscapeComponent*>(copyMesh)) {
-                if (auto* sourceLandscape = dynamic_cast<ULandscapeComponent*>(sourceMesh)) landscape->ShareMeshFrom(*sourceLandscape);
+                landscape->RestoreUndoSnapshot(dynamic_cast<ULandscapeComponent*>(sourceMesh));
+            // Text snapshots and clipboard require a meshRef/descriptor to restore non-landscape meshes.
             } else if (copyMesh->meshRef.empty()) copyMesh->mesh = sourceMesh->mesh;
         }
     }
+    for (auto* actor : copies) for (const auto& component : actor->Components())
+        if (auto* landscape = dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
     return dst.release();
 }
 

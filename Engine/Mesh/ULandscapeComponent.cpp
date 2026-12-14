@@ -153,8 +153,10 @@ void ULandscapeComponent::ResizeFromReference(int nx,int nz,int refX,int refZ,co
 }
 void ULandscapeComponent::Serialize(FArchive& ar) {
     UMeshComponent::Serialize(ar); ar.Field("NumX",NumX); ar.Field("NumZ",NumZ); ar.Field("Spacing",Spacing); ar.Field("SamplesPerSpan",SamplesPerSpan); ar.Field("HeightScale",HeightScale);
+    if (ar.IsLoading() || SelectedX != 0) ar.Field("SelectedX", SelectedX);
+    if (ar.IsLoading() || SelectedZ != 0) ar.Field("SelectedZ", SelectedZ);
     std::string data;
     if(!ar.IsLoading()) { std::ostringstream out; out<<std::setprecision(9); for(float h:Heights) out<<h<<' '; data=out.str(); }
     ar.Field("Heights",data);
-    if(ar.IsLoading()) { NumX=std::clamp(NumX,4,64); NumZ=std::clamp(NumZ,4,64); Heights.assign(size_t(NumX)*NumZ,0.f); std::istringstream in(data); for(float& h:Heights) { float value; if(!(in>>value)) break; if(std::isfinite(value)) h=value; } meshRef.clear(); mesh=ownedMesh_.get(); Rebuild(); }
+    if(ar.IsLoading()) { NumX=std::clamp(NumX,4,64); NumZ=std::clamp(NumZ,4,64); Heights.assign(size_t(NumX)*NumZ,0.f); std::istringstream in(data); for(float& h:Heights) { float value; if(!(in>>value)) break; if(std::isfinite(value)) h=value; } meshRef.clear(); mesh=ownedMesh_.get(); ClampSelection(); auto* load=dynamic_cast<FLoadArchive*>(&ar); if (load && load->DeferLandscapeBuild()) MakeUndoSnapshot(); else Rebuild(); }
 }

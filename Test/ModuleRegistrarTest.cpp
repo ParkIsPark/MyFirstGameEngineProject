@@ -1,6 +1,8 @@
 #include "FModuleRegistrar.h"
 #include "AActor.h"
 #include "UActorComponent.h"
+#define GAME_BUILD
+#include "IGameModule.h"
 #include <cassert>
 
 class FTestActor : public AActor {};
@@ -8,9 +10,14 @@ class FTestComponent : public UActorComponent {
     std::string_view TypeName() const override { return "TestComponent"; }
 };
 int main() {
+    assert(GetStaticGameModuleOwner() && GetStaticGameModuleOwner() == GetStaticGameModuleOwner());
     int a = 0, b = 0;
     FModuleRegistrar first(&a), second(&b);
     FActorFactory::Register("TestEngineType", []() -> AActor* { return new FTestActor; });
+    FActorFactory::UnregisterModule(nullptr);
+    assert(FActorFactory::Has("TestEngineType"));
+    FModuleRegistrar nullOwner(nullptr); nullOwner.UnregisterAll();
+    assert(FActorFactory::Has("TestEngineType"));
     first.RegisterActor<FTestActor>("TestFoo");
     second.RegisterActor<FTestActor>("TestBar");
     first.RegisterComponent<FTestComponent>("TestComponent");

@@ -59,7 +59,8 @@ private:
 class ENGINE_API FLoadArchive : public FArchive
 {
 public:
-    explicit FLoadArchive(const std::string& block);
+    explicit FLoadArchive(const std::string& block, bool deferLandscapeBuild = false);
+    bool DeferLandscapeBuild() const { return deferLandscapeBuild_; }
     bool IsLoading() const override { return true; }
     bool HasField(const char* key) const override { return kv_.find(key) != kv_.end(); }
     void Field(const char* key, float& v)       override;
@@ -71,6 +72,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::string> kv_;
+    bool deferLandscapeBuild_;
 };
 
 // ---------------------------------------------------------------------------

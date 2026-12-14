@@ -33,6 +33,25 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
 if ($Name -and $Name -notmatch '^[A-Za-z0-9_]+$') { throw 'Name must be a test stem' }
 if (-not $FailureProbe -and -not (Test-Path -LiteralPath 'bin/Engine.lib')) { throw 'Build Engine.sln Debug|Win32 first' }
+if (-not $FailureProbe) {
+    # COFF archives contain real x86 object members (4c 01); an import library
+    # also contains version-zero import-object headers. Never run the matrix
+    # against the Engine.dll import library by accident.
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath 'bin/Engine.lib').Path)
+    if ($bytes.Length -lt 8 -or [Text.Encoding]::ASCII.GetString($bytes,0,8) -ne "!<arch>`n") { throw 'bin/Engine.lib is not a COFF archive' }
+    $offset = 8; $objects = 0; $imports = 0
+    while ($offset + 60 -le $bytes.Length) {
+        $sizeText = [Text.Encoding]::ASCII.GetString($bytes,$offset+48,10).Trim()
+        $size = 0
+        if (-not [int]::TryParse($sizeText,[ref]$size) -or $size -lt 0 -or $offset + 60 + $size -gt $bytes.Length) { throw 'bin/Engine.lib has an invalid archive member' }
+        $data = $offset + 60
+        if ($size -ge 2 -and $bytes[$data] -eq 0x4c -and $bytes[$data+1] -eq 0x01) { ++$objects }
+        if ($size -ge 56 -and $bytes[$data] -eq 0 -and $bytes[$data+1] -eq 0 -and $bytes[$data+2] -eq 0xff -and $bytes[$data+3] -eq 0xff -and $bytes[$data+4] -eq 2 -and $bytes[$data+5] -eq 0 -and $bytes[$data+6] -eq 0x4c -and $bytes[$data+7] -eq 1) { ++$objects }
+        if ($size -ge 20 -and $bytes[$data] -eq 0 -and $bytes[$data+1] -eq 0 -and $bytes[$data+2] -eq 0xff -and $bytes[$data+3] -eq 0xff -and $bytes[$data+4] -eq 0 -and $bytes[$data+5] -eq 0) { ++$imports }
+        $offset = $data + $size + ($size % 2)
+    }
+    if ($objects -eq 0 -or $imports -gt 0) { throw 'bin/Engine.lib is not a pure static x86 archive (import members detected or no object members)' }
+}
 if (-not $LogDirectory) { $LogDirectory = Join-Path ([IO.Path]::GetTempPath()) ('renderer-standalone-' + [Guid]::NewGuid()) }
 $logRoot = [IO.Path]::GetFullPath($LogDirectory)
 New-Item -ItemType Directory -Force -Path $logRoot | Out-Null

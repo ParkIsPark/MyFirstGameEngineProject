@@ -70,7 +70,7 @@ private:
     // never overwritten). Refreshes the browser; returns the path actually written.
     std::string SaveMaterialAsset(const std::string& path, const Material& m);
     void LoadWorld(const std::string& path);   // replace editor world from a .world
-    void SetEditorWorld(UWorld* w, const std::string& name);  // swap + rebind UI state
+    void SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo = false);  // swap + rebind UI state
     void FinalizeShapePreview();
 
     // Undo/redo via whole-world snapshots (FWorldSerializer text). PushUndo()
