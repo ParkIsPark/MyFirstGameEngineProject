@@ -8,6 +8,7 @@
 #include "../Script/UScriptSubsystem.h"
 #include "FRenderTarget.h"
 #include "FIniFile.h"
+#include <fstream>
 #include "../Core/FFeatureLifecycle.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
