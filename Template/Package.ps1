@@ -87,6 +87,11 @@ function Publish-GamePackage([string]$Root) {
     Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content')
     Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content')
     Copy-SafePackageTree (Join-Path $Root 'Setting') (Join-Path $output 'Setting')
+    $gameSettings = Join-Path $Root 'Config/GameSettings.ini'
+    if ((Test-Path -LiteralPath $gameSettings -PathType Leaf) -and -not (Test-PathContainsReparsePoint $gameSettings $Root)) {
+        New-Item -ItemType Directory -Path (Join-Path $output 'Config') -Force | Out-Null
+        Copy-Item -LiteralPath $gameSettings -Destination (Join-Path $output 'Config/GameSettings.ini')
+    }
     Copy-Item -LiteralPath $manifests[0].FullName -Destination $output
     $launcher = "@echo off`r`ncd /d `"%~dp0`"`r`n`"bin\$projectName-Game.exe`" %*`r`n"
     [IO.File]::WriteAllText((Join-Path $output 'RunGame.bat'), $launcher, [Text.Encoding]::ASCII)

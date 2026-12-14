@@ -93,6 +93,8 @@ Script = Content/Scripts/Referenced.lua
 </Project>
 "@
     Write-Utf8 (Join-Path $projectDir 'Fixture.proj') 'ProjectName = Fixture'
+    Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Rendering]`nShadows=false"
+    Write-Utf8 (Join-Path $projectDir 'Config/EditorSettings.ini') 'editor-only'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Game.exe') 'game executable'
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Editor.exe') 'editor executable'
@@ -106,6 +108,10 @@ Script = Content/Scripts/Referenced.lua
     $deliveries = @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*')
     Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
     $delivery = $deliveries[0].FullName
+    Assert-True ((Get-Content -LiteralPath (Join-Path $delivery 'Config/GameSettings.ini') -Raw) -ceq
+                 (Get-Content -LiteralPath (Join-Path $projectDir 'Config/GameSettings.ini') -Raw) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'Config/EditorSettings.ini'))) `
+        'Game delivery preserves runtime settings and excludes editor settings'
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/Fixture-Game.exe')) -and
                  (Test-Path -LiteralPath (Join-Path $delivery 'bin/glfw3.dll')) -and
                  (Test-Path -LiteralPath (Join-Path $delivery 'RunGame.bat')) -and

@@ -535,10 +535,30 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
     namespace fs = std::filesystem;
     const fs::path root = fs::absolute(projectDir);
     FIniFile projectConfig;
-    if (!projectConfig.LoadFromFile((root / "Project.ini").string().c_str())) {
-        std::cerr << "[GameModule] Cannot read Project.ini\n"; return 1;
+    const fs::path configPath = root / "Project.ini";
+    std::string name;
+    if (projectConfig.LoadFromFile(configPath.string().c_str())) {
+        name = projectConfig.GetString("Project", "Name", "");
+    } else {
+        std::error_code scanError;
+        std::vector<fs::path> manifests;
+        for (fs::directory_iterator it(root, scanError), end; !scanError && it != end; it.increment(scanError))
+            if (it->is_regular_file(scanError) && it->path().extension() == ".proj") manifests.push_back(it->path());
+        if (!scanError && manifests.size() == 1) {
+            FIniFile manifest;
+            if (manifest.LoadFromFile(manifests[0].string().c_str())) name = manifest.GetString("", "ProjectName", "");
+        }
+        if (name.empty() && argc > 0 && argv && argv[0]) {
+            const auto stem = fs::path(argv[0]).stem().string();
+            if (stem.size() > 7 && stem.compare(stem.size() - 7, 7, "-Editor") == 0) name = stem.substr(0, stem.size() - 7);
+        }
+        if (!name.empty() && name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") == std::string::npos) {
+            std::cerr << "[GameModule] Project.ini missing; migrating project identity from manifest or launcher\n";
+            std::ofstream config(configPath, std::ios::out | std::ios::trunc);
+            if (config) config << "[Project]\nName = " << name << "\n";
+            else std::cerr << "[GameModule] Could not write Project.ini\n";
+        }
     }
-    const std::string name = projectConfig.GetString("Project", "Name", "");
     if (name.empty() || name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos) {
         std::cerr << "[GameModule] Invalid project name in Project.ini\n"; return 1;
     }
