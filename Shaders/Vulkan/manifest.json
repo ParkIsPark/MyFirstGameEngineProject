@@ -1,6 +1,10 @@
 {
   "shaders": [
     {
+      "name": "WidgetSDF",
+      "permutations": [{ "id": 0, "defines": [] }]
+    },
+    {
       "name": "TestCube",
       "permutations": [
         {

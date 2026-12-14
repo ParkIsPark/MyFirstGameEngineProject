@@ -1,4 +1,5 @@
 #include "FSceneRenderer.h"
+#include "../UI/FWidgetRenderer.h"
 
 #include "ACamera.h"
 #include "IRayTracingBackend.h"
@@ -111,6 +112,7 @@ public:
         if (!externalDevice_ && (!device_ || device_->ContextGeneration() != generation)) {
             rayEffects_.Shutdown(); reconstruction_.Shutdown(); temporalSequence_.Reset();
             gbuffer_.Release(); meshCache_.SetDevice(nullptr); presentation_.Shutdown(); lighting_.Shutdown(); rasterizer_.Shutdown();
+            widgets_.reset();
             AccumulateFramebufferStats(device_.get(),framebufferAllocations_,framebufferReleases_);
             device_ = CreateRHIDevice(ERHIBackend::OpenGL,generation,diagnostic);
         }
@@ -188,6 +190,7 @@ public:
     }
 
     void Shutdown() noexcept override {
+        widgets_.reset();
         // FSceneRenderer resets the owning RDG pool before this hook.
         history_ = {};
         rayHistory_ = {};
@@ -804,6 +807,18 @@ private:
 #endif
         append(pending, false, output);
     }
+    std::unique_ptr<FWidgetRenderer> widgets_;
+    void AddWidgetPass(FRDGBuilder& graph, const FPassContext& frame, FRDGTextureHandle output) {
+        const auto& list = frame.request.widgets;
+        if (!list || list->elements.empty()) return;
+        FRDGPassParameters params;
+        params.accesses.push_back({output, ERDGAccess::Write, ERHILoadOp::Load, ERHIStoreOp::Store});
+        // The widget renderer owns Begin/End so it can upload before the load pass.
+        graph.AddPass("GameUI", &params, ERDGPassFlags::None, [this, &graph, output, list](FRHICommandList& commands) {
+            if (!widgets_) widgets_ = std::make_unique<FWidgetRenderer>(*CurrentDevice());
+            widgets_->Render(commands, *list, graph.GetTexture(output));
+        });
+    }
     bool BuildDeferredGraph(FPassContext& frame) {
         const auto& request=frame.request;
         try {
@@ -849,6 +864,7 @@ private:
             RenderTranslucency(graph, frame, scene.SceneColorHDR, scene.SceneDepth, cube, sun);
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPostProcessingPasses(graph,frame,scene.SceneColorHDR,output);
+            AddWidgetPass(graph, frame, output);
             const std::string dump=graph.Dump();
             if (dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
@@ -913,6 +929,7 @@ private:
             });
             AddEditorGridPass(graph,frame,scene.SceneColorHDR,scene.SceneDepth);
             AddPostProcessingPasses(graph,frame,scene.SceneColorHDR,output);
+            AddWidgetPass(graph, frame, output);
             const auto dump=graph.Dump(); if(dump!=lastGraphDump_) { std::cerr << "[RenderGraph] " << dump; lastGraphDump_=dump; }
             graph.Execute([this]() -> std::unique_ptr<FRHICommandList> { return CurrentDevice()->CreateCommandList(); });
             temporalSequence_.Reset(); reconstruction_.Reset(); stats_.temporalFrameIndex=0; return true;
@@ -1397,6 +1414,7 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
     stats_.internalWidth = internalSize.width; stats_.internalHeight = internalSize.height;
     FWorldRenderRequest request{scene, target, normalized, sanitizedQuality, internalSize.width, internalSize.height, backendSelection, passPlan};
     request.pick = frame.pick;
+    request.widgets = frame.widgets;
     const bool rendered=executor_->Execute(request);
     if ((!rendered || !IsDeferredShading(scene.shadingModel) || quality.depthView) && frame.pick &&
         !frame.pick->submitted.load(std::memory_order_acquire))
@@ -1407,12 +1425,14 @@ void FSceneRenderer::RenderFrame_RenderThread(FScene* persistentScene, const FSc
 bool FSceneRenderer::Render(UWorld& world, const ACamera& camera, FRenderTarget& target,
                             const FRenderFeatures& features, const FRenderQuality& quality,
                             const FBackendSelection& backendSelection, std::uint64_t expectedContextGeneration,
-                            const FSceneViewOptions* viewOptions, int shadingModel)
+                            const FSceneViewOptions* viewOptions, int shadingModel,
+                            std::shared_ptr<const FWidgetDrawList> widgets)
 {
     FSceneRenderFrameInputs inputs; inputs.target = &target; inputs.features = features; inputs.quality = quality;
     inputs.backendSelection = backendSelection; inputs.expectedContextGeneration = expectedContextGeneration;
     inputs.viewOptions = viewOptions; inputs.shadingModel = shadingModel;
     auto frame = BuildFrame(world, camera, inputs); frame.result = std::make_shared<bool>(false);
+    frame.widgets = std::move(widgets);
     const auto result = frame.result; FScene* scene = world.GetRenderScene();
     EnqueueRenderCommand("DrawScene", [this, scene, frame = std::move(frame)] { RenderFrame_RenderThread(scene, frame); });
     return IsRenderingThreadRunning() ? true : *result;

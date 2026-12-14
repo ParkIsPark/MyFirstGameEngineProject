@@ -160,6 +160,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp"><Filter>Engine\Framework</Filter></ClCompile>
@@ -255,6 +258,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h"><Filter>Engine\Player</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetApplication.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.h"><Filter>Engine\Framework</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\UI\UWidget.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\UI\UPanelWidget.h"><Filter>Engine\Framework</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\UI\UContentWidget.h"><Filter>Engine\Framework</Filter></ClInclude>
@@ -427,7 +433,9 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RasterEnvironment.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>

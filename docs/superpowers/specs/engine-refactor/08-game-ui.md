@@ -34,7 +34,8 @@
 
 ## ② 그리기 (렌더 스레드)
 
-- 씬 렌더 그래프 안의 패스가 **아니다**. 씬 그래프 `Execute` 뒤에 별도 `UIRenderer` 단계를 둔다: 뷰포트 텍스처(씬 컬러)를 깔고 → 요소 목록을 그리고 → Present.
+- 게임 창에서는 씬 그래프 `Execute` 뒤, Present 전에 `DrawUI`가 스왑체인에 그린다. PIE에서는 전방·지연 렌더링 모두 마지막 후처리 뒤에 `GameUI` 패스를 붙여 뷰포트 텍스처에 그린다. ImGui가 그 텍스처를 읽는다.
+- 게임 스레드가 `shared_ptr<const FWidgetDrawList>`로 그릴 목록과 텍스처 픽셀을 고정한다. 빈 목록은 패스를 만들지 않는다.
 - 이유: (1) UI는 씬 업스케일과 상관없이 화면 원래 해상도로 그린다. (2) 월드 없이도 그린다. (3) 뷰포트가 여러 개여도 창 단위로 그린다.
 - 언리얼 근거: `Source/Runtime/SlateRHIRenderer/Private/SlateRHIRenderer.cpp` 1414 `DrawWindows` → 1764 `ENQUEUE_RENDER_COMMAND(SlateDrawWindowsCommand)` → 1467 `DrawWindows_RenderThread`.
 - R7.5 전에는 `EnqueueRenderCommand`가 즉시 실행이라([03](03-scene-renderer-threads.md) R5) 같은 코드로 동작한다.
@@ -44,7 +45,9 @@
 - 모든 요소를 **쿼드 + SDF 픽셀 셰이더 하나**로 그린다: 사각형, 둥근 사각형, 원, 고리, 테두리.
 - 거리 `length(pos) - r`에 `smoothstep`으로 안티에일리어싱한다.
 - 이미지는 텍스처, 글자는 폰트 아틀라스(나중에 SDF 폰트).
-- 배치로 draw 수를 줄인다(같은 텍스처·셰이더 요소를 한 버퍼에).
+- U2 결정(2026-12-15) — Vulkan GLSL 450과 진단용 OpenGL GLSL 330에서 같은 RHI 패스를 지원한다. 단위 쿼드(정점 4개, 인덱스 6개)를 인스턴싱하고 그리기 순서에서 같은 텍스처가 연속하는 구간마다 한 번 호출한다. 기존 색상을 불러와 미리 알파를 곱한 색으로 합성한다.
+- 좌표는 왼쪽 위가 원점이다. 반지름은 왼쪽 위부터 시계 방향 순서이고 고리의 `ringInner`는 픽셀 단위 내부 반지름이다. `ringFill`은 12시에서 시계 방향으로 0~1이다. `clip`과 `uv`는 최소 x·y와 최대 x·y 순서다. 기본값은 각각 클리핑 없음과 전체 이미지다.
+- 글꼴은 프로젝트의 `Content/Engine/Fonts/Inter-Regular.ttf`, 엔진 루트의 같은 경로 순으로 찾는다. `FWidgetFontAtlas::Find`가 크기와 문자별로 1024×1024 R8 페이지에 글자를 추가한다. `Bind`는 해당 목록에 페이지를 연결한다. 각 글자의 위치는 기준선 위치에 `bearing`을 더한 값이다. 이미지는 `FWidgetTextureCache::Acquire`로 얻은 ID를 `Bind`로 연결한다.
 - 언리얼 근거: `Shaders/Private/SlateShaderCommon.ush` 69 `GetRoundedBoxDistance`(81 `length(pos) - radius`), 84 `GetRoundedBoxElementColorInternal`(104/107 `smoothstep`), `SlateElementPixelShader.usf` 470.
 
 ## 입력 구조 (결정, 2026-12-04, 사용자 "ㅇㅇ")

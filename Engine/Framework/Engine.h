@@ -2,6 +2,7 @@
 
 #include "FProjectDescriptor.h"
 #include "../UI/FWidgetApplication.h"
+#include "../UI/FWidgetRenderer.h"
 #include "USubsystemManager.h"
 #include "../Render/FGraphicsCapabilities.h"
 #include "../RHI/RHIDefinitions.h"
@@ -56,6 +57,9 @@ public:
     EVulkanInitResult VulkanInitResult() const { return vulkanInitResult_; }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
+    FWidgetRenderer::FStats WidgetStats_RenderThread() const {
+        return widgetRenderer_ ? widgetRenderer_->LastStats() : FWidgetRenderer::FStats{};
+    }
     FWidgetApplication& WidgetApp() { return widgetApp_; }
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
     const FBackendSelection& RayTracingBackendSelection() const { return backendSelection_; }
@@ -94,6 +98,7 @@ protected:
 
 private:
     FWidgetApplication widgetApp_;
+    std::unique_ptr<FWidgetRenderer> widgetRenderer_;
     std::unique_ptr<FScene> renderScene_;
     UWorld* renderSceneWorld_ = nullptr;
     const Role role_;

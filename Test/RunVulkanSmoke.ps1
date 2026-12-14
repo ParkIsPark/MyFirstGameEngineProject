@@ -233,6 +233,61 @@ try {
             throw "game $stem failed; see $log"
         }
         Write-Host "game $stem PASS"
+
+        $uiEvidence = '.superpowers/sdd/plan12-game-ui/game-ui-smoke'
+        New-Item -ItemType Directory -Force -Path $uiEvidence | Out-Null
+        $uiLog = Join-Path $uiEvidence "$stem.log"
+        $uiPng = Join-Path $uiEvidence "$stem.png"
+        Remove-Item -LiteralPath $uiPng -ErrorAction SilentlyContinue
+        $arguments = @('--rhi=vulkan','--game',$world,'--vk-game-ui-smoke',"--thread=$thread","--device=$device","--capture=$uiPng")
+        $oldPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try { & .\bin\Test.exe @arguments *> $uiLog; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $oldPreference }
+        $output = Get-Content -LiteralPath $uiLog -Raw
+        if ($code -ne 0 -or $output -notmatch 'validation layer enabled' -or
+            $output -notmatch 'iconified=1' -or $output -notmatch 'restored=1' -or
+            $output -notmatch '\[Vulkan game smoke\] PASS frames=120.*validation=0 capture=ok' -or
+            $output -notmatch '\[Game UI\] elements=11 batches=3 drawCalls=(\d+) textures=(\d+)' -or
+            [int]$Matches[1] -gt (1 + [int]$Matches[2])) { throw "game UI $stem failed; see $uiLog" }
+        $scene = [System.Drawing.Bitmap]::new((Resolve-Path $png).Path)
+        $hud = [System.Drawing.Bitmap]::new((Resolve-Path $uiPng).Path)
+        try {
+            function Assert-HudPixel([int]$x, [int]$y, [int]$r, [int]$g, [int]$b) {
+                $pixel = $hud.GetPixel($x,$y)
+                if ([Math]::Abs($pixel.R-$r) -gt 2 -or [Math]::Abs($pixel.G-$g) -gt 2 -or
+                    [Math]::Abs($pixel.B-$b) -gt 2) { throw "game UI $stem at ($x,$y) got $pixel expected $r,$g,$b" }
+            }
+            Assert-HudPixel 118 68 17 30 48
+            Assert-HudPixel 72 72 245 251 255 # sampled heart
+            foreach ($point in @(@(24,24),@(330,86),@(400,300))) {
+                $x,$y = $point
+                $reference = $scene.GetPixel($x,$y)
+                Assert-HudPixel $x $y $reference.R $reference.G $reference.B
+            }
+            foreach ($fraction in @(0.6,0.7)) {
+                $angle = 2*[Math]::PI*$fraction
+                $x = [Math]::Floor(72+31*[Math]::Sin($angle))
+                $y = [Math]::Floor(72-31*[Math]::Cos($angle))
+                if ($fraction -lt 0.65) { Assert-HudPixel $x $y 72 232 184 }
+                else { Assert-HudPixel $x $y 46 66 86 }
+            }
+            $partial = $false
+            foreach ($x in 48..65) {
+                foreach ($y in 48..60) {
+                    $d = [Math]::Sqrt(($x-71.5)*($x-71.5)+($y-71.5)*($y-71.5))
+                    $p = $hud.GetPixel($x,$y)
+                    if ([Math]::Abs($d-24) -lt 0.5 -and $p.G -gt 32 -and $p.G -lt 115 -and
+                        $p.B -gt 48 -and $p.B -lt 105) { $partial = $true }
+                }
+            }
+            if (!$partial) { throw "game UI $stem circle has no partial coverage" }
+            $textPixels = 0
+            foreach ($x in 125..225) { foreach ($y in 45..72) {
+                if ($hud.GetPixel($x,$y).R -gt 220) { ++$textPixels }
+            } }
+            if ($textPixels -lt 100) { throw "game UI $stem glyphs missing" }
+            Write-Host "game UI $stem PASS validation=0 capture=$uiPng"
+        } finally { $hud.Dispose(); $scene.Dispose() }
     } }
 } finally { Remove-Item -LiteralPath $world -ErrorAction Stop }
 

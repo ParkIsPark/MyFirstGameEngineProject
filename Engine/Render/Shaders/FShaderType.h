@@ -25,6 +25,11 @@ const std::vector<const FShaderType*>& RegisteredGlobalShaders();
 void EnsureBuiltinShaderTypes();
 #define DECLARE_GLOBAL_SHADER(T) static const FShaderType& StaticType(); static FRHIGraphicsPipelineDesc Description(); static std::vector<FShaderParameterField> Fields();
 #define IMPLEMENT_GLOBAL_SHADER(T, source, stage) const FShaderType& T::StaticType() { static const FShaderType type{#T, #source, #stage, &T::Description, &T::Fields, &TShaderPermutationDomain<T>::Dimensions, &TShaderPermutationDomain<T>::ShouldCompilePermutation, &TShaderPermutationDomain<T>::Fields, &TShaderPermutationDomain<T>::Configure}; return type; } namespace { const bool T##_registered = (RegisterGlobalShader(&T::StaticType()), true); }
+struct FWidgetSDFShader {
+    struct FParameters { glm::vec2 uViewport; FRHITexture* uTexture; };
+    struct FInstance { glm::vec4 box, tint, radii, shape, uvRect, clipRect; };
+    DECLARE_GLOBAL_SHADER(FWidgetSDFShader)
+};
 struct FShadowParameters {
     FRHITexture* uShadowCube{};
     glm::vec3 uShadowLightPosition{};

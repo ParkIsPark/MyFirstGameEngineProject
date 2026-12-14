@@ -41,6 +41,42 @@ int FEngineLoop::Init(Engine& engine)
     return 0;
 }
 
+bool FEngineLoop::SubmitGameWidgets(bool clearBackground)
+{
+    if (engine_->role_ != Engine::Role::Game) return false;
+    auto list = engine_->WidgetApp().TakeDrawList();
+    if (!list || list->elements.empty() || engine_->width_ <= 0 || engine_->height_ <= 0) return false;
+    SubmitRenderingCommand("DrawUI", [engine = engine_, list = std::move(list), clearBackground] {
+        FRHIDevice* device = engine->VulkanDevice();
+        FRHITexture* target = nullptr;
+        if (device) {
+            target = device->BackbufferTexture();
+            if (!target) return; // minimized or failed acquisition
+        }
+#if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
+        else {
+            if (!engine->screenshotDevice_)
+                engine->screenshotDevice_ = std::make_unique<FOpenGLDevice>(engine->ContextGeneration());
+            device = engine->screenshotDevice_.get();
+        }
+#endif
+        if (!device) return;
+        auto commands = device->CreateCommandList();
+        if (!commands) return;
+        if (clearBackground && target) {
+            FRHIRenderPassDesc pass;
+            pass.width = target->Desc().width;
+            pass.height = target->Desc().height;
+            pass.colors.push_back({target, ERHILoadOp::Clear, ERHIStoreOp::Store, {0.05f,0.15f,0.30f,1.0f}});
+            commands->BeginRenderPass(pass);
+            commands->EndRenderPass();
+        }
+        if (!engine->widgetRenderer_) engine->widgetRenderer_ = std::make_unique<FWidgetRenderer>(*device);
+        engine->widgetRenderer_->Render(*commands, *list, target);
+    });
+    return true;
+}
+
 void FEngineLoop::Tick()
 {
     const auto frameTiming = BeginRenderFrameTiming();
@@ -102,8 +138,9 @@ void FEngineLoop::Tick()
         });
         if (UWorld* world=engine_->TickWorld()) { engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
         engine_->Tick(dt);
-        SubmitRenderingCommand("VulkanPresent", [device,scene] {
-            if (scene) device->PresentRendered();
+        const bool widgets = SubmitGameWidgets(!scene || !engine_->World());
+        SubmitRenderingCommand("VulkanPresent", [device,scene,widgets] {
+            if (scene || widgets) device->PresentRendered();
             else { static constexpr float color[4]={0.05f,0.15f,0.30f,1.0f}; device->ClearAndPresent(color); }
         });
         frameSync_.Sync();
@@ -122,6 +159,7 @@ void FEngineLoop::Tick()
         world->SetInput(worldInput);
     }
     engine_->Tick(dt);
+    SubmitGameWidgets(false);
     ui->EndFrame();
     GLFWwindow* const window = engine_->window_;
     EndGameWork(frameTiming);

@@ -173,6 +173,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
@@ -390,6 +393,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystemManager.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetApplication.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UWidget.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UPanelWidget.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UContentWidget.h" />
@@ -493,7 +499,9 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RasterEnvironment.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>

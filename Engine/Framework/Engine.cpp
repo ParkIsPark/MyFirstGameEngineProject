@@ -220,6 +220,7 @@ bool Engine::Init(int width, int height, const char* title)
 void Engine::cleanupGraphics()
 {
     FlushRenderingCommands();
+    if (widgetRenderer_) SubmitRenderingCommand("CleanupWidgets", [this] { widgetRenderer_.reset(); });
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
     if (screenshotDevice_) {
         SubmitRenderingCommand("CleanupScreenshots", [this] { screenshotDevice_.reset(); });
@@ -422,6 +423,7 @@ void Engine::Stop()
         try { OnShutdown(); } catch (...) { firstError=std::current_exception(); }
     }
     SubmitRenderingCommand("FinishScreenshots", [this] {
+        widgetRenderer_.reset();
         if(vulkanDevice_) vulkanDevice_->FlushReadbacks();
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
         if(screenshotDevice_) { screenshotDevice_->FlushReadbacks(); screenshotDevice_.reset(); }

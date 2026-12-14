@@ -2194,7 +2194,8 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     else ++viewportCallsOutsideUI_;
     viewportShown_ = developerOverride_.Render(developerFrame, [&] { return renderer.Render(
         world, cam, viewportTarget_, requestFeatures,
-        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions, resolved.shadingModel); });
+        frameQuality, backend, ContextGeneration(), playing_ ? nullptr : &viewOptions, resolved.shadingModel,
+        playing_ ? WidgetApp().TakeDrawList() : nullptr); });
     if (developerSettings_.legacyOverride != developerOverride_.ActiveOverride())
     {
         developerSettings_.legacyOverride = developerOverride_.ActiveOverride();

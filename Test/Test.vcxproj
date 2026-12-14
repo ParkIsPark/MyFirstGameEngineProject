@@ -164,6 +164,9 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp" />
@@ -262,6 +265,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetApplication.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetFontAtlas.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetTextureCache.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetRenderer.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UWidget.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UPanelWidget.h" />
     <ClInclude Include="$(EngineRootDir)Engine\UI\UContentWidget.h" />
@@ -446,7 +452,9 @@
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\RasterEnvironment.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="$(EngineRootDir)Shaders\Vulkan\WidgetSDF.frag.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.vert.glsl" />
     <None Include="$(EngineRootDir)Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>

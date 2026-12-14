@@ -194,6 +194,9 @@
     <ClCompile Include="Engine\Framework\USubsystemManager.cpp" />
     <ClCompile Include="Engine\Framework\FEngineLoop.cpp" />
     <ClCompile Include="Engine\UI\FWidgetApplication.cpp" />
+    <ClCompile Include="Engine\UI\FWidgetFontAtlas.cpp" />
+    <ClCompile Include="Engine\UI\FWidgetTextureCache.cpp" />
+    <ClCompile Include="Engine\UI\FWidgetRenderer.cpp" />
     <ClCompile Include="Engine\UI\UWidget.cpp" />
     <ClCompile Include="Engine\UI\UPanelWidget.cpp" />
     <ClCompile Include="Engine\UI\UContentWidget.cpp" />
@@ -413,6 +416,9 @@
     <ClInclude Include="Engine\Framework\USubsystemManager.h" />
     <ClInclude Include="Engine\Framework\FEngineLoop.h" />
     <ClInclude Include="Engine\UI\FWidgetApplication.h" />
+    <ClInclude Include="Engine\UI\FWidgetFontAtlas.h" />
+    <ClInclude Include="Engine\UI\FWidgetTextureCache.h" />
+    <ClInclude Include="Engine\UI\FWidgetRenderer.h" />
     <ClInclude Include="Engine\UI\UWidget.h" />
     <ClInclude Include="Engine\UI\UPanelWidget.h" />
     <ClInclude Include="Engine\UI\UContentWidget.h" />
@@ -512,7 +518,9 @@
     <None Include="Shaders\Vulkan\Include\RasterEnvironment.glsl" />
     <None Include="Shaders\Vulkan\Include\Translucency.glsl" />
     <None Include="Shaders\Vulkan\TestCube.vert.glsl" />
+    <None Include="Shaders\Vulkan\WidgetSDF.vert.glsl" />
     <None Include="Shaders\Vulkan\TestCube.frag.glsl" />
+    <None Include="Shaders\Vulkan\WidgetSDF.frag.glsl" />
     <None Include="Shaders\Vulkan\ReflectionProbe.vert.glsl" />
     <None Include="Shaders\Vulkan\ReflectionProbe.frag.glsl" />
   </ItemGroup>

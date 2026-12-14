@@ -193,7 +193,8 @@ static void CheckFinalRendererSourceInvariants()
         "render paths reuse initialized pipelines and uniform bindings");
     EnsureBuiltinShaderTypes();
     const auto& registered=RegisteredGlobalShaders();
-    Require(registered.size() == 12 &&
+    Require(registered.size() == 13 &&
+        std::find(registered.begin(),registered.end(),&FWidgetSDFShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FPostProcessFXAAShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FPostProcessBloomShader::StaticType()) != registered.end() &&
         std::find(registered.begin(),registered.end(),&FPostProcessFilterShader::StaticType()) != registered.end() &&

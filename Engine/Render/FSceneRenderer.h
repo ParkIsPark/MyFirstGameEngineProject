@@ -39,6 +39,7 @@ struct FViewportPickRequest {
     std::uintptr_t owner = 0;
 };
 
+struct FWidgetDrawList;
 struct FWorldRenderRequest
 {
     const FRenderScene& scene;
@@ -54,6 +55,7 @@ struct FWorldRenderRequest
     FRHITexture* testPostProcessInput = nullptr;
 #endif
     std::shared_ptr<FViewportPickRequest> pick;
+    std::shared_ptr<const FWidgetDrawList> widgets;
 };
 
 struct FWorldRendererStats
@@ -207,6 +209,7 @@ struct FSceneRenderFrame {
     ELegacyRendererOverride developerRoute = ELegacyRendererOverride::None;
     std::shared_ptr<bool> result;
     std::shared_ptr<FViewportPickRequest> pick;
+    std::shared_ptr<const FWidgetDrawList> widgets;
 };
 
 class FSceneRenderer
@@ -255,7 +258,8 @@ public:
                 const FBackendSelection& backendSelection,
                 std::uint64_t expectedContextGeneration = 0,
                 const FSceneViewOptions* viewOptions = nullptr,
-                int shadingModel = 2);
+                int shadingModel = 2,
+                std::shared_ptr<const FWidgetDrawList> widgets = {});
     FWorldRendererStats Stats() const;
     std::uint64_t GetUITextureHandle(FRHITexture& texture) const;
 

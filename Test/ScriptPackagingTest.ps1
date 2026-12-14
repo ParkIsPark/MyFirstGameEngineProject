@@ -72,6 +72,9 @@ Script = Content/Scripts/Referenced.lua
         New-Item -ItemType Directory -Path (Join-Path $fakeEngine $folder) | Out-Null
     }
     Write-Utf8 (Join-Path $fakeEngine 'Engine\Marker.h') 'engine marker'
+    foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
+        Write-Utf8 (Join-Path $fakeEngine "Content/Engine/Fonts/$font") "marker $font"
+    }
     Write-Utf8 (Join-Path $fakeEngine 'Engine\Content\BasicShapes\Cube.mesh') 'engine mesh'
     Write-Utf8 (Join-Path $fakeEngine 'Config\DeveloperSettings.ini') "[Rendering]`nLegacyOverride=PureGPURayTracer`nShowDeprecatedFeatures=false`nShowExperimentalWarnings=false"
     Write-Utf8 (Join-Path $fakeEngine 'ThirdParty\Lua\5.4.9\src\lua.h') 'vendored lua marker'
@@ -108,6 +111,9 @@ Script = Content/Scripts/Referenced.lua
     $deliveries = @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*')
     Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
     $delivery = $deliveries[0].FullName
+    foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
+        Assert-True ((Get-Content -LiteralPath (Join-Path $delivery "Content/Engine/Fonts/$font") -Raw) -ceq "marker $font") "Game package includes $font"
+    }
     Assert-True ((Get-Content -LiteralPath (Join-Path $delivery 'Config/GameSettings.ini') -Raw) -ceq
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Config/GameSettings.ini') -Raw) -and
                  -not (Test-Path -LiteralPath (Join-Path $delivery 'Config/EditorSettings.ini'))) `

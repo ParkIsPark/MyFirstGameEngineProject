@@ -33,7 +33,110 @@ void EnsureBuiltinShaderTypes() {
     (void)bloomRegistered;
     static const bool fxaaRegistered = (RegisterLazyGlobalShader(&FPostProcessFXAAShader::StaticType()), true);
     (void)fxaaRegistered;
+    static const bool widgetRegistered = (RegisterLazyGlobalShader(&FWidgetSDFShader::StaticType()), true);
+    (void)widgetRegistered;
 }
+FRHIGraphicsPipelineDesc FWidgetSDFShader::Description() {
+    FRHIGraphicsPipelineDesc d;
+    d.shaderName = "WidgetSDF";
+    d.colorFormats = {ERHIPixelFormat::RGBA8};
+    d.blendMode = ERHIBlendMode::PremultipliedAlpha;
+    d.vertexLayout.stride = sizeof(glm::vec2);
+    d.vertexLayout.attributes = {{0, 2}};
+    d.instanceLayout.stride = sizeof(FInstance);
+    static_assert(sizeof(FInstance) == 6 * sizeof(glm::vec4));
+    for (unsigned i = 0; i < 6; ++i)
+        d.instanceLayout.attributes.push_back({i+1, 4, ERHIAttributeType::Float, false, i * sizeof(glm::vec4), 1});
+    d.vertexSource = R"GLSL(#version 330 core
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 box;
+layout(location=2) in vec4 tint;
+layout(location=3) in vec4 radii;
+layout(location=4) in vec4 shape;
+layout(location=5) in vec4 uvRect;
+layout(location=6) in vec4 clipRect;
+uniform vec2 uViewport;
+
+out vec2 p;
+out vec2 uv;
+flat out vec2 extent;
+flat out vec4 color;
+flat out vec4 radius;
+flat out vec4 params;
+flat out vec4 clip;
+
+void main() {
+    extent = 0.5 * box.zw;
+    // The border straddles the signed edge. Leave room for both it and AA.
+    float pad = shape.x < 3.0 ? 0.5 * (shape.y + 1.0) : 0.0;
+    p = (2.0 * corner - 1.0) * (extent + pad);
+    vec2 center = box.xy + extent;
+    vec2 ndc = (center + p) / uViewport * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+    uv = mix(uvRect.xy, uvRect.zw, corner);
+    color = tint;
+    radius = radii;
+    params = shape;
+    clip = clipRect - center.xyxy;
+}
+)GLSL";
+    d.fragmentSource = R"GLSL(#version 330 core
+in vec2 p;
+in vec2 uv;
+flat in vec2 extent;
+flat in vec4 color;
+flat in vec4 radius;
+flat in vec4 params;
+flat in vec4 clip;
+layout(location=0) out vec4 outColor;
+uniform sampler2D uTexture;
+
+float roundedBox(float limit) {
+    vec2 pair = p.y < 0.0 ? radius.xy : radius.wz;
+    float r = clamp(p.x < 0.0 ? pair.x : pair.y, 0.0, limit);
+    vec2 q = abs(p) - extent + r;
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+}
+
+void main() {
+    int kind = int(params.x);
+    vec4 c = color;
+    if (clip.z > clip.x && clip.w > clip.y &&
+        (any(lessThan(p, clip.xy)) || any(greaterThanEqual(p, clip.zw)))) c.a = 0.0;
+    if (kind >= 3) {
+        vec4 texel = texture(uTexture, uv);
+        if (kind == 4) c.a *= texel.r;
+        else c *= texel;
+    } else {
+        float outer = min(extent.x, extent.y);
+        float d = roundedBox(outer);
+        if (kind == 1) d = length(p) - outer;
+        if (kind == 2) {
+            float inner = clamp(params.z, 0.0, outer);
+            d = abs(length(p) - (outer + inner) * 0.5) - (outer - inner) * 0.5;
+            // Clockwise from twelve o'clock. Intersect the ring with a wedge.
+            if (params.w <= 0.0) c.a = 0.0;
+            if (params.w < 1.0) {
+                float end = params.w * 6.28318530718;
+                float endDistance = dot(p, vec2(cos(end), sin(end)));
+                d = max(d, params.w <= 0.5 ? max(-p.x, endDistance) : min(-p.x, endDistance));
+            }
+        }
+        if (params.y > 0.0) d = abs(d) - params.y * 0.5;
+        // Reversing smoothstep edges directly is undefined in GLSL.
+        c.a *= 1.0 - smoothstep(-0.5, 0.5, d);
+    }
+    outColor = vec4(c.rgb * c.a, c.a);
+}
+)GLSL";
+    return d;
+}
+std::vector<FShaderParameterField> FWidgetSDFShader::Fields() {
+    return {{"uViewport", offsetof(FParameters, uViewport), EShaderParameterType::Vec2},
+            {"uTexture", offsetof(FParameters, uTexture), EShaderParameterType::Texture}};
+}
+IMPLEMENT_GLOBAL_SHADER(FWidgetSDFShader, WidgetSDF, Graphics)
+
 static FRHIVertexLayout MeshLayout() { FRHIVertexLayout v; v.stride=sizeof(Vertex); v.attributes={{0,3,ERHIAttributeType::Float,false,offsetof(Vertex,position)},{1,3,ERHIAttributeType::Float,false,offsetof(Vertex,normal)},{2,2,ERHIAttributeType::Float,false,offsetof(Vertex,uv)},{15,4,ERHIAttributeType::Float,false,offsetof(Vertex,tangent)}}; return v; }
 static std::vector<ERHIPixelFormat> GBufferFormats()
 {

@@ -1,4 +1,6 @@
 #include "MaterialShading.h"
+#include "../Engine/UI/FWidgetFontAtlas.h"
+#include "../Engine/UI/FWidgetTextureCache.h"
 #include <sstream>
 #include <iostream>
 // Build: Engine.sln Debug|Win32 /m:1 /nr:false with _CL_=/FS.
@@ -8091,6 +8093,58 @@ static int RunVulkanSmoke(int argc, char** argv) {
 }
 
 
+class FSmokeHUD final : public UWidget {
+public:
+    FSmokeHUD() {
+        if (!atlas_.AddFont("Content/Engine/Fonts/Inter-Regular.ttf"))
+            throw std::runtime_error("Missing widget font");
+        atlas_.SetPixelSize(34);
+        heart_ = images_.Acquire("Content/Engine/Textures/WidgetHeart.tga");
+        if (!heart_) throw std::runtime_error("Missing widget image");
+    }
+    void Paint(FWidgetDrawList& list) const override {
+        using E = FWidgetDrawElement;
+        const auto rgb = [](int r, int g, int b) { return glm::vec4(float(r),float(g),float(b),255.f) / 255.f; };
+        const auto mint = rgb(72,232,184), track = rgb(46,66,86), white = rgb(245,251,255);
+        auto add = [&](E::Kind kind, float x, float y, float w, float h, glm::vec4 tint) -> E& {
+            auto& e = list.elements.emplace_back();
+            e.kind = kind; e.pos = {x,y}; e.size = {w,h}; e.color = tint;
+            return e;
+        };
+        add(E::Rect,24,24,264,96,rgb(17,30,48)).radii = glm::vec4(20);
+        add(E::Circle,48,48,48,48,rgb(30,117,105));
+        for (float fill : {1.f, 0.65f}) {
+            auto& ring = add(E::Ring,38,38,68,68,fill == 1.f ? track : mint);
+            ring.ringInner = 28;
+            ring.ringFill = fill;
+        }
+        add(E::Rect,126,84,138,8,track).radii = glm::vec4(4);
+        add(E::Rect,126,84,103.5f,8,mint).radii = glm::vec4(4);
+        images_.Bind(list, heart_);
+        add(E::Image,59,62,26,22,white).texture = heart_;
+        float x = 125;
+        const size_t firstGlyph = list.elements.size();
+        for (unsigned char c : std::string("HP 75")) {
+            const auto* g = atlas_.Find(c);
+            if (!g) {
+                add(E::Rect,x,49,14,21,white).borderWidth = 1;
+                x += 16;
+                continue;
+            }
+            if (g->size.x > 0)
+                add(E::Glyph,std::round(x)+g->bearing.x,71+g->bearing.y,g->size.x,g->size.y,white).uv = g->uv;
+            x += g->advance;
+        }
+        const auto page = atlas_.Bind(list);
+        for (size_t i = firstGlyph; i < list.elements.size(); ++i)
+            if (list.elements[i].kind == E::Glyph) list.elements[i].texture = page;
+    }
+private:
+    mutable FWidgetFontAtlas atlas_;
+    FWidgetTextureCache images_;
+    uint32_t heart_ = 0;
+};
+
 class FVulkanGameSmokeApp final : public GameEngine {
 public:
     explicit FVulkanGameSmokeApp(std::string world) : GameEngine(std::move(world)) {}
@@ -8103,6 +8157,7 @@ public:
     GLFWwindow* Window() const { return window_; }
 };
 static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
+    bool hud = false;
     std::string capture,deviceName; bool threaded=true;
     for(int i=3;i<argc;++i) {
         const std::string arg(argv[i]);
@@ -8110,6 +8165,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         else if(arg.rfind("--capture=",0)==0) capture=arg.substr(10);
         else if(arg.rfind("--device=",0)==0) deviceName=arg.substr(9);
         else if(arg=="--thread=0") threaded=false;
+        else if(arg=="--vk-game-ui-smoke") hud = true;
         else if(arg=="--thread=1" || arg=="--vk-game-smoke") {}
         else { std::fprintf(stderr,"unknown game smoke argument: %s\n",arg.c_str()); return 2; }
     }
@@ -8127,6 +8183,7 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         if(loop.Init(app)!=0) return 1;
         started=true;
         if (const int status=CheckRequestedVulkan(app, true, &loop); status>=0) return status;
+        if (hud) app.WidgetApp().AddToViewport(std::make_shared<FSmokeHUD>());
         std::shared_ptr<Engine::FScreenshotResult> screenshot;
         for(int frame=0;frame<120;++frame) {
             if(frame==20) glfwSetWindowSize(app.Window(),800,600);
@@ -8144,14 +8201,18 @@ static int RunVulkanGameSmoke(const std::string& world, int argc, char** argv) {
         std::printf("[Vulkan game smoke] path=%s presentations=%llu\n",
                     deferred ? "deferred" : "forward", (unsigned long long)stats.presentPasses);
         bool reconstructionShadersAbsent=false;
+        FWidgetRenderer::FStats ui;
         SubmitRenderingCommand("CheckRTOffShaders",[&] {
+            ui = app.WidgetStats_RenderThread();
             auto* map=app.VulkanDevice()->GlobalShaderMap();
             reconstructionShadersAbsent=map && !map->IsCompiled(FRayAccumulateShader::StaticType()) &&
                 !map->IsCompiled(FRayFilterShader::StaticType()) && !map->IsComputeCompiled("RayEffects") && !map->IsComputeCompiled("RayEffects", 1);
         });
         FlushRenderingCommands();
         loop.Exit(); const auto validation=app.VulkanValidationMessageCount();
-        const bool ok=captured && skipped>0 && !validation && rendered && stats.rayFactoryCalls==0 && reconstructionShadersAbsent;
+        if (hud) std::printf("[Game UI] elements=%u batches=%u drawCalls=%u textures=2\n", ui.elements, ui.batches, ui.drawCalls);
+        const bool uiOK = hud ? ui.elements == 11 && ui.drawCalls == 3 && ui.batches == 3 : ui.drawCalls == 0;
+        const bool ok=captured && skipped>0 && !validation && rendered && stats.rayFactoryCalls==0 && reconstructionShadersAbsent && uiOK;
         std::printf("[Vulkan game smoke] %s frames=120 minimized-skips=%u raster=%llu ray-factory=%llu validation=%u capture=%s\n",ok ? "PASS":"FAIL",skipped,(unsigned long long)stats.rasterLightingPasses,(unsigned long long)stats.rayFactoryCalls,validation,captured ? "ok":error.c_str());
         std::printf("[Vulkan game smoke] RT-off reconstruction shaders absent=%d\n",reconstructionShadersAbsent);
         return ok ? 0 : 1;
@@ -11001,7 +11062,7 @@ int main(int argc, char** argv)
     if (arg == "--game")          // standalone GAME runtime: --game <world.path>
     {
         const std::string worldPath = (positionalCount > 2 && std::string(modeArgv[2]).rfind("--",0)!=0) ? modeArgv[2] : "Content/EditorWorld.world";
-        if (modeArgc > 3 && std::any_of(modeArgv+3,modeArgv+modeArgc,[](const char* value) { return std::string(value)=="--vk-game-smoke"; }))
+        if (modeArgc > 3 && std::any_of(modeArgv+3,modeArgv+modeArgc,[](const char* value) { return std::string(value)=="--vk-game-smoke" || std::string(value)=="--vk-game-ui-smoke"; }))
             return RunVulkanGameSmoke(worldPath,modeArgc,modeArgv);
         GameEngine game(worldPath);
         if (!game.Init(1280, 800, "Game")) return -1;

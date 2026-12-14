@@ -167,6 +167,24 @@ foreach ($folder in $folders) {
     Copy-Item -LiteralPath $src -Destination (Join-Path $ProjectDir $folder) -Recurse -Force
 }
 
+# Linked projects can read runtime fonts from ENGINE_ROOT_DIR. Freeze them with the game.
+$fontSource = Join-Path $EngineRoot 'Content/Engine/Fonts'
+$fontDestination = Join-Path $ProjectDir 'Content/Engine/Fonts'
+if (Test-Path -LiteralPath $fontSource -PathType Container) {
+    $parent = $fontDestination
+    while (-not (Test-Path -LiteralPath $parent)) { $parent = Split-Path -Parent $parent }
+    if (Test-PathContainsReparsePoint $parent $ProjectDir) { throw 'Runtime font destination contains a reparse point.' }
+    foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
+        $src = Join-Path $fontSource $font
+        $dst = Join-Path $fontDestination $font
+        if ((Test-Path -LiteralPath $src -PathType Leaf) -and -not (Test-PathContainsReparsePoint $src $EngineRoot) -and
+            -not (Test-Path -LiteralPath $dst)) {
+            New-Item -ItemType Directory -Path $fontDestination -Force | Out-Null
+            Copy-Item -LiteralPath $src -Destination $dst
+        }
+    }
+}
+
 # The shader build hook and its inputs must remain available in a frozen project.
 $shaderSource = Join-Path $EngineRoot 'Shaders/Vulkan'
 if (Test-Path -LiteralPath $shaderSource) {
