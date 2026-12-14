@@ -1,16 +1,18 @@
-﻿#include "../../Engine/Core/IGameModule.h"
+#include "../../Engine/Core/IGameModule.h"
 #include "../../Engine/Core/FModuleRegistrar.h"
 #include "../../Engine/World/AActor.h"
 #include "../../Engine/World/UActorComponent.h"
 #include <stdexcept>
-class AThrowRestoreActor : public AActor {
-public:
-    const char* TypeName() const override { return "RotatingCube"; }
-};
+#include <cstdio>
 class UThrowRestoreComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "ThrowRestoreComponent"; }
-    void Serialize(FArchive&) override { throw std::runtime_error("DLL component fixture"); }
+    void Serialize(FArchive&) override { std::fputs("[Fixture] DLL component Serialize throwing\n", stderr); throw std::runtime_error("DLL component fixture"); }
+};
+class AThrowRestoreActor : public AActor {
+public:
+    AThrowRestoreActor() { CreateDefaultSubobject<UThrowRestoreComponent>("Visual"); }
+    const char* TypeName() const override { return "RotatingCube"; }
 };
 class FThrowRestoreModule : public IGameModule {
 public:
