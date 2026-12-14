@@ -178,6 +178,7 @@
     <!-- Editor -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FReflectedDetails.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -401,6 +402,7 @@
     <!-- Editor -->
     <ClInclude Include="Engine\Editor\EditorEngine.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\UI\FEditorPanels.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="Engine\Editor\UI\FReflectedDetails.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="Engine\Editor\FUIApplication.h"><Filter>Engine\Editor</Filter></ClInclude>

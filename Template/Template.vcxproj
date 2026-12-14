@@ -145,6 +145,7 @@
     <!-- Engine: Editor + ImGui -->
     <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp"><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorContentBrowser.cpp"><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.cpp" />
@@ -367,6 +368,7 @@
     <!-- Engine: Editor headers -->
     <ClInclude Include="$(EngineRootDir)Engine\Editor\EditorEngine.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Editor\FUIApplication.h" />

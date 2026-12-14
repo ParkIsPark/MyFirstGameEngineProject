@@ -136,6 +136,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Import\UFbxImporter.cpp"><Filter>Engine\Import</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp"><Filter>Engine\Editor</Filter></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorContentBrowser.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp"><Filter>Engine\Editor</Filter></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.cpp"><Filter>Engine\Editor</Filter></ClCompile>
@@ -396,6 +397,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.h"><Filter>Engine\Editor</Filter></ClInclude>
+    <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorTheme.h"><Filter>Engine\Editor</Filter></ClInclude>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\UI\FEditorWidgets.h"><Filter>Engine\Editor</Filter></ClInclude>
   </ItemGroup>

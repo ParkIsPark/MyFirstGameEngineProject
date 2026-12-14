@@ -3,6 +3,7 @@
 
 #include "../EditorEngine.h"
 #include "FEditorPanels.h"
+#include "FReflectedDetails.h"
 #include "FEditorWidgets.h"
 #include "../../Render/RenderingThread.h"
 #include "../DeveloperSettingsPanel.h"
@@ -580,6 +581,18 @@ void EditorEngine::DrawDetails()
     for (const auto& owned : a->Components()) if (auto* pp = dynamic_cast<UPostProcessComponent*>(owned.get())) {
         ImGui::PushID(pp);
         if (ImGui::CollapsingHeader("Post Process Component", ImGuiTreeNodeFlags_DefaultOpen)) DrawPostProcessVolumeDetails(*pp);
+        ImGui::PopID();
+    }
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(playing_);
+    auto reflectedFilter=[](const char* name) { return MatchesDetail(name); };
+    auto reflectedBegin=[&]() { PushUndo(); };
+    ImGui::PushID(a);
+    DrawReflectedDetails(a, a->TypeName(), reflectedFilter, reflectedBegin);
+    ImGui::PopID();
+    for (const auto& component : a->Components()) {
+        ImGui::PushID(component.get());
+        DrawReflectedDetails(component.get(), std::string(component->TypeName()), reflectedFilter, reflectedBegin);
         ImGui::PopID();
     }
     ImGui::EndDisabled();

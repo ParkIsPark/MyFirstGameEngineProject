@@ -144,6 +144,7 @@
     <!-- Engine: Editor + ImGui -->
     <ClCompile Include="Engine\Editor\EditorEngine.cpp" />
     <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp" />
+    <ClCompile Include="Engine\Editor\UI\FReflectedDetails.cpp" />
     <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp" />
     <ClCompile Include="Engine\Editor\FUIApplication.cpp" />
     <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp" />
@@ -368,6 +369,7 @@
     <!-- Engine: Editor headers -->
     <ClInclude Include="Engine\Editor\EditorEngine.h" />
     <ClInclude Include="Engine\Editor\UI\FEditorPanels.h" />
+    <ClInclude Include="Engine\Editor\UI\FReflectedDetails.h" />
     <ClInclude Include="Engine\Editor\UI\FEditorTheme.h" />
     <ClInclude Include="Engine\Editor\UI\FEditorWidgets.h" />
     <ClInclude Include="Engine\Editor\FUIApplication.h" />
