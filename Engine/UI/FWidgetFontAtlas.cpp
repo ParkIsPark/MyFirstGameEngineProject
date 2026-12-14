@@ -65,6 +65,14 @@ void FWidgetFontAtlas::SetPixelSize(float px) {
     if (std::isfinite(px)) impl_->px = std::clamp(px, 1.f, float(Page));
 }
 
+glm::vec2 FWidgetFontAtlas::VerticalMetrics() const {
+    if (impl_->fonts.empty()) return {impl_->px, 0};
+    const auto* info=&impl_->fonts.front()->info; int ascent=0, descent=0;
+    stbtt_GetFontVMetrics(info,&ascent,&descent,nullptr);
+    const float scale=stbtt_ScaleForPixelHeight(info,impl_->px);
+    return {std::ceil(ascent*scale), std::ceil(-descent*scale)};
+}
+
 const FGlyph* FWidgetFontAtlas::Find(unsigned codepoint) {
     auto& a = *impl_;
     const auto key = std::make_pair(a.px, codepoint);

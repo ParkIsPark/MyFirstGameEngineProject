@@ -7,3 +7,5 @@ bool UButton::OnMouseUp(const FPointerEvent& e) {
     return true;
 }
 void UButton::Paint(FWidgetDrawList& l) const { FWidgetDrawElement e; e.pos=geometry_.pos; e.size=geometry_.size; e.color=color; e.radii=glm::vec4(4); l.elements.push_back(e); }
+
+void UButton::ArrangeChildren() { for (auto& c : children_) { const auto d=c->DesiredSize(); c->geometry_={geometry_.pos+(geometry_.size-d)*.5f,d}; c->ArrangeChildren(); } }

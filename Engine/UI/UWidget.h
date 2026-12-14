@@ -35,6 +35,7 @@ public:
     virtual bool OnMouseMove(const FPointerEvent&) { return false; }
     virtual void OnMouseCaptureLost() {}
     virtual void OnMouseEnter() {} virtual void OnMouseLeave() {}
+    virtual void OnFocusChanged(bool) {}
     virtual bool OnKeyDown(const FKeyEvent&) { return false; }
     virtual bool OnKeyUp(const FKeyEvent&) { return false; }
     virtual bool OnChar(unsigned) { return false; }
@@ -45,7 +46,7 @@ public:
     UWidget* Parent() const { return parent_; }
     std::uint64_t AttachmentVersion() const { return attachmentVersion_; }
 protected:
-    friend class UPanelWidget; friend class FWidgetApplication; friend class UCanvasPanel; friend class UVerticalBox; friend class UHorizontalBox; friend class UUserWidget;
+    friend class UButton; friend class UPanelWidget; friend class FWidgetApplication; friend class UCanvasPanel; friend class UVerticalBox; friend class UHorizontalBox; friend class UUserWidget;
     virtual void ArrangeChildren() {}
     FWidgetGeometry geometry_{}; UWidget* parent_ = nullptr; std::uint64_t attachmentVersion_ = 0;
 };

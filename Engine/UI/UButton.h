@@ -12,5 +12,6 @@ public:
     bool OnMouseDown(const FPointerEvent&) override;
     bool OnMouseUp(const FPointerEvent&) override;
     void Paint(FWidgetDrawList&) const override;
+protected: void ArrangeChildren() override;
 private: bool pressed_ = false;
 };

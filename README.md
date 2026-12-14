@@ -77,7 +77,7 @@ Attach Lua through Details / Add Component / Script Component, then assign a `.l
 
 Run a standalone game with `--game <world> --demo-hud` to show the demo HUD. In the editor, enable **Window ? Demo HUD (PIE)** and start PIE. The demo includes an anchored health bar, button, slider, radial gauge and text input. Clicking the button changes health; dragging the slider changes the gauge.
 
-Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`; `Template/Source/SampleRotator.cpp` demonstrates this lifecycle. The widget editor, asset serialization and Lua bindings remain future work.
+Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`. The template rotating cube does not create a HUD. Do not keep widget shared pointers in static storage across a game-DLL reload. UI headers are available through the engine include path as `../UI/<header>`. The text box supports UTF-8 insertion, cursor movement and deletion; key repeat is not yet supported. The widget editor, asset serialization and Lua bindings remain future work.
 
 ## Verification and authorship
 

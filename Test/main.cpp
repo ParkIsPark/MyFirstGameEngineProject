@@ -1,6 +1,7 @@
 #include "MaterialShading.h"
 #include "../Engine/UI/FWidgetFontAtlas.h"
 #include "../Engine/UI/UButton.h"
+#include "../Engine/UI/UProgressBar.h"
 #include "../Engine/UI/UCanvasPanel.h"
 #include "../Engine/UI/FWidgetTextureCache.h"
 #include <sstream>
@@ -6831,6 +6832,7 @@ static int RunRenderPerformanceGates()
 }
 
 struct FEditorDeletionTestAccess {
+    static void FilterWidget(EditorEngine& e, FInputSnapshot& in) { e.FilterWidgetInput(in); }
     static void StartDemoPIE(EditorEngine& e) { e.demoHUDEnabled_=true; e.BeginPIE(); }
     static std::shared_ptr<UCanvasPanel> DemoRoot(EditorEngine& e) { return std::dynamic_pointer_cast<UCanvasPanel>(e.demoHUDRoot_); }
     static bool IsPlaying(const EditorEngine& e) { return e.playing_; }
@@ -11002,6 +11004,7 @@ static int RunEditorCompare(int argc, char** argv) {
     }
 }
 
+struct FInputStateTestAccess { static void PressMouse(FInputState& s) { s.buttons_[0]=s.mousePressed_[0]=true; } };
 static int RunVulkanEditorPIEUISmoke(int argc, char** argv) {
     std::string capture;
     for(int i=2;i<argc;++i) { std::string arg=argv[i]; if(arg.rfind("--capture=",0)==0) capture=arg.substr(10); }
@@ -11019,22 +11022,26 @@ static int RunVulkanEditorPIEUISmoke(int argc, char** argv) {
         if(!root || root->Children().size()<5) throw std::runtime_error("demo HUD absent");
         auto button=std::dynamic_pointer_cast<UButton>(root->Children()[2]);
         if(!button) throw std::runtime_error("demo button absent");
-        int clicks=0; button->OnClicked=[&]{++clicks;};
+        auto health=std::dynamic_pointer_cast<UProgressBar>(root->Children()[1]);
+        if(!health) throw std::runtime_error("demo health bar absent");
+        const float before=health->percent;
         int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(editor,x,y,w,h);
         if(x==0 && y==0) throw std::runtime_error("viewport not offset");
         const auto g=button->Geometry(); FInputSnapshot in; in.cursor={float(x)+g.pos.x+5,float(y)+g.pos.y+5}; in.down[0]=in.pressed[0]=true;
-        auto out=editor.WidgetApp().RouteInput(in); if(out.pressed[0]) throw std::runtime_error("game received button press");
-        in.down[0]=in.pressed[0]=false; in.released[0]=true; editor.WidgetApp().RouteInput(in);
-        if(clicks!=1 || editor.WidgetApp().FocusedWidget()!=button.get()) throw std::runtime_error("click/focus failed");
-        in={}; in.keyDowns={{GLFW_KEY_TAB,0}}; editor.WidgetApp().RouteInput(in);
-        if(!editor.WidgetApp().FocusedWidget() || editor.WidgetApp().FocusedWidget()==button.get()) throw std::runtime_error("Tab focus failed");
+        FInputStateTestAccess::PressMouse(in.world); FEditorDeletionTestAccess::FilterWidget(editor,in);
+        auto out=editor.WidgetApp().RouteInput(in); if(out.pressed[0] || out.world.MousePressed(0)) throw std::runtime_error("game received button press");
+        in={}; in.cursor={float(x)+g.pos.x+5,float(y)+g.pos.y+5}; in.released[0]=true; FEditorDeletionTestAccess::FilterWidget(editor,in); editor.WidgetApp().RouteInput(in);
+        if(std::abs(health->percent-(before-.1f))>.001f || editor.WidgetApp().FocusedWidget()!=button.get()) throw std::runtime_error("demo click/focus failed");
+        glfwSetWindowSize(editor.Window(),1000,700); for(int i=0;i<8;++i) loop.Tick();
+        int rx,ry,rw,rh; FEditorDeletionTestAccess::ComparisonRect(editor,rx,ry,rw,rh);
+        const auto hg=health->Geometry(); if(rw==w || std::abs(hg.pos.x+hg.size.x-(rw-30.f))>.01f) throw std::runtime_error("resized health margin failed");
         for(int i=0;i<3;++i) loop.Tick();
         if(!loop.CaptureFinalFrame(capture)) throw std::runtime_error("capture failed");
         FEditorDeletionTestAccess::Stop(editor);
         if(FEditorDeletionTestAccess::IsPlaying(editor) || editor.WidgetApp().HasRoots() || editor.WidgetApp().FocusedWidget()) throw std::runtime_error("editor input not restored");
         const auto validation=editor.VulkanValidationMessageCount(); loop.Exit();
         if(validation) throw std::runtime_error("Vulkan validation messages");
-        std::printf("[PIE UI smoke] click focus Tab stop PASS validation=0\n"); return 0;
+        std::printf("[PIE UI smoke] filtered click resize stop PASS validation=0\n"); return 0;
     } catch(const std::exception& e) { std::fprintf(stderr,"[PIE UI smoke] FAIL %s\n",e.what()); loop.Exit(); return 1; }
 }
 

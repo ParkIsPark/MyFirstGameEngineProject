@@ -18,6 +18,7 @@ public:
     bool HasFonts() const;
     void SetPixelSize(float px);
     const FGlyph* Find(unsigned codepoint);
+    glm::vec2 VerticalMetrics() const; // ascent and descent in pixels
     // Bind after Find. A later glyph cannot change pixels in an earlier draw list.
     uint32_t Bind(FWidgetDrawList& list) const;
     // Borrowed upload status only. Dereference solely on the owning render thread.

@@ -1,9 +1,11 @@
 ﻿#include "UPanelWidget.h"
+#include "UUserWidget.h"
 #include <algorithm>
 UPanelWidget::~UPanelWidget() { for (auto& c : children_) { c->parent_ = nullptr; ++c->attachmentVersion_; } }
 bool UPanelWidget::AddChild(std::shared_ptr<UWidget> c) {
     if (!c || c->parent_ || c.get() == this) return false;
     for (UWidget* p = this; p; p = p->Parent()) if (p == c.get()) return false;
+    if (auto* user=dynamic_cast<UUserWidget*>(c.get())) user->EnsureConstructed();
     c->parent_ = this; children_.push_back(std::move(c)); return true;
 }
 void UPanelWidget::RemoveChild(UWidget* child) {

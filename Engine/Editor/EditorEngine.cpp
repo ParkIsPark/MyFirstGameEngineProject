@@ -101,6 +101,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     const auto size = FDllWatcher::Size(builtDll_);
     attemptedStamp_ = stamp; attemptedSize_ = size;
     if (!stamp || !size || (stamp == loadedStamp_ && size == loadedSize_)) return EReloadResult::Unchanged;
+    editor.WidgetApp().ClearViewport();
     ++reloadAttempts_;
     if (!Prepare(builtDll_)) {
         std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
@@ -1379,7 +1380,8 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
         input.cursor.y >= viewportStatsMin_.y && input.cursor.y < viewportStatsMax_.y;
     const bool sameMouse = input.cursor.x == io.MousePos.x && input.cursor.y == io.MousePos.y;
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    const bool pointerAllowed = inImage && !inBar && !inStats && !popup && hovered == viewportImageWindow_ &&
+    const bool hideOverlays = playing_ && WidgetApp().HasVisibleWidgets();
+    const bool pointerAllowed = inImage && (hideOverlays || (!inBar && !inStats)) && !popup && hovered == viewportImageWindow_ &&
         (!sameMouse || viewportAcceptsPointer_);
     const ImGuiContext& context = *ImGui::GetCurrentContext();
     const bool editorNavigationActive = io.NavActive && context.NavWindow && context.NavWindow != viewportImageWindow_;
@@ -2269,14 +2271,20 @@ void EditorEngine::DrawViewport()
     const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
     const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
     viewportStatsMin_ = {statsMin.x, statsMin.y}; viewportStatsMax_ = {statsMax.x, statsMax.y};
+    const bool hideOverlays = playing_ && WidgetApp().HasVisibleWidgets();
+    if (!hideOverlays) {
     draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
     draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
     draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
+    }
     const char* help = u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
     const ImVec2 helpSize = ImGui::CalcTextSize(help);
     const ImVec2 helpMin(imageMin.x + std::max(0.f, (float)w - helpSize.x - 8.f), imageMin.y + h - helpSize.y - 5.f);
     if (!playing_) draw->AddText(helpMin, IM_COL32(122,122,122,255), help);
 
+    bool barHovered=false;
+    const bool popupWasOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    if (!hideOverlays) {
     ImGui::SetCursorScreenPos(ImVec2(imageMin.x + 6.f, imageMin.y + 6.f));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(20/255.f,20/255.f,20/255.f,.82f));
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1,1,1,.06f));
@@ -2285,7 +2293,6 @@ void EditorEngine::DrawViewport()
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6,3));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4,0));
     const float barW = std::max(1.f, (float)w - 12.f);
-    const bool popupWasOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     ImGui::BeginChild("##ViewportBar", ImVec2(barW, 26.f), ImGuiChildFlags_Borders,
                       ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (ImGui::Button(u8"\ue115")) ImGui::OpenPopup("ViewportMenu");
@@ -2320,13 +2327,14 @@ void EditorEngine::DrawViewport()
     ImGui::SameLine(); if (ImGui::Selectable(u8"\ue527 15\u00b0", rotationSnap_, 0, ImVec2(55,22))) rotationSnap_ = !rotationSnap_;
     ImGui::SameLine(); if (ImGui::Button(viewportMaximized_ ? u8"\ue11a" : u8"\ue112")) viewportMaximized_ = !viewportMaximized_;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(viewportMaximized_ ? "Restore viewport" : "Maximize viewport");
-    const bool barHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
+    barHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
     ImGui::EndChild();
     ImGui::PopStyleVar(4); ImGui::PopStyleColor(2);
+    }
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const auto inside = [&](ImVec2 lo, ImVec2 hi) { return mouse.x >= lo.x && mouse.x < hi.x && mouse.y >= lo.y && mouse.y < hi.y; };
     const bool popupOpen = popupWasOpen || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    const bool overlayBlocked = barHovered || inside(statsMin, statsMax) ||
+    const bool overlayBlocked = barHovered || (!hideOverlays && inside(statsMin, statsMax)) ||
         (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
     viewportAcceptsPointer_ = imageHovered && !overlayBlocked;
     if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }

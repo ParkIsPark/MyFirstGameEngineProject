@@ -1,11 +1,12 @@
 #include "UTextBlock.h"
 #include <iostream>
+#include <cmath>
 #include <vector>
 void UTextBlock::Paint(FWidgetDrawList& l) const { PaintAt(l,geometry_); }
 void UTextBlock::PaintAt(FWidgetDrawList& l, const FWidgetGeometry& geometry) const {
     if(text.empty()) return;
     if(!font || !font->HasFonts()) { if(!warned_) { std::cerr << "[UTextBlock] Missing font\n"; warned_=true; } return; }
-    font->SetPixelSize(fontSize); float x=geometry.pos.x; const float baseline=geometry.pos.y+fontSize;
+    font->SetPixelSize(fontSize); float x=geometry.pos.x; const float baseline=geometry.pos.y+font->VerticalMetrics().x;
     const auto start=l.elements.size();
     for(size_t i=0;i<text.size();) {
         unsigned c=static_cast<unsigned char>(text[i++]); unsigned remaining=0;
@@ -17,4 +18,17 @@ void UTextBlock::PaintAt(FWidgetDrawList& l, const FWidgetGeometry& geometry) co
         x+=glyph->advance;
     }
     const auto id=font->Bind(l); for(size_t i=start;i<l.elements.size();++i) if(l.elements[i].kind==FWidgetDrawElement::Glyph) l.elements[i].texture=id;
+}
+
+glm::vec2 UTextBlock::DesiredSize() const {
+    if (!font || !font->HasFonts()) return {float(text.size())*fontSize*.5f,fontSize};
+    font->SetPixelSize(fontSize); float width=0;
+    for (size_t i=0;i<text.size();) {
+        unsigned c=static_cast<unsigned char>(text[i++]); unsigned n=0;
+        if ((c&0xe0)==0xc0) { c&=31; n=1; } else if ((c&0xf0)==0xe0) { c&=15; n=2; } else if ((c&0xf8)==0xf0) { c&=7; n=3; } else if (c>=128) c=0xfffd;
+        while (n && i<text.size() && (static_cast<unsigned char>(text[i])&0xc0)==0x80) { c=(c<<6)|(static_cast<unsigned char>(text[i++])&63); --n; }
+        if (n) c=0xfffd;
+        const auto* glyph=font->Find(c); width+=glyph ? glyph->advance : fontSize*.6f;
+    }
+    const auto metrics=font->VerticalMetrics(); return {ceilf(width),metrics.x+metrics.y};
 }

@@ -2,6 +2,7 @@
 #include "UPanelWidget.h"
 #include "UCanvasPanel.h"
 #include "UUserWidget.h"
+#include "UEditableText.h"
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -69,6 +70,7 @@ void FWidgetApplication::SetViewportRect(glm::vec2 origin, glm::vec2 size) { ori
 void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
     if (!root || root->Parent() || Contains(root.get()) ||
         std::any_of(roots_.begin(), roots_.end(), [&](const Root& r) { return r.widget == root; })) return;
+    if (auto* user=dynamic_cast<UUserWidget*>(root.get())) user->EnsureConstructed();
     roots_.push_back({std::move(root),z});
     std::stable_sort(roots_.begin(), roots_.end(), [](const Root& a, const Root& b) { return a.z < b.z; });
     Layout();
@@ -77,7 +79,7 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     auto it = std::find_if(roots_.begin(), roots_.end(), [root](const Root& r) { return r.widget.get() == root; });
     if (it == roots_.end()) return;
     if (auto focused = focused_.lock()) {
-        for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { focused_.reset(); break; }
+        for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
     }
     hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [root](const auto& weak) {
         auto w=weak.lock();
@@ -89,7 +91,13 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     for (int b=0; b<3; ++b) ClearCapture(b);
     roots_.erase(it);
 }
-void FWidgetApplication::ClearViewport() { while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get()); drawList_.reset(); }
+void FWidgetApplication::ClearViewport() {
+    while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get());
+    SetFocus(nullptr); hover_.clear();
+    for (int b=0; b<3; ++b) { ClearCapture(b); consumed_[b]=false; }
+    std::fill(std::begin(consumedKeys_), std::end(consumedKeys_), false);
+    hasConsumedKeys_=false; drawList_.reset();
+}
 bool FWidgetApplication::Contains(UWidget* w) const {
     if (!w) return false;
     for (const auto& root : roots_) if (ContainsNode(root.widget.get(), w)) return true;
@@ -100,11 +108,12 @@ UWidget* FWidgetApplication::FocusedWidget() const {
     return focused && Contains(focused.get()) ? focused.get() : nullptr;
 }
 void FWidgetApplication::SetFocus(UWidget* w) {
+    if (auto previous=focused_.lock()) previous->OnFocusChanged(false);
     focused_.reset();
     if (!w || !Contains(w) || !w->IsFocusable()) return;
     for (const auto& root : roots_) {
         Path path;
-        if (FindPath(Snapshot(root.widget), w, path)) { focused_=path.back(); return; }
+        if (FindPath(Snapshot(root.widget), w, path)) { focused_=path.back(); w->OnFocusChanged(true); return; }
     }
 }
 bool FWidgetApplication::HasVisibleWidgets() const { for (const auto& r : roots_) if (Visible(r.widget.get())) return true; return false; }
@@ -138,6 +147,8 @@ void FWidgetApplication::Layout() {
 }
 void FWidgetApplication::Tick() {
     PruneCaptures();
+    if (!FocusedWidget()) { if (auto stale=focused_.lock()) stale->OnFocusChanged(false); focused_.reset(); }
+    hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [&](const auto& w) { auto p=w.lock(); return !p || !Contains(p.get()); }), hover_.end());
     if (roots_.empty()) { drawList_.reset(); hasTime_ = false; return; }
     const double now=clock_ ? clock_() : glfwGetTime();
     const float dt=hasTime_ ? static_cast<float>((std::max)(0.0,(std::min)(0.1,now-lastTime_))) : 0.f;
@@ -228,11 +239,14 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     }
     Path keyPath;
     UWidget* focus = FocusedWidget();
+    const bool textWasFocused=dynamic_cast<UEditableText*>(focus)!=nullptr;
     for (const auto& tree : trees) if (FindPath(tree, focus, keyPath)) break;
+    bool textDismissed=false;
     auto eraseHandled=[&](std::vector<FKeyEvent>& events,bool down) {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const FKeyEvent& e) {
             bool handled=false;
-            if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_TAB) {
+            if (textDismissed && e.key!=GLFW_KEY_TAB) handled=true;
+            else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_TAB && FocusedWidget()) {
                 std::vector<std::shared_ptr<UWidget>> all;
                 for (const auto& tree : trees) Flatten(tree,all);
                 all.erase(std::remove_if(all.begin(),all.end(),[&](const auto& w) { return !Contains(w.get()) || !w->IsFocusable() || w->visibility!=EVisibility::Visible; }),all.end());
@@ -244,6 +258,8 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
                     for (const auto& tree : trees) if (FindPath(tree,FocusedWidget(),keyPath)) break;
                     handled=true;
                 }
+            } else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_ESCAPE && dynamic_cast<UEditableText*>(FocusedWidget())) {
+                SetFocus(nullptr); textDismissed=true; handled=true;
             } else if (!raw.keyboardBlocked) handled=bubble(keyPath,[&](UWidget* w){return down ? w->OnKeyDown(e) : w->OnKeyUp(e);});
             if (e.key>=0 && e.key<349) {
                 if (down) consumedKeys_[e.key]=handled;
@@ -256,7 +272,8 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     eraseHandled(out.keyDowns,true); eraseHandled(out.keyUps,false);
     hasConsumedKeys_=false;
     for (int k=0;k<349;++k) if (consumedKeys_[k]) { out.world.ClearKey(k); hasConsumedKeys_=true; }
-    out.chars.erase(std::remove_if(out.chars.begin(),out.chars.end(),[&](unsigned c){return bubble(keyPath,[&](UWidget* w){return w->OnChar(c);});}),out.chars.end());
+    out.chars.erase(std::remove_if(out.chars.begin(),out.chars.end(),[&](unsigned c){return textDismissed || bubble(keyPath,[&](UWidget* w){return w->OnChar(c);});}),out.chars.end());
+    if (textWasFocused) for (int k=0;k<349;++k) out.world.ClearKey(k);
     out.world.SetCharacters(out.chars);
     return out;
 }

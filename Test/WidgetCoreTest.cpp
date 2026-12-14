@@ -14,6 +14,10 @@
 #include <GLFW/glfw3.h>
 #include <functional>
 #include <cassert>
+#ifdef _WIN32
+#include <crtdbg.h>
+#include <cstdlib>
+#endif
 #include <cmath>
 #include <iostream>
 struct FInputStateTestAccess {
@@ -66,8 +70,16 @@ static void TestU3() {
     in={}; in.cursor={350,105}; in.down[0]=true; app.RouteInput(in); assert(changes==2);
     in={}; in.cursor={350,105}; in.released[0]=true; app.RouteInput(in);
     in={}; in.cursor={120,140}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    in={}; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_W,0}}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true); FInputStateTestAccess::SetKey(in.world,GLFW_KEY_W,true);
+    out=app.RouteInput(in); assert(out.keyDowns.empty() && !out.world.Key(GLFW_KEY_Q) && !out.world.Key(GLFW_KEY_W));
+    in={}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_W,true); out=app.RouteInput(in); assert(!out.world.Key(GLFW_KEY_W));
+    in={}; in.keyDowns={{GLFW_KEY_ESCAPE,0},{GLFW_KEY_Q,0}}; in.chars={'q'}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_ESCAPE,true); FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true); out=app.RouteInput(in); assert(out.keyDowns.empty() && out.chars.empty() && !out.world.Key(GLFW_KEY_ESCAPE) && !out.world.Key(GLFW_KEY_Q) && !app.FocusedWidget());
+    in={}; in.keyDowns={{GLFW_KEY_TAB,0}}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_TAB,true); out=app.RouteInput(in); assert(out.keyDowns.size()==1 && out.world.Key(GLFW_KEY_TAB));
+    app.SetFocus(edit.get());
     std::string committed; edit->OnTextCommitted=[&](std::string t){committed=t;};
     in={}; in.chars={'h',233}; app.RouteInput(in); in={}; in.keyDowns={{259,0},{257,0}}; app.RouteInput(in); assert(committed=="h");
+    in={}; in.keyDowns={{GLFW_KEY_HOME,0}}; app.RouteInput(in); in={}; in.chars={233}; app.RouteInput(in); in={}; in.keyDowns={{GLFW_KEY_DELETE,0}}; app.RouteInput(in); assert(edit->text=="\xc3\xa9");
+    FWidgetDrawList focusedDraw; edit->Paint(focusedDraw); assert(focusedDraw.elements.size()==2); app.SetFocus(nullptr); FWidgetDrawList blurredDraw; edit->Paint(blurredDraw); assert(blurredDraw.elements.size()==1);
     in={}; in.cursor={115,165}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
     in={}; in.cursor={115,165}; in.released[0]=true; app.RouteInput(in); assert(check->isChecked);
     auto vertical=std::make_shared<UVerticalBox>(); vertical->padding=4; auto a=std::make_shared<SizedWidget>(20); auto b=std::make_shared<SizedWidget>(30); auto c=std::make_shared<SizedWidget>(40); vertical->AddChild(a); vertical->AddChild(b); vertical->AddChild(c);
@@ -77,6 +89,15 @@ static void TestU3() {
     FWidgetDrawList clipping; clipping.PushClip({0,0,50,50}); clipping.PushClip({20,10,80,70}); clipping.elements.emplace_back(); clipping.ApplyClip(0); assert(clipping.elements[0].clipEnabled && clipping.elements[0].clip==glm::vec4(20,10,50,50)); clipping.PopClip(); clipping.PopClip();
     UTextBlock text; FWidgetDrawList list; text.Paint(list); text.text="missing"; text.Paint(list); text.Paint(list);
     app.SetFocus(button.get()); in={}; in.keyDowns={{258,0}}; app.RouteInput(in); assert(app.FocusedWidget()==slider.get());
+    // Detached and destroyed widgets leave weak control blocks in focus/hover until cleared.
+    FWidgetApplication reload; reload.SetViewportRect({0,0},{100,100}); auto tree=std::make_shared<UCanvasPanel>();
+    auto token=std::make_shared<int>(1); std::weak_ptr<int> witness=token;
+    auto detached=std::shared_ptr<Probe>(new Probe, [hold=token](Probe* p){ delete p; }); token.reset(); detached->focusable=true; detached->handle=true;
+    FCanvasSlot fullSlot; fullSlot.offsets={0,0,100,100}; tree->AddChild(detached,fullSlot); reload.AddToViewport(tree);
+    in={}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true; reload.RouteInput(in);
+    tree->RemoveChild(detached.get()); detached.reset(); assert(!witness.expired());
+    reload.ClearViewport(); assert(witness.expired() && !reload.FocusedWidget() && !reload.NeedsInputRouting());
+
 }
 int main() {
     TestU3();
