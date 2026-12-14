@@ -15,8 +15,10 @@
 #include <string>
 #include <memory>
 #include <filesystem>
+#include <optional>
 
 struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; };
+struct FEditorSelectionMemo { std::vector<std::string> selectedNames, hiddenNames; std::vector<int> hiddenIndices; std::string detailsTarget; int selectedIndex = -1, detailsIndex = -1; bool detailsLocked = false; };
 
 class UMesh;
 class AActor;
@@ -91,9 +93,12 @@ private:
     // Lossless deep copy (name + transform + mesh[shared] + material + physics +
     // lights + camera + shadingModel). resetPhysics zeroes velocity (for PIE).
 protected:
+    std::unique_ptr<UWorld> CopyWorldViaText(const UWorld& src);
     UWorld* CopyWorld(UWorld& src, bool resetPhysics = false, bool undoSnapshot = false);
     AActor* CloneActor(AActor* src, bool resetPhysics = false);  // deep copy one actor
 private:
+    FEditorSelectionMemo RememberSelection() const;
+    void RestoreSelection(const FEditorSelectionMemo& memo);
     UWorld& ActiveWorld() { return (playing_ && pieWorld_) ? *pieWorld_ : *editorWorld_; }
     void DrawUI();
     void DrawMenuBar();
@@ -208,23 +213,23 @@ private:
     int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
-    std::vector<UWorld*> undoStack_, redoStack_;   // in-memory world snapshots (clones)
+    std::vector<std::string> undoStack_, redoStack_;
     ULandscapeComponent* landscapeDrag_ = nullptr;
     int landscapeDragX_ = 0, landscapeDragZ_ = 0;
     std::size_t landscapeDragActorIndex_=0, landscapeDragComponentIndex_=0;
     std::string landscapeDragActorName_;
     float landscapeDragStartY_ = 0.f, landscapeDragStartHeight_ = 0.f, landscapeDragUnitsPerPixel_ = 0.f;
     bool landscapeDragUndo_ = false;
-    UWorld* landscapeDragUndoEntry_ = nullptr;
-    UWorld* landscapeDragEvictedUndo_ = nullptr;
+    unsigned long long landscapeDragUndoRevision_ = 0;
+    std::optional<std::string> landscapeDragEvictedUndo_;
     unsigned long long landscapeDragEvictedRevision_ = 0;
-    std::vector<UWorld*> landscapeDragRedo_;
+    std::vector<std::string> landscapeDragRedo_;
     std::vector<unsigned long long> landscapeDragRedoRevisions_;
     bool gizmoWasUsing_ = false;              // latch: snapshot once per gizmo drag
 
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)
     UWorld*   pieWorld_    = nullptr;    // spawned on Play (deep copy of editorWorld_)
-    AActor*   clipboard_   = nullptr;    // Ctrl+C/Ctrl+V actor clipboard (a clone)
+    std::string clipboard_;             // serialized detached actor for Ctrl+C/Ctrl+V
     FSceneRenderer worldRenderer_;
     FEditorViewportClient viewportClient_{*this};
     int viewportWidth_ = 0, viewportHeight_ = 0;

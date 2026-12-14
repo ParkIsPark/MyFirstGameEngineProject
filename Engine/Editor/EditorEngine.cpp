@@ -128,9 +128,6 @@ EditorEngine::~EditorEngine()
         uiFrame_.Shutdown();
     }
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
-    for (UWorld* w : undoStack_) delete w;
-    for (UWorld* w : redoStack_) delete w;
-    delete clipboard_;
     DetachRenderScene();                     // before the active world is destroyed
     delete editorWorld_;
 }
@@ -174,6 +171,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
         AActor* prior=current && i<current->size() && (*current)[i]->name==actor->name ? (*current)[i] : nullptr;
         for (size_t j=0;j<components.size();++j) if (auto* landscape=dynamic_cast<ULandscapeComponent*>(components[j].get())) {
             auto* old=prior && j<prior->Components().size() ? dynamic_cast<ULandscapeComponent*>(prior->Components()[j].get()) : nullptr;
+            landscape->MakeUndoSnapshot();
             landscape->RestoreUndoSnapshot(old);
         }
     }
@@ -182,6 +180,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
     scriptValidation_.clear();
     if (playing_) OnStop();                  // leave PIE before swapping worlds
     DetachRenderScene();
+    FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;
     editorWorld_ = w;
     AttachRenderScene(editorWorld_);
@@ -198,10 +197,35 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name)
 
 }
 
+FEditorSelectionMemo EditorEngine::RememberSelection() const {
+    FEditorSelectionMemo memo;
+    if (!editorWorld_) return memo;
+    const auto& actors = editorWorld_->GetScene().Actors;
+    if (selected_ >= 0 && static_cast<size_t>(selected_) < actors.size()) { memo.selectedNames.push_back(actors[selected_]->name); memo.selectedIndex = selected_; }
+    for (size_t i=0; i<actors.size(); ++i) if (FEditorOutliner::IsActorHidden(actors[i])) { memo.hiddenNames.push_back(actors[i]->name); memo.hiddenIndices.push_back(static_cast<int>(i)); }
+    memo.detailsLocked = detailsLocked_ && detailsLockedActor_;
+    if (memo.detailsLocked) {
+        memo.detailsTarget = detailsLockedActor_->name;
+        auto it=std::find(actors.begin(), actors.end(), detailsLockedActor_);
+        if (it!=actors.end()) memo.detailsIndex=static_cast<int>(it-actors.begin());
+    }
+    return memo;
+}
+void EditorEngine::RestoreSelection(const FEditorSelectionMemo& memo) {
+    if (!editorWorld_) return;
+    const auto& actors = editorWorld_->GetScene().Actors;
+    SetSelection(-1);
+    if (!memo.selectedNames.empty() && memo.selectedIndex >= 0 && static_cast<size_t>(memo.selectedIndex) < actors.size() && actors[memo.selectedIndex]->name == memo.selectedNames.front()) SetSelection(memo.selectedIndex);
+    if (memo.detailsLocked && memo.detailsIndex >= 0 && static_cast<size_t>(memo.detailsIndex) < actors.size() && actors[memo.detailsIndex]->name == memo.detailsTarget) { detailsLocked_ = true; detailsLockedActor_ = actors[memo.detailsIndex]; }
+    for (size_t i = 0; i < actors.size(); ++i) {
+        if (selected_ < 0 && !memo.selectedNames.empty() && actors[i]->name == memo.selectedNames.front()) SetSelection(static_cast<int>(i));
+        if (memo.detailsLocked && !detailsLockedActor_ && actors[i]->name == memo.detailsTarget) { detailsLocked_ = true; detailsLockedActor_ = actors[i]; }
+    }
+    FEditorOutliner::RestoreHidden(editorWorld_, memo.hiddenNames, memo.hiddenIndices);
+}
+
 void EditorEngine::ClearHistory()
 {
-    for (UWorld* w : undoStack_) delete w;
-    for (UWorld* w : redoStack_) delete w;
     undoStack_.clear();
     redoStack_.clear();
     undoRevisions_.clear(); redoRevisions_.clear();
@@ -211,17 +235,16 @@ void EditorEngine::PushUndo()
 {
     // If 64 later actions would evict the drag token, finish that gesture
     // before enforcing the normal history limit.
-    if(landscapeDragUndo_ && undoStack_.size()>=64 && undoStack_.front()==landscapeDragUndoEntry_)
+    if(landscapeDragUndo_ && undoStack_.size()>=64 && undoRevisions_.front()==landscapeDragUndoRevision_)
         EndLandscapeDrag(false);
     FinalizeShapePreview();
     if (!editorWorld_) return;
     undoRevisions_.push_back(revision_);
     revision_ = nextRevision_++;
-    undoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // parameter-only landscape snapshots
+    undoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
     // Keep one extra slot while a drag can still be cancelled.
     const size_t limit=landscapeDragUndo_ ? 65u : 64u;
-    if (undoStack_.size() > limit) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
-    for (UWorld* w : redoStack_) delete w;
+    if (undoStack_.size() > limit) { undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
     redoStack_.clear(); redoRevisions_.clear();        // a new edit forks the timeline
 }
 
@@ -232,11 +255,13 @@ void EditorEngine::Undo()
     FinalizeShapePreview();
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
+    const auto selection = RememberSelection();
     redoRevisions_.push_back(revision_);
     revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
-    redoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // current -> redo
-    UWorld* prev = undoStack_.back(); undoStack_.pop_back();
+    redoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
+    UWorld* prev = FWorldSerializer::Load(undoStack_.back()); undoStack_.pop_back();
     SetEditorWorld(prev, worldName_);                   // adopts prev (takes ownership)
+    RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
 
@@ -245,11 +270,13 @@ void EditorEngine::Redo()
     FinalizeShapePreview();
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
+    const auto selection = RememberSelection();
     undoRevisions_.push_back(revision_);
     revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
-    undoStack_.push_back(CopyWorld(*editorWorld_, false, true)); // current -> undo
-    UWorld* next = redoStack_.back(); redoStack_.pop_back();
+    undoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
+    UWorld* next = FWorldSerializer::Load(redoStack_.back()); redoStack_.pop_back();
     SetEditorWorld(next, worldName_);                   // adopts next (takes ownership)
+    RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
 
@@ -333,20 +360,21 @@ void EditorEngine::CopySelected()
     FinalizeShapePreview();
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
-    delete clipboard_;
-    clipboard_ = CloneActor(actors[selected_]);    // detached clone (not spawned)
-    for (const auto& component : clipboard_->Components())
-        if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->MakeUndoSnapshot();
-    std::printf("[Editor] copied '%s'\n", clipboard_->name.c_str());
+    UWorld container;
+    container.GetScene().Actors.push_back(actors[selected_]);
+    struct FBorrowedActorGuard { UScene& scene; ~FBorrowedActorGuard() { scene.Actors.clear(); } } guard{container.GetScene()};
+    clipboard_ = FWorldSerializer::Save(container);
+    std::printf("[Editor] copied '%s'\n", actors[selected_]->name.c_str());
 }
 
 void EditorEngine::PasteClipboard()
 {
-    if (!clipboard_) return;
+    if (clipboard_.empty()) return;
+    std::unique_ptr<UWorld> pasted(FWorldSerializer::Load(clipboard_));
+    if (!pasted || pasted->GetScene().Actors.empty()) return;
+    AActor* a = pasted->ReleaseActor(pasted->GetScene().Actors.front());
+    if (!a) return;
     PushUndo();
-    AActor* a = CloneActor(clipboard_);
-    for (const auto& component : a->Components())
-        if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->RestoreUndoSnapshot();
     a->SetActorLocation(a->GetActorLocation() + glm::vec3(1.0f, 0.0f, 0.0f));  // offset so it's visible
     editorWorld_->Spawn(a);
     actorNames_.push_back(a->name.empty() ? "Actor" : a->name);
@@ -458,115 +486,59 @@ UMesh* EditorEngine::LoadMeshFile(const std::string& path)
     return UMesh::Resolve(path);
 }
 
-AActor* EditorEngine::CloneActor(AActor* sa, bool resetPhysics)
+AActor* EditorEngine::CloneActor(AActor* source, bool resetPhysics)
 {
-    auto* sourceLight = dynamic_cast<ALight*>(sa);
-    auto* sourceVolume = dynamic_cast<APostProcessVolume*>(sa);
-    std::unique_ptr<AActor> destination(sourceLight ? static_cast<AActor*>(new ALight()) : sourceVolume ? static_cast<AActor*>(new APostProcessVolume()) : new AActor());
-    if (sourceVolume) { auto* target = static_cast<APostProcessVolume*>(destination.get());
-        static_cast<FPostProcessVolumeProperties&>(*target) = *sourceVolume; target->HalfExtents = sourceVolume->HalfExtents; }
-    AActor* da = destination.get();
-
-    da->name = sa->name;
-    da->PrimaryActorTick.TickGroup = sa->PrimaryActorTick.TickGroup;
-    da->PrimaryActorTick.TickInterval = sa->PrimaryActorTick.TickInterval;
-    da->PrimaryActorTick.bCanEverTick = sa->PrimaryActorTick.bCanEverTick;
-    da->PrimaryActorTick.bTickEvenWhenPaused = sa->PrimaryActorTick.bTickEvenWhenPaused;
-    da->PrimaryActorTick.bStartWithTickEnabled = sa->PrimaryActorTick.bStartWithTickEnabled;
-    da->CustomTimeDilation = sa->CustomTimeDilation;
-    // Copy the RELATIVE transform directly (not GetActorLocation, which is world):
-    // parented actors must keep their local transform so re-attaching reproduces
-    // the same world position. CopyWorld re-establishes the parent links below.
-    da->RootComponent->relLocation = sa->RootComponent->relLocation;
-    da->RootComponent->relRotation = sa->RootComponent->relRotation;
-    da->RootComponent->relScale    = sa->RootComponent->relScale;
-    da->RootComponent->UpdateComponentToWorld();
-
-    std::vector<std::pair<USceneComponent*, USceneComponent*>> sceneCopies;
-    for (const auto& source : sa->Components())
-    {
-        std::unique_ptr<UActorComponent> copy;
-        if (auto* c = dynamic_cast<UPostProcessComponent*>(source.get())) copy = std::make_unique<UPostProcessComponent>(*c);
-        else if (auto* c = dynamic_cast<UScriptComponent*>(source.get())) copy = std::make_unique<UScriptComponent>(*c);
-        else if (auto* c = dynamic_cast<ULandscapeComponent*>(source.get())) copy = std::make_unique<ULandscapeComponent>(*c);
-        else if (auto* c = dynamic_cast<UMeshComponent*>(source.get())) copy = std::make_unique<UMeshComponent>(*c);
-        else if (auto* c = dynamic_cast<UDirectionalLightComponent*>(source.get())) copy = std::make_unique<UDirectionalLightComponent>(*c);
-        else if (auto* c = dynamic_cast<PointLightComponent*>(source.get())) copy = std::make_unique<PointLightComponent>(*c);
-        else if (auto* c = dynamic_cast<EnvironmentLightComponent*>(source.get())) copy = std::make_unique<EnvironmentLightComponent>(*c);
-        else if (auto* c = dynamic_cast<LightComponent*>(source.get())) copy = std::make_unique<LightComponent>(*c);
-        else if (auto* c = dynamic_cast<USphereComponent*>(source.get())) copy = std::make_unique<USphereComponent>(*c);
-        else if (auto* c = dynamic_cast<UBoxComponent*>(source.get())) copy = std::make_unique<UBoxComponent>(*c);
-        else if (auto* c = dynamic_cast<USceneComponent*>(source.get())) copy = std::make_unique<USceneComponent>(*c);
-        if (!copy) throw std::runtime_error("Cannot clone unsupported Actor component");
-        if (auto* physics = dynamic_cast<UShapeComponent*>(copy.get()))
-        {
+    if (!source) return nullptr;
+    UWorld container;
+    container.GetScene().Actors.push_back(source);
+    struct FBorrowedActorGuard { UScene& scene; ~FBorrowedActorGuard() { scene.Actors.clear(); } } guard{container.GetScene()};
+    auto copy = CopyWorldViaText(container);
+    if (copy->GetScene().Actors.empty()) return nullptr;
+    auto* actor = copy->GetScene().Actors.front();
+    const auto& sourceComponents = source->Components(); const auto& components = actor->Components();
+    for (size_t i = 0; i < sourceComponents.size() && i < components.size(); ++i) {
+        if (auto* physics = dynamic_cast<UShapeComponent*>(components[i].get())) {
             if (resetPhysics) physics->velocity = glm::vec3(0.0f);
-            physics->force = glm::vec3(0.0f);
-            physics->isGrounded = false;
+            physics->force = glm::vec3(0.0f); physics->isGrounded = false;
         }
-        auto* raw = copy.get();
-        if (dynamic_cast<UMeshComponent*>(raw)) raw->MarkRenderStateDirty();
-        da->AdoptComponent(raw);
-        if (source.get() == sa->RootComponent) da->SetRootComponent(static_cast<USceneComponent*>(raw));
-        if (source.get() == sa->mesh) da->mesh = static_cast<UMeshComponent*>(raw);
-        if (source.get() == sa->physics) da->physics = static_cast<UShapeComponent*>(raw);
-        if (sourceLight && source.get() == sourceLight->lightComp)
-            static_cast<ALight*>(da)->lightComp = static_cast<LightComponent*>(raw);
-        copy.release();
-        if (auto* srcScene = dynamic_cast<USceneComponent*>(source.get()))
-            sceneCopies.emplace_back(srcScene, static_cast<USceneComponent*>(raw));
+        auto* srcMesh = dynamic_cast<UMeshComponent*>(sourceComponents[i].get());
+        auto* dstMesh = dynamic_cast<UMeshComponent*>(components[i].get());
+        if (!srcMesh || !dstMesh) continue;
+        if (auto* landscape = dynamic_cast<ULandscapeComponent*>(dstMesh)) {
+            if (auto* original = dynamic_cast<ULandscapeComponent*>(srcMesh)) landscape->ShareMeshFrom(*original);
+        } else if (dstMesh->meshRef.empty()) dstMesh->mesh = srcMesh->mesh;
     }
-    for (size_t i = 0; i < sceneCopies.size(); ++i)
-    {
-        if (sceneCopies[i].first == sa->RootComponent) continue;
-        auto* parent = sceneCopies[i].first->attachParent;
-        sceneCopies[i].second->Detach();
-        for (const auto& entry : sceneCopies)
-            if (entry.first == parent) { sceneCopies[i].second->AttachTo(entry.second); break; }
-    }
-    return destination.release();
+    return copy->ReleaseActor(actor);
+}
+
+std::unique_ptr<UWorld> EditorEngine::CopyWorldViaText(const UWorld& src)
+{
+    return std::unique_ptr<UWorld>(FWorldSerializer::Load(FWorldSerializer::Save(const_cast<UWorld&>(src))));
 }
 
 UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapshot)
 {
-    auto destination = std::make_unique<UWorld>();
-    UWorld* dst = destination.get();
-    dst->TimeDilation = src.TimeDilation;
-    dst->PostProcessSettings = src.PostProcessSettings;
-    dst->GetScene().renderOverrides = src.GetScene().renderOverrides;
-    dst->GetScene().skyHDRI      = src.GetScene().skyHDRI;
-    dst->GetCamera() = src.GetCamera();                 // value copy of all camera fields
-    dst->GetPhysics() = src.GetPhysics();               // floor/gravity settings
-
-    // Clone actors, remembering src->dst so the scene-graph hierarchy survives.
-    std::vector<AActor*> srcActors = src.GetScene().Actors;
-    std::vector<AActor*> dstActors;
-    dstActors.reserve(srcActors.size());
-    for (AActor* sa : srcActors)
-    {
-        std::unique_ptr<AActor> da(CloneActor(sa, resetPhysics));
-        if (undoSnapshot) for (const auto& component : da->Components())
-            if (auto* landscape=dynamic_cast<ULandscapeComponent*>(component.get())) landscape->MakeUndoSnapshot();
-        dst->Spawn(da.get());
-        dstActors.push_back(da.release());
-    }
-    for (size_t i = 0; i < srcActors.size(); ++i)       // re-link parents by position
-    {
-        USceneComponent* sp = srcActors[i]->RootComponent->attachParent;
-        if (!sp || !sp->GetOwner()) continue;
-        for (size_t j = 0; j < srcActors.size(); ++j)
-            if (srcActors[j] == sp->GetOwner()) {
-                const auto& sourceComponents = srcActors[j]->Components();
-                const auto& destinationComponents = dstActors[j]->Components();
-                for (size_t k = 0; k < sourceComponents.size(); ++k)
-                    if (sourceComponents[k].get() == sp) {
-                        dstActors[i]->RootComponent->AttachTo(static_cast<USceneComponent*>(destinationComponents[k].get()));
-                        break;
-                    }
-                break;
+    (void)undoSnapshot;
+    auto dst = CopyWorldViaText(src);
+    dst->GetCamera() = src.GetCamera();
+    const auto& originals = src.GetScene().Actors;
+    const auto& copies = dst->GetScene().Actors;
+    for (size_t i = 0; i < originals.size() && i < copies.size(); ++i) {
+        const auto& a = originals[i]->Components(); const auto& b = copies[i]->Components();
+        for (size_t j = 0; j < a.size() && j < b.size(); ++j) {
+            if (auto* physics = dynamic_cast<UShapeComponent*>(b[j].get())) {
+                if (resetPhysics) physics->velocity = glm::vec3(0.0f);
+                physics->force = glm::vec3(0.0f); physics->isGrounded = false;
             }
+            auto* sourceMesh = dynamic_cast<UMeshComponent*>(a[j].get());
+            auto* copyMesh = dynamic_cast<UMeshComponent*>(b[j].get());
+            if (!sourceMesh || !copyMesh) continue;
+            if (auto* landscape = dynamic_cast<ULandscapeComponent*>(copyMesh)) {
+                if (auto* sourceLandscape = dynamic_cast<ULandscapeComponent*>(sourceMesh)) landscape->ShareMeshFrom(*sourceLandscape);
+            } else if (copyMesh->meshRef.empty()) copyMesh->mesh = sourceMesh->mesh;
+        }
     }
-    return destination.release();
+    return dst.release();
 }
 
 void EditorEngine::OnPlay()
@@ -1587,7 +1559,7 @@ void EditorEngine::UpdateLandscapeDrag(float mouseY)
             landscapeDragEvictedUndo_=undoStack_.front(); undoStack_.erase(undoStack_.begin());
             landscapeDragEvictedRevision_=undoRevisions_.front(); undoRevisions_.erase(undoRevisions_.begin());
         }
-        PushUndo(); landscapeDragUndo_=true; landscapeDragUndoEntry_=undoStack_.back();
+        PushUndo(); landscapeDragUndo_=true; landscapeDragUndoRevision_=undoRevisions_.back();
         if(landscapeDrag_->mesh) landscapeDrag_->mesh->SetInteractiveEditing(true);
     }
     landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,height);
@@ -1597,50 +1569,47 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
     if(!landscapeDrag_) return;
     if(cancel && landscapeDragUndo_) {
         landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,landscapeDragStartHeight_);
-        auto entry=std::find(undoStack_.begin(),undoStack_.end(),landscapeDragUndoEntry_);
+        auto entry=std::find(undoRevisions_.begin(),undoRevisions_.end(),landscapeDragUndoRevision_);
         bool laterActions=false;
-        if(entry!=undoStack_.end()) {
-            const auto index=static_cast<size_t>(entry-undoStack_.begin());
+        if(entry!=undoRevisions_.end()) {
+            const auto index=static_cast<size_t>(entry-undoRevisions_.begin());
             laterActions=index+1<undoStack_.size();
             // Later snapshots must describe the cancelled control point too.
             for(size_t i=index+1;i<undoStack_.size();++i) {
-                auto& actors=undoStack_[i]->GetScene().Actors;
+                std::unique_ptr<UWorld> snapshot(FWorldSerializer::Load(undoStack_[i]));
+                auto& actors=snapshot->GetScene().Actors;
                 if(landscapeDragActorIndex_>=actors.size()) continue;
                 auto* actor=actors[landscapeDragActorIndex_];
                 if(!actor || actor->name!=landscapeDragActorName_ || landscapeDragComponentIndex_>=actor->Components().size()) continue;
                 auto* saved=dynamic_cast<ULandscapeComponent*>(actor->Components()[landscapeDragComponentIndex_].get());
                 if(!saved || landscapeDragX_>=saved->NumX || landscapeDragZ_>=saved->NumZ) continue;
                 saved->Heights[landscapeDragZ_*saved->NumX+landscapeDragX_]=landscapeDragStartHeight_;
-                saved->InvalidateUndoSnapshotMesh();
+                undoStack_[i]=FWorldSerializer::Save(*snapshot);
             }
             if(laterActions) undoRevisions_[index+1]=undoRevisions_[index];
             else revision_=undoRevisions_[index];
-            delete *entry; undoStack_.erase(entry); undoRevisions_.erase(undoRevisions_.begin()+index);
+            undoStack_.erase(undoStack_.begin()+index); undoRevisions_.erase(undoRevisions_.begin()+index);
         }
         if(laterActions) {
-            for(auto* world : landscapeDragRedo_) delete world;
             landscapeDragRedo_.clear(); landscapeDragRedoRevisions_.clear();
         } else {
-            for(auto* world : redoStack_) delete world;
             redoStack_.clear(); redoRevisions_.clear();
             redoStack_.swap(landscapeDragRedo_); redoRevisions_.swap(landscapeDragRedoRevisions_);
         }
         if(landscapeDragEvictedUndo_) {
-            if(laterActions) delete landscapeDragEvictedUndo_;
-            else {
-                undoStack_.insert(undoStack_.begin(),landscapeDragEvictedUndo_);
+            if(!laterActions) {
+                undoStack_.insert(undoStack_.begin(),*landscapeDragEvictedUndo_);
                 undoRevisions_.insert(undoRevisions_.begin(),landscapeDragEvictedRevision_);
             }
-            landscapeDragEvictedUndo_=nullptr;
+            landscapeDragEvictedUndo_.reset();
         }
     } else {
-        delete landscapeDragEvictedUndo_; landscapeDragEvictedUndo_=nullptr;
-        while(undoStack_.size()>64) { delete undoStack_.front(); undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
-        for(auto* world : landscapeDragRedo_) delete world;
+        landscapeDragEvictedUndo_.reset();
+        while(undoStack_.size()>64) { undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
         landscapeDragRedo_.clear(); landscapeDragRedoRevisions_.clear();
     }
     if(landscapeDrag_->mesh) landscapeDrag_->mesh->SetInteractiveEditing(false);
-    landscapeDrag_=nullptr; landscapeDragUndo_=false; landscapeDragUndoEntry_=nullptr;
+    landscapeDrag_=nullptr; landscapeDragUndo_=false; landscapeDragUndoRevision_=0;
 }
 bool EditorEngine::BakeLandscape(ULandscapeComponent& landscape, std::string& savedPath)
 {

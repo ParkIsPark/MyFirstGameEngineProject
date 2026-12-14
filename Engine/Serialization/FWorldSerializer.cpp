@@ -184,15 +184,24 @@ std::string FWorldSerializer::Save(UWorld& world)
             // Parent actor name (scene-graph hierarchy); empty = world root.
             std::string parentName;
             int parentComponent = -1;
+            int parentActorIndex = -1;
             if (actor->RootComponent->attachParent && actor->RootComponent->attachParent->GetOwner()) {
-                parentName = actor->RootComponent->attachParent->GetOwner()->name;
-                const auto& parentComponents = actor->RootComponent->attachParent->GetOwner()->Components();
+                auto* parentActor = actor->RootComponent->attachParent->GetOwner();
+                parentName = parentActor->name;
+                const auto& parentComponents = parentActor->Components();
                 for (size_t i = 0; i < parentComponents.size(); ++i)
                     if (parentComponents[i].get() == actor->RootComponent->attachParent &&
                         actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
                         parentComponent = static_cast<int>(i);
+                size_t matches = 0;
+                for (size_t i = 0; i < sc.Actors.size(); ++i) {
+                    if (sc.Actors[i] && sc.Actors[i]->name == parentName) ++matches;
+                    if (sc.Actors[i] == parentActor) parentActorIndex = static_cast<int>(i);
+                }
+                if (!parentName.empty() && matches == 1) parentActorIndex = -1;
             }
             a.Field("Parent", parentName);
+            if (parentActorIndex >= 0) a.Field("ParentActorIndex", parentActorIndex);
             if (parentComponent >= 0) a.Field("ParentComponent", parentComponent);
             out += a.str();
         }
@@ -241,7 +250,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     UScene& sc = world->GetScene();
     (void)defaults; // Profile defaults are resolved at render time, not copied into the world.
     AActor* curActor = nullptr;
-    struct ActorParent { AActor* Actor; std::string Name; int ComponentIndex; };
+    struct ActorParent { AActor* Actor; std::string Name; int ComponentIndex; int ActorIndex; };
     std::vector<ActorParent> pendingParents;
     struct ComponentParent { AActor* Actor; USceneComponent* Component; int Index; };
     std::vector<ComponentParent> pendingComponents;
@@ -316,7 +325,8 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             act->Serialize(a);
             std::string parentName; a.Field("Parent", parentName);
             int parentComponent = -1; a.Field("ParentComponent", parentComponent);
-            if (!parentName.empty()) pendingParents.push_back({ act, parentName, parentComponent });
+            int parentActorIndex = -1; a.Field("ParentActorIndex", parentActorIndex);
+            if (!parentName.empty() || parentActorIndex >= 0) pendingParents.push_back({ act, parentName, parentComponent, parentActorIndex });
             world->Spawn(act);
             curActor = act;
         }
@@ -380,7 +390,8 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     for (auto& pp : pendingParents)
     {
         AActor* parent = nullptr;
-        for (AActor* a : sc.Actors) if (a && a->name == pp.Name) { parent = a; break; }
+        if (pp.ActorIndex >= 0 && static_cast<size_t>(pp.ActorIndex) < sc.Actors.size()) parent = sc.Actors[pp.ActorIndex];
+        if (!parent) for (AActor* a : sc.Actors) if (a && a->name == pp.Name) { parent = a; break; }
         if (parent && parent != pp.Actor) {
             USceneComponent* attachment = parent->RootComponent;
             const auto& components = loadedComponents[parent];

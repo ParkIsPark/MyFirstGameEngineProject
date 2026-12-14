@@ -47,6 +47,12 @@ void ULandscapeComponent::MakeUndoSnapshot() {
     snapshotMesh_=ownedMesh_; snapshotRevision_=mesh ? mesh->GeometryRevision() : 0;
     isUndoSnapshot_=true; mesh=nullptr; ownedMesh_.reset();
 }
+void ULandscapeComponent::ShareMeshFrom(const ULandscapeComponent& other) {
+    if (other.ownedMesh_ && NumX == other.NumX && NumZ == other.NumZ && SamplesPerSpan == other.SamplesPerSpan &&
+        Spacing == other.Spacing && HeightScale == other.HeightScale && Heights == other.Heights) {
+        ownedMesh_ = other.ownedMesh_; mesh = ownedMesh_.get(); MarkRenderStateDirty();
+    }
+}
 void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
     if (!isUndoSnapshot_) return;
     auto candidate=snapshotMesh_.lock();

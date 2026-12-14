@@ -344,6 +344,17 @@ void EditorEngine::DrawToolbar()
 }
 
 bool FEditorOutliner::IsActorHidden(const AActor* actor) { return gHiddenActors.count(actor) != 0; }
+void FEditorOutliner::RestoreHidden(UWorld* world, const std::vector<std::string>& names, const std::vector<int>& indices) {
+    gHiddenActors.clear(); gHiddenWorld = world;
+    if (!world) return;
+    const auto& actors = world->GetScene().Actors;
+    for (size_t n=0; n<names.size(); ++n) {
+        if (n<indices.size() && indices[n]>=0 && static_cast<size_t>(indices[n])<actors.size() && actors[indices[n]]->name==names[n]) {
+            gHiddenActors.insert(actors[indices[n]]); continue;
+        }
+        for (auto* actor : actors) if (actor && actor->name==names[n] && !gHiddenActors.count(actor)) { gHiddenActors.insert(actor); break; }
+    }
+}
 
 void EditorEngine::DrawOutliner()
 {

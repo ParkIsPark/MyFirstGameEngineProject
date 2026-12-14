@@ -17,6 +17,7 @@
 namespace
 {
     std::atomic<std::uint64_t> nextWorldId{1};
+    std::atomic<std::uint64_t> liveWorldCount{0};
     struct DispatchScope
     {
         bool& active;
@@ -25,9 +26,11 @@ namespace
     };
 }
 
-UWorld::UWorld() : RenderHistoryId(nextWorldId.fetch_add(1, std::memory_order_relaxed)) {}
+UWorld::UWorld() : RenderHistoryId(nextWorldId.fetch_add(1, std::memory_order_relaxed)) { ++liveWorldCount; }
+std::uint64_t UWorld::LiveWorldCount() { return liveWorldCount.load(std::memory_order_relaxed); }
 
 UWorld::~UWorld() {
+    --liveWorldCount;
     EndPlay();
     SetRenderScene(nullptr);
     for (auto& subsystem : subsystems_) subsystem->Deinitialize();
@@ -179,6 +182,21 @@ void UWorld::Spawn(AActor* a)
     for (const auto& component : a->Components())
         if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
     if (playing_) { DispatchScope scope(dispatching_); BeginActor(a); }
+}
+
+AActor* UWorld::ReleaseActor(AActor* actor)
+{
+    RequireMutationAllowed();
+    if (playing_ || ticking_ || renderScene_) return nullptr;
+    const auto found = std::find(scene_.Actors.begin(), scene_.Actors.end(), actor);
+    if (found == scene_.Actors.end()) return nullptr;
+    if (auto* volume = dynamic_cast<APostProcessVolume*>(actor)) UnregisterPostProcessVolume(volume);
+    for (const auto& component : actor->Components()) {
+        if (auto* volume = dynamic_cast<UPostProcessComponent*>(component.get())) UnregisterPostProcessVolume(volume);
+        ClearActorComponentEndOfFrameUpdate(component.get());
+    }
+    scene_.Actors.erase(found); actor->world_ = nullptr;
+    return actor;
 }
 
 bool UWorld::Destroy(AActor* actor)

@@ -40,9 +40,11 @@ class ENGINE_API UWorld
 public:
     UWorld();
     ~UWorld();
+    static std::uint64_t LiveWorldCount();
     // Unlike an address, never reused by a replacement world.
     const std::uint64_t RenderHistoryId;
     void Spawn(AActor* a);     // add an actor (UScene takes ownership / deletes it)
+    AActor* ReleaseActor(AActor* actor); // transfer ownership from an inactive world
     bool Destroy(AActor* actor);
     // Borrowed for subsequent Play sessions; may only change outside Play.
     void SetScriptSubsystem(UScriptSubsystem* subsystem);

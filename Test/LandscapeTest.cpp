@@ -21,41 +21,38 @@
 struct EditorAccess : EditorEngine { using EditorEngine::CloneActor; using EditorEngine::CopyWorld; };
 struct FEditorDeletionTestAccess {
  static bool BoundedSnapshots() {
+   const auto existingWorlds=UWorld::LiveWorldCount();
    EditorEngine editor; editor.editorWorld_=new UWorld;
    auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->SamplesPerSpan=16; landscape->Resize(64,64); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
    auto* cube=new AActor; cube->SetMesh(new UMeshComponent); editor.editorWorld_->Spawn(cube);
    auto* shared=landscape->mesh;
    for(int i=0;i<64;++i) { editor.PushUndo(); cube->SetActorLocation(glm::vec3(float(i),0,0)); }
    if(editor.undoStack_.size()!=64 || landscape->mesh!=shared) return false;
-   for(auto* snapshot:editor.undoStack_) {
-       auto* copy=dynamic_cast<ULandscapeComponent*>(snapshot->GetScene().Actors[0]->mesh);
-       if(!copy || copy->mesh || !copy->IsUndoSnapshot() || copy->SnapshotMesh().lock().get()!=shared) return false;
-   }
+   if(UWorld::LiveWorldCount()!=existingWorlds+1) return false;
+   for(const auto& snapshot:editor.undoStack_) if(snapshot.empty()) return false;
    editor.Undo();
    auto* restored=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
    if(!restored || restored->mesh!=shared) return false;
-   editor.PushUndo(); auto* first=editor.undoStack_.front(); ACamera camera; camera.eye={3,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   editor.PushUndo(); auto first=editor.undoStack_.front(); ACamera camera; camera.eye={3,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
    editor.BeginLandscapeDrag(restored,65,300,camera,600); editor.UpdateLandscapeDrag(290); editor.EndLandscapeDrag(true);
    return editor.undoStack_.size()==64 && editor.undoStack_.front()==first;
  }
  static bool LandscapeHistory() {
+   const auto existingWorlds=UWorld::LiveWorldCount();
    EditorEngine editor; editor.editorWorld_=new UWorld;
    auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(12,12); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
    auto* liveMesh=landscape->mesh;
    for(int i=1;i<=64;++i) { editor.PushUndo(); landscape->SetHeight(1,1,float(i)); }
    if (editor.undoStack_.size()!=64 || landscape->mesh!=liveMesh) return false;
-   for(auto* world:editor.undoStack_) {
-       auto* copy=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh);
-       if(!copy || copy->mesh || !copy->IsUndoSnapshot() || copy->SnapshotMesh().lock().get()!=liveMesh) return false;
-   }
+   if(UWorld::LiveWorldCount()!=existingWorlds+1) return false;
+   for(const auto& snapshot:editor.undoStack_) if(snapshot.empty()) return false;
    for(int expected=63;expected>=0;--expected) {
        editor.Undo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh);
        if(!current || !current->mesh || current->Heights[13]!=float(expected)) return false;
        ULandscapeComponent reference(*current); reference.Rebuild();
        if(current->LastUpdatedVertexCount()>=current->mesh->vertices.size() || current->mesh->vertices.size()!=reference.mesh->vertices.size()) return false;
        for(size_t n=0;n<current->mesh->vertices.size();++n) if(current->mesh->vertices[n].position!=reference.mesh->vertices[n].position || current->mesh->vertices[n].normal!=reference.mesh->vertices[n].normal) return false;
-       for(auto* world:editor.undoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
-       for(auto* world:editor.redoStack_) { auto* saved=dynamic_cast<ULandscapeComponent*>(world->GetScene().Actors[0]->mesh); if(!saved || saved->mesh) return false; }
+       if(UWorld::LiveWorldCount()!=existingWorlds+1) return false;
    }
    for(int expected=1;expected<=64;++expected) { editor.Redo(); auto* current=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors[0]->mesh); if(!current || !current->mesh || current->Heights[13]!=float(expected) || current->LastUpdatedVertexCount()>=current->mesh->vertices.size()) return false; }
    return true;
@@ -113,17 +110,17 @@ struct FEditorDeletionTestAccess {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; actor->name="Cap"; auto* landscape=new ULandscapeComponent;
    landscape->Resize(4,4); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0; editor.CopySelected();
    for(int i=0;i<64;++i) { editor.PushUndo(); actor->SetActorLocation({float(i),0,0}); }
-   auto* second=editor.undoStack_[1]; ACamera camera; camera.eye={3.5f,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
+   auto second=editor.undoStack_[1]; ACamera camera; camera.eye={3.5f,7,9}; camera.SetOrientation(0,-35); camera.SetFOV(60,800.f/600.f);
    editor.BeginLandscapeDrag(landscape,5,300,camera,600); editor.UpdateLandscapeDrag(290); editor.PasteClipboard(); editor.EndLandscapeDrag(true);
    return editor.undoStack_.size()==64 && editor.undoStack_.front()==second && landscape->Heights[5]==0 && editor.editorWorld_->GetScene().Actors.size()==2;
  }
  static bool Clipboard() {
    EditorEngine editor; editor.editorWorld_=new UWorld; auto* actor=new AActor; auto* landscape=new ULandscapeComponent;
    actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor); editor.selected_=0;
-   landscape->SetHeight(1,1,3); editor.CopySelected(); auto* saved=dynamic_cast<ULandscapeComponent*>(editor.clipboard_->mesh);
-   if(!saved || saved->mesh || !saved->IsUndoSnapshot()) return false;
+   landscape->SetHeight(1,1,3); editor.CopySelected();
+   if(editor.clipboard_.empty()) return false;
    landscape->SetHeight(1,1,9); editor.PasteClipboard(); auto* copy=dynamic_cast<ULandscapeComponent*>(editor.editorWorld_->GetScene().Actors.back()->mesh);
-   return copy && copy->mesh && copy->Heights[9]==3 && !saved->mesh;
+   return copy && copy->mesh && copy->Heights[9]==3;
  }
  static bool UndoRestores() {
    EditorEngine editor; editor.editorWorld_=new UWorld;

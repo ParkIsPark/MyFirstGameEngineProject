@@ -19,6 +19,7 @@ public:
     // Undo snapshots retain no mesh ownership; a matching live revision can be reused.
     void MakeUndoSnapshot();
     void RestoreUndoSnapshot(ULandscapeComponent* active = nullptr);
+    void ShareMeshFrom(const ULandscapeComponent& other);
     std::size_t LastUpdatedVertexCount() const { return lastUpdatedVertexCount_; }
     std::weak_ptr<UMesh> SnapshotMesh() const { return snapshotMesh_; }
     bool IsUndoSnapshot() const { return isUndoSnapshot_; }
