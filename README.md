@@ -72,13 +72,13 @@ Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Brows
 
 World saves now use **format 3** with named `[RenderFeatures]`. Legacy format 1 and 2 files migrate on load and re-save as format 3; old numeric renderer settings are migration input only. ScriptComponent order, enabled state and paths survive this migration.
 
-Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. Scripts have `Engine.Log`, `Log`, `Vec3`, `Quat`, `Color`, `Time`, and a validated `self.Actor` handle with transforms and selected components. Spawn, input, physics and hot reload bindings remain future work. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md), [Lua provenance](ThirdParty/Lua/README.md), and [sol2 provenance](ThirdParty/sol2/README.md).
+Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. Scripts have `Engine.Log`, `Log`, `Vec3`, `Quat`, `Color`, `Time`, and a validated `self.Actor` handle with transforms and selected components. Scripts can use input, camera, deferred spawning, physics, audio, UI, events, level transitions, saves, Properties, sandboxed require, and PIE hot reload. See `Content/Scripts/Samples/Spinner.lua` for a complete example. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md), [Lua provenance](ThirdParty/Lua/README.md), and [sol2 provenance](ThirdParty/sol2/README.md).
 
 ## Game UI
 
 Run a standalone game with `--game <world> --demo-hud` to show the demo HUD. In the editor, enable **Window → Demo HUD (PIE)** and start PIE. The demo includes an anchored health bar, button, slider, radial gauge and text input. Clicking the button changes health; dragging the slider changes the gauge.
 
-Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`. The template rotating cube does not create a HUD. Do not keep widget shared pointers in static storage across a game-DLL reload. UI headers are available through the engine include path as `../UI/<header>`. The text box supports UTF-8 insertion, cursor movement and deletion; key repeat is not yet supported. The widget editor, asset serialization and Lua bindings remain future work.
+Game C++ can access `GetWorld()->WidgetApp()` during `BeginPlay` and add a root with `FDemoHUD::Create()` or build its own widget tree. Remove its root during `EndPlay`. The template rotating cube does not create a HUD. Do not keep widget shared pointers in static storage across a game-DLL reload. UI headers are available through the engine include path as `../UI/<header>`. The text box supports UTF-8 insertion, cursor movement and deletion; key repeat is not yet supported. The widget editor and UI asset serialization remain future work; Lua can create runtime UI widgets.
 
 ## Verification and authorship
 

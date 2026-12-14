@@ -6,7 +6,7 @@ The engine embeds the official Lua 5.4.9 sources under `ThirdParty/Lua/5.4.9`. T
 
 There is exactly one engine-owned `lua_State` VM. `Engine` registers one `UScriptSubsystem` with `USubsystemManager`; `InitAll()` creates the VM before any gameplay `BeginPlay`, and `ShutdownAll()` closes it after every world and component has received `EndPlay`. A private Lua thread shares that VM and is used only as scratch stack for allocation-independent registry cleanup; it is not a second VM and is never exposed to scripts.
 
-`FLuaScriptCache` reads a validated source file once per Play session, compiles it with Lua, and stores bytecode plus a content hash in a shared `FLuaScriptAsset`. Every enabled, assigned `UScriptComponent` creates its own `FLuaScriptInstance`. The instance loads the cached bytecode into a separate environment, clones mutable safe-library tables, and owns independent registry references for its environment and callbacks. Two attachments can therefore share a compiled asset without sharing globals, closures, counters, or mutable library state.
+`FLuaScriptCache` reads a validated source file, compiles it with Lua, and stores bytecode plus a content hash in a shared `FLuaScriptAsset`. Every enabled, assigned `UScriptComponent` creates its own `FLuaScriptInstance`. The instance loads the cached bytecode into a separate environment, clones mutable safe-library tables, and owns independent registry references for its environment and callbacks. Two attachments can therefore share a compiled asset without sharing globals, closures, counters, or mutable library state.
 
 ## Script contract
 
@@ -66,7 +66,7 @@ return {
 
 ## Execution modes and lifecycle
 
-Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. There is no hot reload: source changes made while playing apply after Stop, on the next Play when the session cache is cleared and assets are read again.
+Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or initialization failure leaves the old running instance in place. Game builds do not poll for hot reload.
 
 Editor PIE call stack:
 
@@ -274,8 +274,29 @@ same handle operations then safely do nothing. Voices stop with their world.
 
 ## Current limitations
 
-- Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.
-- no hot reload; restart Play to observe source edits.
+- Actor attachments and configured world script subsystems; no Project scripts.
+- PIE hot reload polls file modification time and size; Game runs load source at session start.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.
 - Windows/Visual Studio Win32 is the integrated target; UCRT64 tests are standalone GL-free acceptance binaries.
 - no click-to-place behavior.
+
+## Properties, modules, UI, levels, and saves
+
+A returned actor table may declare `Properties = { Speed = 90, Enabled = true, Name = "spin", Offset = Vec3(0,0,0), Tint = Color(1,1,1,1) }`. Details discovers these defaults and edits number, boolean, string, Vec3, and Color fields. Values are stored in the world and copied to `self` before BeginPlay. Renaming a property or changing its type falls back to its new default. Reserved callback names and `Actor` cannot be properties.
+
+`require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Results are shared within one Play world session; a nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
+
+```lua
+local label = UI.AddText("Score: 0", {x=16, y=16, width=180, height=30})
+local button = UI.AddButton("Go", {x=16, y=50, width=100, height=30})
+local bar = UI.AddProgress(0.5, {x=16, y=84, width=180, height=20})
+local image = UI.AddImage("UI/icon.png", {x=16, y=110, width=32, height=32})
+label:SetText("Score: 1"); bar:SetPercent(0.75); image:SetVisible(false)
+button:OnClicked(function() Log.Info("clicked") end)
+Game.LoadLevel("Content/Next.world")
+Save.Set("score", 1); local score = Save.Get("score")
+```
+
+UI options also accept `anchorX` and `anchorY` (default zero). Buttons consume input; click handlers are synchronous, cannot Wait, and errors do not stop other handlers. Widgets and handlers are removed when their owning script ends. Images must resolve beneath Content. `Game.LoadLevel` queues a Content `.world` for the next frame; PIE retains the editor world. `Save.Set` accepts string, finite number, or boolean values, and `Save.Get` returns nil for an absent key. Saves are project-local at `Saved/LuaSave.dat`.
+
+The sample [Spinner.lua](../../Content/Scripts/Samples/Spinner.lua) rotates its actor, spawns a cube on Space, updates a HUD counter, and flashes an available point light with Wait. Attach it to a mesh actor, optionally adding a PointLight or placing a light named `Light`. Once a script controls Camera, spectator movement stops for that Play session. The editor camera is unaffected after Stop. Built-in spawn types include Cube, Sphere, Plane, Light, DirectionalLight, and EnvLight.
