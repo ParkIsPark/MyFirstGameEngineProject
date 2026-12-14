@@ -166,6 +166,11 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UCanvasPanel.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" />
     <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" />
@@ -372,6 +377,13 @@
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystem.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\USubsystemManager.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FEngineLoop.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetApplication.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\UWidget.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\UPanelWidget.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\UContentWidget.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\UCanvasPanel.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetDrawList.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\UI\FWidgetInput.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Input\FInputState.h" />

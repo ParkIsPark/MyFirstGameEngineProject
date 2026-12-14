@@ -282,6 +282,7 @@ void Engine::Tick(float dt)
         subsystems_.TickAll(dt);
         if (UWorld* world = TickWorld()) world->Tick(dt);
         if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
+        if (role_ == Role::Game || TickWorld()) widgetApp_.Tick();
         if (role_ == Role::Editor || (role_ == Role::Game && DrawsVulkanScene())) Render();
         return;
     }
@@ -289,6 +290,7 @@ void Engine::Tick(float dt)
     subsystems_.TickAll(dt);
     if (UWorld* world = TickWorld()) world->Tick(dt);
     if (UWorld* world = EndOfFrameUpdateWorld()) world->SendAllEndOfFrameUpdates();
+    if (role_ == Role::Game || TickWorld()) widgetApp_.Tick();
     Render();
     subsystems_.Get<UAudioSubsystem>()->Update(dt);
 }

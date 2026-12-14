@@ -152,6 +152,11 @@
     <ClCompile Include="Engine\Framework\FProjectDescriptor.cpp" />
     <ClCompile Include="Engine\Framework\USubsystemManager.cpp" />
     <ClCompile Include="Engine\Framework\FEngineLoop.cpp" />
+    <ClCompile Include="Engine\UI\FWidgetApplication.cpp" />
+    <ClCompile Include="Engine\UI\UWidget.cpp" />
+    <ClCompile Include="Engine\UI\UPanelWidget.cpp" />
+    <ClCompile Include="Engine\UI\UContentWidget.cpp" />
+    <ClCompile Include="Engine\UI\UCanvasPanel.cpp" />
     <ClCompile Include="Engine\Framework\UAudioSubsystem.cpp" />
     <ClCompile Include="Engine\Player\ASpectatorCamera.cpp" />
     <ClCompile Include="Engine\Input\FInputState.cpp" />
@@ -360,6 +365,13 @@
     <ClInclude Include="Engine\Framework\USubsystem.h" />
     <ClInclude Include="Engine\Framework\USubsystemManager.h" />
     <ClInclude Include="Engine\Framework\FEngineLoop.h" />
+    <ClInclude Include="Engine\UI\FWidgetApplication.h" />
+    <ClInclude Include="Engine\UI\UWidget.h" />
+    <ClInclude Include="Engine\UI\UPanelWidget.h" />
+    <ClInclude Include="Engine\UI\UContentWidget.h" />
+    <ClInclude Include="Engine\UI\UCanvasPanel.h" />
+    <ClInclude Include="Engine\UI\FWidgetDrawList.h" />
+    <ClInclude Include="Engine\UI\FWidgetInput.h" />
     <ClInclude Include="Engine\Framework\UAudioSubsystem.h" />
     <ClInclude Include="Engine\Player\ASpectatorCamera.h" />
     <ClInclude Include="Engine\Input\FInputState.h" />

@@ -31,6 +31,7 @@ int FEngineLoop::Init(Engine& engine)
 {
     engine_ = &engine;
     engine_->Start(projectPath_);
+    FInputState::InstallUICallbacks(engine_->window_);
     lastTime_ = glfwGetTime();
     return 0;
 }
@@ -45,12 +46,29 @@ void FEngineLoop::Tick()
     input_ = FInputState::Capture(engine_->window_, input_);
     if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
 
+    FInputState worldInput = input_;
+    if (engine_->role_ == Engine::Role::Game || engine_->TickWorld()) {
+        if (engine_->role_ == Engine::Role::Game) {
+            int width=0,height=0; glfwGetWindowSize(engine_->window_,&width,&height);
+            engine_->WidgetApp().SetViewportRect({0,0},{(float)width,(float)height});
+        }
+        FInputSnapshot snapshot; snapshot.world=input_; snapshot.cursor=input_.Cursor();
+        snapshot.scroll=input_.Scroll(); snapshot.chars=input_.Characters();
+        for(int i=0;i<3;++i) { snapshot.down[i]=input_.MouseButton(i); snapshot.pressed[i]=input_.MousePressed(i); snapshot.released[i]=input_.MouseReleased(i); }
+        int mods=0;
+        if(input_.Key(GLFW_KEY_LEFT_SHIFT)||input_.Key(GLFW_KEY_RIGHT_SHIFT)) mods|=GLFW_MOD_SHIFT;
+        if(input_.Key(GLFW_KEY_LEFT_CONTROL)||input_.Key(GLFW_KEY_RIGHT_CONTROL)) mods|=GLFW_MOD_CONTROL;
+        if(input_.Key(GLFW_KEY_LEFT_ALT)||input_.Key(GLFW_KEY_RIGHT_ALT)) mods|=GLFW_MOD_ALT;
+        if(input_.Key(GLFW_KEY_LEFT_SUPER)||input_.Key(GLFW_KEY_RIGHT_SUPER)) mods|=GLFW_MOD_SUPER;
+        for(int key=GLFW_KEY_SPACE;key<=GLFW_KEY_LAST;++key) {
+            if(input_.KeyPressed(key)) snapshot.keyDowns.push_back({key,mods});
+            if(input_.KeyReleased(key)) snapshot.keyUps.push_back({key,mods});
+        }
+        worldInput=engine_->WidgetApp().RouteInput(snapshot).world;
+    }
     if (!finalCapture_ && engine_->role_ == Engine::Role::Game &&
-        (glfwGetKey(engine_->window_, GLFW_KEY_ESCAPE) == GLFW_PRESS ||
-         glfwGetKey(engine_->window_, GLFW_KEY_Q) == GLFW_PRESS))
-    {
-        glfwSetWindowShouldClose(engine_->window_, GLFW_TRUE);
-        return;
+        (worldInput.Key(GLFW_KEY_ESCAPE) || worldInput.Key(GLFW_KEY_Q))) {
+        glfwSetWindowShouldClose(engine_->window_, GLFW_TRUE); return;
     }
 
     if (engine_->RHIBackend() == ERHIBackend::Vulkan) {
@@ -76,7 +94,7 @@ void FEngineLoop::Tick()
             FRHIColorAttachment color; color.texture=target; color.load=ERHILoadOp::Clear; color.clear={0.f,0.f,0.f,1.f};
             pass.colors.push_back(color); commands->BeginRenderPass(pass); commands->EndRenderPass();
         });
-        if (UWorld* world=engine_->TickWorld()) { FInputState worldInput=input_; engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
+        if (UWorld* world=engine_->TickWorld()) { engine_->FilterWorldInput(worldInput); world->SetInput(worldInput); }
         engine_->Tick(dt);
         SubmitRenderingCommand("VulkanPresent", [device,scene] {
             if (scene) device->PresentRendered();
@@ -94,7 +112,6 @@ void FEngineLoop::Tick()
     ui->BeginFrame();
     if (UWorld* world = engine_->TickWorld())
     {
-        FInputState worldInput = input_;
         engine_->FilterWorldInput(worldInput);
         world->SetInput(worldInput);
     }
@@ -140,6 +157,7 @@ void FEngineLoop::Exit()
     {
         Engine* engine = engine_;
         engine_ = nullptr;
+        FInputState::RemoveUICallbacks(engine->window_);
         engine->Stop();
     }
 }

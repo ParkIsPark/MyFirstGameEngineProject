@@ -1,11 +1,12 @@
-﻿#include "EditorEngine.h"
+#include "EditorEngine.h"
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 int main() {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "play-target-test-a";
+    const fs::path root = fs::temp_directory_path() / ("play-target-test-a-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root / "bin");
     std::ofstream(root / "Foo.sln") << "test";
     auto target = EditorEngine::ResolvePlayTarget(root / "bin/Foo-Editor.exe");

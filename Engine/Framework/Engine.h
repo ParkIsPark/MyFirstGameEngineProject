@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FProjectDescriptor.h"
+#include "../UI/FWidgetApplication.h"
 #include "USubsystemManager.h"
 #include "../Render/FGraphicsCapabilities.h"
 #include "../RHI/RHIDefinitions.h"
@@ -55,6 +56,7 @@ public:
     EVulkanInitResult VulkanInitResult() const { return vulkanInitResult_; }
     int  Run(const char* projPath = nullptr);   // nullptr -> defaults, no world
 
+    FWidgetApplication& WidgetApp() { return widgetApp_; }
     const FGraphicsCapabilities& GraphicsCapabilities() const { return graphicsCapabilities_; }
     const FBackendSelection& RayTracingBackendSelection() const { return backendSelection_; }
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
@@ -90,6 +92,7 @@ protected:
     USubsystemManager  subsystems_;
 
 private:
+    FWidgetApplication widgetApp_;
     std::unique_ptr<FScene> renderScene_;
     UWorld* renderSceneWorld_ = nullptr;
     const Role role_;

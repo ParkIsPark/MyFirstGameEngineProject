@@ -1699,6 +1699,7 @@ void EditorEngine::DrawViewport()
     else { flying_ = false; return; }
     const ImVec2 imageMin = ImGui::GetItemRectMin();
     viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;
+    if (playing_) WidgetApp().SetViewportRect({imageMin.x, imageMin.y}, {(float)w, (float)h});
     const bool imageHovered = ImGui::IsItemHovered();
 
     // Content Browser -> viewport drops: a mesh spawns a new actor; a material is
