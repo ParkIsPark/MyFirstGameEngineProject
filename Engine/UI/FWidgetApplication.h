@@ -10,7 +10,8 @@ public:
     FInputSnapshot RouteInput(const FInputSnapshot& raw);
     std::shared_ptr<const FWidgetDrawList> TakeDrawList() { return drawList_; }
     bool HasVisibleWidgets() const;
-    bool NeedsInputRouting() const;
+    bool NeedsInputRouting();
+    bool HasRoots() const { return !roots_.empty(); }
     UWidget* FocusedWidget() const;
     void SetFocus(UWidget* widget);
     void SetTimeSourceForTest(std::function<double()> source) { clock_ = std::move(source); hasTime_ = false; }
@@ -18,9 +19,12 @@ private:
     struct Root { std::shared_ptr<UWidget> widget; int z; };
     std::vector<Root> roots_; glm::vec2 origin_{}, size_{};
     using WidgetPath = std::vector<std::shared_ptr<UWidget>>;
-    WidgetPath hover_, captured_[3]; std::weak_ptr<UWidget> focused_; bool consumed_[3]{};
+    std::vector<std::weak_ptr<UWidget>> hover_; std::weak_ptr<UWidget> captured_[3], focused_;
+    struct CaptureVisibility { std::weak_ptr<UWidget> widget; std::uint64_t hiddenVersion; };
+    std::vector<CaptureVisibility> capturedVisibility_[3];
+    std::uint64_t capturedVersion_[3]{}, rootRemovalVersion_ = 0; bool consumed_[3]{};
     bool consumedKeys_[349]{}; bool hasConsumedKeys_ = false;
     std::function<double()> clock_; double lastTime_ = 0; bool hasTime_ = false;
     std::shared_ptr<const FWidgetDrawList> drawList_;
-    void Layout(); bool Contains(UWidget*) const;
+    void Layout(); void ClearCapture(int button); void PruneCaptures(); bool Contains(UWidget*) const;
 };

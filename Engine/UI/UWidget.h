@@ -2,9 +2,24 @@
 #include "FWidgetInput.h"
 #include "FWidgetDrawList.h"
 #include <memory>
+#include <cstdint>
 #include <vector>
 struct FWidgetGeometry { glm::vec2 pos{}, size{}; };
 enum class EVisibility { Visible, Hidden, Collapsed, HitTestInvisible };
+// Preserve property-style visibility assignment while recording capture cancellation.
+class FWidgetVisibility {
+public:
+    operator EVisibility() const { return value_; }
+    FWidgetVisibility& operator=(EVisibility value) {
+        if (value != value_ && (value == EVisibility::Hidden || value == EVisibility::Collapsed)) ++hiddenVersion_;
+        value_=value; return *this;
+    }
+    FWidgetVisibility& operator=(const FWidgetVisibility& other) { return *this = other.value_; }
+    std::uint64_t HiddenVersion() const { return hiddenVersion_; }
+private:
+    EVisibility value_=EVisibility::Visible;
+    std::uint64_t hiddenVersion_=0;
+};
 class UPanelWidget;
 class FWidgetApplication;
 class UWidget {
@@ -23,10 +38,11 @@ public:
     virtual bool IsFocusable() const { return false; }
     virtual bool IsHitTestable() const { return true; }
     const FWidgetGeometry& Geometry() const { return geometry_; }
-    EVisibility visibility = EVisibility::Visible;
+    FWidgetVisibility visibility;
     UWidget* Parent() const { return parent_; }
+    std::uint64_t AttachmentVersion() const { return attachmentVersion_; }
 protected:
     friend class UPanelWidget; friend class FWidgetApplication; friend class UCanvasPanel;
     virtual void ArrangeChildren() {}
-    FWidgetGeometry geometry_{}; UWidget* parent_ = nullptr;
+    FWidgetGeometry geometry_{}; UWidget* parent_ = nullptr; std::uint64_t attachmentVersion_ = 0;
 };

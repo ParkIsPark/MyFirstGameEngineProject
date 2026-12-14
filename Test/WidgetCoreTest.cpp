@@ -24,9 +24,21 @@ struct Probe : UCanvasPanel {
     void Tick(float v) override { dt=v; if(onTick) onTick(); }
     void Paint(FWidgetDrawList&) const override { ++const_cast<Probe*>(this)->paints; }
 };
+struct ImageLike : UWidget {
+    int downs=0, ups=0;
+    bool OnMouseDown(const FPointerEvent&) override { ++downs; return false; }
+    bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
+};
 struct ReleaseOnly : Probe {
     bool OnMouseDown(const FPointerEvent&) override { ++downs; return false; }
     bool OnMouseUp(const FPointerEvent&) override { ++ups; return true; }
+};
+struct CaptureProbe : Probe {
+    bool OnMouseDown(const FPointerEvent&) override { ++downs; return true; }
+    bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
+};
+struct TrackingPanel : UCanvasPanel {
+    int ups=0; bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
 int main() {
     FWidgetApplication emptyApp; emptyApp.Tick(); assert(!emptyApp.NeedsInputRouting() && !emptyApp.TakeDrawList());
@@ -94,6 +106,18 @@ int main() {
     FilterWidgetInputSnapshot(in,false,false); int before=keyWidget->downs, beforeKeys=keyWidget->keys;
     out=keys.RouteInput(in); assert(keyWidget->downs==before && keyWidget->keys==beforeKeys && out.chars.empty());
 
+    // The editor gains focus on the current click before ImGui updates its capture flags.
+    keys.SetFocus(keyWidget.get()); in={}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true;
+    in.keyDowns={{GLFW_KEY_Q,0}}; in.chars={'q'}; beforeKeys=keyWidget->keys;
+    FilterEditorWidgetInput(in,false,false,true,false); out=keys.RouteInput(in);
+    assert(in.keyboardBlocked && keyWidget->keys==beforeKeys && out.chars.empty());
+    in={}; in.keyDowns={{GLFW_KEY_TAB,0},{GLFW_KEY_Q,0}}; in.chars={'q'};
+    FilterEditorWidgetInput(in,false,false,true,true); assert(in.keyboardBlocked && in.chars.empty() && in.keyDowns.empty());
+    in={}; in.keyDowns={{GLFW_KEY_ENTER,0},{GLFW_KEY_Q,0}}; in.chars={'q'};
+    FilterEditorWidgetInput(in,false,false,true,true,true); assert(in.keyboardBlocked && in.chars.empty() && in.keyDowns.empty());
+    in={}; in.keyDowns={{GLFW_KEY_Q,0}}; in.chars={'q'};
+    FilterEditorWidgetInput(in,false,false,true,true,false,true); assert(in.keyboardBlocked && in.chars.empty() && in.keyDowns.empty());
+
     // A release intercepted by an ImGui overlay still cancels the UI capture.
     FWidgetApplication blockedPointer; blockedPointer.SetViewportRect({0,0},{100,100});
     auto pressedWidget=std::make_shared<Probe>(); pressedWidget->handle=true; blockedPointer.AddToViewport(pressedWidget);
@@ -101,7 +125,7 @@ int main() {
     in={}; in.cursor={10,10}; in.released[0]=true; FilterWidgetInputSnapshot(in,true,false); out=blockedPointer.RouteInput(in);
     assert(pressedWidget->ups==1 && pressedWidget->clicks==0 && !out.released[0]);
 
-    // Full-screen panel layers do not hide lower roots or siblings.
+    // Empty panels pass hits through; a visible unhandled backdrop blocks lower widgets.
     FWidgetApplication layers; layers.SetViewportRect({0,0},{200,200});
     auto hud=std::make_shared<UCanvasPanel>(); auto hudButton=std::make_shared<Probe>(); hudButton->handle=true;
     hud->AddChild(hudButton,full); layers.AddToViewport(hud,0);
@@ -110,22 +134,63 @@ int main() {
     in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; layers.RouteInput(in); assert(hudButton->downs==1);
     auto overlayPanel=std::make_shared<UCanvasPanel>(); FCanvasSlot high=full; high.zOrder=10; hud->AddChild(overlayPanel,high);
     layers.RouteInput(in); assert(hudButton->downs==2);
-    auto unhandled=std::make_shared<Probe>(); unhandled->handle=false; menu->AddChild(unhandled,full);
-    layers.RouteInput(in); assert(unhandled->downs==1 && hudButton->downs==3);
+    auto unhandled=std::make_shared<ImageLike>(); menu->AddChild(unhandled,full);
+    layers.RouteInput(in); assert(unhandled->downs==1 && hudButton->downs==2);
+    unhandled->visibility=EVisibility::HitTestInvisible;
+    layers.RouteInput(in); assert(hudButton->downs==3);
+    unhandled->visibility=EVisibility::Collapsed;
+    layers.RouteInput(in); assert(hudButton->downs==4);
 
     FWidgetApplication siblings; siblings.SetViewportRect({0,0},{200,200});
     auto common=std::make_shared<Probe>(); auto lowerSibling=std::make_shared<Probe>(); auto upperSibling=std::make_shared<Probe>();
     lowerSibling->handle=true; FCanvasSlot upperSlot=full; upperSlot.zOrder=1;
     common->AddChild(lowerSibling,full); common->AddChild(upperSibling,upperSlot); siblings.AddToViewport(common);
     in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; siblings.RouteInput(in);
-    assert(upperSibling->downs==1 && lowerSibling->downs==1 && common->downs==1);
+    assert(upperSibling->downs==1 && lowerSibling->downs==0 && common->downs==1);
 
     FWidgetApplication releaseLayers; releaseLayers.SetViewportRect({0,0},{200,200});
     auto lowerRelease=std::make_shared<ReleaseOnly>(); auto upperRelease=std::make_shared<Probe>();
     releaseLayers.AddToViewport(lowerRelease,0); releaseLayers.AddToViewport(upperRelease,1);
     in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; out=releaseLayers.RouteInput(in); assert(out.pressed[0]);
     in={}; in.cursor={30,30}; in.released[0]=true; out=releaseLayers.RouteInput(in);
-    assert(upperRelease->ups==1 && lowerRelease->ups==1 && !out.released[0]);
+    assert(upperRelease->ups==1 && lowerRelease->ups==0 && out.released[0]);
+
+    // Capture is weak and is invalidated on removal, root removal, or hidden/collapsed state.
+    FWidgetApplication lifetime; lifetime.SetViewportRect({0,0},{200,200});
+    auto lifeRoot=std::make_shared<UCanvasPanel>(); auto lifeWidget=std::make_shared<Probe>();
+    lifeWidget->handle=true; lifeRoot->AddChild(lifeWidget,full); lifetime.AddToViewport(lifeRoot);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
+    std::weak_ptr<Probe> weakLife=lifeWidget; lifeRoot->RemoveChild(lifeWidget.get()); lifeWidget.reset(); assert(weakLife.expired());
+    in={}; in.released[0]=true; out=lifetime.RouteInput(in); assert(!out.released[0]);
+    for (EVisibility hidden : {EVisibility::Hidden, EVisibility::Collapsed}) {
+        auto widget=std::make_shared<Probe>(); widget->handle=true; lifeRoot->AddChild(widget,full);
+        in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
+        widget->visibility=hidden; widget->visibility=EVisibility::Visible; // No intervening frame.
+        in={}; in.cursor={20,20}; in.released[0]=true; out=lifetime.RouteInput(in);
+        assert(widget->ups==0 && !out.released[0]); lifeRoot->RemoveChild(widget.get());
+    }
+    auto movedWidget=std::make_shared<Probe>(); movedWidget->handle=true; lifeRoot->AddChild(movedWidget,full);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
+    lifeRoot->RemoveChild(movedWidget.get()); lifeRoot->AddChild(movedWidget,full);
+    in={}; in.cursor={20,20}; in.released[0]=true; lifetime.RouteInput(in); assert(movedWidget->ups==0);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
+    auto unrelated=std::make_shared<UCanvasPanel>(); lifetime.AddToViewport(unrelated,1); lifetime.RemoveFromViewport(unrelated.get());
+    in={}; in.cursor={20,20}; in.released[0]=true; lifetime.RouteInput(in); assert(movedWidget->ups==0);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
+    lifetime.RemoveFromViewport(lifeRoot.get()); in={}; in.released[0]=true; lifetime.RouteInput(in);
+    assert(!lifetime.NeedsInputRouting() && movedWidget->ups==0);
+
+    // Reparent an ancestor while the target stays attached: release bubbles through the current ancestry.
+    FWidgetApplication ancestry; ancestry.SetViewportRect({0,0},{200,200});
+    auto ancestryRoot=std::make_shared<UCanvasPanel>(); auto oldParent=std::make_shared<TrackingPanel>();
+    auto newParent=std::make_shared<TrackingPanel>(); auto movingPanel=std::make_shared<UCanvasPanel>();
+    auto capturedChild=std::make_shared<CaptureProbe>(); movingPanel->AddChild(capturedChild,full);
+    oldParent->AddChild(movingPanel,full); ancestryRoot->AddChild(oldParent,full); ancestryRoot->AddChild(newParent,full); ancestry.AddToViewport(ancestryRoot);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; ancestry.RouteInput(in);
+    oldParent->RemoveChild(movingPanel.get()); newParent->AddChild(movingPanel,full);
+    oldParent->visibility=EVisibility::Hidden; oldParent->visibility=EVisibility::Visible;
+    in={}; in.cursor={20,20}; in.released[0]=true; ancestry.RouteInput(in);
+    assert(capturedChild->ups==1 && oldParent->ups==0 && newParent->ups==1);
 
     // Traversals retain shared ownership and skip detached nodes.
     FWidgetApplication mutations; mutations.SetViewportRect({0,0},{200,200});

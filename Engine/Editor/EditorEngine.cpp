@@ -867,7 +867,12 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const bool pointerAllowed = inImage && !inBar && !inStats && !popup && hovered == viewportImageWindow_ &&
         (!sameMouse || viewportAcceptsPointer_);
-    FilterWidgetInputSnapshot(input, !(io.WantTextInput || (!viewportFocused_ && io.WantCaptureKeyboard)), pointerAllowed);
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    const bool editorNavigationActive = io.NavActive && context.NavWindow && context.NavWindow != viewportImageWindow_;
+    const bool editorItemActive = context.ActiveId && context.ActiveIdWindow && context.ActiveIdWindow != viewportImageWindow_;
+    const bool editorFocusPending = (cbRenameFocus_ && contentBrowserVisible_) || resetLayout_ || editorItemActive;
+    FilterEditorWidgetInput(input, io.WantTextInput, io.WantCaptureKeyboard, viewportFocused_, pointerAllowed,
+                            editorNavigationActive, editorFocusPending);
 }
 
 void EditorEngine::FilterWorldInput(FInputState& input)
@@ -951,7 +956,8 @@ void EditorEngine::DrawUI()
     ImGui::End();
     ImGui::SetNextWindowClass(&panelClass);
     if (focusContent) ImGui::SetNextWindowFocus();
-    if (ImGui::Begin(u8"\ue0d7 Content Browser###ContentBrowser")) FEditorContentBrowser(*this).Draw();
+    contentBrowserVisible_ = ImGui::Begin(u8"\ue0d7 Content Browser###ContentBrowser");
+    if (contentBrowserVisible_) FEditorContentBrowser(*this).Draw();
     ImGui::End();
     if (shapePreviewTarget_)
     {

@@ -52,7 +52,7 @@ void FEngineLoop::Tick()
     if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
 
     FInputState worldInput = input_;
-    if (engine_->role_ == Engine::Role::Game) {
+    if (engine_->role_ == Engine::Role::Game && engine_->WidgetApp().HasRoots()) {
         int width=0,height=0; glfwGetWindowSize(engine_->window_,&width,&height);
         engine_->WidgetApp().SetViewportRect({0,0},{(float)width,(float)height});
     }

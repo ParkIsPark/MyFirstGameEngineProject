@@ -4,7 +4,6 @@
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <algorithm>
-#include <unordered_set>
 
 namespace {
 using Path = std::vector<std::shared_ptr<UWidget>>;
@@ -38,14 +37,14 @@ bool InRect(const UWidget* w, glm::vec2 pos) {
     const auto g = w->Geometry();
     return pos.x >= g.pos.x && pos.y >= g.pos.y && pos.x < g.pos.x + g.size.x && pos.y < g.pos.y + g.size.y;
 }
-void CollectHits(const Node& node, glm::vec2 pos, Path& prefix, std::vector<Path>& hits) {
+bool CollectHit(const Node& node, glm::vec2 pos, Path& path) {
     UWidget* w = node.widget.get();
-    if (w->visibility != EVisibility::Visible || !InRect(w, pos)) return;
-    prefix.push_back(node.widget);
-    const auto before = hits.size();
-    for (auto it = node.children.rbegin(); it != node.children.rend(); ++it) CollectHits(*it, pos, prefix, hits);
-    if (hits.size() == before && w->IsHitTestable()) hits.push_back(prefix);
-    prefix.pop_back();
+    if (w->visibility != EVisibility::Visible || !InRect(w, pos)) return false;
+    path.push_back(node.widget);
+    for (auto it=node.children.rbegin(); it!=node.children.rend(); ++it)
+        if (CollectHit(*it,pos,path)) return true;
+    if (w->IsHitTestable()) return true;
+    path.pop_back(); return false;
 }
 bool FindPath(const Node& node, UWidget* target, Path& path) {
     if (!Visible(node.widget.get())) return false;
@@ -78,11 +77,14 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     if (auto focused = focused_.lock()) {
         for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { focused_.reset(); break; }
     }
-    hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [root](const auto& w) {
-        for (UWidget* p = w.get(); p; p = p->Parent()) if (p == root) return true;
+    hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [root](const auto& weak) {
+        auto w=weak.lock();
+        if (!w) return true;
+        for (UWidget* p=w.get(); p; p=p->Parent()) if (p==root) return true;
         return false;
     }), hover_.end());
-    // Captured paths keep their targets alive until release. Detached targets are skipped.
+    ++rootRemovalVersion_;
+    for (int b=0; b<3; ++b) ClearCapture(b);
     roots_.erase(it);
 }
 bool FWidgetApplication::Contains(UWidget* w) const {
@@ -103,12 +105,35 @@ void FWidgetApplication::SetFocus(UWidget* w) {
     }
 }
 bool FWidgetApplication::HasVisibleWidgets() const { for (const auto& r : roots_) if (Visible(r.widget.get())) return true; return false; }
-bool FWidgetApplication::NeedsInputRouting() const { return !roots_.empty() || hasConsumedKeys_ || consumed_[0] || consumed_[1] || consumed_[2]; }
+void FWidgetApplication::ClearCapture(int button) {
+    captured_[button].reset(); capturedVisibility_[button].clear();
+}
+void FWidgetApplication::PruneCaptures() {
+    for (int b=0; b<3; ++b) {
+        auto widget=captured_[b].lock();
+        bool invalid=!widget || widget->AttachmentVersion()!=capturedVersion_[b] || !Contains(widget.get());
+        for (const auto& item : capturedVisibility_[b]) {
+            auto ancestor=item.widget.lock();
+            if (!ancestor || !widget) continue;
+            bool stillAncestor=false;
+            for (UWidget* p=widget.get(); p; p=p->Parent()) if (p==ancestor.get()) { stillAncestor=true; break; }
+            if (stillAncestor && ancestor->visibility.HiddenVersion()!=item.hiddenVersion) invalid=true;
+        }
+        if (invalid) ClearCapture(b);
+    }
+}
+bool FWidgetApplication::NeedsInputRouting() {
+    PruneCaptures();
+    const bool needed=!roots_.empty() || hasConsumedKeys_ || consumed_[0] || consumed_[1] || consumed_[2];
+    if (!needed) { hover_.clear(); for (int b=0;b<3;++b) ClearCapture(b); }
+    return needed;
+}
 void FWidgetApplication::Layout() {
     const auto roots = roots_;
     for (const auto& r : roots) { r.widget->geometry_={{0,0},size_}; r.widget->ArrangeChildren(); }
 }
 void FWidgetApplication::Tick() {
+    PruneCaptures();
     if (roots_.empty()) { drawList_.reset(); hasTime_ = false; return; }
     const double now=clock_ ? clock_() : glfwGetTime();
     const float dt=hasTime_ ? static_cast<float>((std::max)(0.0,(std::min)(0.1,now-lastTime_))) : 0.f;
@@ -127,52 +152,59 @@ void FWidgetApplication::Tick() {
 }
 FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     if (!NeedsInputRouting()) return raw;
-    Layout(); FInputSnapshot out=raw; const glm::vec2 pos=raw.cursor-origin_;
+    if (!roots_.empty()) Layout();
+    FInputSnapshot out=raw; const glm::vec2 pos=raw.cursor-origin_;
     std::vector<Node> trees; const auto roots = roots_;
     for (const auto& root : roots) trees.push_back(Snapshot(root.widget));
-    std::vector<Path> hits; Path prefix;
-    for (auto it=trees.rbegin(); it!=trees.rend(); ++it) CollectHits(*it,pos,prefix,hits);
-    const Path hit = hits.empty() ? Path{} : hits.front();
-    const Path previousHover = hover_;
+    Path hit;
+    for (auto it=trees.rbegin(); it!=trees.rend(); ++it) if (CollectHit(*it,pos,hit)) break;
+    Path previousHover;
+    for (const auto& weak : hover_) if (auto widget=weak.lock()) previousHover.push_back(std::move(widget));
     for (auto it=previousHover.rbegin(); it!=previousHover.rend(); ++it)
         if (Contains(it->get()) && !Has(hit,it->get())) (*it)->OnMouseLeave();
     for (const auto& w : hit) if (Contains(w.get()) && !Has(previousHover,w.get())) w->OnMouseEnter();
     hover_.clear(); for (const auto& w : hit) if (Contains(w.get())) hover_.push_back(w);
-    auto bubble = [&](const Path& path, const auto& fn, std::unordered_set<UWidget*>* visited = nullptr) {
+    auto bubble = [&](const Path& path, const auto& fn) {
         for (auto it=path.rbegin(); it!=path.rend(); ++it) {
             UWidget* widget=it->get();
-            if (Contains(widget) && (!visited || visited->insert(widget).second) && fn(widget)) return true;
+            if (Contains(widget) && fn(widget)) return true;
         }
         return false;
     };
-    std::unordered_set<UWidget*> moved;
-    for (const auto& path : hits) if (bubble(path,[&](UWidget* w){return w->OnMouseMove({pos,-1});}, &moved)) { out.world.ClearMouseDelta(); break; }
+    if (bubble(hit,[&](UWidget* w){return w->OnMouseMove({pos,-1});})) out.world.ClearMouseDelta();
     for (int b=0; b<3; ++b) {
         if (raw.pressed[b]) {
-            captured_[b].clear(); consumed_[b]=false; Path selected;
-            std::unordered_set<UWidget*> visited;
-            for (const auto& path : hits) {
-                if (selected.empty()) selected=path;
-                if (bubble(path,[&](UWidget* w){return w->OnMouseDown({pos,b});}, &visited)) { selected=path; consumed_[b]=true; break; }
+            ClearCapture(b); consumed_[b]=false;
+            const auto target=hit.empty() ? std::shared_ptr<UWidget>{} : hit.back();
+            const auto attachment=target ? target->AttachmentVersion() : 0;
+            const auto rootVersion=rootRemovalVersion_;
+            std::vector<CaptureVisibility> visibilityPath;
+            for (const auto& widget : hit) visibilityPath.push_back({widget,widget->visibility.HiddenVersion()});
+            consumed_[b]=bubble(hit,[&](UWidget* w){return w->OnMouseDown({pos,b});});
+            bool visibleThroughout=true;
+            for (const auto& item : visibilityPath) {
+                auto widget=item.widget.lock();
+                if (widget && widget->visibility.HiddenVersion()!=item.hiddenVersion) visibleThroughout=false;
             }
-            captured_[b]=selected;
-            if (!consumed_[b] && !selected.empty() && !Contains(selected.back().get())) captured_[b].clear();
+            if (target && visibleThroughout && attachment==target->AttachmentVersion() && rootVersion==rootRemovalVersion_ && Contains(target.get())) {
+                captured_[b]=target; capturedVersion_[b]=attachment; capturedVisibility_[b]=std::move(visibilityPath);
+            }
             UWidget* focus=nullptr;
-            for (auto it=selected.rbegin();it!=selected.rend();++it) if (Contains(it->get()) && (*it)->IsFocusable()) { focus=it->get(); break; }
+            for (auto it=hit.rbegin();it!=hit.rend();++it) if (Contains(it->get()) && (*it)->IsFocusable()) { focus=it->get(); break; }
             SetFocus(focus);
         }
         if (raw.released[b]) {
-            std::unordered_set<UWidget*> visited;
-            bool handled = !captured_[b].empty() && bubble(captured_[b],[&](UWidget* w){return w->OnMouseUp({pos,b});}, &visited);
-            if (!handled && !consumed_[b]) {
-                for (const auto& path : hits) {
-                    if (path != captured_[b] && bubble(path,[&](UWidget* w){return w->OnMouseUp({pos,b});}, &visited)) { handled=true; break; }
-                }
-            }
-            consumed_[b] = consumed_[b] || handled;
+            PruneCaptures();
+            Path releasePath;
+            if (auto captured=captured_[b].lock()) {
+                // Rebuild against the live tree so reparented ancestors receive release.
+                const auto liveRoots=roots_;
+                for (const auto& root : liveRoots) if (FindPath(Snapshot(root.widget),captured.get(),releasePath)) break;
+            } else if (!consumed_[b]) releasePath=hit;
+            consumed_[b]=bubble(releasePath,[&](UWidget* w){return w->OnMouseUp({pos,b});}) || consumed_[b];
         }
         if (consumed_[b]) { out.down[b]=out.pressed[b]=out.released[b]=false; out.world.ClearMouseButton(b); }
-        if (raw.released[b] || !raw.down[b]) { captured_[b].clear(); consumed_[b]=false; }
+        if (raw.released[b] || !raw.down[b]) { ClearCapture(b); consumed_[b]=false; }
     }
     Path keyPath;
     UWidget* focus = FocusedWidget();

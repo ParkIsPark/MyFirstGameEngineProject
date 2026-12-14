@@ -1,6 +1,6 @@
 ﻿#include "UPanelWidget.h"
 #include <algorithm>
-UPanelWidget::~UPanelWidget() { for (auto& c : children_) c->parent_ = nullptr; }
+UPanelWidget::~UPanelWidget() { for (auto& c : children_) { c->parent_ = nullptr; ++c->attachmentVersion_; } }
 bool UPanelWidget::AddChild(std::shared_ptr<UWidget> c) {
     if (!c || c->parent_ || c.get() == this) return false;
     for (UWidget* p = this; p; p = p->Parent()) if (p == c.get()) return false;
@@ -8,6 +8,6 @@ bool UPanelWidget::AddChild(std::shared_ptr<UWidget> c) {
 }
 void UPanelWidget::RemoveChild(UWidget* child) {
     auto it = std::find_if(children_.begin(), children_.end(), [child](const auto& c) { return c.get() == child; });
-    if (it != children_.end()) { (*it)->parent_ = nullptr; children_.erase(it); }
+    if (it != children_.end()) { (*it)->parent_ = nullptr; ++(*it)->attachmentVersion_; children_.erase(it); }
 }
 void UPanelWidget::ArrangeChildren() { for (auto& c : children_) { c->geometry_ = geometry_; c->ArrangeChildren(); } }

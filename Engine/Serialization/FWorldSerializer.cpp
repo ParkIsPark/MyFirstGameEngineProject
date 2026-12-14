@@ -225,7 +225,9 @@ bool FWorldSerializer::SaveToFile(UWorld& world, const char* path)
     std::ofstream f(path);
     if (!f) return false;
     f << Save(world);
-    return (bool)f;
+    f.flush();
+    f.close();
+    return !f.fail();
 }
 
 UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& defaults)
