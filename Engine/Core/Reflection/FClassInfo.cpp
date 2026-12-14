@@ -38,6 +38,20 @@ std::vector<FResolvedProp> ResolveProps(const std::string& name, EClassKind kind
 std::vector<const FPropInfo*> AllProps(const std::string& name, EClassKind kind) {
     std::vector<const FPropInfo*> out; for (const auto& r:ResolveProps(name,kind)) out.push_back(r.prop); return out;
 }
+void DiagnoseReflectionType(const std::string& name, EClassKind kind, const std::type_info& actual) {
+    static std::unordered_set<std::string> warned;
+    for (const auto& entry : Table()) if (entry.first.first==kind && entry.second.info->cppType && *entry.second.info->cppType==actual) {
+        if (name == entry.second.info->name) return;
+        const std::string key=std::string(actual.name())+"/"+name;
+        if (warned.insert(key).second) std::fprintf(stderr,"[Reflection] Runtime type %s uses TypeName %s; registered as %s\n", actual.name(),name.c_str(),entry.second.info->name);
+        return;
+    }
+}
+void ReportReflectionCastFailure(const FClassInfo& info, const std::type_info& actual) {
+    static std::unordered_set<std::string> warned;
+    const std::string key=std::string(info.cppType ? info.cppType->name() : info.name)+"/"+actual.name();
+    if (warned.insert(key).second) std::fprintf(stderr,"[Reflection] Class %s cannot cast runtime type %s; property skipped\n",info.name,actual.name());
+}
 void NotifyPropChanged(const FPropInfo& p, void* self) { if (p.onChanged) p.onChanged(self); }
 
 void WriteProp(const FPropInfo& p, void* self, const void* value) {

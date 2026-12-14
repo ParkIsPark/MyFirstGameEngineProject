@@ -2,6 +2,8 @@
 #include "EngineAPI.h"
 #include "FConsoleManager.h"
 #include "../Serialization/FArchive.h"
+#include "Reflection/ReflectMacros.h"
+#include <cstring>
 #include <vector>
 #include <stdexcept>
 class FClassInfo;
@@ -11,15 +13,24 @@ public:
         if (!owner) throw std::invalid_argument("module registrar owner must not be null");
     }
     template<class T> void RegisterActor(const char* type) {
+        VerifyTypeName<T>(type);
         FActorFactory::Register(type, []() -> AActor* { return new T(); }, owner_);
     }
     template<class T> void RegisterComponent(const char* type) {
+        VerifyTypeName<T>(type);
         FComponentFactory::Register(type, []() -> UActorComponent* { return new T(); }, owner_);
     }
     FConsoleSinkHandle AddConsoleSink(std::function<void(const std::string&)> sink);
     bool RegisterClassInfo(FClassInfo* info);
     void UnregisterAll();
 private:
+    template<class T> static void VerifyTypeName(const char* type) {
+        if constexpr (THasStaticClassInfo<T>::value) {
+            const auto* info=T::StaticClassInfo();
+            if (info && info->cppType && *info->cppType==typeid(T) && (!type || std::strcmp(info->name,type)!=0))
+                throw std::invalid_argument("factory type does not match reflected TypeName");
+        }
+    }
     FModuleHandle owner_;
     std::vector<FConsoleSinkHandle> sinks_;
 };

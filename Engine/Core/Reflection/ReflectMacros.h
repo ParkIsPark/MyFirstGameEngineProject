@@ -3,12 +3,19 @@
 #include "../../World/AActor.h"
 #include "../../World/UActorComponent.h"
 #include <cstddef>
-template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent, std::vector<FPropInfo> props) {
-    if constexpr (std::is_base_of_v<AActor,T>) return {name,parent,std::move(props),EClassKind::Actor, [](AActor* p)->void* { return static_cast<T*>(p); },nullptr};
-    else { static_assert(std::is_base_of_v<UActorComponent,T>); return {name,parent,std::move(props),EClassKind::Component,nullptr,[](UActorComponent* p)->void* { return static_cast<T*>(p); }}; }
+#include <utility>
+template<class T, class = void> struct THasStaticClassInfo : std::false_type {};
+template<class T> struct THasStaticClassInfo<T, std::void_t<decltype(T::StaticClassInfo())>> : std::true_type {};
+template<class T> const char* ReflectedParentName() {
+    if constexpr (THasStaticClassInfo<T>::value) return T::StaticClassInfo()->name;
+    else return "";
 }
-// TypeName and parent are serialized registry names; registration occurs during module Startup.
-#define REFLECT_BEGIN(Class, ParentName, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static FClassInfo info=MakeClassInfo<Class>(TypeName, ParentName, {
+template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent, std::vector<FPropInfo> props) {
+    if constexpr (std::is_base_of_v<AActor,T>) return {name,parent,std::move(props),EClassKind::Actor, [](AActor* p)->void* { return dynamic_cast<T*>(p); },nullptr,&typeid(T)};
+    else { static_assert(std::is_base_of_v<UActorComponent,T>); return {name,parent,std::move(props),EClassKind::Component,nullptr,[](UActorComponent* p)->void* { return dynamic_cast<T*>(p); },&typeid(T)}; }
+}
+// TypeName is the serialized factory name. Game modules register in Startup.
+#define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), {
 #define PROP(member, flags) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, nullptr},
 #define PROP_CB(member, flags, callback) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, callback},
 #define REFLECT_END() }); return &info; }

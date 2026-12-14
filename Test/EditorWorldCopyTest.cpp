@@ -17,7 +17,7 @@ public:
     static FClassInfo* StaticClassInfo();
     const char* TypeName() const override { return "TestSpinner"; }
 };
-REFLECT_BEGIN(ATestSpinner, "", "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
+REFLECT_BEGIN(ATestSpinner, AActor, "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
@@ -34,6 +34,8 @@ struct FEditorDeletionTestAccess {
         mesh->mesh = UMesh::Resolve(mesh->meshRef);
         assert(mesh->mesh);
         parent->SetMesh(mesh);
+        parent->unknownProps.push_back({"Zulu", "Zulu = 77"});
+        auto* unknown = new FUnknownComponent(); unknown->unknownProps.push_back({"Ghost", "Ghost = 99"}); parent->AdoptComponent(unknown);
         auto* script = new UScriptComponent(); script->SetScriptPath("Content/Scripts/Boot.lua"); script->SetEnabled(false); parent->AdoptComponent(script);
         editor.editorWorld_->Spawn(parent);
         auto* child = new AActor(); child->name = "Child";
@@ -49,8 +51,9 @@ struct FEditorDeletionTestAccess {
         assert(actors[1]->RootComponent->attachParent == actors[0]->RootComponent);
         assert(actors[0]->mesh->mesh == mesh->mesh && actors[1]->mesh->mesh == mesh->mesh);
         assert(actors[0]->Components().size() == parent->Components().size());
-        auto* copiedScript = dynamic_cast<UScriptComponent*>(actors[0]->Components().back().get());
+        auto* copiedScript = actors[0]->FindComponent<UScriptComponent>();
         assert(copiedScript && copiedScript->ScriptPath() == script->ScriptPath() && !copiedScript->IsEnabled());
+        auto copiedText=FWorldSerializer::Save(*copy); assert(copiedText.find("Zulu = 77")!=std::string::npos && copiedText.find("Type = UnknownBeforeLandscapes")!=std::string::npos && copiedText.find("Ghost = 99")!=std::string::npos);
         {
             UWorld source;
             auto* actor = new AActor(); actor->name = "Landscapes";
@@ -72,6 +75,7 @@ struct FEditorDeletionTestAccess {
         }
         editor.selected_ = 1;
         editor.PushUndo(); child->SetActorLocation({5.f, 0.f, 0.f}); editor.Undo();
+        auto undoText=FWorldSerializer::Save(*editor.editorWorld_); assert(undoText.find("Zulu = 77")!=std::string::npos && undoText.find("Type = UnknownBeforeLandscapes")!=std::string::npos && undoText.find("Ghost = 99")!=std::string::npos);
         assert(editor.selected_ == 1);
         assert(editor.editorWorld_->GetScene().Actors[1]->GetActorLocation().x == 0.f);
         copy.reset();
@@ -88,6 +92,7 @@ struct FEditorDeletionTestAccess {
         assert(dynamic_cast<ATestSpinner*>(editor.editorWorld_->GetScene().Actors[0])->Speed == 3.5f);
         editor.selected_=0; editor.CopySelected(); editor.PasteClipboard();
         assert(dynamic_cast<ATestSpinner*>(editor.editorWorld_->GetScene().Actors.back())->Speed == 3.5f);
+        auto pasteText=FWorldSerializer::Save(*editor.editorWorld_); auto lastActor=pasteText.rfind("[Actor]\n"); assert(lastActor!=std::string::npos && pasteText.find("Zulu = 77",lastActor)!=std::string::npos && pasteText.find("Type = UnknownBeforeLandscapes",lastActor)!=std::string::npos && pasteText.find("Ghost = 99",lastActor)!=std::string::npos);
         FActorFactory::UnregisterModule(&owner);
         UnregisterClassInfoModule(&owner);
     }

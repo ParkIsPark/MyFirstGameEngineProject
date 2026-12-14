@@ -1,6 +1,7 @@
 #pragma once
 #include "../Core/EngineAPI.h"
-#include <map>
+#include <vector>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -16,7 +17,8 @@ enum ERenderDirty : uint8_t { RD_None = 0, RD_RenderState = 1, RD_Transform = 2,
 class ENGINE_API UActorComponent
 {
 public:
-    std::map<std::string, std::string> unknownProps;
+    std::vector<std::pair<std::string, std::string>> unknownProps;
+    std::vector<std::string> serializedFieldOrder;
     bool unknownTypePlaceholder = false;
     virtual ~UActorComponent();
     void MarkRenderStateDirty();
@@ -47,6 +49,7 @@ protected:
     UActorComponent& operator=(const UActorComponent& other)
     {
         unknownProps = other.unknownProps;
+        serializedFieldOrder = other.serializedFieldOrder;
         enabled_ = other.enabled_.load();
         PrimaryComponentTick.TickGroup = other.PrimaryComponentTick.TickGroup;
         PrimaryComponentTick.TickInterval = other.PrimaryComponentTick.TickInterval;

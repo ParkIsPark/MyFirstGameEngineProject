@@ -8,10 +8,11 @@
 #include "../Engine/World/UWorld.h"
 #include "../Engine/Core/UScene.h"
 #include <memory>
+#include <stdexcept>
 struct Base : AActor { float Speed=1.f; static FClassInfo* StaticClassInfo(); };
 struct Derived : Base { int Count=2; static FClassInfo* StaticClassInfo(); };
-REFLECT_BEGIN(Base, "", "Base") PROP(Speed, PF_Editable | PF_Saved) REFLECT_END()
-REFLECT_BEGIN(Derived, "Base", "Derived") PROP(Count, PF_Editable | PF_Saved) REFLECT_END()
+REFLECT_BEGIN(Base, AActor, "Base") PROP(Speed, PF_Editable | PF_Saved) REFLECT_END()
+REFLECT_BEGIN(Derived, Base, "Derived") PROP(Count, PF_Editable | PF_Saved) REFLECT_END()
 struct IGameInterface { virtual ~IGameInterface()=default; virtual int Marker() const { return 9; } };
 struct GameTest : IGameInterface, AActor {
     float Speed=12.f; glm::vec4 Tint{1.f}; int changes=0;
@@ -19,25 +20,32 @@ struct GameTest : IGameInterface, AActor {
     static FClassInfo* StaticClassInfo();
 };
 static void Changed(void* self) { ++static_cast<GameTest*>(self)->changes; }
-REFLECT_BEGIN(GameTest, "", "GameTest")
+REFLECT_BEGIN(GameTest, AActor, "GameTest")
  PROP_CB(Speed, PF_Editable | PF_Saved, Changed)
  PROP(Tint, PF_Editable | PF_Saved)
 REFLECT_END()
 struct DerivedGame : GameTest { int Bonus=42; static FClassInfo* StaticClassInfo(); const char* TypeName() const override { return "DerivedGame"; } };
-REFLECT_BEGIN(DerivedGame, "GameTest", "DerivedGame") PROP(Bonus, PF_Saved) REFLECT_END()
+REFLECT_BEGIN(DerivedGame, GameTest, "DerivedGame") PROP(Bonus, PF_Saved) REFLECT_END()
+struct MissingOverride : AActor { float Missing=4; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(MissingOverride, AActor, "MissingOverride") PROP(Missing, PF_Saved) REFLECT_END()
+struct Misidentified : AActor { int sentinel=12345; const char* TypeName() const override { return "GameTest"; } };
 struct GameRoot : USceneComponent {
     float Speed=7.f; glm::vec4 Tint{1.f,0.f,0.f,1.f};
     std::string_view TypeName() const override { return "GameRoot"; }
     static FClassInfo* StaticClassInfo();
 };
-REFLECT_BEGIN(GameRoot, "", "GameRoot") PROP(Speed, PF_Saved|PF_Editable) PROP(Tint, PF_Saved|PF_Editable) REFLECT_END()
+REFLECT_BEGIN(GameRoot, USceneComponent, "GameRoot") PROP(Speed, PF_Saved|PF_Editable) PROP(Tint, PF_Saved|PF_Editable) REFLECT_END()
 struct LightInfoComponent : USceneComponent { float Brightness=1; static FClassInfo* StaticClassInfo(); };
-REFLECT_BEGIN(LightInfoComponent, "", "Light") PROP(Brightness, PF_Saved) REFLECT_END()
+REFLECT_BEGIN(LightInfoComponent, USceneComponent, "Light") PROP(Brightness, PF_Saved) REFLECT_END()
 struct BadNameActor : AActor { int Type=0; static FClassInfo* StaticClassInfo(); };
-REFLECT_BEGIN(BadNameActor, "", "BadName") PROP(Type, PF_Saved) REFLECT_END()
+REFLECT_BEGIN(BadNameActor, AActor, "BadName") PROP(Type, PF_Saved) REFLECT_END()
 int main() {
  int owner;
  FModuleRegistrar reg(&owner);
+ bool actorMismatch=false, componentMismatch=false;
+ try { reg.RegisterActor<GameTest>("Typo"); } catch (const std::invalid_argument&) { actorMismatch=true; }
+ try { reg.RegisterComponent<GameRoot>("Typo"); } catch (const std::invalid_argument&) { componentMismatch=true; }
+ assert(actorMismatch && componentMismatch && !FActorFactory::Has("Typo") && !FComponentFactory::Has("Typo"));
  assert(reg.RegisterClassInfo(LightInfoComponent::StaticClassInfo()));
  assert(!FindClassInfo("Light", EClassKind::Actor));
  assert(FindClassInfo("Light", EClassKind::Component));
@@ -51,6 +59,9 @@ int main() {
  Derived d; *reinterpret_cast<float*>(reinterpret_cast<char*>(&d)+props[0]->offset)=3.5f;
  assert(d.Speed==3.5f); assert(std::string(props[1]->name)=="Count");
  assert(RegisterClassInfo(GameTest::StaticClassInfo(), &owner));
+ assert(RegisterClassInfo(MissingOverride::StaticClassInfo(), &owner));
+ { UWorld warnings; auto* a=new MissingOverride; auto* b=new Misidentified; warnings.Spawn(a); warnings.Spawn(b);
+   auto out=FWorldSerializer::Save(warnings); assert(b->sentinel==12345 && out.find("Missing = ")==std::string::npos); }
  FActorFactory::Register("GameTest", []() -> AActor* { return new GameTest; }, &owner);
  assert(RegisterClassInfo(DerivedGame::StaticClassInfo(), &owner));
  DerivedGame inherited; inherited.Speed=8.f; AActor* inheritedBase=&inherited;
@@ -107,5 +118,12 @@ int main() {
  assert(restoredParent->mesh->attachParent==restoredRoot && restoredParent->mesh->relLocation==glm::vec3(1,2,3));
  assert(restoredWorld->GetScene().Actors[1]->RootComponent->attachParent==restoredRoot && restoredWorld->GetScene().Actors[1]->RootComponent->relLocation==glm::vec3(4,5,6));
  reg.UnregisterAll();
+ // Exact round-trip of unknown scene and non-scene components with unsorted keys.
+ { UWorld known; auto* a=new AActor(); a->name="Exact"; known.Spawn(a);
+   auto exact=FWorldSerializer::Save(known);
+   const auto actorAt=exact.find("[Actor]\n")+8; exact.insert(actorAt, "Zulu = 3\nAlpha = 4\nZulu = 5\n");
+   exact += "  [Component]\nType = MissingScene\nRoot = 0\nMeshSlot = 0\nPhysicsSlot = 0\nLightSlot = 0\nParentComponent = 0\nEnabled = 1\nName = UnknownScene\nLoc = 1 2 3\nRot = 0 0 0\nScale = 1 1 1\nZebra = 9\nApple = 2\n";
+   exact += "  [Component]\nType = MissingNonScene\nRoot = 0\nMeshSlot = 0\nPhysicsSlot = 0\nLightSlot = 0\nParentComponent = -1\nEnabled = 1\nZulu = 8\nAlpha = 1\n";
+   std::unique_ptr<UWorld> round(FWorldSerializer::Load(exact)); assert(FWorldSerializer::Save(*round)==exact); }
  UnregisterClassInfoModule(&owner); assert(!FindClassInfo("Derived", EClassKind::Actor));
 }

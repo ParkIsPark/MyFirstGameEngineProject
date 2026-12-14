@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include <type_traits>
+#include <typeinfo>
 
 enum class EPropType { Float, Int, Bool, Vec3, Color, String };
 enum EPropFlags : uint32_t { PF_Editable=1, PF_Saved=2, PF_Script=4, PF_CustomUI=8, PF_CustomSerialized=16 };
@@ -16,6 +17,7 @@ enum class EClassKind { Actor, Component };
 struct FClassInfo {
     const char* name; const char* parent; std::vector<FPropInfo> props; EClassKind kind;
     void* (*fromActor)(AActor*); void* (*fromComponent)(UActorComponent*);
+    const std::type_info* cppType;
 };
 struct FResolvedProp { const FClassInfo* declaring; const FPropInfo* prop; };
 template<class T> constexpr EPropType TypeOf() {
@@ -33,6 +35,8 @@ ENGINE_API void UnregisterClassInfoModule(FModuleHandle owner);
 ENGINE_API const FClassInfo* FindClassInfo(const std::string& typeName, EClassKind kind);
 ENGINE_API std::vector<const FPropInfo*> AllProps(const std::string& typeName, EClassKind kind);
 ENGINE_API std::vector<FResolvedProp> ResolveProps(const std::string& typeName, EClassKind kind);
+ENGINE_API void DiagnoseReflectionType(const std::string& name, EClassKind kind, const std::type_info& actual);
+ENGINE_API void ReportReflectionCastFailure(const FClassInfo& info, const std::type_info& actual);
 ENGINE_API void NotifyPropChanged(const FPropInfo& prop, void* self);
 
 ENGINE_API void WriteProp(const FPropInfo& prop, void* self, const void* value);

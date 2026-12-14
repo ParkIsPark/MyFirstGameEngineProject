@@ -4,7 +4,8 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <map>
+#include <vector>
+#include <utility>
 
 // ---------------------------------------------------------------------------
 // FArchive (P2) — bidirectional serialization interface.
@@ -53,6 +54,8 @@ public:
 
     const std::string& str() const { return out_; }
     bool HasField(const char* key) const override { return keys_.count(key) != 0; }
+    void RawField(const std::string& key, const std::string& line);
+    std::string Ordered(const std::vector<std::string>& order) const;
 
 private:
     std::string out_;
@@ -64,7 +67,8 @@ class ENGINE_API FLoadArchive : public FArchive
 {
 public:
     explicit FLoadArchive(const std::string& block, bool deferLandscapeBuild = false);
-    std::map<std::string, std::string> Unconsumed() const;
+    std::vector<std::pair<std::string, std::string>> Unconsumed() const;
+    std::vector<std::string> FieldOrder() const;
     bool DeferLandscapeBuild() const { return deferLandscapeBuild_; }
     bool IsLoading() const override { return true; }
     bool HasField(const char* key) const override { return kv_.find(key) != kv_.end(); }
@@ -77,6 +81,7 @@ public:
 
 private:
     std::unordered_map<std::string, std::string> kv_;
+    std::vector<std::pair<std::string, std::string>> lines_;
     bool deferLandscapeBuild_;
     std::unordered_set<std::string> consumed_;
 };

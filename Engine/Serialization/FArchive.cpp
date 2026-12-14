@@ -79,6 +79,7 @@ FLoadArchive::FLoadArchive(const std::string& block, bool deferLandscapeBuild) :
         std::string val = trim(line.substr(eq + 1));
         if (key.empty() || key[0] == '#') continue;   // skip comments / blanks
         kv_[key] = val;
+        lines_.emplace_back(key,line);
     }
 }
 
@@ -131,8 +132,24 @@ void FLoadArchive::Field(const char* key, std::string& v)
     if (it != kv_.end()) v = it->second;
 }
 
-std::map<std::string, std::string> FLoadArchive::Unconsumed() const {
-    std::map<std::string, std::string> out;
-    for (const auto& entry : kv_) if (!consumed_.count(entry.first)) out.insert(entry);
+std::vector<std::pair<std::string, std::string>> FLoadArchive::Unconsumed() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& entry : lines_) if (!consumed_.count(entry.first)) out.push_back(entry);
     return out;
+}
+std::vector<std::string> FLoadArchive::FieldOrder() const {
+    std::vector<std::string> out; for (const auto& entry : lines_) out.push_back(entry.first); return out;
+}
+void FSaveArchive::RawField(const std::string& key, const std::string& line) {
+    keys_.insert(key); out_ += line; out_ += "\n";
+}
+std::string FSaveArchive::Ordered(const std::vector<std::string>& order) const {
+    if (order.empty()) return out_;
+    std::vector<std::pair<std::string,std::string>> lines;
+    std::istringstream input(out_); std::string line;
+    while (std::getline(input,line)) { auto eq=line.find('='); lines.emplace_back(eq==std::string::npos ? std::string() : trim(line.substr(0,eq)),line+"\n"); }
+    std::vector<bool> used(lines.size(),false); std::string result;
+    for (const auto& key : order) for(size_t i=0;i<lines.size();++i) if (!used[i] && lines[i].first==key) { result+=lines[i].second; used[i]=true; break; }
+    for(size_t i=0;i<lines.size();++i) if (!used[i]) result+=lines[i].second;
+    return result;
 }

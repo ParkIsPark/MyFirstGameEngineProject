@@ -15,7 +15,8 @@ class UMeshComponent;
 class ENGINE_API AActor
 {
 public:
-    std::map<std::string, std::string> unknownProps;
+    std::vector<std::pair<std::string, std::string>> unknownProps;
+    std::vector<std::string> serializedFieldOrder;
     std::string unknownTypeName;
     AActor();
     virtual ~AActor();
