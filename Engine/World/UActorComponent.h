@@ -1,5 +1,7 @@
 #pragma once
 #include "../Core/EngineAPI.h"
+#include <map>
+#include <string>
 #include <string_view>
 #include <cstdint>
 #include <atomic>
@@ -14,6 +16,7 @@ enum ERenderDirty : uint8_t { RD_None = 0, RD_RenderState = 1, RD_Transform = 2,
 class ENGINE_API UActorComponent
 {
 public:
+    std::map<std::string, std::string> unknownProps;
     virtual ~UActorComponent();
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();

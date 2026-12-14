@@ -27,3 +27,16 @@ std::vector<const FPropInfo*> AllProps(const std::string& name) {
     }; add(name); return result;
 }
 void NotifyPropChanged(const FPropInfo& p, void* self) { if (p.onChanged) p.onChanged(self); }
+
+void WriteProp(const FPropInfo& p, void* self, const void* value) {
+    void* dst=static_cast<char*>(self)+p.offset;
+    switch(p.type) {
+    case EPropType::Float: *static_cast<float*>(dst)=*static_cast<const float*>(value); break;
+    case EPropType::Int: *static_cast<int*>(dst)=*static_cast<const int*>(value); break;
+    case EPropType::Bool: *static_cast<bool*>(dst)=*static_cast<const bool*>(value); break;
+    case EPropType::Vec3: *static_cast<glm::vec3*>(dst)=*static_cast<const glm::vec3*>(value); break;
+    case EPropType::Color: *static_cast<glm::vec4*>(dst)=*static_cast<const glm::vec4*>(value); break;
+    case EPropType::String: *static_cast<std::string*>(dst)=*static_cast<const std::string*>(value); break;
+    }
+    NotifyPropChanged(p,self);
+}

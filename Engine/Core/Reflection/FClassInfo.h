@@ -25,3 +25,5 @@ ENGINE_API void UnregisterClassInfoModule(FModuleHandle owner);
 ENGINE_API const FClassInfo* FindClassInfo(const std::string& typeName);
 ENGINE_API std::vector<const FPropInfo*> AllProps(const std::string& typeName);
 ENGINE_API void NotifyPropChanged(const FPropInfo& prop, void* self);
+
+ENGINE_API void WriteProp(const FPropInfo& prop, void* self, const void* value);

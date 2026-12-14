@@ -3,6 +3,8 @@
 #include <glm/glm.hpp>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <map>
 
 // ---------------------------------------------------------------------------
 // FArchive (P2) — bidirectional serialization interface.
@@ -50,9 +52,11 @@ public:
     void Field(const char* key, std::string& v) override;
 
     const std::string& str() const { return out_; }
+    bool HasField(const char* key) const override { return keys_.count(key) != 0; }
 
 private:
     std::string out_;
+    std::unordered_set<std::string> keys_;
 };
 
 // ----- Load: parses "key = value" lines, reads on demand (robust) ----------
@@ -60,6 +64,7 @@ class ENGINE_API FLoadArchive : public FArchive
 {
 public:
     explicit FLoadArchive(const std::string& block, bool deferLandscapeBuild = false);
+    std::map<std::string, std::string> Unconsumed() const;
     bool DeferLandscapeBuild() const { return deferLandscapeBuild_; }
     bool IsLoading() const override { return true; }
     bool HasField(const char* key) const override { return kv_.find(key) != kv_.end(); }
@@ -73,6 +78,7 @@ public:
 private:
     std::unordered_map<std::string, std::string> kv_;
     bool deferLandscapeBuild_;
+    std::unordered_set<std::string> consumed_;
 };
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,16 @@
 #include "PointLightComponent.h"
 #include "FArchive.h"
+#include "../Core/Reflection/FClassInfo.h"
 
 REGISTER_COMPONENT("PointLight", PointLightComponent)
+namespace {
+void LightChanged(void* value) { static_cast<PointLightComponent*>(value)->MarkRenderDynamicDataDirty(); }
+FClassInfo pointInfo{ "PointLight", "", {
+    {"LightIntensity", EPropType::Vec3, offsetof(PointLightComponent, LightIntensity), PF_Editable|PF_Saved|PF_CustomUI|PF_CustomSerialized, LightChanged},
+    {"AttenuationRadius", EPropType::Float, offsetof(PointLightComponent, AttenuationRadius), PF_Editable|PF_Saved|PF_CustomUI|PF_CustomSerialized, LightChanged},
+}};
+struct RegisterPointInfo { RegisterPointInfo() { RegisterClassInfo(&pointInfo); } } registerPointInfo;
+}
 
 PointLightComponent::PointLightComponent()
     : LightComponent(glm::vec3(1.0f), glm::vec3(1.0f))

@@ -1,5 +1,7 @@
 #pragma once
 #include "../Core/EngineAPI.h"
+#include <map>
+#include <string>
 #include <glm/glm.hpp>
 #include "USceneComponent.h"
 #include <atomic>
@@ -13,6 +15,9 @@ class UMeshComponent;
 class ENGINE_API AActor
 {
 public:
+    std::map<std::string, std::string> unknownProps;
+    std::string unknownTypeName;
+    std::vector<std::string> unknownComponentBlocks;
     AActor();
     virtual ~AActor();
 

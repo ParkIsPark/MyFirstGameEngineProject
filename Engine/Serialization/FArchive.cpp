@@ -52,13 +52,14 @@ static std::string trim(const std::string& s)
 }
 
 // ---- FSaveArchive ---------------------------------------------------------
-void FSaveArchive::Field(const char* key, float& v)       { out_ += key; out_ += " = " + f2s(v) + "\n"; }
-void FSaveArchive::Field(const char* key, int& v)         { out_ += key; out_ += " = " + std::to_string(v) + "\n"; }
-void FSaveArchive::Field(const char* key, bool& v)        { out_ += key; out_ += " = "; out_ += (v ? "1" : "0"); out_ += "\n"; }
-void FSaveArchive::Field(const char* key, glm::vec2& v)   { out_ += key; out_ += " = " + f2s(v.x) + " " + f2s(v.y) + "\n"; }
-void FSaveArchive::Field(const char* key, glm::vec3& v)   { out_ += key; out_ += " = " + v2s(v) + "\n"; }
+void FSaveArchive::Field(const char* key, float& v)       { keys_.insert(key); out_ += key; out_ += " = " + f2s(v) + "\n"; }
+void FSaveArchive::Field(const char* key, int& v)         { keys_.insert(key); out_ += key; out_ += " = " + std::to_string(v) + "\n"; }
+void FSaveArchive::Field(const char* key, bool& v)        { keys_.insert(key); out_ += key; out_ += " = "; out_ += (v ? "1" : "0"); out_ += "\n"; }
+void FSaveArchive::Field(const char* key, glm::vec2& v)   { keys_.insert(key); out_ += key; out_ += " = " + f2s(v.x) + " " + f2s(v.y) + "\n"; }
+void FSaveArchive::Field(const char* key, glm::vec3& v)   { keys_.insert(key); out_ += key; out_ += " = " + v2s(v) + "\n"; }
 void FSaveArchive::Field(const char* key, std::string& v)
 {
+    keys_.insert(key);
     out_ += key;
     out_ += " =";
     if (!v.empty()) out_ += " " + v;
@@ -83,18 +84,21 @@ FLoadArchive::FLoadArchive(const std::string& block, bool deferLandscapeBuild) :
 
 void FLoadArchive::Field(const char* key, float& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it == kv_.end()) return;
     std::istringstream is(it->second); float t; if (is >> t) v = t;
 }
 void FLoadArchive::Field(const char* key, int& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it == kv_.end()) return;
     std::istringstream is(it->second); int t; if (is >> t) v = t;
 }
 void FLoadArchive::Field(const char* key, bool& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it == kv_.end()) return;
     const std::string& s = it->second;
@@ -102,6 +106,7 @@ void FLoadArchive::Field(const char* key, bool& v)
 }
 void FLoadArchive::Field(const char* key, glm::vec2& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it == kv_.end()) return;
     std::istringstream is(it->second);
@@ -111,6 +116,7 @@ void FLoadArchive::Field(const char* key, glm::vec2& v)
 }
 void FLoadArchive::Field(const char* key, glm::vec3& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it == kv_.end()) return;
     std::istringstream is(it->second);
@@ -120,6 +126,13 @@ void FLoadArchive::Field(const char* key, glm::vec3& v)
 }
 void FLoadArchive::Field(const char* key, std::string& v)
 {
+    consumed_.insert(key);
     auto it = kv_.find(key);
     if (it != kv_.end()) v = it->second;
+}
+
+std::map<std::string, std::string> FLoadArchive::Unconsumed() const {
+    std::map<std::string, std::string> out;
+    for (const auto& entry : kv_) if (!consumed_.count(entry.first)) out.insert(entry);
+    return out;
 }
