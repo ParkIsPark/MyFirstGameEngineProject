@@ -202,6 +202,10 @@ private:
     FDllWatcher dllWatcher_;
     uint64_t observedDllStamp_ = 0, engineDllStamp_ = 0, engineImportStamp_ = 0;
     uintmax_t observedDllSize_ = 0;
+    std::filesystem::path runningEngineDir_;
+    void RecordReloadAttempt(uint64_t stamp, uintmax_t size) { observedDllStamp_ = stamp; observedDllSize_ = size; }
+    bool HasObservedDll(uint64_t stamp, uintmax_t size) const { return stamp == observedDllStamp_ && size == observedDllSize_; }
+    void UpdateGizmoLatch(bool targetExists, bool mouseDown) { if (!targetExists || !mouseDown) gizmoWasUsing_ = false; }
     bool engineRestartReported_ = false;
     bool autoPlay_ = false, autoPlayTriggered_ = false;
     int autoPlayFrames_ = 120, autoPlayingFrames_ = 0;

@@ -150,6 +150,17 @@ struct FEditorDeletionTestAccess {
         FActorFactory::Register("TestSpinner", []() -> AActor* { return new ATestSpinner; }, &owner);
         {
             EditorEngine guarded;
+            guarded.RecordReloadAttempt(10, 100);
+            assert(guarded.HasObservedDll(10, 100)); // rejected candidate is not retried
+            assert(!guarded.HasObservedDll(11, 100) && !guarded.HasObservedDll(10, 101));
+            guarded.RecordReloadAttempt(11, 100); // accepted copy, independent of the current source
+            assert(!guarded.HasObservedDll(12, 110)); // a second build remains visible
+            guarded.gizmoWasUsing_ = true; guarded.UpdateGizmoLatch(false, true);
+            assert(!guarded.gizmoWasUsing_);
+            guarded.gizmoWasUsing_ = true; guarded.UpdateGizmoLatch(true, false);
+            assert(!guarded.gizmoWasUsing_);
+            guarded.gizmoWasUsing_ = true; guarded.UpdateGizmoLatch(true, true);
+            assert(guarded.gizmoWasUsing_); guarded.gizmoWasUsing_ = false;
             guarded.editorWorld_ = new UWorld();
             guarded.pieWorld_ = new UWorld();
             guarded.playing_ = true;
