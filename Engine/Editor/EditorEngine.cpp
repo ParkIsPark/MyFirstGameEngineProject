@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include "EditorEngine.h"
 #include "UI/FEditorPanels.h"
 #include "DeveloperSettingsPanel.h"
@@ -179,7 +180,8 @@ bool EditorEngine::CanReloadNow() const {
 void EditorEngine::TickEditorObjects(float dt) {
 #ifndef GAME_BUILD
     const bool targetExists = editorWorld_ && selected_ >= 0 && selected_ < static_cast<int>(editorWorld_->GetScene().Actors.size()) && editorWorld_->GetScene().Actors[selected_];
-    UpdateGizmoLatch(targetExists, window_ && glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS);
+    const bool simulatedGizmoDown = stressAutoGizmo_ && stressDone_ == 1 && stressGizmoStep_ > 2 && stressGizmoStep_ <= 15;
+    UpdateGizmoLatch(targetExists, simulatedGizmoDown || (window_ && glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS));
     FTickableEditorObject::TickObjects(dt);
     struct FSafePointGuard { bool& flag; explicit FSafePointGuard(bool& f) : flag(f) { flag = true; } ~FSafePointGuard() { flag = false; } } guard(reloadSafePoint_);
     if (pendingPlayBuild_ && buildMgr_.Done() && buildMgr_.Succeeded() && !FDllWatcher::Size(gameModule_->BuiltDll())) {
@@ -902,6 +904,8 @@ void EditorEngine::OnStartup()
         if (arg.rfind("--auto-stress-cycles=",0)==0) stressCycles_ = (std::max)(0, std::atoi(arg.c_str()+21));
         if (arg == "--auto-stress-interactions") stressRequireInteractions_ = true;
         if (arg == "--auto-stress-simulate-drop") stressAutoDrop_ = true;
+        if (arg == "--auto-stress-m5") { stressM5_ = true; stressRequireInteractions_ = true; stressAutoDrop_ = true; stressAutoGizmo_ = true; }
+        if (arg.rfind("--auto-stress-capture-prefix=",0)==0) stressCapturePrefix_ = arg.substr(std::string("--auto-stress-capture-prefix=").size());
         if (arg.rfind("--auto-retry-rejected=",0)==0) retryBad_ = arg.substr(std::string("--auto-retry-rejected=").size());
         if (arg.rfind("--auto-retry-valid=",0)==0) retryValid_ = arg.substr(std::string("--auto-retry-valid=").size());
         if (arg == "--auto-retry-restore") retryRestoreFixture_ = true;
@@ -1009,7 +1013,120 @@ void EditorEngine::RunRetryTestTick() {
     }
 }
 
+void EditorEngine::RunM5StressTick() {
+    if (!stressCycles_ || !gameModule_ || stressA_.empty() || stressB_.empty()) return;
+    auto fail = [&](const char* reason) {
+        std::fprintf(stderr, "[M5] FAILED: %s\n", reason);
+        stressCycles_ = 0; glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    };
+    auto measure = [&]() -> bool {
+        FlushRenderingCommands();
+        PROCESS_MEMORY_COUNTERS_EX memory{}; memory.cb = sizeof(memory);
+        DWORD handles = 0;
+        if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory)) ||
+            !GetProcessHandleCount(GetCurrentProcess(), &handles) || !VulkanDevice()) return false;
+        const auto validation = VulkanValidationMessageCount();
+        stressPrivateBytes_.push_back(static_cast<std::uint64_t>(memory.PrivateUsage));
+        stressHandleCounts_.push_back(handles);
+        std::printf("[M5] cycle=%d private_bytes=%llu handles=%lu validation=%u\n", stressDone_ + 1,
+            static_cast<unsigned long long>(memory.PrivateUsage), static_cast<unsigned long>(handles), validation);
+        return validation == 0;
+    };
+    auto finish = [&]() {
+        ++stressDone_;
+        std::printf("[M5] cycle=%d PASS\n", stressDone_);
+        stressPhase_ = 0; stressFrames_ = 0;
+        if (stressDone_ != stressCycles_) return;
+        if (stressPrivateBytes_.size() != 3 || stressHandleCounts_.size() != 3) { fail("missing measurements"); return; }
+        const auto bytes = std::minmax_element(stressPrivateBytes_.begin(), stressPrivateBytes_.end());
+        const auto handles = std::minmax_element(stressHandleCounts_.begin(), stressHandleCounts_.end());
+        if (!*bytes.first || !*handles.first || *bytes.second > *bytes.first * 1.1 || *handles.second > *handles.first * 1.1) {
+            fail("private bytes or handles vary by more than 10 percent"); return;
+        }
+        const size_t count = undoStack_.size();
+        if (count < 10) { fail("undo history lost"); return; }
+        for (size_t i=0; i<count; ++i) {
+            const size_t before = undoStack_.size();
+            Undo();
+            if (undoStack_.size() + 1 != before || selected_ < 0 ||
+                editorWorld_->GetScene().Actors[selected_]->name != stressActorName_) { fail("undo history traversal"); return; }
+        }
+        const auto finalLocation = editorWorld_->GetScene().Actors[selected_]->GetActorLocation();
+        if (glm::length(finalLocation - stressInitialLocation_) > .001f || VulkanValidationMessageCount() != 0) {
+            fail("undo initial state or Vulkan validation"); return;
+        }
+        std::printf("[M5] undo_steps=%zu validation=0\n[M5] 20 reload stress PASS\n", count);
+        stressCycles_ = 0; glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    };
+    auto next = [&]() {
+        const int cycle = stressDone_ + 1;
+        if (cycle % 5 == 0) {
+            BeginPIE();
+            if (!playing_) { fail("PIE did not start"); return; }
+            std::printf("[M5] cycle=%d PIE start\n", cycle);
+            stressPhase_ = 2; stressFrames_ = 0;
+        } else finish();
+    };
+    if (stressPhase_ == 0) {
+        if (playing_ || pendingPlayBuild_ || reloadDeferred_ || ++stressFrames_ < 61) return;
+        if (stressDone_ == 1 && (!stressSawGizmo_ || !stressSawDrop_)) return;
+        if (stressDone_ == 0) {
+            if (stressCycles_ != 20 || stressCapturePrefix_.empty() || !VulkanDevice()) { fail("invalid M5 setup"); return; }
+            const auto& actors = editorWorld_->GetScene().Actors;
+            for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
+            if (selected_ < 0 || std::string(actors[selected_]->TypeName()) != "RotatingCube") { fail("sample not selected"); return; }
+            auto* actor = actors[selected_];
+            stressActorName_ = actor->name; stressComponents_ = actor->Components().size();
+            stressInitialLocation_ = actor->GetActorLocation();
+            detailsLocked_ = true; detailsLockedActor_ = actor;
+            FEditorOutliner::RestoreHidden(editorWorld_, {"PointLight"});
+            for (int i=0; i<10; ++i) { PushUndo(); actor->SetActorLocation(stressInitialLocation_ + glm::vec3(.01f * (i + 1), 0.f, 0.f)); }
+            std::printf("[M5] selected=%s details=locked hidden=PointLight initial_undo=%zu\n", stressActorName_.c_str(), undoStack_.size());
+        }
+        std::error_code ec;
+        const auto target = gameModule_->BuiltDll();
+        const auto oldTime = std::filesystem::last_write_time(target, ec);
+        const auto source = stressDone_ % 2 == 0 ? stressA_ : stressB_;
+        if (!ec) std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing, ec);
+        if (!ec) std::filesystem::last_write_time(target, oldTime + std::chrono::seconds(2), ec);
+        if (ec) { fail("copying alternating DLL"); return; }
+        stressExpectedStamp_ = FDllWatcher::Stamp(target);
+        reloadDeferred_ = true; dllWatcher_.Reset(); stressPhase_ = 1; stressFrames_ = 0;
+        std::printf("[M5] staged cycle=%d variant=%s\n", stressDone_+1, source.c_str());
+    } else if (stressPhase_ == 1) {
+        if (reloadDeferred_) return;
+        const auto& actors = editorWorld_->GetScene().Actors;
+        const auto hidden = std::find_if(actors.begin(), actors.end(), [](AActor* actor) { return actor && actor->name == "PointLight"; });
+        if (gameModule_->LoadedStamp() != stressExpectedStamp_ || selected_ < 0 || static_cast<size_t>(selected_) >= actors.size() ||
+            actors[selected_]->name != stressActorName_ || actors[selected_]->Components().size() != stressComponents_ ||
+            detailsLockedActor_ != actors[selected_] || undoStack_.size() < 10 || hidden == actors.end() || !FEditorOutliner::IsActorHidden(*hidden)) {
+            fail("reload state, selection, details, hidden actor or undo"); return;
+        }
+        const int cycle = stressDone_ + 1;
+        if (cycle == 1 || cycle == 20) {
+            stressScreenshot_ = RequestScreenshot(stressCapturePrefix_ + "-cycle" + std::to_string(cycle) + ".png");
+            stressPhase_ = 3; stressFrames_ = 0;
+        } else {
+            if (cycle == 10 && !measure()) { fail("measurement or Vulkan validation"); return; }
+            next();
+        }
+    } else if (stressPhase_ == 3) {
+        if (++stressFrames_ < 4) return;
+        std::string error;
+        if (!FlushScreenshots(stressScreenshot_, error)) { fail(error.c_str()); return; }
+        stressScreenshot_.reset();
+        if (!measure()) { fail("measurement or Vulkan validation"); return; }
+        next();
+    } else if (stressPhase_ == 2) {
+        if (!playing_) { fail("PIE stopped early"); return; }
+        if (++stressFrames_ < 61) return;
+        OnStop(); std::printf("[M5] cycle=%d PIE stop\n", stressDone_ + 1);
+        finish();
+    }
+}
+
 void EditorEngine::RunStressTestTick() {
+    if (stressM5_) { RunM5StressTick(); return; }
     if (!stressCycles_ || !gameModule_ || stressA_.empty() || stressB_.empty()) return;
     auto fail = [&](const char* reason) {
         std::fprintf(stderr, "[GameModule] rendered stress FAILED: %s\n", reason);
@@ -1197,9 +1314,22 @@ void EditorEngine::Render()
 {
     if (!imguiReady_) return;
     viewportClient_.Draw(worldRenderer_);
+    if (stressAutoGizmo_ && stressDone_ == 1 && stressGizmoStartX_ >= 0 && stressGizmoStep_ < 18) {
+        auto& io = ImGui::GetIO();
+        if (stressGizmoStep_ == 0) { glfwSetCursorPos(window_, stressGizmoStartX_, stressGizmoStartY_); io.AddMousePosEvent(stressGizmoStartX_, stressGizmoStartY_); }
+        if (stressGizmoStep_ == 2) io.AddMouseButtonEvent(0, true);
+        if (stressGizmoStep_ >= 4 && stressGizmoStep_ <= 10) {
+            const float t = (stressGizmoStep_ - 3) / 7.f;
+            const float x = stressGizmoStartX_ + (stressGizmoEndX_ - stressGizmoStartX_) * t;
+            const float y = stressGizmoStartY_ + (stressGizmoEndY_ - stressGizmoStartY_) * t;
+            glfwSetCursorPos(window_, x, y); io.AddMousePosEvent(x, y);
+        }
+        if (stressGizmoStep_ == 15) io.AddMouseButtonEvent(0, false);
+        ++stressGizmoStep_;
+    }
     // Test input is queued one frame at a time, exercising the real ImGui
     // drag source, payload, and drop target rather than calling reparent directly.
-    if (stressAutoDrop_ && stressDone_ == 1 && stressSawGizmo_ && !stressSawDrop_ &&
+    if (stressAutoDrop_ && stressDone_ == 1 && stressSawGizmo_ && (!stressAutoGizmo_ || stressGizmoStep_ >= 18) && !stressSawDrop_ &&
         stressSourceX_ >= 0 && stressTargetX_ >= 0 && stressDropStep_ < 18) {
         auto& io = ImGui::GetIO();
         if (stressDropStep_ == 0) { glfwSetCursorPos(window_, stressSourceX_, stressSourceY_); io.AddMousePosEvent(stressSourceX_, stressSourceY_); }
@@ -2216,6 +2346,21 @@ void EditorEngine::DrawViewport()
             // at near distance d) -- matches the rendered image exactly and avoids
             // any radians/degrees ambiguity in glm::perspective.
             const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+            if (stressAutoGizmo_ && stressDone_ == 1 && stressGizmoStep_ == 0) {
+                const glm::vec3 origin = actors[selected_]->GetActorLocation();
+                const glm::vec4 a = proj * view * glm::vec4(origin, 1.f);
+                const glm::vec4 b = proj * view * glm::vec4(origin + glm::vec3(1.f, 0.f, 0.f), 1.f);
+                if (a.w > 0.f && b.w > 0.f) {
+                    const glm::vec2 center(imageMin.x + (a.x / a.w + 1.f) * .5f * w, imageMin.y + (1.f - a.y / a.w) * .5f * h);
+                    const glm::vec2 endpoint(imageMin.x + (b.x / b.w + 1.f) * .5f * w, imageMin.y + (1.f - b.y / b.w) * .5f * h);
+                    const glm::vec2 delta = endpoint - center;
+                    if (glm::length(delta) > .01f) {
+                        const glm::vec2 direction = glm::normalize(delta);
+                        stressGizmoStartX_ = center.x + direction.x * 25.f; stressGizmoStartY_ = center.y + direction.y * 25.f;
+                        stressGizmoEndX_ = center.x + direction.x * 80.f; stressGizmoEndY_ = center.y + direction.y * 80.f;
+                    }
+                }
+            }
             const ImGuizmo::OPERATION op = gizmoOp_ == 1 ? ImGuizmo::ROTATE
                                          : gizmoOp_ == 2 ? ImGuizmo::SCALE
                                                          : ImGuizmo::TRANSLATE;

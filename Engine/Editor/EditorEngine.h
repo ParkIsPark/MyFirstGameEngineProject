@@ -96,6 +96,7 @@ private:
     bool CanReloadNow() const;
     void RunReloadTestHooks();
     void RunStressTestTick();
+    void RunM5StressTick();
     void OnPlay();                       // Editor -> PIE: deep-copy + BeginPlay (in-window)
     void OnStop();                       // PIE -> Editor
     void LaunchGameProcess();            // save world -> spawn argv0 --game (new window)
@@ -213,6 +214,13 @@ private:
     int stressCycles_ = 0, stressDone_ = 0, stressPhase_ = 0, stressFrames_ = 0;
     bool stressRequireInteractions_ = false, stressSawGizmo_ = false, stressSawDrop_ = false, stressInteractionPrompted_ = false;
     bool stressAutoDrop_ = false;
+    bool stressM5_ = false, stressAutoGizmo_ = false;
+    int stressGizmoStep_ = 0;
+    float stressGizmoStartX_ = -1.f, stressGizmoStartY_ = -1.f, stressGizmoEndX_ = -1.f, stressGizmoEndY_ = -1.f;
+    std::string stressCapturePrefix_;
+    std::shared_ptr<FScreenshotResult> stressScreenshot_;
+    std::vector<std::uint64_t> stressPrivateBytes_, stressHandleCounts_;
+    glm::vec3 stressInitialLocation_{};
     int stressDropStep_ = 0;
     float stressSourceX_ = -1.f, stressSourceY_ = -1.f, stressTargetX_ = -1.f, stressTargetY_ = -1.f;
     size_t stressComponents_ = 0;
