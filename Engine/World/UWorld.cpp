@@ -185,7 +185,7 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
     RequireMutationAllowed();
     if (playing_) throw std::logic_error("Cannot change script subsystem during Play");
     if (subsystem) {
-        PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldTokenResolver(LuaWorldToken); subsystem->SetGameThreadCheck(IsInGameThread);
+        PrepareLuaActorBindings(subsystem->State()); PrepareLuaUIBindings(subsystem->State()); subsystem->SetWorldTokenResolver(LuaWorldToken); subsystem->SetGameThreadCheck(IsInGameThread);
         subsystem->Bindings().EnsureEngineWorldBinding("Engine.World", [](lua_State* state,int environment,std::uint64_t token) {
             lua_pushvalue(state,environment); PushLuaWorldBindings(state,token); lua_pop(state,1);
         });

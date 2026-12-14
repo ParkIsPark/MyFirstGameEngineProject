@@ -98,9 +98,18 @@ int Add(lua_State* state) {
     auto* h=static_cast<WidgetHandle*>(lua_newuserdatauv(state,sizeof(WidgetHandle),0)); *h={id,widgetId}; luaL_getmetatable(state,WidgetMeta); lua_setmetatable(state,-2); return 1;
 }
 }
+namespace {
+int InstallUIMetatable(lua_State* state) {
+    luaL_newmetatable(state,WidgetMeta); lua_pushcfunction(state,Protected<Index>); lua_setfield(state,-2,"__index"); lua_pushboolean(state,0); lua_setfield(state,-2,"__metatable"); lua_pop(state,1); return 0;
+}
+}
+void PrepareLuaUIBindings(lua_State* state) {
+    if(!state) return; lua_pushcfunction(state,InstallUIMetatable);
+    if(lua_pcall(state,0,0,0)!=LUA_OK) { lua_pop(state,1); throw std::runtime_error("cannot install Lua UI metatable"); }
+}
 void PushLuaUIBindings(lua_State* state,lua_State* registry,std::uint64_t world,std::uint64_t id,const std::filesystem::path& root,const std::string& context,const std::function<void(std::string_view)>& sink) {
     Owners().emplace(id,Owner{world,state,registry,root,context,sink});
-    luaL_newmetatable(state,WidgetMeta); lua_pushcfunction(state,Protected<Index>); lua_setfield(state,-2,"__index"); lua_pushboolean(state,0); lua_setfield(state,-2,"__metatable"); lua_pop(state,1);
+    InstallUIMetatable(state);
     const int environment=lua_absindex(state,-1); lua_newtable(state);
     const char* names[]={"AddText","AddButton","AddProgress","AddImage"};
     for(int kind=0;kind!=4;++kind) { lua_pushinteger(state,static_cast<lua_Integer>(id)); lua_pushinteger(state,kind); lua_pushcclosure(state,Protected<Add>,2); lua_setfield(state,-2,names[kind]); }

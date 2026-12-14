@@ -169,7 +169,9 @@ namespace
         Check(liveRegistryObjects > baselineRegistryObjects, "live components own registry objects");
         world.Tick(0.25f);
         Check(lua_gettop(state) == initialTop, "first Tick restores VM stack");
-        Check(RegistryObjects(state) == liveRegistryObjects,
+        const size_t tickRegistryObjects = RegistryObjects(state);
+        // The failed Tick coroutine is released; instance callbacks stay referenced.
+        Check(tickRegistryObjects + 1 == liveRegistryObjects,
             "Tick failure retains its begun instance references until Stop");
         world.Tick(0.5f);
         Check(lua_gettop(state) == initialTop, "later Tick restores VM stack");
@@ -178,7 +180,8 @@ namespace
             "failed Tick reports once, suppresses later Tick, and does not End before Stop");
         world.EndPlay();
         Check(lua_gettop(state) == initialTop, "EndPlay restores VM stack");
-        Check(RegistryObjects(state) == baselineRegistryObjects,
+        const size_t stoppedRegistryObjects=RegistryObjects(state);
+        Check(stoppedRegistryObjects == baselineRegistryObjects,
             "Stop releases every component environment and callback reference");
 
         Check(sameActor->ticks == 2 && neighborActor->ticks == 2,

@@ -363,6 +363,7 @@ int InstallMetatables(lua_State* state) {
     Metatable(state, TransformMeta, Protected<TransformIndex>, Protected<TransformSet>);
     Metatable(state, ComponentMeta, Protected<ComponentIndex>, Protected<ComponentSet>);
     Metatable(state, AudioMeta, Protected<AudioIndex>, nullptr);
+    PushSharedKeys(state); lua_pop(state,1);
     return 0;
 }
 }
