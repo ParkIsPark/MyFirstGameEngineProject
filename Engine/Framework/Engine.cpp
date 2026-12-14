@@ -522,3 +522,66 @@ void Engine::BootWorld(const std::string& projectRoot)
     if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->BeginPlay(); }
 
 }
+#ifndef GAME_BUILD
+#include "../Editor/EditorEngine.h"
+#include "FGameModuleHost.h"
+#include "../Serialization/FArchive.h"
+#include "../Core/Reflection/FClassInfo.h"
+#include "../World/AActor.h"
+#include <memory>
+extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDir)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::absolute(projectDir);
+    const std::string name = root.filename().string();
+    std::error_code ec;
+    fs::current_path(root, ec);
+    if (ec) { std::cerr << "[GameModule] Cannot enter project directory\n"; return 1; }
+    const fs::path hot = root / "bin" / "HotReload";
+    if (fs::is_directory(hot, ec)) {
+        for (fs::directory_iterator it(hot, ec), end; !ec && it != end; it.increment(ec)) {
+            const auto& entry = *it;
+            const auto file = entry.path().filename().string();
+            if (file.rfind(name + "-", 0) == 0 && !entry.is_symlink(ec) && entry.is_regular_file(ec) &&
+                (entry.path().extension() == ".dll" || entry.path().extension() == ".pdb")) {
+                std::error_code ignored; fs::remove(entry.path(), ignored);
+            }
+        }
+    }
+    FGameModuleHost host;
+    if (!host.Load(root / "bin" / (name + ".dll")))
+        std::cerr << "[GameModule] Failed to load game module; unknown types will be preserved\n";
+    bool place = false; std::string save, roundtrip;
+    for (int i=1;i<argc;++i) {
+        const std::string arg(argv[i]);
+        if (arg == "--auto-place-sample") place = true;
+        if (arg.rfind("--save=",0) == 0) save = arg.substr(7);
+        if (arg.rfind("--roundtrip=",0) == 0) roundtrip = arg.substr(12);
+    }
+    if (!roundtrip.empty() && !save.empty()) {
+        std::unique_ptr<UWorld> world(FWorldSerializer::LoadFromFile(roundtrip.c_str()));
+        const auto* info = FindClassInfo("RotatingCube", EClassKind::Actor);
+        bool found = false;
+        if (world && info && info->fromActor) for (auto* actor : world->GetScene().Actors)
+            if (std::string(actor->TypeName()) == "RotatingCube" && info->fromActor(actor)) found = true;
+        if (!found) { std::cerr << "[GameModule] Sample type did not round-trip\n"; return 1; }
+        std::cout << "[GameModule] Sample type round-trip verified\n";
+        return FWorldSerializer::SaveToFile(*world, save.c_str()) ? 0 : 1;
+    }
+    if (place && !save.empty()) {
+        std::unique_ptr<UWorld> world(FWorldSerializer::LoadFromFile((root / "Content/DefaultWorld.world").string().c_str()));
+        if (!world) world = std::make_unique<UWorld>();
+        auto* actor = FActorFactory::Create("RotatingCube");
+        if (!actor) return 1;
+        actor->name = "SampleRotator";
+        actor->SetActorLocation({2.f, 1.f, 0.f});
+        world->Spawn(actor);
+        return FWorldSerializer::SaveToFile(*world, save.c_str()) ? 0 : 1;
+    }
+    EditorEngine editor;
+    const std::string title = name + " Editor";
+    if (!editor.Init(1280, 800, title.c_str())) return 1;
+    const auto manifest = (root / (name + ".proj")).string();
+    return GuardedMain(editor, argc, argv, manifest.c_str());
+}
+#endif

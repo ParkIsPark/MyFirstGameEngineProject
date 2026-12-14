@@ -75,6 +75,8 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $fakeEngine 'Config\DeveloperSettings.ini') "[Rendering]`nLegacyOverride=PureGPURayTracer`nShowDeprecatedFeatures=false`nShowExperimentalWarnings=false"
     Write-Utf8 (Join-Path $fakeEngine 'ThirdParty\Lua\5.4.9\src\lua.h') 'vendored lua marker'
     Write-Utf8 (Join-Path $fakeEngine 'OpenglViewer.props') '<Project />'
+    Write-Utf8 (Join-Path $fakeEngine 'Engine.vcxproj') '<Project />'
+    Write-Utf8 (Join-Path $projectDir 'Fixture.sln') (Join-Path $fakeEngine 'Engine.vcxproj')
     Write-Utf8 (Join-Path $fakeEngine 'Shaders\Vulkan\TestCube.vert.glsl') 'shader source marker'
     Write-Utf8 (Join-Path $fakeEngine 'Shaders\Vulkan\Include\BRDF.glsl') 'shader include marker'
     Write-Utf8 (Join-Path $fakeEngine 'Scripts\CompileVulkanShaders.ps1') 'shader build marker'
@@ -90,6 +92,8 @@ Script = Content/Scripts/Referenced.lua
 "@
     $regularOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir)
     Assert-True ($LASTEXITCODE -eq 0) 'regular package freeze succeeds against a minimal engine root with spaces'
+    Assert-True ((Test-Path -LiteralPath (Join-Path $projectDir 'Engine.vcxproj')) -and (Get-Content -LiteralPath (Join-Path $projectDir 'Fixture.sln') -Raw) -ceq 'Engine.vcxproj') `
+        'package copies the engine project and rebases the solution'
     Assert-True ((Get-Content -LiteralPath (Join-Path $projectDir 'Shaders\Vulkan\TestCube.vert.glsl') -Raw) -ceq 'shader source marker' -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Shaders\Vulkan\Include\BRDF.glsl') -Raw) -ceq 'shader include marker' -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Scripts\RemapVulkanBindings.cpp') -Raw) -ceq 'shader remap marker' -and
@@ -174,6 +178,12 @@ Script = Content/Scripts/Referenced.lua
                  (Get-Content -LiteralPath $generatedExample -Raw) -ceq (Get-Content -LiteralPath $templateExample -Raw)) `
         'generated projects contain the byte-identical template ExampleActor script'
     [xml]$generatedProject = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.vcxproj') -Raw
+    $generatedSolution = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.sln') -Raw
+    Assert-True ((Test-Path -LiteralPath (Join-Path $generated 'GeneratedLuaLauncher.vcxproj')) -and
+                 (Test-Path -LiteralPath (Join-Path $generated 'Launcher/main.cpp')) -and
+                 (Test-Path -LiteralPath (Join-Path $generated 'Source/GameModule.cpp')) -and
+                 ($generatedSolution -match 'EditorDLL\|Win32') -and ($generatedSolution -match 'GameStatic\|Win32')) `
+        'generated solution includes module sources, launcher and the two engine configurations'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $generated 'Config\DeveloperSettings.ini')) -and
                  -not (Test-Path -LiteralPath (Join-Path $generated 'bin\DeveloperSettings.ini'))) `
         'project generation excludes local Developer Settings'

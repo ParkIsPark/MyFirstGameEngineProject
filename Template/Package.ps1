@@ -150,8 +150,19 @@ if (Test-Path -LiteralPath $binSrc) {
     $binDst = Join-Path $ProjectDir 'bin'
     if (-not (Test-Path -LiteralPath $binDst)) { New-Item -ItemType Directory -Path $binDst | Out-Null }
     Write-Host '    copy bin\*.dll' -ForegroundColor DarkGray
-    foreach ($dll in Get-ChildItem -LiteralPath $binSrc -Filter '*.dll' -File) {
+    foreach ($dll in Get-ChildItem -LiteralPath $binSrc -Filter '*.dll' -File | Where-Object { $_.Name -ne 'Engine.dll' }) {
         Copy-Item -LiteralPath $dll.FullName -Destination $binDst -Force
+    }
+}
+
+# Include the engine project and rebase the generated solution for frozen builds.
+$engineProject = Join-Path $EngineRoot 'Engine.vcxproj'
+if (Test-Path -LiteralPath $engineProject) {
+    Copy-Item -LiteralPath $engineProject -Destination $ProjectDir -Force
+    foreach ($sln in Get-ChildItem -LiteralPath $ProjectDir -Filter '*.sln' -File) {
+        $content = [IO.File]::ReadAllText($sln.FullName)
+        $content = $content.Replace((Join-Path $EngineRoot 'Engine.vcxproj'), 'Engine.vcxproj')
+        [IO.File]::WriteAllText($sln.FullName, $content, [Text.UTF8Encoding]::new($false))
     }
 }
 

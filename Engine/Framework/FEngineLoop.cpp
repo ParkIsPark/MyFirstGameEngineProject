@@ -181,8 +181,15 @@ int GuardedMain(Engine& engine, int /*argc*/, char** /*argv*/, const char* proje
     try
     {
         result = loop.Init(engine);
-        if (result == 0)
-            while (!loop.ShouldExit()) loop.Tick();
+        if (result == 0) {
+            int frameLimit = 0;
+            for (int i=1;i<__argc;++i) {
+                const std::string arg(__argv[i]);
+                if (arg.rfind("--frames=",0)==0) frameLimit = std::max(0, std::atoi(arg.c_str()+9));
+            }
+            int frames = 0;
+            while (!loop.ShouldExit() && (!frameLimit || frames < frameLimit)) { loop.Tick(); ++frames; }
+        }
     }
     catch (const std::exception& error)
     {

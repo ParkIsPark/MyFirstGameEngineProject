@@ -19,7 +19,7 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Editor|Win32'" Label="Configuration">
-    <ConfigurationType>Application</ConfigurationType>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v143</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
@@ -50,13 +50,14 @@
   <PropertyGroup Label="UserMacros" />
   <PropertyGroup>
     <!-- Role artifacts must not overwrite each other during incremental builds. -->
-    <TargetName>$(ProjectName)-$(Configuration)</TargetName>
+    <TargetName Condition="'$(Configuration)'=='Editor'">$(ProjectName)</TargetName>
+    <TargetName Condition="'$(Configuration)'=='Game'">$(ProjectName)-Game</TargetName>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Editor|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;ENGINE_DLL_IMPORT;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
@@ -84,174 +85,174 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <!-- User source -->
-    <ClCompile Include="main.cpp" />
+    <ClCompile Include="main.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='Editor'">true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Core -->
-    <ClCompile Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\FEnginePaths.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\UScene.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FFeatureLifecycle.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FEnginePaths.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\UScene.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\UPostProcessFilter.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Mesh + Rasterizer + Render -->
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\ULandscapeComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderMath.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\FModuleRegistrar.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Core\Reflection\FClassInfo.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\URasterLightingPass.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL33RayTracingBackend.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL43RayTracingBackend.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UVulkanRayTracingBackend.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\RayTracing\FDisplacementBake.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\RayTracing\FRaySceneCache.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareRasterizer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderTarget.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderPipelinePlan.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\RenderingThread.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\RHIDeviceFactory.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UHybridPass.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Acceleration\BVH.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Import\UObjImporter.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Import\UFbxImporter.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMesh.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\FMeshRenderData.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMaterial.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\UMeshComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\ULandscapeComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Rasterizer\FTransform.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URasterizer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FGraphicsCapabilities.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderMath.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FTextureSamplingPolicy.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualitySettings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FConsoleManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\FModuleRegistrar.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Core\Reflection\FClassInfo.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderQualityCVars.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderScene.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FScene.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FPrimitiveSceneProxy.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FMeshDrawCommand.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderHistory.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\URayEffectsReconstruction.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareGBuffer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\URasterLightingPass.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FEnvironmentIBL.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UHybridPresentationPass.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\IRayTracingBackend.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FGL43ComputeApi.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL33RayTracingBackend.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UGL43RayTracingBackend.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UVulkanRayTracingBackend.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RayTracing\FDisplacementBake.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RayTracing\FRaySceneCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UHardwareRasterizer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderTarget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FRenderPipelinePlan.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\UGPUMeshCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\URenderer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\FSceneRenderer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RenderingThread.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGBuilder.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\RDG\FRDGResourcePool.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLDevice.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\RHIDeviceFactory.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLCommandList.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\OpenGL\FOpenGLStateScope.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FDeprecatedWorldRenderExecutor.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\USkyHDRI.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UHybridPass.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Acceleration\BVH.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Import\UObjImporter.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Import\UFbxImporter.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Editor + ImGui -->
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp"><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorContentBrowser.cpp"><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorAssetWorkflow.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorScriptWorkflow.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FFileDialog.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\FProcess.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_draw.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_tables.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_widgets.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_demo.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><ExcludedFromBuild Condition="'$(EngineGLEnabled)' == '0'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><PreprocessorDefinitions>IMGUI_IMPL_VULKAN_NO_PROTOTYPES;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\ImGuizmo\ImGuizmo.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\EditorEngine.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorPanels.cpp"><ExcludedFromBuild>true</ExcludedFromBuild><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FReflectedDetails.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\UI\FEditorContentBrowser.cpp"><ExcludedFromBuild>true</ExcludedFromBuild><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FUIApplication.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FImGuiVulkanRenderer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorAssetWorkflow.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FEditorScriptWorkflow.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FFileDialog.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\FProcess.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_draw.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_tables.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_widgets.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\imgui_demo.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><ExcludedFromBuild>true</ExcludedFromBuild><ExcludedFromBuild Condition="'$(EngineGLEnabled)' == '0'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><ExcludedFromBuild>true</ExcludedFromBuild><PreprocessorDefinitions>IMGUI_IMPL_VULKAN_NO_PROTOTYPES;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\External\ImGuizmo\ImGuizmo.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Framework -->
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\Engine.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\GameEngine.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\BuildManager.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\UI\UCanvasPanel.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptInstance.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\FScriptPath.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptComponent.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\Engine.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\GameEngine.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\BuildManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FProjectDescriptor.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\USubsystemManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FEngineLoop.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\FWidgetApplication.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UPanelWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UContentWidget.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\UI\UCanvasPanel.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\UAudioSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptCache.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaScriptInstance.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FScriptPath.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: World -->
-    <ClCompile Include="$(EngineRootDir)Engine\World\AActor.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\APostProcessVolume.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\USceneComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\UActorComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FArchive.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FWorldSerializer.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FIniFile.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Mesh\Material.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\ACamera.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Threading\FTaskGraph.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\AActor.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\APostProcessVolume.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\USceneComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\UActorComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FArchive.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FWorldSerializer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Serialization\FIniFile.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Mesh\Material.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\ACamera.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\UWorld.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\TickFunction.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTickTaskManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Threading\FTaskGraph.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Light -->
-    <ClCompile Include="$(EngineRootDir)Engine\Light\ALight.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Light\PointLightComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Light\ALight.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Light\EnvironmentLightComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Light\LightComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Light\PointLightComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Light\UDirectionalLightComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Physics -->
-    <ClCompile Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Physics\USphereComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Physics\UBoxComponent.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Physics\UPhysicsWorld.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Physics\UPrimitiveComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Physics\USphereComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Physics\UBoxComponent.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Physics\UPhysicsWorld.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Player -->
-    <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerCharacter.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerController.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerCharacter.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Player\UPlayerController.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <!-- Engine: RayTracing -->
-    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UMeshRayTracer.cpp" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanTexture.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDescriptors.cpp"></ClCompile>
-    <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><CompileAs>CompileAsC</CompileAs></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\UMeshRayTracer.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\volk\volk.c"><ExcludedFromBuild>true</ExcludedFromBuild><CompileAs>CompileAsC</CompileAs><ForcedIncludeFiles>$(EngineRootDir)Engine\RHI\Vulkan\VulkanInclude.h;%(ForcedIncludeFiles)</ForcedIncludeFiles></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDevice.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanShader.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanTexture.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\RHI\Vulkan\FVulkanDescriptors.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\SPIRV-Reflect\spirv_reflect.c"><ExcludedFromBuild>true</ExcludedFromBuild><CompileAs>CompileAsC</CompileAs></ClCompile>
     <!-- Third-party: Lua 5.4.9 library (lua.c and luac.c intentionally excluded) -->
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lauxlib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lbaselib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lcode.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lcorolib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lctype.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldblib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldebug.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldo.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldump.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lfunc.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lgc.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\linit.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\liolib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\llex.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lmathlib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lmem.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\loadlib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lobject.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lopcodes.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\loslib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lparser.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstate.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstring.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstrlib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltable.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltablib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltm.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lundump.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lutf8lib.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lvm.c" />
-    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lzio.c" />
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lapi.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lauxlib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lbaselib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lcode.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lcorolib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lctype.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldblib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldebug.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldo.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ldump.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lfunc.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lgc.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\linit.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\liolib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\llex.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lmathlib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lmem.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\loadlib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lobject.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lopcodes.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\loslib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lparser.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstate.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstring.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lstrlib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltable.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltablib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\ltm.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lundump.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lutf8lib.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lvm.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)ThirdParty\Lua\5.4.9\src\lzio.c" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <!-- Engine: Core headers -->
@@ -316,9 +317,9 @@
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.cpp" />
-    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FShaderType.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FRayReconstructionShaders.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Render\Shaders\FGlobalShaderMap.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\SharedLightingShaderSource.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\RasterLightingShaders.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Render\Shaders\HybridPresentationShaders.h" />
@@ -440,25 +441,28 @@
   <ItemGroup>
     <None Include="Content\Scripts\**\*.lua" />
   </ItemGroup>
+  <ItemGroup><ClCompile Include="Source\**\*.cpp" /><ClInclude Include="Source\**\*.h" /></ItemGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Editor'"><Link><AdditionalDependencies>$(SolutionDir)bin\EngineDll.lib;%(AdditionalDependencies)</AdditionalDependencies></Link></ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Game'"><Link><AdditionalDependencies>$(SolutionDir)bin\EngineGame.lib;%(AdditionalDependencies)</AdditionalDependencies></Link></ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <ItemGroup>
     <ClInclude Include="$(EngineRootDir)Engine\Developer\FDeveloperSettings.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperSettings.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperSettings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Developer\FDeveloperWorldRenderRoute.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperWorldRenderRoute.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Developer\FDeveloperWorldRenderRoute.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\DeveloperSettingsPanel.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="$(EngineRootDir)Engine\World\Tickable.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\Tickable.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\World\Tickable.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\FTimerManager.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\FTimerManager.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\World\FTimerManager.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\World\UWorldSubsystem.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\World\UWorldSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\World\UWorldSubsystem.h" />
-    <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp"><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.cpp"><ExcludedFromBuild>true</ExcludedFromBuild><ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Game|Win32'">true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Editor\TickableEditorObject.h" />
   </ItemGroup>
   <ItemGroup>
@@ -498,12 +502,12 @@
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLContext.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLRenderTargetAdapter.h" /></ItemGroup>
   <ItemGroup><ClInclude Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLReconstructionState.h" /></ItemGroup>
-  <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp" /></ItemGroup>
+  <ItemGroup><ClCompile Include="$(EngineRootDir)Engine\Render\OpenGL\FOpenGLDeveloperWorldRenderRoute.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile></ItemGroup>
   <ItemGroup>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\MaterialShading.h"></ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.cpp" />
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.h" />
   </ItemGroup>
 </Project>

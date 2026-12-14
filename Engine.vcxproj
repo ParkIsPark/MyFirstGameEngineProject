@@ -9,6 +9,7 @@
       <Configuration>EditorDLL</Configuration>
       <Platform>Win32</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="GameStatic|Win32"><Configuration>GameStatic</Configuration><Platform>Win32</Platform></ProjectConfiguration>
     <ProjectConfiguration Include="Release|Win32">
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
@@ -38,6 +39,13 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'" Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="ExtensionSettings" />
   <ImportGroup Label="Shared" />
@@ -58,6 +66,12 @@
     <Import Project="$(SolutionDir)EngineRoot.props" />
     <Import Project="$(SolutionDir)OpenglViewer.props" />
   </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="$(SolutionDir)EngineRoot.props" />
+    <Import Project="$(SolutionDir)OpenglViewer.props" />
+  </ImportGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'"><TargetName>EngineGame</TargetName><IntDir>$(Platform)\GameStatic\Engine\</IntDir></PropertyGroup>
   <PropertyGroup Label="UserMacros" />
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -75,6 +89,17 @@
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <ConformanceMode>true</ConformanceMode>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;GAME_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <ConformanceMode>true</ConformanceMode>
     </ClCompile>
@@ -142,25 +167,25 @@
     <ClCompile Include="Engine\Import\UObjImporter.cpp" />
     <ClCompile Include="Engine\Import\UFbxImporter.cpp" />
     <!-- Engine: Editor + ImGui -->
-    <ClCompile Include="Engine\Editor\EditorEngine.cpp" />
-    <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp" />
-    <ClCompile Include="Engine\Editor\UI\FReflectedDetails.cpp" />
-    <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp" />
-    <ClCompile Include="Engine\Editor\FUIApplication.cpp" />
-    <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp" />
-    <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp" />
-    <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp" />
-    <ClCompile Include="Engine\Editor\FFileDialog.cpp" />
-    <ClCompile Include="Engine\Editor\FProcess.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\imgui.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\imgui_draw.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\imgui_tables.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\imgui_widgets.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\imgui_demo.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp" />
-    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><ExcludedFromBuild Condition="'$(EngineGLEnabled)' == '0'">true</ExcludedFromBuild></ClCompile>
-    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><PreprocessorDefinitions>IMGUI_IMPL_VULKAN_NO_PROTOTYPES;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
-    <ClCompile Include="Engine\Editor\External\ImGuizmo\ImGuizmo.cpp" />
+    <ClCompile Include="Engine\Editor\EditorEngine.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FEditorPanels.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FReflectedDetails.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\UI\FEditorContentBrowser.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FUIApplication.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FImGuiVulkanRenderer.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FEditorAssetWorkflow.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FEditorScriptWorkflow.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FFileDialog.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\FProcess.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\imgui.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\imgui_draw.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\imgui_tables.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\imgui_widgets.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\imgui_demo.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_glfw.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_opengl3.cpp"><ExcludedFromBuild Condition="'$(EngineGLEnabled)' == '0' Or '$(Configuration)' == 'GameStatic'">true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="Engine\Editor\External\imgui\backends\imgui_impl_vulkan.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild><PreprocessorDefinitions>IMGUI_IMPL_VULKAN_NO_PROTOTYPES;%(PreprocessorDefinitions)</PreprocessorDefinitions></ClCompile>
+    <ClCompile Include="Engine\Editor\External\ImGuizmo\ImGuizmo.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
     <!-- Engine: Framework -->
     <ClCompile Include="Engine\Framework\Engine.cpp" />
     <ClCompile Include="Engine\Framework\GameEngine.cpp" />
@@ -445,11 +470,11 @@
   <ImportGroup Label="ExtensionTargets" />
   <ItemGroup>
     <ClInclude Include="Engine\Developer\FDeveloperSettings.h" />
-    <ClCompile Include="Engine\Developer\FDeveloperSettings.cpp" />
+    <ClCompile Include="Engine\Developer\FDeveloperSettings.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="Engine\Developer\FDeveloperWorldRenderRoute.h" />
-    <ClCompile Include="Engine\Developer\FDeveloperWorldRenderRoute.cpp" />
+    <ClCompile Include="Engine\Developer\FDeveloperWorldRenderRoute.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="Engine\Editor\DeveloperSettingsPanel.h" />
-    <ClCompile Include="Engine\Editor\DeveloperSettingsPanel.cpp" />
+    <ClCompile Include="Engine\Editor\DeveloperSettingsPanel.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Engine\World\Tickable.cpp" />
@@ -458,7 +483,7 @@
     <ClInclude Include="Engine\World\FTimerManager.h" />
     <ClCompile Include="Engine\World\UWorldSubsystem.cpp" />
     <ClInclude Include="Engine\World\UWorldSubsystem.h" />
-    <ClCompile Include="Engine\Editor\TickableEditorObject.cpp" />
+    <ClCompile Include="Engine\Editor\TickableEditorObject.cpp"><ExcludedFromBuild Condition="'$(Configuration)'=='GameStatic'">true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="Engine\Editor\TickableEditorObject.h" />
   </ItemGroup>
   <ItemGroup>

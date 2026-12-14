@@ -10,7 +10,9 @@
           <name>.proj            (manifest: ProjectName/EngineVersion)
           EngineRoot.props       (absolute path to this engine repo)
           Package.bat Package.ps1
-          Source/main.cpp        (Editor/Game dispatch)
+          main.cpp               (Game entry point)
+          Source/                (game module source)
+          Launcher/              (Editor entry point)
           Setting/DefaultEngine.ini DefaultGame.ini DefaultInput.ini
           Content/DefaultWorld.world   (starter world)
           bin/  *.dll                  (runtime DLLs)
@@ -130,6 +132,18 @@ Copy-Item (Join-Path $TemplateDir 'Template.vcxproj.filters') (Join-Path $dest "
 $main = (Get-Content (Join-Path $TemplateDir 'main.cpp') -Raw -Encoding UTF8) `
     -replace '__PROJECT_NAME__', $Name
 WriteText (Join-Path $dest 'main.cpp') $main
+
+# Game module and launcher sources
+Copy-Item (Join-Path $TemplateDir 'Source') -Destination $dest -Recurse
+New-Item -ItemType Directory -Path (Join-Path $dest 'Launcher') | Out-Null
+Copy-Item (Join-Path $TemplateDir 'Launcher/main.cpp') (Join-Path $dest 'Launcher/main.cpp')
+$launcherGuid = [System.Guid]::NewGuid().ToString().ToUpper()
+$engineGuid = 'E461E0E5-1A4F-4F2C-9C7A-7B0E7E1C0001'
+$launcher = (Get-Content (Join-Path $TemplateDir 'Launcher/Launcher.vcxproj') -Raw -Encoding UTF8) `
+    -replace 'BBBBBBBB-CCCC-DDDD-EEEE-FFFFFFFFFFFF', $launcherGuid `
+    -replace '__PROJECT_NAME__', $Name
+WriteText (Join-Path $dest "$Name`Launcher.vcxproj") $launcher
+Copy-Item (Join-Path $EngineRoot 'OpenglViewer.props') (Join-Path $dest 'OpenglViewer.props')
 
 # Setting\*.ini (copy templates)
 $settingSrc = Join-Path $TemplateDir 'Setting'
@@ -259,6 +273,16 @@ $slnLines = @(
     'VisualStudioVersion = 17.0.31903.59'
     'MinimumVisualStudioVersion = 10.0.40219.1'
     "Project(`"{$projTypeGuid}`") = `"$Name`", `"$Name.vcxproj`", `"{$projGuid}`""
+    "`tProjectSection(ProjectDependencies) = postProject"
+    "`t`t{$engineGuid} = {$engineGuid}"
+    "`tEndProjectSection"
+    'EndProject'
+    "Project(`"{$projTypeGuid}`") = `"Engine`", `"$EngineRoot\Engine.vcxproj`", `"{$engineGuid}`""
+    'EndProject'
+    "Project(`"{$projTypeGuid}`") = `"$Name`Launcher`", `"$Name`Launcher.vcxproj`", `"{$launcherGuid}`""
+    "`tProjectSection(ProjectDependencies) = postProject"
+    "`t`t{$engineGuid} = {$engineGuid}"
+    "`tEndProjectSection"
     'EndProject'
     'Global'
     "`tGlobalSection(SolutionConfigurationPlatforms) = preSolution"
@@ -266,6 +290,13 @@ $slnLines = @(
     "`t`tGame|Win32 = Game|Win32"
     "`tEndGlobalSection"
     "`tGlobalSection(ProjectConfigurationPlatforms) = postSolution"
+    "`t`t{$engineGuid}.Editor|Win32.ActiveCfg = EditorDLL|Win32"
+    "`t`t{$engineGuid}.Editor|Win32.Build.0 = EditorDLL|Win32"
+    "`t`t{$engineGuid}.Game|Win32.ActiveCfg = GameStatic|Win32"
+    "`t`t{$engineGuid}.Game|Win32.Build.0 = GameStatic|Win32"
+    "`t`t{$launcherGuid}.Editor|Win32.ActiveCfg = Editor|Win32"
+    "`t`t{$launcherGuid}.Editor|Win32.Build.0 = Editor|Win32"
+    "`t`t{$launcherGuid}.Game|Win32.ActiveCfg = Editor|Win32"
     "`t`t{$projGuid}.Editor|Win32.ActiveCfg = Editor|Win32"
     "`t`t{$projGuid}.Editor|Win32.Build.0 = Editor|Win32"
     "`t`t{$projGuid}.Game|Win32.ActiveCfg = Game|Win32"

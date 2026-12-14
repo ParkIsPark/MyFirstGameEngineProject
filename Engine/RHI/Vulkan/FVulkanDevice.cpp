@@ -6,7 +6,9 @@
 #include "VulkanInclude.h"
 #include "FConsoleManager.h"
 #include "../../Render/RenderingThread.h"
+#ifndef GAME_BUILD
 #include "../../Editor/FImGuiVulkanRenderer.h"
+#endif
 #define GLFW_DLL
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -1094,8 +1096,12 @@ uint32_t FVulkanDevice::MinimizedFrameCount() const { return state_->minimizedFr
 uint64_t FVulkanDevice::RetiredBufferReleaseCount() const { return state_->bufferOwner->releaseCount; }
 uint64_t FVulkanDevice::RetiredTextureReleaseCount() const { return state_->bufferOwner->imageReleaseCount; }
 std::uint64_t FVulkanDevice::GetUITextureHandle(FRHITexture& texture) {
+#ifndef GAME_BUILD
     auto* renderer=FImGuiVulkanRenderer::ActiveFor(*this);
     return renderer ? renderer->RegisterTexture(texture) : 0;
+#else
+    (void)texture; return 0;
+#endif
 }
 FRHIUIUV FVulkanDevice::UITextureUV() const { return {0,0,1,1}; }
 std::uint64_t FVulkanDevice::CurrentFrameRetireSerial() const {
