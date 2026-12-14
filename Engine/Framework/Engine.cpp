@@ -542,6 +542,9 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
         name = projectConfig.GetString("Project", "Name", "");
     } else {
         std::error_code scanError;
+        if (fs::exists(configPath, scanError) || scanError) {
+            std::cerr << "[GameModule] Cannot read existing Project.ini\n"; return 1;
+        }
         std::vector<fs::path> manifests;
         for (fs::directory_iterator it(root, scanError), end; !scanError && it != end; it.increment(scanError))
             if (it->is_regular_file(scanError) && it->path().extension() == ".proj") manifests.push_back(it->path());
