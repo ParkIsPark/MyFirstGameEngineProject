@@ -1,7 +1,9 @@
 ﻿#include "FWorldSubsystemCollection.h"
 #include "../Core/Reflection/FClassInfo.h"
 #include "../Serialization/FIniFile.h"
+#include "../Render/RenderingThread.h"
 #include <algorithm>
+#include <cassert>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -38,23 +40,26 @@ template<class Fn> bool Isolate(const std::string& name, const char* phase, Fn f
     return false;
 }
 }
-FWorldSubsystemCollection::FWorldSubsystemCollection(UWorld& world) : world_(world) { Collections().push_back(this); }
+FWorldSubsystemCollection::FWorldSubsystemCollection(UWorld& world) : world_(world) { assert(IsInGameThread()); Collections().push_back(this); }
 FWorldSubsystemCollection::~FWorldSubsystemCollection() {
+    assert(IsInGameThread());
     Clear(); auto& all = Collections(); all.erase(std::remove(all.begin(),all.end(),this),all.end());
 }
 void FWorldSubsystemCollection::Register(const char* name, FModuleHandle owner, UWorldSubsystem* (*factory)()) {
+    assert(IsInGameThread());
     if (!name || !*name || !factory) throw std::invalid_argument("invalid world subsystem registration");
     auto& types = TypesTable();
     if (std::any_of(types.begin(), types.end(), [&](const auto& t){ return t.name == name; })) throw std::invalid_argument("duplicate world subsystem");
     types.push_back({name,owner,factory});
 }
 void FWorldSubsystemCollection::UnregisterModule(FModuleHandle owner) {
+    assert(IsInGameThread());
     if (!owner) return;
     for (auto* collection : Collections()) collection->RemoveOwner(owner);
     auto& types=TypesTable(); types.erase(std::remove_if(types.begin(),types.end(),[&](const auto& t){ return t.owner==owner; }),types.end());
 }
 std::vector<FWorldSubsystemType> FWorldSubsystemCollection::Types() { return TypesTable(); }
-void FWorldSubsystemCollection::RefreshAll() { for (auto* collection : Collections()) if (collection->initialized_) collection->Populate(); }
+void FWorldSubsystemCollection::RefreshAll() { assert(IsInGameThread()); for (auto* collection : Collections()) if (collection->initialized_) collection->Populate(); }
 void FWorldSubsystemCollection::ApplySettings(const std::string& name, UWorldSubsystem& object) {
     FIniFile ini; if (!ini.LoadFromFile("Config/GameSettings.ini")) return;
     const auto section="Subsystem."+name;
@@ -92,6 +97,33 @@ bool FWorldSubsystemCollection::SaveSettings(const std::string& name, UWorldSubs
         if (!WritePrivateProfileStringA(section.c_str(),prop.name,out.str().c_str(),path.string().c_str())) return false;
     }
     return true;
+}
+FWorldSubsystemSettingsSnapshot FWorldSubsystemCollection::SnapshotSettings(const std::string& name, UWorldSubsystem& object) {
+    FWorldSubsystemSettingsSnapshot result;
+    for (const auto& resolved : ResolveProps(name,EClassKind::WorldSubsystem)) {
+        const auto& prop=*resolved.prop; if (!(prop.flags & PF_Saved)) continue;
+        void* self=resolved.declaring->fromWorldSubsystem(&object); if (!self) continue;
+        const void* value=static_cast<const char*>(self)+prop.offset;
+        switch (prop.type) {
+        case EPropType::Float: result.push_back({prop.name,prop.type,*static_cast<const float*>(value)}); break;
+        case EPropType::Int: result.push_back({prop.name,prop.type,*static_cast<const int*>(value)}); break;
+        case EPropType::Bool: result.push_back({prop.name,prop.type,*static_cast<const bool*>(value)}); break;
+        case EPropType::Vec3: result.push_back({prop.name,prop.type,*static_cast<const glm::vec3*>(value)}); break;
+        case EPropType::Color: result.push_back({prop.name,prop.type,*static_cast<const glm::vec4*>(value)}); break;
+        case EPropType::String: result.push_back({prop.name,prop.type,*static_cast<const std::string*>(value)}); break;
+        }
+    }
+    return result;
+}
+bool FWorldSubsystemCollection::RestoreSettings(const std::string& name, UWorldSubsystem& object, const FWorldSubsystemSettingsSnapshot& snapshot) {
+    const auto props=ResolveProps(name,EClassKind::WorldSubsystem); bool complete=true;
+    for (const auto& saved : snapshot) {
+        const auto found=std::find_if(props.begin(),props.end(),[&](const auto& p) { return p.prop->name==saved.name && p.prop->type==saved.type && (p.prop->flags & PF_Saved); });
+        if (found==props.end()) { complete=false; continue; }
+        void* self=found->declaring->fromWorldSubsystem(&object); if (!self || saved.value.index()!=static_cast<size_t>(saved.type)) { complete=false; continue; }
+        std::visit([&](const auto& value) { WriteProp(*found->prop,self,&value); }, saved.value);
+    }
+    return complete;
 }
 void FWorldSubsystemCollection::Initialize(EWorldKind kind) {
     if (initialized_) return;

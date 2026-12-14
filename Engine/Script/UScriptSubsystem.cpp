@@ -48,7 +48,11 @@ namespace
             // Tables are copied directly into each instance; omitting them
             // here prevents nil/removal in an instance revealing a shared table.
             const char* key = lua_type(state, -2) == LUA_TSTRING ? lua_tostring(state, -2) : nullptr;
-            if (!lua_istable(state, -1) && (!key || std::strcmp(key, "load") != 0))
+            const bool solStorage = key && std::strncmp(key, "sol.", 4) == 0;
+            if (solStorage && lua_isuserdata(state, -1) && lua_getmetatable(state, -1)) {
+                lua_pushboolean(state, 0); lua_setfield(state, -2, "__metatable"); lua_pop(state, 1);
+            }
+            if (!lua_istable(state, -1) && !lua_isuserdata(state, -1) && !solStorage && (!key || std::strcmp(key, "load") != 0))
             {
                 lua_pushvalue(state, -2);
                 lua_pushvalue(state, -2);

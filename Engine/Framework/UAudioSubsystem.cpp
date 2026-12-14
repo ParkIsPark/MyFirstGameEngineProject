@@ -22,6 +22,8 @@ struct FileHandle {
     HANDLE value;
     explicit FileHandle(HANDLE h) : value(h) { if (h == INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open audio file"); }
     ~FileHandle() { CloseHandle(value); }
+    FileHandle(const FileHandle&) = delete;
+    FileHandle& operator=(const FileHandle&) = delete;
 };
 std::filesystem::path FinalPath(HANDLE h) {
     DWORD size=GetFinalPathNameByHandleW(h,nullptr,0,FILE_NAME_NORMALIZED);
@@ -43,9 +45,9 @@ std::uint32_t U32(const std::vector<std::uint8_t>& b,size_t i) { return static_c
 bool Tag(const std::vector<std::uint8_t>& b,size_t i,const char* text) { return std::equal(text,text+4,b.begin()+i); }
 struct Wave { WAVEFORMATEX format{}; std::vector<std::uint8_t> pcm; };
 Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path) {
-    auto text=path.generic_string(); std::replace(text.begin(),text.end(),'\\','/');
+    auto text=path.generic_u8string(); std::replace(text.begin(),text.end(),'\\','/');
     if (text.empty() || text.find(':')!=std::string::npos || text.find('\0')!=std::string::npos || path.has_root_path()) throw std::invalid_argument("audio path must be beneath Content");
-    path=std::filesystem::path(text);
+    path=std::filesystem::u8path(text);
     for (const auto& part : path) if (part=="..") throw std::invalid_argument("audio path traversal is forbidden");
     if (path.begin()==path.end() || *path.begin()!="Content") path=std::filesystem::path("Content")/path;
     FileHandle project(CreateFileW(root.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
@@ -56,8 +58,12 @@ Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path) {
     BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileType(source.value)!=FILE_TYPE_DISK || !GetFileInformationByHandle(source.value,&info) || (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) throw std::runtime_error("audio path is not a file");
     LARGE_INTEGER size{}; if (!GetFileSizeEx(source.value,&size) || size.QuadPart<12 || size.QuadPart>64*1024*1024) throw std::runtime_error("invalid WAV size");
-    std::vector<std::uint8_t> data(static_cast<size_t>(size.QuadPart)); DWORD read=0;
-    if (!ReadFile(source.value,data.data(),static_cast<DWORD>(data.size()),&read,nullptr) || read!=data.size()) throw std::runtime_error("cannot read WAV");
+    std::vector<std::uint8_t> data(static_cast<size_t>(size.QuadPart));
+    for (size_t offset=0; offset<data.size();) {
+        DWORD read=0;
+        if (!ReadFile(source.value,data.data()+offset,static_cast<DWORD>(data.size()-offset),&read,nullptr) || !read) throw std::runtime_error("cannot read WAV");
+        offset+=read;
+    }
     if (!Tag(data,0,"RIFF") || !Tag(data,8,"WAVE") || U32(data,4)+8ull>data.size()) throw std::runtime_error("invalid WAV header");
     const size_t end=static_cast<size_t>(U32(data,4))+8; bool formatFound=false,dataFound=false; Wave wave;
     for (size_t p=12; p+8<=end;) {

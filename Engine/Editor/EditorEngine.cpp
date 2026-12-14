@@ -106,19 +106,31 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     const auto size = FDllWatcher::Size(builtDll_);
     attemptedStamp_ = stamp; attemptedSize_ = size;
     if (!stamp || !size || (stamp == loadedStamp_ && size == loadedSize_)) return EReloadResult::Unchanged;
+    for (auto& entry : editor.subsystemSettings_) if (entry.dirty && entry.object) {
+        if (!FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) {
+            try {
+                auto snapshot = FWorldSubsystemCollection::SnapshotSettings(entry.name, *entry.object);
+                const auto old = editor.pendingSubsystemSettings_.find(entry.name);
+                if (old != editor.pendingSubsystemSettings_.end()) for (const auto& value : old->second)
+                    if (std::none_of(snapshot.begin(), snapshot.end(), [&](const auto& v) { return v.name == value.name && v.type == value.type; })) snapshot.push_back(value);
+                editor.pendingSubsystemSettings_[entry.name] = std::move(snapshot);
+                entry.error = "Could not save subsystem settings; edits are held in memory during reload.";
+                std::fprintf(stderr, "[GameModule] Could not save %s settings; retaining edits in memory\n", entry.name.c_str());
+            } catch (...) {
+                entry.error = "Could not save or preserve subsystem settings; reload cancelled.";
+                std::fprintf(stderr, "[GameModule] Could not preserve %s settings; reload cancelled\n", entry.name.c_str());
+                return EReloadResult::BuildFailed;
+            }
+        } else {
+            entry.dirty = false;
+            if (entry.recoveryComplete) editor.pendingSubsystemSettings_.erase(entry.name);
+        }
+    }
     editor.WidgetApp().ClearViewport();
     ++reloadAttempts_;
     if (!Prepare(builtDll_)) {
         std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
         return EReloadResult::LoadFailed;
-    }
-    for (auto& entry : editor.subsystemSettings_) if (entry.dirty && entry.object) {
-        if (!FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) {
-            entry.error = "Could not save subsystem settings. Check file and folder permissions.";
-            DiscardPrepared();
-            return EReloadResult::BuildFailed;
-        }
-        entry.dirty = false;
     }
     attemptedStamp_ = preparedStamp_; attemptedSize_ = preparedSize_;
     if (editor.landscapeDrag_) editor.EndLandscapeDrag(false);
@@ -1964,6 +1976,12 @@ void EditorEngine::DrawProjectSettings()
                         entry.object.reset(type.create());
                         if (entry.object) FWorldSubsystemCollection::ApplySettings(type.name, *entry.object);
                         else entry.error = "Could not create subsystem settings.";
+                        const auto pending = pendingSubsystemSettings_.find(type.name);
+                        if (entry.object && pending != pendingSubsystemSettings_.end()) {
+                            entry.recoveryComplete = FWorldSubsystemCollection::RestoreSettings(type.name, *entry.object, pending->second);
+                            entry.dirty = true;
+                            entry.error = entry.recoveryComplete ? "Unsaved settings were restored from memory; save them when the file is writable." : "Some unsaved settings no longer match this subsystem; retained in memory.";
+                        }
                     } catch (const std::exception& error) { entry.error = std::string("Could not load settings: ") + error.what(); entry.object.reset(); }
                     catch (...) { entry.error = "Could not load subsystem settings."; entry.object.reset(); }
                     subsystemSettings_.push_back(std::move(entry));
@@ -1978,13 +1996,17 @@ void EditorEngine::DrawProjectSettings()
                             [](const char*) { return true; }, [] {}, [&] { editEnded = true; });
                         entry.dirty = entry.dirty || changed;
                         if (entry.dirty && editEnded) {
-                            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; entry.error.clear(); }
+                            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; if (entry.recoveryComplete) { pendingSubsystemSettings_.erase(entry.name); entry.error.clear(); } }
                             else entry.error = "Could not save subsystem settings. Check file and folder permissions.";
                         }
                     }
                     if (!entry.error.empty()) ImGui::TextWrapped("%s", entry.error.c_str());
                 }
                 ImGui::PopID();
+            }
+            for (const auto& pending : pendingSubsystemSettings_) {
+                if (std::none_of(subsystemSettings_.begin(), subsystemSettings_.end(), [&](const auto& entry) { return entry.name == pending.first; }))
+                    ImGui::TextWrapped("Unsaved settings for %s are retained in memory; this subsystem is unavailable.", pending.first.c_str());
             }
             ImGui::EndDisabled();
             ImGui::EndTabItem();
@@ -2055,7 +2077,7 @@ void EditorEngine::DrawProjectSettings()
         }
         if (subsystemTabWasOpen_ && !subsystemTabOpen) {
             for (auto& entry : subsystemSettings_) if (entry.dirty && entry.object) {
-                if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; entry.error.clear(); }
+                if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; if (entry.recoveryComplete) { pendingSubsystemSettings_.erase(entry.name); entry.error.clear(); } }
                 else entry.error = "Could not save subsystem settings. Check file and folder permissions.";
             }
         }
@@ -2064,7 +2086,7 @@ void EditorEngine::DrawProjectSettings()
     ImGui::End();
     if (!showProjectSettings_) {
         for (auto& entry : subsystemSettings_) if (entry.dirty && entry.object) {
-            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) entry.dirty = false;
+            if (FWorldSubsystemCollection::SaveSettings(entry.name, *entry.object)) { entry.dirty = false; if (entry.recoveryComplete) pendingSubsystemSettings_.erase(entry.name); }
             else { entry.error = "Could not save subsystem settings. Check file and folder permissions."; showProjectSettings_ = true; }
         }
         if (!showProjectSettings_) { subsystemSettings_.clear(); subsystemSettingsLoaded_ = false; subsystemTabWasOpen_ = false; }

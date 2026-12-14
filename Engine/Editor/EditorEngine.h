@@ -18,6 +18,7 @@
 #include <memory>
 #include <filesystem>
 #include <optional>
+#include <unordered_map>
 
 struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; std::filesystem::path solutionPath; };
 struct FEditorSelectionMemo { std::vector<std::string> selectedNames, hiddenNames; std::vector<int> hiddenIndices; std::string detailsTarget; int selectedIndex = -1, detailsIndex = -1; bool detailsLocked = false; };
@@ -192,8 +193,9 @@ private:
     bool showMatEditor_ = false;          // material editor window open
     std::string matEditPath_;             // Content path of the material being edited
     bool showProjectSettings_ = false;    // Project Settings window open
-    struct FSubsystemSettingsEntry { std::string name, error; std::unique_ptr<UWorldSubsystem> object; bool dirty = false; };
+    struct FSubsystemSettingsEntry { std::string name, error; std::unique_ptr<UWorldSubsystem> object; bool dirty = false, recoveryComplete = true; };
     std::vector<FSubsystemSettingsEntry> subsystemSettings_;
+    std::unordered_map<std::string, FWorldSubsystemSettingsSnapshot> pendingSubsystemSettings_;
     bool subsystemSettingsLoaded_ = false;
     bool subsystemTabWasOpen_ = false;
     FPlayTarget menuPlayTarget_;

@@ -315,6 +315,7 @@ void UWorld::BeginPlay()
     {
         DispatchScope scope(dispatching_);
         for (AActor* a : scene_.Actors) if (!HasLuaActorHandle(*a)) BeginActor(a);
+        if (!pendingEndPlay_) if (auto* scriptWorld = GetSubsystem<UScriptWorldSubsystem>()) scriptWorld->OnLevelLoaded();
     }
     if (pendingEndPlay_) { pendingEndPlay_ = false; EndPlay(); }
 }

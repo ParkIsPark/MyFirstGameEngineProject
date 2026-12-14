@@ -102,7 +102,7 @@ Project-authored engine/integration work lives in the framework, world/component
 
 ## World subsystems (C++)
 
-Register a reflected world subsystem with `FModuleRegistrar::RegisterWorldSubsystem<T>`. The default world kinds are PIE and Game; override `ShouldCreateSubsystem` for editor worlds. Settings are edited under Project Settings → Subsystems and saved in `Config/GameSettings.ini`.
+Register a reflected world subsystem with `FModuleRegistrar::RegisterWorldSubsystem<T>`. The default world kinds are PIE and Game; override `ShouldCreateSubsystem` for editor worlds. Editor worlds do not tick these subsystems or call `OnWorldBeginPlay`; undo, redo, and load recreate them. Settings are edited under Project Settings → Subsystems and saved in `Config/GameSettings.ini`. This file is project data that should be committed in game projects; the engine repository ignores its own local copy.
 
 ## Script subsystems
 

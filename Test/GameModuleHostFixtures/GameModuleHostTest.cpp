@@ -12,6 +12,7 @@
 #include <sstream>
 #include <algorithm>
 #include "../../Engine/Core/Reflection/FClassInfo.h"
+#include "../../Engine/Script/UScriptWorldSubsystem.h"
 int main(int argc, char** argv) {
     assert(argc == 5);
     namespace fs = std::filesystem;
@@ -35,7 +36,19 @@ int main(int argc, char** argv) {
     WriteProp(info->props[0],info->fromWorldSubsystem(setting.get()),&rate);
     std::string label="hash# equals= newline\ntext";
     WriteProp(info->props[1],info->fromWorldSubsystem(setting.get()),&label);
+    const std::vector<std::string> scriptPaths={"Scripts/\xED\x95\x9C\xEA\xB8\x80.lua"};
+    std::string scriptError;
+    assert(UScriptWorldSubsystem::SaveSettings(scriptPaths,false,scriptError));
     assert(FWorldSubsystemCollection::SaveSettings("FixtureSubsystem",*setting));
+    assert(UScriptWorldSubsystem::LoadSettings()==scriptPaths);
+    const auto preserved=FWorldSubsystemCollection::SnapshotSettings("FixtureSubsystem",*setting);
+    const auto ini=fs::path("Config/GameSettings.ini"), backup=fs::path("Config/GameSettings.ini.test-backup");
+    fs::rename(ini,backup); fs::create_directory(ini);
+    const bool saveFailed = !FWorldSubsystemCollection::SaveSettings("FixtureSubsystem",*setting);
+    fs::remove(ini); fs::rename(backup,ini); assert(saveFailed);
+    float changed=99.f; WriteProp(info->props[0],info->fromWorldSubsystem(setting.get()),&changed);
+    assert(FWorldSubsystemCollection::RestoreSettings("FixtureSubsystem",*setting,preserved));
+    assert(*reinterpret_cast<float*>(static_cast<char*>(info->fromWorldSubsystem(setting.get()))+info->props[0].offset)==rate);
     setting.reset();
     types.clear();
     info=nullptr;

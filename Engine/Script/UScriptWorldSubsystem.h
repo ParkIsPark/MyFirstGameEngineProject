@@ -13,6 +13,7 @@ public:
     void Deinitialize() override;
     void Tick(float dt) override;
     void OnWorldBeginPlay() override;
+    void OnLevelLoaded();
     void OnActorSpawned(AActor& actor);
     void OnActorDestroyed(AActor& actor);
     // Entries are UTF-8 paths relative to Content, with the Scripts/ prefix.

@@ -6,6 +6,9 @@
 #include <glm/gtx/quaternion.hpp>
 #include <sstream>
 
+// Official sol2 3.3.0 single-header release identifies itself as 3.2.3.
+static_assert(SOL_VERSION == 300203, "Re-check sol2 storage finalizer for this version");
+
 namespace {
 struct FTimeView { std::weak_ptr<FLuaCoreState> state; };
 int typeNamesKey;
@@ -43,6 +46,7 @@ template<class T, int First> void InstallStorageFinalizer(lua_State* state) {
     if (!lua_getmetatable(state, -1)) throw std::runtime_error("sol2 storage metatable missing");
     lua_pushcfunction(state, (DestroyTypeStorage<T, First>));
     lua_setfield(state, -2, "__gc");
+    lua_pushboolean(state, 0); lua_setfield(state, -2, "__metatable");
     lua_pop(state, 2);
 }
 template<class T> void ProtectMetatable(lua_State* state, const T& value) {

@@ -110,6 +110,8 @@ void UScriptWorldSubsystem::Tick(float dt) {
 }
 void UScriptWorldSubsystem::OnWorldBeginPlay() {
     for (auto& entry : entries_) entry.instance->OnStart();
+}
+void UScriptWorldSubsystem::OnLevelLoaded() {
     for (auto& entry : entries_) entry.instance->OnLevelLoaded();
 }
 void UScriptWorldSubsystem::OnActorSpawned(AActor& actor) {

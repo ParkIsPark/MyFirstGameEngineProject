@@ -11,6 +11,11 @@
 #elif SOL_USING_CXX_LUA != 0
 #error SOL_USING_CXX_LUA must be disabled
 #endif
+#ifndef SOL_PRINT_ERRORS
+#define SOL_PRINT_ERRORS 0
+#elif SOL_PRINT_ERRORS != 0
+#error SOL_PRINT_ERRORS must be disabled
+#endif
 #include "LuaInclude.h"
 // GCC 15 diagnoses an unused upstream sol2 optional<T&> template body while
 // parsing the released single header. Keep the compatibility suppression

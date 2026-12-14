@@ -80,6 +80,7 @@ int main() {
       check(count("world start")==1 && count("level loaded")==1 && count("world end")==1,"world callback lifecycle");
       check(count("Phase=OnStart")==1 && count("Phase=OnActorSpawned")==2 && count("Phase=OnActorDestroyed")==2 && count("destroy ActorTwo")==1,"world callback errors do not stop other scripts");
       check(count("spawn ActorOne")==1 && count("spawn ActorTwo")==1 && count("destroy ActorOne")==1 && count("destroy ActorTwo")==1,"spawn and destroy callbacks receive live handles");
+      check(std::find(logs.begin(),logs.end(),"spawn ActorOne") < std::find(logs.begin(),logs.end(),"level loaded"), "level loaded follows loaded actor BeginPlay");
       check(count("healthy bad:7")==1 && count("healthy tick:1")==1 && count("healthy tick:2")==1,"actor events deliver ordered arguments and healthy handlers continue");
       check(count("nil args")==1,"event arguments preserve nil values");
       const auto handlerError = std::find_if(logs.begin(), logs.end(), [](const auto& s) { return s.find("Phase=Events.ping") != std::string::npos; });

@@ -134,9 +134,10 @@ int ActorGet(lua_State* state) {
 int ActorSet(lua_State* state) {
     auto& actor = Resolve(Check<FLuaActorHandle>(state, 1, ActorMeta));
     const auto target = Property(actor, Key(state, 2));
+    if (!(target.prop->flags & PF_Script)) throw std::runtime_error("property is not script-writable");
     switch (target.prop->type) {
     case EPropType::Float: { if (lua_type(state, 3) != LUA_TNUMBER) throw std::runtime_error("expected number"); float v = static_cast<float>(lua_tonumber(state, 3)); WriteProp(*target.prop, target.object, &v); break; }
-    case EPropType::Int: { if (!lua_isinteger(state, 3)) throw std::runtime_error("expected integer"); const auto n = lua_tointeger(state, 3); if (n < (std::numeric_limits<int>::min)() || n > (std::numeric_limits<int>::max)()) throw std::runtime_error("integer out of range"); int v = static_cast<int>(n); WriteProp(*target.prop, target.object, &v); break; }
+    case EPropType::Int: { int exact = 0; const auto n = lua_tointegerx(state, 3, &exact); if (lua_type(state, 3) != LUA_TNUMBER || !exact) throw std::runtime_error("expected integer"); if (n < (std::numeric_limits<int>::min)() || n > (std::numeric_limits<int>::max)()) throw std::runtime_error("integer out of range"); int v = static_cast<int>(n); WriteProp(*target.prop, target.object, &v); break; }
     case EPropType::Bool: { if (lua_type(state, 3) != LUA_TBOOLEAN) throw std::runtime_error("expected boolean"); bool v = lua_toboolean(state, 3) != 0; WriteProp(*target.prop, target.object, &v); break; }
     case EPropType::Vec3: { auto v = ReadValue<glm::vec3>(state, 3); WriteProp(*target.prop, target.object, &v); break; }
     case EPropType::Color: { auto v = ReadValue<glm::vec4>(state, 3); WriteProp(*target.prop, target.object, &v); break; }
@@ -235,10 +236,16 @@ int CameraFollow(lua_State* state) {
 }
 int WorldSpawn(lua_State* state) {
     auto& world = BoundWorld(state); const char* type = Key(state, 1);
-    std::unique_ptr<AActor> actor(FActorFactory::Create(type));
-    if (!actor) throw std::runtime_error("unknown actor type");
-    if (lua_istable(state, 2)) { lua_getfield(state, 2, "Location"); if (!lua_isnil(state, -1)) actor->SetActorLocation(ReadValue<glm::vec3>(state, -1)); lua_pop(state, 1); }
-    auto handle = world.QueueLuaSpawn(actor.get()); actor.release(); PushLuaActorHandle(state, handle); return 1;
+    glm::vec3 location{}; bool hasLocation = false;
+    if (lua_istable(state, 2)) { lua_getfield(state, 2, "Location"); if (!lua_isnil(state, -1)) { location=ReadValue<glm::vec3>(state, -1); hasLocation=true; } lua_pop(state, 1); }
+    FLuaActorHandle handle;
+    {
+        std::unique_ptr<AActor> actor(FActorFactory::Create(type));
+        if (!actor) throw std::runtime_error("unknown actor type");
+        if (hasLocation) actor->SetActorLocation(location);
+        handle = world.QueueLuaSpawn(actor.get()); actor.release();
+    }
+    PushLuaActorHandle(state, handle); return 1;
 }
 int WorldFind(lua_State* state) {
     auto& world = BoundWorld(state); const auto* name = Key(state, 1);

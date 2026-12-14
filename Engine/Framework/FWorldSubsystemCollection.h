@@ -1,9 +1,18 @@
 ﻿#pragma once
 #include "../World/UWorldSubsystem.h"
+#include "../Core/Reflection/FClassInfo.h"
 #include <memory>
 #include <string>
 #include <typeinfo>
 #include <vector>
+#include <variant>
+
+struct FWorldSubsystemSettingValue {
+    std::string name;
+    EPropType type;
+    std::variant<float, int, bool, glm::vec3, glm::vec4, std::string> value;
+};
+using FWorldSubsystemSettingsSnapshot = std::vector<FWorldSubsystemSettingValue>;
 
 struct FWorldSubsystemType {
     std::string name;
@@ -21,6 +30,8 @@ public:
     static std::vector<FWorldSubsystemType> Types();
     static void ApplySettings(const std::string& name, UWorldSubsystem& instance);
     static bool SaveSettings(const std::string& name, UWorldSubsystem& instance);
+    static FWorldSubsystemSettingsSnapshot SnapshotSettings(const std::string& name, UWorldSubsystem& instance);
+    static bool RestoreSettings(const std::string& name, UWorldSubsystem& instance, const FWorldSubsystemSettingsSnapshot& snapshot);
     void Initialize(EWorldKind kind);
     bool IsInitialized() const noexcept { return initialized_; }
     void InitializeAgain() { Initialize(kind_); }

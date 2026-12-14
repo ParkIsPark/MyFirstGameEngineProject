@@ -3,6 +3,7 @@
 #include "UScriptSubsystem.h"
 #include "LuaInclude.h"
 #include "FLuaSol.h"
+#include "FLuaActorHandle.h"
 #include "UWorld.h"
 #include "AActor.h"
 #include "UScriptComponent.h"
@@ -24,7 +25,7 @@
 
 struct LuaFixtureActor : AActor {
     float Speed = 3.f;
-    int Count = 2; bool Active = false; glm::vec3 Axis{1,0,0}; glm::vec4 Tint{1,1,1,1}; std::string Label = "before";
+    int Count = 2; int Secret = 5; bool Active = false; glm::vec3 Axis{1,0,0}; glm::vec4 Tint{1,1,1,1}; std::string Label = "before";
     const char* TypeName() const override { return "LuaFixtureActor"; }
     static FClassInfo* StaticClassInfo();
 };
@@ -32,8 +33,8 @@ struct FInputStateTestAccess {
     static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
 };
 REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
- PROP(Speed, PF_Editable | PF_Saved) PROP(Count, PF_Saved) PROP(Active, PF_Saved)
- PROP(Axis, PF_Saved) PROP(Tint, PF_Saved) PROP(Label, PF_Saved)
+ PROP(Speed, PF_Editable | PF_Saved | PF_Script) PROP(Count, PF_Saved | PF_Script) PROP(Secret, PF_Saved) PROP(Active, PF_Saved | PF_Script)
+ PROP(Axis, PF_Saved | PF_Script) PROP(Tint, PF_Saved | PF_Script) PROP(Label, PF_Saved | PF_Script)
 REFLECT_END()
 
 int main()
@@ -75,6 +76,14 @@ int main()
         lua_setglobal(state, "HoldInput");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldAudio"); return 0; });
         lua_setglobal(state, "HoldAudio");
+        const auto key = sol::usertype_traits<glm::vec3>::gc_table();
+        lua_pushlstring(state, key.data(), key.size()); lua_setglobal(state, "StorageKey");
+        lua_pushlstring(state, key.data(), key.size());
+        lua_pushcclosure(state, [](lua_State* s) { lua_getglobal(s, lua_tostring(s, lua_upvalueindex(1))); return 1; }, 1);
+        lua_setglobal(state, "GetVec3Storage");
+        lua_newuserdatauv(state, 1, 0); lua_setglobal(state, "UntrustedRaw");
+        lua_pushinteger(state, 1); lua_setglobal(state, "sol.testscalar");
+        lua_newtable(state); lua_setglobal(state, "sol.testtable");
     });
     scripts.SetProjectRoot(root); scripts.Init(); assert(scripts.State());
     scripts.AdvanceTime(.25f); scripts.AdvanceTime(.25f);
@@ -85,6 +94,14 @@ int main()
     assert(instance && instance->BeginPlay());
     assert(logs.size() == 8 && logs[0] == "Info: hello" && logs[1] == "Warn: caution" && logs[2] == "Error: problem" && logs[3] == "legacy");
     instance.reset();
+    { std::ofstream file(root / "Content/Scripts/Security.lua"); file << R"lua(
+      assert(_G[StorageKey] == nil and UntrustedRaw == nil and _G['sol.testscalar'] == nil and _G['sol.testtable'] == nil)
+      local storage=GetVec3Storage(); assert(storage ~= nil and getmetatable(storage) == false)
+      assert(not pcall(function() getmetatable(storage).__gc(storage) end)); assert(Vec3(1,2,3).x == 1 and Time.Now >= 0)
+    )lua"; }
+    { auto safe=scripts.CreateScriptInstance("Content/Scripts/Security.lua", "sandbox"); assert(safe); }
+    { auto* actor=new AActor(); RegisterLuaActor(*actor); PushLuaActorHandle(state, MakeLuaActorHandle(*actor)); lua_setglobal(state, "backstopActor");
+      delete actor; if (luaL_dostring(state, "assert(not backstopActor:IsValid())") != LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } }
     { std::ofstream file(root / "Content/Scripts/Clock.lua");
       file << "function Tick(dt) assert(math.abs(Time.Delta-dt)<.0001 and math.abs(Time.Now-.25)<.0001); Engine.Log('world time') end"; }
     { UWorld world; auto* actor = new AActor();
@@ -101,11 +118,12 @@ int main()
         t.Location = Vec3(1,2,3); t.Rotation = Vec3(0,10,0); t.Scale = Vec3(2,2,2)
         assert(t.Location == Vec3(1,2,3) and t.Rotation == Vec3(0,10,0) and t.Scale == Vec3(2,2,2))
         assert(self.Actor:Get('Speed') == 3); self.Actor:Set('Speed', 8)
-        self.Actor:Set('Count', 9); self.Actor:Set('Active', true); self.Actor:Set('Axis', Vec3(0,1,0))
+        self.Actor:Set('Count', 18/2); self.Actor:Set('Active', true); self.Actor:Set('Axis', Vec3(0,1,0))
         self.Actor:Set('Tint', Color(.2,.3,.4,1)); self.Actor:Set('Label', 'after')
         assert(self.Actor:Get('Count') == 9 and self.Actor:Get('Active') and self.Actor:Get('Axis') == Vec3(0,1,0))
         assert(math.abs(self.Actor:Get('Tint').r - .2) < .0001 and self.Actor:Get('Label') == 'after')
         assert(not pcall(function() self.Actor:Set('Count', 'bad') end))
+        assert(not pcall(function() self.Actor:Set('Count', 1.5) end) and not pcall(function() self.Actor:Set('Secret', 0) end))
         assert(not pcall(function() self.Actor:Get('Unknown') end))
         local light = self.Actor:GetComponent('PointLight'); local mesh = self.Actor:GetComponent('Mesh')
         light.Intensity = 5; light.Color = Color(.5,.6,.7,1); light.AttenuationRadius = 42
@@ -139,6 +157,9 @@ int main()
       world.BeginPlay();
       if (luaL_dostring(state, "assert(heldActor:IsValid() and not oldActor:IsValid())") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
       world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/LegacyTable.lua"); file << "function BeginPlay() assert(self.Actor:IsValid()); Engine.Log('legacy table callback') end; return { unrelated=true }"; }
+    { UWorld world; auto* actor = new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/LegacyTable.lua"); world.Spawn(actor);
+      const auto start=logs.size(); world.SetScriptSubsystem(&scripts); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="legacy table callback"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/Parented.lua"); file << "return { BeginPlay = function(self) self.Actor.Transform.Location = Vec3(1,2,3); assert(self.Actor.Transform.Location == Vec3(1,2,3)) end }"; }
     { UWorld world; auto* parent = new AActor(); auto* child = new AActor();
       parent->SetActorLocation(glm::vec3(5,0,0)); child->RootComponent->AttachTo(parent->RootComponent);

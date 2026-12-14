@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <unordered_map>
 
 namespace
@@ -115,7 +116,8 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_pushnil(state);
     while (lua_next(state, globals))
     {
-        if (lua_istable(state, -1) && !lua_rawequal(state, -1, globals))
+        const char* key = lua_type(state, -2) == LUA_TSTRING ? lua_tostring(state, -2) : nullptr;
+        if (lua_istable(state, -1) && (!key || std::strncmp(key, "sol.", 4) != 0) && !lua_rawequal(state, -1, globals))
         {
             lua_pushvalue(state, -2);
             CloneTable(state, -2, copies);
@@ -124,6 +126,9 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         lua_pop(state, 1);
     }
     lua_pop(state, 2); // globals, clone map
+    // Time is the one known read-only service userdata; arbitrary globals and
+    // sol2's internal storage are never inherited by a script environment.
+    lua_getglobal(state, "Time"); lua_setfield(state, environment, "Time");
     lua_newtable(state);
     lua_pushvalue(state, 2);
     lua_setfield(state, -2, "__index");
@@ -163,12 +168,20 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         callbackTable = lua_gettop(state);
     }
     else if (instance->actorPusher_ && lua_istable(state, -1)) {
-        callbackTable = lua_gettop(state);
-        instance->actorPusher_(state);
-        lua_setfield(state, callbackTable, "Actor");
-        lua_pushvalue(state, callbackTable);
-        instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
-        instance->actorTable_ = true;
+        const int returned = lua_gettop(state);
+        bool hasCallback = false;
+        for (const char* name : CallbackNames) {
+            lua_pushstring(state, name); lua_rawget(state, returned);
+            hasCallback = hasCallback || !lua_isnil(state, -1); lua_pop(state, 1);
+        }
+        if (hasCallback) {
+            callbackTable = returned;
+            instance->actorPusher_(state);
+            lua_setfield(state, callbackTable, "Actor");
+            lua_pushvalue(state, callbackTable);
+            instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
+            instance->actorTable_ = true;
+        }
     }
     for (int index = 0; index != (instance->worldSubsystem_ ? 7 : 4); ++index)
     {

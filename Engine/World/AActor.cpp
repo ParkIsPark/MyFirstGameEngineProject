@@ -7,6 +7,7 @@
 #include "UWorld.h"
 #include "../Render/FScene.h"
 #include "../Script/UScriptComponent.h"
+#include "../Script/FLuaActorHandle.h"
 #include <algorithm>
 #include <stdexcept>
 #include <exception>
@@ -104,6 +105,7 @@ void AActor::DispatchComponentTick(UActorComponent& component, float delta, ELev
 
 AActor::~AActor()
 {
+    UnregisterLuaActor(*this);
     for (const auto& component : components_)
         if (auto* scene = dynamic_cast<USceneComponent*>(component.get())) scene->Detach();
     components_.clear();
