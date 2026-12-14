@@ -1,6 +1,9 @@
 #include "FLuaActorHandle.h"
 #include "FLuaSol.h"
 #include "../World/AActor.h"
+#include "../World/UWorld.h"
+#include "../Serialization/FArchive.h"
+#include <GLFW/glfw3.h>
 #include "../World/UActorComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "../Light/PointLightComponent.h"
@@ -20,16 +23,20 @@ namespace {
 constexpr const char* ActorMeta = "Engine.ActorHandle";
 constexpr const char* TransformMeta = "Engine.TransformHandle";
 constexpr const char* ComponentMeta = "Engine.ComponentHandle";
-struct Record { AActor* actor; std::uint64_t generation; };
+struct Record { AActor* actor; std::uint64_t generation; bool active; };
 struct TransformHandle { FLuaActorHandle actor; };
 struct ComponentHandle { FLuaActorHandle actor; std::uint64_t component; };
 std::unordered_map<std::uint64_t, Record>& Actors() { static std::unordered_map<std::uint64_t, Record> map; return map; }
 std::unordered_map<AActor*, FLuaActorHandle>& ActorIds() { static std::unordered_map<AActor*, FLuaActorHandle> map; return map; }
+struct WorldRecord { UWorld* world; std::uint64_t token; };
+std::unordered_map<std::uint64_t, WorldRecord>& Worlds() { static std::unordered_map<std::uint64_t, WorldRecord> map; return map; }
+std::unordered_map<std::uint64_t, UWorld*>& WorldTokens() { static std::unordered_map<std::uint64_t, UWorld*> map; return map; }
+std::atomic<std::uint64_t> nextWorldToken{1};
 std::atomic<std::uint64_t> nextId{1};
 
 AActor* Find(FLuaActorHandle h) noexcept {
     const auto found = Actors().find(h.id);
-    return found != Actors().end() && found->second.generation == h.generation ? found->second.actor : nullptr;
+    return found != Actors().end() && found->second.generation == h.generation && found->second.active ? found->second.actor : nullptr;
 }
 AActor& Resolve(FLuaActorHandle h) {
     if (!IsInGameThread()) throw std::runtime_error("actor access requires the game thread");
@@ -91,6 +98,12 @@ int ActorSetVelocity(lua_State* state) {
     if (!actor.physics || actor.physics->IsStatic()) throw std::runtime_error("actor is not simulating physics");
     actor.physics->velocity = value; return 0;
 }
+int ActorDestroy(lua_State* state) {
+    auto handle = Check<FLuaActorHandle>(state, 1, ActorMeta);
+    auto& actor = Resolve(handle);
+    if (!actor.GetWorld()) throw std::runtime_error("destroyed actor");
+    actor.GetWorld()->QueueLuaDestroy(handle); return 0;
+}
 struct PropTarget { const FPropInfo* prop; void* object; };
 PropTarget Property(AActor& actor, const char* name) {
     for (const auto& resolved : ResolveProps(actor.TypeName(), EClassKind::Actor)) {
@@ -137,6 +150,7 @@ int ActorIndex(lua_State* state) {
     if (key == "GetComponent") { lua_pushcfunction(state, Protected<ActorComponent>); return 1; }
     if (key == "AddForce") { lua_pushcfunction(state, Protected<ActorAddForce>); return 1; }
     if (key == "SetVelocity") { lua_pushcfunction(state, Protected<ActorSetVelocity>); return 1; }
+    if (key == "Destroy") { lua_pushcfunction(state, Protected<ActorDestroy>); return 1; }
     if (key == "Get") { lua_pushcfunction(state, Protected<ActorGet>); return 1; }
     if (key == "Set") { lua_pushcfunction(state, Protected<ActorSet>); return 1; }
     lua_pushnil(state); return 1;
@@ -188,6 +202,54 @@ int ComponentSet(lua_State* state) {
     }
     throw std::runtime_error("unknown component field");
 }
+UWorld& BoundWorld(lua_State* state) {
+    if (!IsInGameThread()) throw std::runtime_error("world access requires the game thread");
+    const auto id = static_cast<std::uint64_t>(lua_tointeger(state, lua_upvalueindex(1)));
+    const auto found = WorldTokens().find(id);
+    if (found == WorldTokens().end()) throw std::runtime_error("world has ended");
+    return *found->second;
+}
+int InputDown(lua_State* state) { lua_pushboolean(state, BoundWorld(state).GetInput().Key(static_cast<int>(luaL_checkinteger(state, 1)))); return 1; }
+int InputPressed(lua_State* state) { lua_pushboolean(state, BoundWorld(state).GetInput().KeyPressed(static_cast<int>(luaL_checkinteger(state, 1)))); return 1; }
+int InputMouseDown(lua_State* state) { lua_pushboolean(state, BoundWorld(state).GetInput().MouseButton(static_cast<int>(luaL_checkinteger(state, 1)))); return 1; }
+int InputMousePressed(lua_State* state) { lua_pushboolean(state, BoundWorld(state).GetInput().MousePressed(static_cast<int>(luaL_checkinteger(state, 1)))); return 1; }
+int InputMousePosition(lua_State* state) {
+    const auto pos = BoundWorld(state).GetInput().Cursor(); lua_createtable(state, 0, 2);
+    lua_pushnumber(state, pos.x); lua_setfield(state, -2, "x"); lua_pushnumber(state, pos.y); lua_setfield(state, -2, "y"); return 1;
+}
+int CameraLocation(lua_State* state) { auto& world = BoundWorld(state); world.FollowLuaActor({}, {}); world.GetCamera().eye = ReadValue<glm::vec3>(state, 1); return 0; }
+int CameraRotation(lua_State* state) { auto v = ReadValue<glm::vec3>(state, 1); BoundWorld(state).GetCamera().SetOrientation(v.y, v.x); return 0; }
+int CameraLookAt(lua_State* state) {
+    auto& camera = BoundWorld(state).GetCamera(); auto direction = ReadValue<glm::vec3>(state, 1) - camera.eye;
+    if (glm::length(direction) < 1.e-6f) throw std::runtime_error("camera target equals location");
+    direction = glm::normalize(direction);
+    camera.SetOrientation(glm::degrees(std::atan2(direction.x, -direction.z)), glm::degrees(std::asin(direction.y))); return 0;
+}
+int CameraFollow(lua_State* state) {
+    auto& world = BoundWorld(state); auto handle = Check<FLuaActorHandle>(state, 1, ActorMeta);
+    if (Resolve(handle).GetWorld() != &world) throw std::runtime_error("actor belongs to another world");
+    world.FollowLuaActor(handle, ReadValue<glm::vec3>(state, 2)); return 0;
+}
+int WorldSpawn(lua_State* state) {
+    auto& world = BoundWorld(state); const char* type = Key(state, 1);
+    std::unique_ptr<AActor> actor(FActorFactory::Create(type));
+    if (!actor) throw std::runtime_error("unknown actor type");
+    if (lua_istable(state, 2)) { lua_getfield(state, 2, "Location"); if (!lua_isnil(state, -1)) actor->SetActorLocation(ReadValue<glm::vec3>(state, -1)); lua_pop(state, 1); }
+    auto handle = world.QueueLuaSpawn(actor.get()); actor.release(); PushLuaActorHandle(state, handle); return 1;
+}
+int WorldFind(lua_State* state) {
+    auto& world = BoundWorld(state); const auto* name = Key(state, 1);
+    for (auto* actor : world.GetScene().Actors) if (actor->name == name && HasLuaActorHandle(*actor)) { PushLuaActorHandle(state, MakeLuaActorHandle(*actor)); return 1; }
+    lua_pushnil(state); return 1;
+}
+int WorldFindAll(lua_State* state) {
+    auto& world = BoundWorld(state); const auto* type = Key(state, 1); lua_newtable(state); int index = 1;
+    for (auto* actor : world.GetScene().Actors) if (std::string_view(actor->TypeName()) == type && HasLuaActorHandle(*actor)) { PushLuaActorHandle(state, MakeLuaActorHandle(*actor)); lua_rawseti(state, -2, index++); }
+    return 1;
+}
+void WorldFunction(lua_State* state, std::uint64_t id, const char* name, lua_CFunction fn) {
+    lua_pushinteger(state, static_cast<lua_Integer>(id)); lua_pushcclosure(state, fn, 1); lua_setfield(state, -2, name);
+}
 void Metatable(lua_State* state, const char* name, lua_CFunction index, lua_CFunction write) {
     luaL_newmetatable(state, name);
     lua_pushcfunction(state, index); lua_setfield(state, -2, "__index");
@@ -203,10 +265,21 @@ int InstallMetatables(lua_State* state) {
 }
 }
 void RegisterLuaActor(AActor& actor) {
+    const auto existing = ActorIds().find(&actor);
+    if (existing != ActorIds().end()) {
+        auto& record = Actors().at(existing->second.id);
+        if (record.active) throw std::logic_error("actor is already registered for scripting");
+        record.active = true; return;
+    }
+    ReserveLuaActor(actor);
+    Actors().at(ActorIds().at(&actor).id).active = true;
+}
+FLuaActorHandle ReserveLuaActor(AActor& actor) {
     if (ActorIds().find(&actor) != ActorIds().end()) throw std::logic_error("actor is already registered for scripting");
     const auto id = nextId.fetch_add(1, std::memory_order_relaxed);
-    FLuaActorHandle handle{id, id}; Actors().emplace(id, Record{&actor, id});
+    FLuaActorHandle handle{id, id}; Actors().emplace(id, Record{&actor, id, false});
     try { ActorIds().emplace(&actor, handle); } catch (...) { Actors().erase(id); throw; }
+    return handle;
 }
 void UnregisterLuaActor(AActor& actor) noexcept {
     const auto found = ActorIds().find(&actor); if (found == ActorIds().end()) return;
@@ -216,6 +289,19 @@ FLuaActorHandle MakeLuaActorHandle(AActor& actor) {
     const auto found = ActorIds().find(&actor); if (found == ActorIds().end()) throw std::runtime_error("destroyed actor"); return found->second;
 }
 bool HasLuaActorHandle(AActor& actor) noexcept { return ActorIds().find(&actor) != ActorIds().end(); }
+AActor* FindLuaActor(FLuaActorHandle handle) noexcept { return Find(handle); }
+void RegisterLuaWorld(UWorld& world) {
+    if (Worlds().find(world.RenderHistoryId) != Worlds().end()) return;
+    const auto token = nextWorldToken.fetch_add(1, std::memory_order_relaxed);
+    WorldTokens().emplace(token, &world);
+    try { Worlds().emplace(world.RenderHistoryId, WorldRecord{&world, token}); }
+    catch (...) { WorldTokens().erase(token); throw; }
+}
+void UnregisterLuaWorld(UWorld& world) noexcept {
+    const auto found = Worlds().find(world.RenderHistoryId);
+    if (found == Worlds().end()) return;
+    WorldTokens().erase(found->second.token); Worlds().erase(found);
+}
 void PrepareLuaActorBindings(lua_State* state) {
     if (!state) return;
     const int top = lua_gettop(state);
@@ -231,4 +317,22 @@ void PrepareLuaActorBindings(lua_State* state) {
 void PushLuaActorHandle(lua_State* state, FLuaActorHandle handle) {
     InstallMetatables(state);
     PushHandle(state, handle, ActorMeta);
+}
+void PushLuaWorldBindings(lua_State* state, std::uint64_t id) {
+    const auto found = Worlds().find(id);
+    if (found == Worlds().end()) throw std::runtime_error("world has ended");
+    id = found->second.token;
+    const int environment = lua_absindex(state, -1);
+    lua_newtable(state);
+    WorldFunction(state, id, "IsKeyDown", Protected<InputDown>); WorldFunction(state, id, "WasPressed", Protected<InputPressed>);
+    WorldFunction(state, id, "MousePosition", Protected<InputMousePosition>); WorldFunction(state, id, "IsMouseDown", Protected<InputMouseDown>); WorldFunction(state, id, "WasMousePressed", Protected<InputMousePressed>);
+    lua_setfield(state, environment, "Input");
+    lua_newtable(state);
+    for (int key = GLFW_KEY_A; key <= GLFW_KEY_Z; ++key) { char name[2] = {static_cast<char>(key), 0}; lua_pushinteger(state, key); lua_setfield(state, -2, name); }
+    for (int key = GLFW_KEY_0; key <= GLFW_KEY_9; ++key) { char name[2] = {static_cast<char>(key), 0}; lua_pushinteger(state, key); lua_setfield(state, -2, name); }
+    const struct { const char* name; int key; } keys[] = {{"Space", GLFW_KEY_SPACE}, {"Enter", GLFW_KEY_ENTER}, {"Escape", GLFW_KEY_ESCAPE}, {"Left", GLFW_KEY_LEFT}, {"Right", GLFW_KEY_RIGHT}, {"Up", GLFW_KEY_UP}, {"Down", GLFW_KEY_DOWN}, {"Tab", GLFW_KEY_TAB}, {"LeftShift", GLFW_KEY_LEFT_SHIFT}, {"RightShift", GLFW_KEY_RIGHT_SHIFT}};
+    for (const auto& key : keys) { lua_pushinteger(state, key.key); lua_setfield(state, -2, key.name); }
+    lua_setfield(state, environment, "Key");
+    lua_newtable(state); WorldFunction(state, id, "SetLocation", Protected<CameraLocation>); WorldFunction(state, id, "SetRotation", Protected<CameraRotation>); WorldFunction(state, id, "LookAt", Protected<CameraLookAt>); WorldFunction(state, id, "Follow", Protected<CameraFollow>); lua_setfield(state, environment, "Camera");
+    lua_newtable(state); WorldFunction(state, id, "Spawn", Protected<WorldSpawn>); WorldFunction(state, id, "Find", Protected<WorldFind>); WorldFunction(state, id, "FindAll", Protected<WorldFindAll>); lua_setfield(state, environment, "World");
 }

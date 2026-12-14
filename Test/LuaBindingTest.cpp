@@ -9,6 +9,8 @@
 #include "UMeshComponent.h"
 #include "PointLightComponent.h"
 #include "UBoxComponent.h"
+#include "FArchive.h"
+#include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
 #include <chrono>
@@ -23,6 +25,9 @@ struct LuaFixtureActor : AActor {
     int Count = 2; bool Active = false; glm::vec3 Axis{1,0,0}; glm::vec4 Tint{1,1,1,1}; std::string Label = "before";
     const char* TypeName() const override { return "LuaFixtureActor"; }
     static FClassInfo* StaticClassInfo();
+};
+struct FInputStateTestAccess {
+    static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
 };
 REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
  PROP(Speed, PF_Editable | PF_Saved) PROP(Count, PF_Saved) PROP(Active, PF_Saved)
@@ -64,6 +69,8 @@ int main()
         lua.set_function("ExtensionValue", [] { return 42; });
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldActor"); lua_pushvalue(s, 2); lua_setglobal(s, "heldTransform"); lua_pushvalue(s, 3); lua_setglobal(s, "heldComponent"); return 0; });
         lua_setglobal(state, "HoldHandles");
+        lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldInput"); return 0; });
+        lua_setglobal(state, "HoldInput");
     });
     scripts.SetProjectRoot(root); scripts.Init(); assert(scripts.State());
     scripts.AdvanceTime(.25f); scripts.AdvanceTime(.25f);
@@ -143,6 +150,39 @@ int main()
       if (luaL_dostring(state, "assert(not pcall(function() heldActor:AddForce(Vec3(1,0,0)) end)); assert(not pcall(function() heldActor:SetVelocity(Vec3(1,0,0)) end))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
       world.Destroy(actor);
       if (luaL_dostring(state, "assert(not pcall(function() heldActor:AddForce(Vec3(1,0,0)) end))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.EndPlay(); }
+    FActorFactory::Register("LuaSpawnFixture", []() -> AActor* { auto* a = new AActor(); a->name = "spawned"; return a; });
+    { std::ofstream file(root / "Content/Scripts/World.lua"); file << R"lua(
+      local spawned, following
+      return { Tick = function(self, dt)
+        if not spawned then
+          assert(Input.IsKeyDown(Key.Space) and Input.WasPressed(Key.Space)); HoldInput(Input.IsKeyDown)
+          assert(Input.IsMouseDown(0) and Input.WasMousePressed(0))
+          local p=Input.MousePosition(); assert(p.x==12 and p.y==34)
+          Camera.SetLocation(Vec3(0,0,5)); Camera.LookAt(Vec3(0,0,0)); Camera.SetRotation(Vec3(0,0,0))
+          spawned=World.Spawn('LuaSpawnFixture', {Location=Vec3(3,2,1)})
+          assert(not spawned:IsValid() and World.Find('spawned')==nil)
+        elseif not following then
+          assert(not Input.IsKeyDown(Key.Space) and not Input.WasPressed(Key.Space))
+          assert(spawned.Transform.Location==Vec3(3,2,1)); assert(World.Find('spawned').Name=='spawned')
+          assert(#World.FindAll('Actor')==2); Camera.Follow(spawned, Vec3(1,0,0)); following=true
+        else
+          spawned:Destroy()
+          Engine.Log('world services passed'); spawned = false
+        end
+      end }
+    )lua"; }
+    { UWorld world; auto* actor = new AActor(); actor->name = "driver";
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/World.lua"); world.Spawn(actor);
+      world.SetScriptSubsystem(&scripts); world.SetInput(FInputStateTestAccess::PressSpace()); world.BeginPlay();
+      world.Tick(.01f); assert(world.GetScene().Actors.size()==2);
+      auto filtered = FInputStateTestAccess::PressSpace(); filtered.ClearKeyboard(); world.SetInput(filtered);
+      world.Tick(.01f); assert(world.GetScene().Actors.size()==2 && world.GetCamera().eye == glm::vec3(4,2,1));
+      world.Tick(.01f); assert(world.GetScene().Actors.size()==1 && logs.back()=="world services passed");
+      world.EndPlay();
+      if (luaL_dostring(state, "assert(not pcall(heldInput, 32))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.BeginPlay();
+      if (luaL_dostring(state, "assert(not pcall(heldInput, 32))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
       world.EndPlay(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);

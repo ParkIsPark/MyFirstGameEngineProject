@@ -10,6 +10,7 @@
 #include "FTimerManager.h"
 #include "UWorldSubsystem.h"
 #include "../Framework/FWorldSubsystemCollection.h"
+#include "../Script/FLuaActorHandle.h"
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -56,6 +57,10 @@ public:
     void SetWidgetApp(FWidgetApplication* app) { widgetApp_=app; }
     void BeginPlay();          // dispatch BeginPlay() to every actor once
     void SetInput(const FInputState& input) { input_ = input; }
+    const FInputState& GetInput() const { return input_; }
+    FLuaActorHandle QueueLuaSpawn(AActor* actor);
+    void QueueLuaDestroy(FLuaActorHandle actor);
+    void FollowLuaActor(FLuaActorHandle actor, glm::vec3 offset) { followActor_ = actor; followOffset_ = offset; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
     void InitializeSubsystems(EWorldKind kind);
@@ -107,6 +112,7 @@ private:
     void EndActor(AActor* actor, bool destroyed = false) noexcept;
     void FlushDeferredDestroy() noexcept;
     void FinishTick() noexcept;
+    void FlushLuaMutations();
     void RequireMutationAllowed() const;
     FWidgetApplication* widgetApp_ = nullptr;
     UScriptSubsystem* scripts_ = nullptr;
@@ -120,6 +126,10 @@ private:
     UScene        scene_;
     ACamera       camera_;
     FInputState input_;
+    std::vector<AActor*> luaSpawnQueue_;
+    std::vector<FLuaActorHandle> luaDestroyQueue_;
+    FLuaActorHandle followActor_{};
+    glm::vec3 followOffset_{};
     ASpectatorCamera spectator_;
     UPhysicsWorld physics_;
     std::vector<FPhysicsBodyState> physicsBodies_;

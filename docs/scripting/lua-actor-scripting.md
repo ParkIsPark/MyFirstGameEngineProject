@@ -233,10 +233,26 @@ Run the packaging acceptance harness (it generates a project in a path containin
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Test\ScriptPackagingTest.ps1
 ```
 
-## First-milestone limitations
+## World, input, and camera
+
+`Input.IsKeyDown(Key.Space)` and `Input.WasPressed(Key.Space)` read the
+world input after game UI consumption. `Input.MousePosition()` returns a
+table with `x` and `y`; `Input.IsMouseDown(button)` and
+`Input.WasMousePressed(button)` use GLFW button indices starting at zero.
+
+`World.Spawn(type, {Location = Vec3(...)})` queues a factory-registered actor
+for the end of the frame. Its handle becomes valid after that flush.
+`actor:Destroy()` is also deferred. `World.Find(name)` returns one handle or
+nil; `World.FindAll(type)` returns the matching handles. A handle from a
+stopped Play session stays invalid when Play starts again.
+
+`Camera.SetLocation(Vec3(...))`, `Camera.SetRotation(Vec3(pitch, yaw, 0))`,
+`Camera.LookAt(Vec3(...))`, and `Camera.Follow(actor, offset)` affect the
+current Play world. Setting the camera location cancels Follow.
+
+## Current limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.
-- No World spawning, input, or physics bindings.
 - no hot reload; restart Play to observe source edits.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.
 - Windows/Visual Studio Win32 is the integrated target; UCRT64 tests are standalone GL-free acceptance binaries.

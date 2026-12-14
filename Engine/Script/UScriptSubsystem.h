@@ -40,6 +40,7 @@ public:
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
     std::weak_ptr<FLuaCoreState> CoreState() const noexcept { return coreState_; }
+    void SetWorldBinder(std::function<void(lua_State*, std::uint64_t)> binder) { worldBinder_ = std::move(binder); }
 
 private:
     friend class FLuaScriptInstance;
@@ -48,6 +49,7 @@ private:
     std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
 
     FLuaBindingRegistry bindings_;
+    std::function<void(lua_State*, std::uint64_t)> worldBinder_;
     FLuaEventBus events_;
     std::shared_ptr<FLuaCoreState> coreState_;
     FLuaLogSink logSink_;

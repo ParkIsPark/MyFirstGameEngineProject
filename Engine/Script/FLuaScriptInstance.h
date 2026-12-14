@@ -50,6 +50,7 @@ private:
     int environment_ = -2; // LUA_NOREF, kept private to preserve ownership.
     int self_ = -2;
     std::uint64_t eventOwner_ = 0;
+    std::uint64_t worldId_ = 0;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;

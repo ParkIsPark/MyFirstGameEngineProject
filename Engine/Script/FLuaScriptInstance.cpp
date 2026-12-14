@@ -117,6 +117,11 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_setmetatable(state, environment);
     instance->owner_->events_.PushTable(state, instance->eventOwner_);
     lua_setfield(state, environment, "Events");
+    if (instance->owner_->worldBinder_ && instance->worldId_) {
+        lua_pushvalue(state, environment);
+        instance->owner_->worldBinder_(state, instance->worldId_);
+        lua_pop(state, 1);
+    }
     lua_pushvalue(state, environment);
     instance->environment_ = luaL_ref(state, LUA_REGISTRYINDEX);
     lua_pushvalue(state, environment);
