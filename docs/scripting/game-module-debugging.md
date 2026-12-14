@@ -10,3 +10,4 @@ The generator writes the game module name to `Project.ini`; the editor reads it 
 Older generated projects without this file migrate their identity from the single `.proj` manifest (or the original launcher name) at editor startup.
 
 Game DLL callbacks must remain owned until unload: use `FModuleRegistrar::AddConsoleSink` and `RegisterLuaBinding`, or pass the module owner to the explicit owned registration APIs. An owner cannot be null. Unregistering the module removes its sinks and Lua installers before the DLL is freed.
+When a module-owned Lua installer has run, the managed script VM is closed before its owner is unregistered and recreated without that owner's bindings. Owned installers are rejected for unmanaged Lua states.

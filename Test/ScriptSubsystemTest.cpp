@@ -117,6 +117,25 @@ static void CheckRegistryInstallation()
         "assert(customAnswer() == 42)");
 }
 
+static void CheckOwnedBindingUnload()
+{
+    int owner = 0;
+    UScriptSubsystem scripts;
+    scripts.Bindings().Register("game", [](lua_State* state) { Run(state, "gameOwnedMarker = 17"); }, &owner);
+    scripts.Init();
+    assert(scripts.State());
+    Run(scripts.State(), "assert(gameOwnedMarker == 17)");
+    UnregisterLuaBindingsForModule(&owner);
+    assert(scripts.State());
+    Run(scripts.State(), "assert(gameOwnedMarker == nil and type(Engine.Log) == 'function')");
+    FLuaBindingRegistry unmanaged;
+    unmanaged.Register("game", [](lua_State*) {}, &owner);
+    lua_State* state = luaL_newstate(); assert(state);
+    bool rejected = false;
+    try { unmanaged.InstallAll(state); } catch (const std::runtime_error&) { rejected = true; }
+    assert(rejected); lua_close(state);
+}
+
 // Catches missing bindings, duplicate sink calls, number-to-string coercion,
 // embedded-NUL truncation, and missing contextual protected argument errors.
 static void CheckLogging()
@@ -220,6 +239,7 @@ int main()
 {
     CheckLifetimeAndLibraries();
     CheckRegistryInstallation();
+    CheckOwnedBindingUnload();
     CheckLogging();
     CheckInstallationFailures();
     CheckAllocationFailureConversion();

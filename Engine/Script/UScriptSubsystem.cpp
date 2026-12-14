@@ -86,6 +86,8 @@ namespace
 
 UScriptSubsystem::UScriptSubsystem(FLuaLogSink logSink) : logSink_(std::move(logSink))
 {
+    bindings_.SetVmLifecycle([this](lua_State* state) { return state_ == state; },
+        [this] { Shutdown(); }, [this] { Init(); });
     if (!logSink_)
         logSink_ = [](std::string_view message) { std::cout << "[Lua] " << message << '\n'; };
     bindings_.Register("Engine.Log", [this](lua_State* state) {
@@ -164,6 +166,7 @@ void UScriptSubsystem::Shutdown()
     lua_State* closing = state_;
     state_ = nullptr;
     lua_close(closing);
+    bindings_.NotifyVmClosed();
 }
 
 FLuaBindingRegistry& UScriptSubsystem::Bindings() { return bindings_; }

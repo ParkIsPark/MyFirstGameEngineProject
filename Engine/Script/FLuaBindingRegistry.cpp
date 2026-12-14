@@ -60,7 +60,15 @@ void FLuaBindingRegistry::RegisterInternal(std::string name, FLuaBindingInstalle
 }
 void FLuaBindingRegistry::UnregisterOwner(FModuleHandle owner) {
     if (!owner) return;
+    const bool reset = installedOwners_.count(owner) != 0;
+    if (reset) { closeState_(); installedOwners_.clear(); }
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [owner](const Entry& entry) { return entry.owner == owner; }), entries_.end());
+    if (reset) reopenState_();
+}
+void FLuaBindingRegistry::SetVmLifecycle(std::function<bool(lua_State*)> ownsState,
+    std::function<void()> closeState, std::function<void()> reopenState) {
+    if (!installedOwners_.empty()) throw std::logic_error("cannot change Lua VM lifecycle with installed module bindings");
+    ownsState_ = std::move(ownsState); closeState_ = std::move(closeState); reopenState_ = std::move(reopenState);
 }
 void UnregisterLuaBindingsForModule(FModuleHandle owner) {
     if (owner) for (auto* registry : Registries()) registry->UnregisterOwner(owner);
@@ -72,6 +80,11 @@ void FLuaBindingRegistry::InstallAll(lua_State* state) const
     const int top = lua_gettop(state);
     for (const auto& entry : entries_)
     {
+        if (entry.owner) {
+            if (!ownsState_ || !closeState_ || !reopenState_ || !ownsState_(state))
+                throw std::runtime_error("module Lua binding requires a managed VM lifecycle");
+            installedOwners_.insert(entry.owner);
+        }
         InstallContext context{entry.installer, {}};
         lua_pushcfunction(state, InstallProtected);
         lua_pushlightuserdata(state, &context);
