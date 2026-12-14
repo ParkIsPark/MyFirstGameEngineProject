@@ -72,6 +72,7 @@ Script = Content/Scripts/Referenced.lua
         New-Item -ItemType Directory -Path (Join-Path $fakeEngine $folder) | Out-Null
     }
     Write-Utf8 (Join-Path $fakeEngine 'Engine\Marker.h') 'engine marker'
+    Write-Utf8 (Join-Path $fakeEngine 'Engine\Content\BasicShapes\Cube.mesh') 'engine mesh'
     Write-Utf8 (Join-Path $fakeEngine 'Config\DeveloperSettings.ini') "[Rendering]`nLegacyOverride=PureGPURayTracer`nShowDeprecatedFeatures=false`nShowExperimentalWarnings=false"
     Write-Utf8 (Join-Path $fakeEngine 'ThirdParty\Lua\5.4.9\src\lua.h') 'vendored lua marker'
     Write-Utf8 (Join-Path $fakeEngine 'OpenglViewer.props') '<Project />'
@@ -82,6 +83,7 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $fakeEngine 'Scripts\CompileVulkanShaders.ps1') 'shader build marker'
     Write-Utf8 (Join-Path $fakeEngine 'Scripts\RemapVulkanBindings.cpp') 'shader remap marker'
     Write-Utf8 (Join-Path $fakeEngine 'bin\Shaders\TestCube.p0.vert.spv') 'shader binary marker'
+    Write-Utf8 (Join-Path $fakeEngine 'bin\Shaders\EditorGrid.p0.vert.spv') 'editor shader'
     $engineForProps = $fakeEngine
     if (-not $engineForProps.EndsWith('\')) { $engineForProps += '\' }
     Write-Utf8 (Join-Path $projectDir 'EngineRoot.props') @"
@@ -90,8 +92,33 @@ Script = Content/Scripts/Referenced.lua
   <PropertyGroup><EngineRootDir>$engineForProps</EngineRootDir></PropertyGroup>
 </Project>
 "@
+    Write-Utf8 (Join-Path $projectDir 'Fixture.proj') 'ProjectName = Fixture'
+    Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Game.exe') 'game executable'
+    Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
+    Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Editor.exe') 'editor executable'
+    Write-Utf8 (Join-Path $projectDir 'bin/Fixture.dll') 'game module'
+    Write-Utf8 (Join-Path $projectDir 'bin/Engine.dll') 'engine editor module'
+    Write-Utf8 (Join-Path $projectDir 'bin/EngineDll.lib') 'editor import library'
+    Write-Utf8 (Join-Path $projectDir 'bin/HotReload/old/Fixture.dll') 'old loaded copy'
+    Write-Utf8 (Join-Path $projectDir 'bin/glfw3.dll') 'runtime library'
     $regularOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir)
     Assert-True ($LASTEXITCODE -eq 0) 'regular package freeze succeeds against a minimal engine root with spaces'
+    $deliveries = @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*')
+    Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
+    $delivery = $deliveries[0].FullName
+    Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/Fixture-Game.exe')) -and
+                 (Test-Path -LiteralPath (Join-Path $delivery 'bin/glfw3.dll')) -and
+                 (Test-Path -LiteralPath (Join-Path $delivery 'RunGame.bat')) -and
+                 (Test-Path -LiteralPath (Join-Path $delivery 'Engine/Content/BasicShapes/Cube.mesh')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/Fixture-Editor.exe')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/Fixture.dll')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/Engine.dll')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/EngineDll.lib')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/HotReload')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/Shaders/EditorGrid.p0.vert.spv')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'Content/__pie.world')) -and
+                 -not (Test-Path -LiteralPath (Join-Path $delivery 'Content/Scripts/LinkedOutside'))) `
+        'Game delivery excludes editor, module, HotReload and reparse content'
     Assert-True ((Test-Path -LiteralPath (Join-Path $projectDir 'Engine.vcxproj')) -and (Get-Content -LiteralPath (Join-Path $projectDir 'Fixture.sln') -Raw) -ceq 'Engine.vcxproj') `
         'package copies the engine project and rebases the solution'
     Assert-True ((Get-Content -LiteralPath (Join-Path $projectDir 'Shaders\Vulkan\TestCube.vert.glsl') -Raw) -ceq 'shader source marker' -and

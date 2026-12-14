@@ -95,6 +95,7 @@ private:
     void PollGameModule();
     bool CanReloadNow() const;
     void RunReloadTestHooks();
+    void RunStressTestTick();
     void OnPlay();                       // Editor -> PIE: deep-copy + BeginPlay (in-window)
     void OnStop();                       // PIE -> Editor
     void LaunchGameProcess();            // save world -> spawn argv0 --game (new window)
@@ -203,7 +204,11 @@ private:
     uintmax_t observedDllSize_ = 0;
     bool engineRestartReported_ = false;
     bool autoPlay_ = false, autoPlayTriggered_ = false;
-    int autoPlayFrames_ = 120, autoPlayingFrames_ = 0, autoReloads_ = 0;
+    int autoPlayFrames_ = 120, autoPlayingFrames_ = 0;
+    std::string stressA_, stressB_, stressActorName_;
+    int stressCycles_ = 0, stressDone_ = 0, stressPhase_ = 0, stressFrames_ = 0;
+    size_t stressComponents_ = 0;
+    uint64_t stressExpectedStamp_ = 0;
     bool reloadTestPending_ = false;
     bool autoPieOpenTest_ = false, autoPieOpenAwait_ = false;
     std::string testMissingDll_, testInvalidDll_, testThrowDll_;

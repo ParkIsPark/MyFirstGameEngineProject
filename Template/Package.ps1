@@ -54,6 +54,45 @@ function Get-ProjectScriptManifest([string]$Root) {
     return $manifest
 }
 
+function Copy-SafePackageTree([string]$Source, [string]$Destination, [bool]$ExcludeEditorShaders = $false) {
+    if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return }
+    $root = Get-Item -LiteralPath $Source -Force
+    if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
+    New-Item -ItemType Directory -Path $Destination -Force | Out-Null
+    foreach ($entry in Get-ChildItem -LiteralPath $Source -Force) {
+        if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $entry.Name -eq '__pie.world' -or ($ExcludeEditorShaders -and $entry.Name -like 'EditorGrid.*.spv')) { continue }
+        $dest = Join-Path $Destination $entry.Name
+        if ($entry.PSIsContainer) { Copy-SafePackageTree $entry.FullName $dest $ExcludeEditorShaders }
+        else { Copy-Item -LiteralPath $entry.FullName -Destination $dest }
+    }
+}
+
+function Publish-GamePackage([string]$Root) {
+    $manifests = @(Get-ChildItem -LiteralPath $Root -Filter '*.proj' -File)
+    if ($manifests.Count -ne 1) { Write-Host '  Game package skipped: expected one project manifest.'; return }
+    $projectName = $manifests[0].BaseName
+    $game = Join-Path $Root "bin/$projectName-Game.exe"
+    if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { Write-Host '  Game package skipped: build Game first.'; return }
+    if ((Test-PathContainsReparsePoint $game $Root) -or (Test-PathContainsReparsePoint $manifests[0].FullName $Root)) { throw 'Game package input contains a reparse point.' }
+    # A fresh directory avoids deleting or mixing any earlier delivery or user files.
+    $output = Join-Path $Root ('GamePackage-' + [Guid]::NewGuid().ToString('N'))
+    $bin = Join-Path $output 'bin'
+    New-Item -ItemType Directory -Path $bin -Force | Out-Null
+    Copy-Item -LiteralPath $game -Destination $bin
+    foreach ($name in @('glfw3.dll', 'glew32.dll', 'freeglut.dll', 'assimp-vc143-mt.dll')) {
+        $dll = Join-Path $Root "bin/$name"
+        if ((Test-Path -LiteralPath $dll -PathType Leaf) -and -not (Test-PathContainsReparsePoint $dll $Root)) { Copy-Item -LiteralPath $dll -Destination $bin }
+    }
+    Copy-SafePackageTree (Join-Path $Root 'bin/Shaders') (Join-Path $bin 'Shaders') $true
+    Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content')
+    Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content')
+    Copy-SafePackageTree (Join-Path $Root 'Setting') (Join-Path $output 'Setting')
+    Copy-Item -LiteralPath $manifests[0].FullName -Destination $output
+    $launcher = "@echo off`r`ncd /d `"%~dp0`"`r`n`"bin\$projectName-Game.exe`" %*`r`n"
+    [IO.File]::WriteAllText((Join-Path $output 'RunGame.bat'), $launcher, [Text.Encoding]::ASCII)
+    Write-Host "  Game output: $output"
+}
+
 $scriptManifest = @(Get-ProjectScriptManifest $ProjectDir)
 if ($ScriptManifestOnly) {
     $scriptManifest | Write-Output
@@ -91,7 +130,8 @@ Write-Host ''
 
 # Already packaged? (literal "$(SolutionDir)")
 if ($current -match '^\s*\$\(SolutionDir\)\s*$') {
-    Write-Host '  Already packaged. Engine is local; nothing to do.' -ForegroundColor Green
+    Write-Host '  Engine is already local.' -ForegroundColor Green
+    Publish-GamePackage $ProjectDir
     Write-Host ''
     exit 0
 }
@@ -199,6 +239,7 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($PropsPath, $newProps, $utf8NoBom)
 
 Write-Host ''
+Publish-GamePackage $ProjectDir
 Write-Host '  Done. Project is now self-contained.' -ForegroundColor Green
 Write-Host '  Build Editor|Win32 or Game|Win32; bin\<Project>-Editor.exe and bin\<Project>-Game.exe stay separate.'
 Write-Host ''

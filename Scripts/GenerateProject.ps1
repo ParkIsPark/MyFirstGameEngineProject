@@ -76,6 +76,7 @@ if (-not $Headless) {
 
 $Name = $Name.Trim()
 if ($Name -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { Fail "Invalid project name: '$Name'" }
+if ($Name -ieq 'Engine') { Fail "Reserved project name: '$Name'" }
 if (-not (Test-Path $Parent)) { Fail "Parent folder does not exist: $Parent" }
 
 $dest = Join-Path $Parent $Name

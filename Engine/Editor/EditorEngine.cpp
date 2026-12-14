@@ -210,6 +210,7 @@ void EditorEngine::TickEditorObjects(float dt) {
         std::printf("[GameModule] deferred open safe point PASS\n");
         glfwSetWindowShouldClose(window_, GLFW_TRUE);
     }
+    RunStressTestTick();
     if (autoPlay_ && !autoPlayTriggered_) { autoPlayTriggered_ = true; OnPlay(); OnPlay(); }
     if (autoPlay_ && playing_) {
         ++autoPlayingFrames_;
@@ -878,9 +879,11 @@ void EditorEngine::OnStartup()
         if (arg == "--auto-play-after-reload") autoPlay_ = true;
         if (arg == "--auto-pie-open-test") autoPieOpenTest_ = true;
         if (arg.rfind("--auto-play-frames=",0)==0) autoPlayFrames_ = (std::max)(1, std::atoi(arg.c_str()+19));
-        if (arg.rfind("--auto-reloads=",0)==0) autoReloads_ = (std::max)(0, std::atoi(arg.c_str()+15));
+        if (arg.rfind("--auto-stress-a=",0)==0) stressA_ = arg.substr(16);
+        if (arg.rfind("--auto-stress-b=",0)==0) stressB_ = arg.substr(16);
+        if (arg.rfind("--auto-stress-cycles=",0)==0) stressCycles_ = (std::max)(0, std::atoi(arg.c_str()+21));
     }
-    reloadTestPending_ = autoReloads_ > 0 || !testThrowDll_.empty() || (!testMissingDll_.empty() && !testInvalidDll_.empty());
+    reloadTestPending_ = !testThrowDll_.empty() || (!testMissingDll_.empty() && !testInvalidDll_.empty());
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);
@@ -929,38 +932,60 @@ void EditorEngine::RunReloadTestHooks() {
         observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         std::printf("[GameModule] failure restoration %s\n", ok ? "PASS" : "FAILED");
     }
-    if (autoReloads_ && gameModule_) {
-        const auto& actors = editorWorld_->GetScene().Actors;
-        for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
-        PushUndo();
-        const std::string selectedName = selected_ >= 0 ? editorWorld_->GetScene().Actors[selected_]->name : "";
-        if (selected_ >= 0) {
+
+}
+
+void EditorEngine::RunStressTestTick() {
+    if (!stressCycles_ || !gameModule_ || stressA_.empty() || stressB_.empty()) return;
+    auto fail = [&](const char* reason) {
+        std::fprintf(stderr, "[GameModule] rendered stress FAILED: %s\n", reason);
+        stressCycles_ = 0; glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    };
+    if (stressPhase_ == 0) {
+        if (playing_ || pendingPlayBuild_ || reloadDeferred_ || ++stressFrames_ < 61) return;
+        if (stressDone_ == 0) {
+            const auto& actors = editorWorld_->GetScene().Actors;
+            for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
+            if (selected_ < 0 || std::string(editorWorld_->GetScene().Actors[selected_]->TypeName()) != "RotatingCube") { fail("sample not selected"); return; }
+            PushUndo();
+            stressActorName_ = editorWorld_->GetScene().Actors[selected_]->name;
+            stressComponents_ = editorWorld_->GetScene().Actors[selected_]->Components().size();
             detailsLocked_ = true; detailsLockedActor_ = editorWorld_->GetScene().Actors[selected_];
-            FEditorOutliner::RestoreHidden(editorWorld_, {selectedName}, {selected_});
         }
-        bool stressOk = !selectedName.empty();
-        const auto expectedComponents = selected_ >= 0 ? editorWorld_->GetScene().Actors[selected_]->Components().size() : 0;
-        for (int i=0; i<autoReloads_; ++i) {
-            std::error_code ec;
-            const auto path = gameModule_->BuiltDll();
-            const auto time = std::filesystem::last_write_time(path, ec);
-            if (!ec) std::filesystem::last_write_time(path, time + std::chrono::seconds(2), ec);
-            if (ec || gameModule_->ReloadIfChanged(*this) != FGameModuleHost::EReloadResult::Reloaded || selected_ < 0 || undoStack_.empty() ||
-                editorWorld_->GetScene().Actors[selected_]->name != selectedName || detailsLockedActor_ != editorWorld_->GetScene().Actors[selected_] ||
-                editorWorld_->GetScene().Actors[selected_]->Components().size() != expectedComponents ||
-                !FEditorOutliner::IsActorHidden(editorWorld_->GetScene().Actors[selected_])) {
-                stressOk = false; std::fprintf(stderr, "[GameModule] reload stress FAILED at %d\n", i+1); break;
-            }
-            observedDllStamp_ = FDllWatcher::Stamp(path); observedDllSize_ = FDllWatcher::Size(path);
-            std::printf("[GameModule] reload stress %d/%d\n", i+1, autoReloads_);
+        std::error_code ec;
+        const auto target = gameModule_->BuiltDll();
+        const auto oldTime = std::filesystem::last_write_time(target, ec);
+        const auto source = stressDone_ % 2 == 0 ? stressA_ : stressB_;
+        if (!ec) std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing, ec);
+        if (!ec) std::filesystem::last_write_time(target, oldTime + std::chrono::seconds(2), ec);
+        if (ec) { fail("copying alternating DLL"); return; }
+        stressExpectedStamp_ = FDllWatcher::Stamp(target);
+        reloadDeferred_ = true; dllWatcher_.Reset(); stressPhase_ = 1; stressFrames_ = 0;
+        std::printf("[GameModule] rendered stress staged %d/%d %s\n", stressDone_+1, stressCycles_, source.c_str());
+    } else if (stressPhase_ == 1) {
+        if (reloadDeferred_) return;
+        if (gameModule_->LoadedStamp() != stressExpectedStamp_ || selected_ < 0 ||
+            editorWorld_->GetScene().Actors[selected_]->name != stressActorName_ ||
+            editorWorld_->GetScene().Actors[selected_]->Components().size() != stressComponents_ ||
+            detailsLockedActor_ != editorWorld_->GetScene().Actors[selected_] || undoStack_.empty()) {
+            fail("reload state"); return;
         }
-        if (stressOk) {
+        BeginPIE();
+        if (!playing_) { fail("PIE did not start"); return; }
+        stressPhase_ = 2; stressFrames_ = 0;
+    } else if (stressPhase_ == 2) {
+        if (!playing_) { fail("PIE stopped early"); return; }
+        if (++stressFrames_ < 61) return;
+        OnStop(); ++stressDone_;
+        std::printf("[GameModule] rendered stress cycle %d/%d PASS\n", stressDone_, stressCycles_);
+        stressPhase_ = 0; stressFrames_ = 0;
+        if (stressDone_ == stressCycles_) {
             Undo();
-            stressOk = selected_ >= 0 && editorWorld_->GetScene().Actors[selected_]->name == selectedName;
-            std::printf("[GameModule] reload stress undo %s\n", stressOk ? "PASS" : "FAILED");
+            if (selected_ < 0 || editorWorld_->GetScene().Actors[selected_]->name != stressActorName_) { fail("undo selection"); return; }
+            std::puts("[GameModule] rendered alternating stress PASS");
+            stressCycles_ = 0; glfwSetWindowShouldClose(window_, GLFW_TRUE);
         }
     }
-
 }
 
 void EditorEngine::dropTrampoline(GLFWwindow* win, int count, const char** paths)
