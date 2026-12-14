@@ -4,9 +4,11 @@
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
+#include <algorithm>
 
 namespace
 {
+    std::vector<FLuaBindingRegistry*>& Registries() { static auto* entries = new std::vector<FLuaBindingRegistry*>; return *entries; }
     struct InstallContext
     {
         const FLuaBindingInstaller& installer;
@@ -37,14 +39,31 @@ namespace
     }
 }
 
-void FLuaBindingRegistry::Register(std::string name, FLuaBindingInstaller installer)
+FLuaBindingRegistry::FLuaBindingRegistry() { Registries().push_back(this); }
+FLuaBindingRegistry::~FLuaBindingRegistry() {
+    auto& registries = Registries();
+    registries.erase(std::remove(registries.begin(), registries.end(), this), registries.end());
+}
+void FLuaBindingRegistry::Register(std::string name, FLuaBindingInstaller installer, FModuleHandle owner)
+{
+    if (!owner) throw std::invalid_argument("module-owned Lua binding requires an owner");
+    RegisterInternal(std::move(name), std::move(installer), owner);
+}
+void FLuaBindingRegistry::RegisterInternal(std::string name, FLuaBindingInstaller installer, FModuleHandle owner)
 {
     if (name.empty() || !installer)
         throw std::invalid_argument("Lua binding requires a name and installer");
     for (const auto& entry : entries_)
         if (entry.name == name)
             throw std::invalid_argument("Duplicate Lua binding: " + name);
-    entries_.push_back({std::move(name), std::move(installer)});
+    entries_.push_back({std::move(name), std::move(installer), owner});
+}
+void FLuaBindingRegistry::UnregisterOwner(FModuleHandle owner) {
+    if (!owner) return;
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [owner](const Entry& entry) { return entry.owner == owner; }), entries_.end());
+}
+void UnregisterLuaBindingsForModule(FModuleHandle owner) {
+    if (owner) for (auto* registry : Registries()) registry->UnregisterOwner(owner);
 }
 
 void FLuaBindingRegistry::InstallAll(lua_State* state) const

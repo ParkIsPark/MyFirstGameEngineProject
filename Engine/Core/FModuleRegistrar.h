@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 #include <stdexcept>
+#include "../Script/FLuaBindingRegistry.h"
 class FClassInfo;
 class ENGINE_API FModuleRegistrar {
 public:
@@ -21,6 +22,7 @@ public:
         FComponentFactory::Register(type, []() -> UActorComponent* { return new T(); }, owner_);
     }
     FConsoleSinkHandle AddConsoleSink(std::function<void(const std::string&)> sink);
+    void RegisterLuaBinding(FLuaBindingRegistry& registry, std::string name, FLuaBindingInstaller installer);
     bool RegisterClassInfo(FClassInfo* info);
     void UnregisterAll();
 private:

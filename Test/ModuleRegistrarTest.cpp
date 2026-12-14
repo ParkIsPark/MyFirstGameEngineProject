@@ -25,14 +25,23 @@ int main() {
     first.RegisterComponent<FTestComponent>("TestComponent");
     int calls = 0;
     first.AddConsoleSink([&](const std::string&) { ++calls; });
+    FConsoleManager::Get().RegisterConsoleVariableSink([&] { calls += 10; }, &a);
+    FLuaBindingRegistry bindings;
+    first.RegisterLuaBinding(bindings, "owned", [](lua_State*) {});
+    bool nullSink = false, nullBinding = false;
+    try { FConsoleManager::Get().RegisterConsoleVariableSink([] {}, nullptr); } catch (const std::invalid_argument&) { nullSink = true; }
+    try { bindings.Register("null", [](lua_State*) {}, nullptr); } catch (const std::invalid_argument&) { nullBinding = true; }
+    assert(nullSink && nullBinding);
+    { FLuaBindingRegistry shortLived; first.RegisterLuaBinding(shortLived, "temporary", [](lua_State*) {}); }
     auto* variable = FConsoleManager::Get().RegisterConsoleVariable("test.registry", 0, "");
     variable->Set("1"); FConsoleManager::Get().CallAllConsoleVariableSinks();
-    assert(calls == 1 && FActorFactory::Has("TestFoo") && FActorFactory::Has("TestBar"));
+    assert(calls == 11 && FActorFactory::Has("TestFoo") && FActorFactory::Has("TestBar"));
     first.UnregisterAll();
     assert(!FActorFactory::Has("TestFoo") && FActorFactory::Has("TestBar") && FActorFactory::Has("TestEngineType"));
     assert(!FComponentFactory::Has("TestComponent"));
     variable->Set("2"); FConsoleManager::Get().CallAllConsoleVariableSinks();
-    assert(calls == 1);
+    assert(calls == 11);
+    second.RegisterLuaBinding(bindings, "owned", [](lua_State*) {}); // first owner's entry was removed
     first.RegisterActor<FTestActor>("TestFoo");
     auto* instance = FActorFactory::Create("TestFoo"); assert(instance); delete instance;
     first.UnregisterAll(); second.UnregisterAll();

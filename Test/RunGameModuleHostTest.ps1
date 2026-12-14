@@ -29,6 +29,16 @@ try {
     } finally { $ErrorActionPreference = $oldError }
     if ($badExit -eq 0 -or (Get-Content -LiteralPath $badLog -Raw) -notmatch 'Use FModuleRegistrar in IGameModule::Startup') { throw 'Static registration negative test failed' }
     Write-Host 'Static game DLL registration rejected: PASS'
+    foreach ($badSource in @('BadSinkRegistration.cpp', 'BadLuaRegistration.cpp')) {
+        $badCommand = "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /c $flags `"$fixture\$badSource`""
+        try {
+            $ErrorActionPreference = 'Continue'
+            & cmd /d /c "call `"$vc`" -arch=x86 >nul && $badCommand" *> $badLog
+            $badExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $oldError }
+        if ($badExit -eq 0) { throw "Unowned DLL registration unexpectedly compiled: $badSource" }
+        Write-Host "Unowned DLL registration rejected: $badSource PASS"
+    }
     $oldPath = $env:PATH
     $env:PATH = "$root\bin;$env:PATH"
     & .\GameModuleHostTest.exe (Join-Path $work 'TestGameA.dll') (Join-Path $work 'TestGameB.dll') (Join-Path $work 'MissingEntry.dll') (Join-Path $work 'ThrowStartup.dll')

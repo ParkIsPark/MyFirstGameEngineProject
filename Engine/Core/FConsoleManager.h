@@ -6,6 +6,7 @@
 #include <string>
 #include <unordered_map>
 #include <deque>
+#include <utility>
 
 using FConsoleSinkHandle = std::uint64_t;
 class ENGINE_API IConsoleVariable {
@@ -28,12 +29,17 @@ public:
     IConsoleVariable* RegisterConsoleVariable(const char* Name, bool Default, const char* Help);
     IConsoleVariable* RegisterConsoleVariable(const char* Name, const char* Default, const char* Help);
     IConsoleVariable* FindConsoleVariable(const char* Name) const;
-    FConsoleSinkHandle RegisterConsoleVariableSink(std::function<void()> Sink);
+    FConsoleSinkHandle RegisterConsoleVariableSink(std::function<void()> Sink, FModuleHandle owner);
+#ifndef ENGINE_DLL_IMPORT
+    FConsoleSinkHandle RegisterConsoleVariableSink(std::function<void()> Sink) { return RegisterSinkInternal(std::move(Sink), nullptr); }
+#endif
     void UnregisterSink(FConsoleSinkHandle handle);
+    void UnregisterSinksForModule(FModuleHandle owner);
     void CallAllConsoleVariableSinks();
 private:
     std::unordered_map<std::string, std::unique_ptr<IConsoleVariable>> variables_;
-    struct FSink { FConsoleSinkHandle handle; std::shared_ptr<std::function<void()>> callback; };
+    FConsoleSinkHandle RegisterSinkInternal(std::function<void()> sink, FModuleHandle owner);
+    struct FSink { FConsoleSinkHandle handle; std::shared_ptr<std::function<void()>> callback; FModuleHandle owner; };
     std::deque<FSink> sinks_;
     FConsoleSinkHandle nextSinkHandle_ = 1;
     bool dirty_ = false;

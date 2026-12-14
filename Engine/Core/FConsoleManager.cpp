@@ -4,6 +4,7 @@
 #include <iomanip>
 #include <limits>
 #include <type_traits>
+#include <stdexcept>
 
 namespace {
 template<class T> class TConsoleVariable final : public IConsoleVariable {
@@ -57,10 +58,18 @@ IConsoleVariable* FConsoleManager::RegisterConsoleVariable(const char* name, con
 IConsoleVariable* FConsoleManager::FindConsoleVariable(const char* Name) const {
     auto it = variables_.find(Name); return it == variables_.end() ? nullptr : it->second.get();
 }
-FConsoleSinkHandle FConsoleManager::RegisterConsoleVariableSink(std::function<void()> Sink) {
+FConsoleSinkHandle FConsoleManager::RegisterConsoleVariableSink(std::function<void()> Sink, FModuleHandle owner) {
+    if (!owner) throw std::invalid_argument("module-owned console sink requires an owner");
+    return RegisterSinkInternal(std::move(Sink), owner);
+}
+FConsoleSinkHandle FConsoleManager::RegisterSinkInternal(std::function<void()> Sink, FModuleHandle owner) {
     const auto handle = nextSinkHandle_++;
-    sinks_.push_back({handle, std::make_shared<std::function<void()>>(std::move(Sink))});
+    sinks_.push_back({handle, std::make_shared<std::function<void()>>(std::move(Sink)), owner});
     return handle;
+}
+void FConsoleManager::UnregisterSinksForModule(FModuleHandle owner) {
+    if (!owner) return;
+    for (auto& sink : sinks_) if (sink.owner == owner) sink.callback.reset();
 }
 void FConsoleManager::UnregisterSink(FConsoleSinkHandle handle) {
     for (auto& sink : sinks_) if (sink.handle == handle) { sink.callback = {}; break; }
