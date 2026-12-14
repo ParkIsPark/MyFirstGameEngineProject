@@ -246,7 +246,23 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($rootVisibleLua.Count -eq 1) 'engine project exposes its root example Lua content in Solution Explorer'
 }
 finally {
-    if (Test-Path -LiteralPath $tempRoot) { Remove-Item -LiteralPath $tempRoot -Recurse -Force }
+    if (Test-Path -LiteralPath $tempRoot) {
+        $resolved = (Resolve-Path -LiteralPath $tempRoot).Path
+        $base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'
+        if (-not $resolved.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) -or
+            (Split-Path -Leaf $resolved) -notlike 'Lua packaging path with spaces *') { throw 'Unexpected packaging test directory' }
+        if ($manifestLink -and (Test-Path -LiteralPath $manifestLink)) {
+            $link = Get-Item -LiteralPath $manifestLink -Force
+            if (-not ($link.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                -not ([IO.Path]::GetFullPath($manifestLink).StartsWith($resolved + '\', [StringComparison]::OrdinalIgnoreCase))) { throw 'Unexpected manifest fixture link' }
+            [IO.Directory]::Delete($manifestLink, $false)
+        }
+        $reparse = @(Get-ChildItem -LiteralPath $resolved -Force -Recurse | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint })
+        if ($reparse.Count) { throw 'Packaging test directory contains an unexpected reparse point' }
+        $running = @(Get-Process | Where-Object { try { $_.Path -and $_.Path.StartsWith($resolved + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false } })
+        if ($running.Count) { throw 'A packaging test process is still running' }
+        Remove-Item -LiteralPath $resolved -Recurse -ErrorAction Stop
+    }
 }
 
 Write-Host '=== script packaging: all checks passed ==='

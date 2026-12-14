@@ -193,6 +193,7 @@ int main()
           assert(#World.FindAll('Actor')==2); Camera.Follow(spawned, Vec3(1,0,0)); following=true
         else
           spawned:Destroy()
+          assert(spawned:IsValid() and World.Find('spawned') ~= nil)
           Engine.Log('world services passed'); spawned = false
         end
       end }
