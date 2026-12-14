@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include "EditorEngine.h"
+#include "../Serialization/FArchive.h"
 #include "UI/FEditorPanels.h"
 #include "DeveloperSettingsPanel.h"
 #include "TickableEditorObject.h"
@@ -483,7 +484,14 @@ void EditorEngine::LoadWorld(const std::string& path)
                 (int)editorWorld_->GetScene().Actors.size());
 }
 
-AActor* EditorEngine::AddActor(const char* type, const std::string& name)
+AActor* EditorEngine::AddGameActor(const std::string& type)
+{
+    const auto entries = FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
+    for (const auto& entry : entries) if (entry.typeName == type) return AddActor(type.c_str(), entry.displayName, true);
+    return nullptr;
+}
+
+AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool gameFactory)
 {
     PushUndo();                              // capture pre-add state
     // Spawn ~8 units in front of the editor camera so it lands in view.
@@ -494,7 +502,8 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
 
     AActor* a = nullptr;
     std::string t = type;
-    if (t == "Light")
+    if (gameFactory) a = FActorFactory::Create(t);
+    else if (t == "Light")
     {
         a = new ALight(new PointLightComponent(glm::vec3(1.0f), glm::vec3(1.0f)));
     }
@@ -524,10 +533,12 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name)
         a->SetMesh(mc);
     }
     else if (t == "PostProcessVolume") a = new APostProcessVolume();
+    else if (FActorFactory::Has(t)) a = FActorFactory::Create(t);
     else  // "Empty" / "Actor"
     {
         a = new AActor();
     }
+    if (!a) return nullptr;
     a->name = name;
     a->SetActorLocation(pos);
     editorWorld_->Spawn(a);
@@ -909,6 +920,10 @@ void EditorEngine::OnStartup()
         if (arg.rfind("--auto-missing-entry=",0)==0) testMissingDll_ = arg.substr(21);
         if (arg.rfind("--auto-invalid-dll=",0)==0) testInvalidDll_ = arg.substr(19);
         if (arg.rfind("--auto-world=",0)==0) LoadWorld(arg.substr(13));
+        if (arg.rfind("--auto-add-game=",0)==0) {
+            const std::string type = arg.substr(16);
+            std::printf("[GameMenu] add %s %s\n", type.c_str(), AddGameActor(type) ? "PASS" : "FAILED");
+        }
         if (arg == "--auto-play-after-reload") autoPlay_ = true;
         if (arg == "--auto-pie-open-test") autoPieOpenTest_ = true;
         if (arg.rfind("--auto-play-frames=",0)==0) autoPlayFrames_ = (std::max)(1, std::atoi(arg.c_str()+19));

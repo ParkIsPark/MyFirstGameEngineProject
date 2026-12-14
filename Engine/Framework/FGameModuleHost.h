@@ -24,6 +24,7 @@ public:
     uint64_t LoadedStamp() const { return loadedStamp_; }
     const std::filesystem::path& BuiltDll() const { return builtDll_; }
     const std::string& LastError() const { return lastError_; }
+    FModuleHandle Owner() const { return library_; }
 private:
     friend class EditorEngine;
     bool Prepare(const std::filesystem::path& builtDll);

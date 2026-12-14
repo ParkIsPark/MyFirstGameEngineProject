@@ -10,15 +10,102 @@
 #include <cctype>
 #include <system_error>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <shellapi.h>
+#pragma comment(lib, "Shell32.lib")
 #endif
 
 namespace fs = std::filesystem;
+
+namespace {
+FEditorShellLauncher gShellLauncher;
+struct FVisualStudioDiscovery { std::mutex mutex; fs::path executable; bool complete = false; };
+FVisualStudioDiscovery& VisualStudioDiscovery() { static auto* state = new FVisualStudioDiscovery; return *state; }
+bool LaunchEditorFile(const fs::path& target, const std::wstring& args) {
+    if (gShellLauncher) return gShellLauncher(target, args);
+#ifdef _WIN32
+    SHELLEXECUTEINFOW launch{};
+    launch.cbSize = sizeof(launch); launch.fMask = SEE_MASK_FLAG_NO_UI;
+    launch.lpVerb = L"open"; launch.lpFile = target.c_str();
+    launch.lpParameters = args.empty() ? nullptr : args.c_str(); launch.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&launch) != FALSE;
+#else
+    return false;
+#endif
+}
+}
+void SetEditorShellLauncherForTest(FEditorShellLauncher launcher) { gShellLauncher = std::move(launcher); }
+bool StartVisualStudioDiscovery() {
+#ifdef _WIN32
+    static std::once_flag started;
+    std::call_once(started, [] {
+        try { std::thread([] {
+            struct FCompletion { ~FCompletion() { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); state.complete = true; } } completed;
+            try {
+            wchar_t base[32768]{};
+            const DWORD length = GetEnvironmentVariableW(L"ProgramFiles(x86)", base, 32768);
+            if (!length || length >= 32768) return;
+            const fs::path vswhere = fs::path(base) / L"Microsoft Visual Studio/Installer/vswhere.exe";
+            std::error_code ec;
+            if (!fs::is_regular_file(vswhere, ec)) return;
+            const std::wstring command = L"\"\"" + vswhere.wstring() + L"\" -latest -products * -find Common7\\IDE\\devenv.exe\"";
+            FILE* pipe = _wpopen(command.c_str(), L"rt");
+            if (!pipe) return;
+            wchar_t output[32768]{};
+            const bool found = fgetws(output, 32768, pipe) != nullptr;
+            _pclose(pipe);
+            if (!found) return;
+            std::wstring value(output); value.erase(value.find_last_not_of(L"\r\n") + 1);
+            fs::path exe(value);
+            if (!fs::is_regular_file(exe, ec)) return;
+            auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); state.executable = std::move(exe);
+            } catch (...) { }
+        }).detach(); } catch (...) { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); state.complete = true; }
+    });
+    auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); return state.complete;
+#else
+    return true;
+#endif
+}
+bool OpenWithShell(const fs::path& path, std::string& status) {
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec)) { status = "File does not exist: " + path.u8string(); return false; }
+    if (!LaunchEditorFile(path, {})) { status = "No application could open: " + path.u8string(); return false; }
+    status.clear(); return true;
+}
+bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& status) {
+    std::error_code ec;
+    if (!fs::is_regular_file(sln, ec)) { status = "File does not exist: " + sln.u8string(); return false; }
+    if (!StartVisualStudioDiscovery()) { status = "Finding Visual Studio; try again shortly."; return false; }
+    fs::path devenv;
+    { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); devenv = state.executable; }
+    if (!devenv.empty()) {
+        std::wstring args = L"/edit \"" + sln.wstring() + L"\"";
+        if (file && !file->empty()) {
+            if (!fs::is_regular_file(*file, ec)) { status = "File does not exist: " + file->u8string(); return false; }
+            args += L" \"" + file->wstring() + L"\"";
+            fs::path header = *file; header.replace_extension(".h");
+            if (fs::is_regular_file(header, ec)) args += L" \"" + header.wstring() + L"\"";
+        }
+        if (!LaunchEditorFile(devenv, args)) { status = "Could not launch Visual Studio."; return false; }
+        status.clear(); return true;
+    }
+    if (!OpenWithShell(sln, status)) return false;
+    if (file && !file->empty()) {
+        if (!OpenWithShell(*file, status)) return false;
+        fs::path header = *file; header.replace_extension(".h");
+        std::error_code ec;
+        if (fs::is_regular_file(header, ec) && !OpenWithShell(header, status)) return false;
+    }
+    return true;
+}
 
 bool EditorLegacyPathFromUtf8(const std::string& utf8Path, std::string& legacyPath)
 {

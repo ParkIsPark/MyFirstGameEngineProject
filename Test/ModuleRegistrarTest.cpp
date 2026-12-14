@@ -21,8 +21,14 @@ int main() {
     assert(rejected);
     assert(FActorFactory::Has("TestEngineType"));
     first.RegisterActor<FTestActor>("TestFoo");
+    first.RegisterActor<FTestActor>("TestAlpha");
     second.RegisterActor<FTestActor>("TestBar");
     first.RegisterComponent<FTestComponent>("TestComponent");
+    const auto firstActors = FActorFactory::EntriesOwnedBy(&a);
+    const auto firstComponents = FComponentFactory::EntriesOwnedBy(&a);
+    assert(firstActors.size() == 2 && firstActors[0].typeName == "TestAlpha" && firstActors[1].typeName == "TestFoo");
+    assert(firstComponents.size() == 1 && firstComponents[0].typeName == "TestComponent");
+    assert(FActorFactory::EntriesOwnedBy(nullptr).empty());
     int calls = 0;
     first.AddConsoleSink([&](const std::string&) { ++calls; });
     FConsoleManager::Get().RegisterConsoleVariableSink([&] { calls += 10; }, &a);
@@ -37,6 +43,8 @@ int main() {
     variable->Set("1"); FConsoleManager::Get().CallAllConsoleVariableSinks();
     assert(calls == 11 && FActorFactory::Has("TestFoo") && FActorFactory::Has("TestBar"));
     first.UnregisterAll();
+    assert(FActorFactory::EntriesOwnedBy(&a).empty() && FComponentFactory::EntriesOwnedBy(&a).empty());
+    assert(FActorFactory::EntriesOwnedBy(&b).size() == 1);
     assert(!FActorFactory::Has("TestFoo") && FActorFactory::Has("TestBar") && FActorFactory::Has("TestEngineType"));
     assert(!FComponentFactory::Has("TestComponent"));
     variable->Set("2"); FConsoleManager::Get().CallAllConsoleVariableSinks();

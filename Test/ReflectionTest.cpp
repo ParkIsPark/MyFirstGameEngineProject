@@ -42,6 +42,7 @@ REFLECT_BEGIN(BadNameActor, AActor, "BadName") PROP(Type, PF_Saved) REFLECT_END(
 struct BadIdentityActor : AActor { int Subobject=0; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(BadIdentityActor, AActor, "BadIdentity") PROP(Subobject, PF_Saved) REFLECT_END()
 int main() {
+ assert(Base::StaticClassInfo()->sourceFile && std::string(Base::StaticClassInfo()->sourceFile).find("ReflectionTest.cpp") != std::string::npos);
  int owner;
  FModuleRegistrar reg(&owner);
  bool actorMismatch=false, componentMismatch=false;

@@ -18,6 +18,7 @@ struct FClassInfo {
     const char* name; const char* parent; std::vector<FPropInfo> props; EClassKind kind;
     void* (*fromActor)(AActor*); void* (*fromComponent)(UActorComponent*);
     const std::type_info* cppType;
+    const char* sourceFile = nullptr;
 };
 struct FResolvedProp { const FClassInfo* declaring; const FPropInfo* prop; };
 template<class T> constexpr EPropType TypeOf() {

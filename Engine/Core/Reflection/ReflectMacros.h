@@ -10,12 +10,12 @@ template<class T> const char* ReflectedParentName() {
     if constexpr (THasStaticClassInfo<T>::value) return T::StaticClassInfo()->name;
     else return "";
 }
-template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent, std::vector<FPropInfo> props) {
-    if constexpr (std::is_base_of_v<AActor,T>) return {name,parent,std::move(props),EClassKind::Actor, [](AActor* p)->void* { return dynamic_cast<T*>(p); },nullptr,&typeid(T)};
-    else { static_assert(std::is_base_of_v<UActorComponent,T>); return {name,parent,std::move(props),EClassKind::Component,nullptr,[](UActorComponent* p)->void* { return dynamic_cast<T*>(p); },&typeid(T)}; }
+template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent, const char* sourceFile, std::vector<FPropInfo> props) {
+    if constexpr (std::is_base_of_v<AActor,T>) return {name,parent,std::move(props),EClassKind::Actor, [](AActor* p)->void* { return dynamic_cast<T*>(p); },nullptr,&typeid(T),sourceFile};
+    else { static_assert(std::is_base_of_v<UActorComponent,T>); return {name,parent,std::move(props),EClassKind::Component,nullptr,[](UActorComponent* p)->void* { return dynamic_cast<T*>(p); },&typeid(T),sourceFile}; }
 }
 // TypeName is the serialized factory name. Game modules register in Startup.
-#define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), {
+#define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), __FILE__, {
 #define PROP(member, flags) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, nullptr},
 #define PROP_CB(member, flags, callback) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, callback},
 #define REFLECT_END() }); return &info; }

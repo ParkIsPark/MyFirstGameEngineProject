@@ -83,7 +83,8 @@ private:
     void Undo();
     void Redo();
     void ClearHistory();
-    AActor* AddActor(const char* type, const std::string& name);  // factory spawn
+    AActor* AddActor(const char* type, const std::string& name, bool gameFactory = false);
+    AActor* AddGameActor(const std::string& type);
     void CopySelected();                  // Ctrl+C -> clone selected into clipboard
     void PasteClipboard();                // Ctrl+V -> spawn a clone of the clipboard
     void DeleteSelected();                // Delete -> remove the selected actor

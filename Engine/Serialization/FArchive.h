@@ -91,6 +91,7 @@ private:
 // Each type self-registers via REGISTER_*; Create returns nullptr on unknown
 // name (robust). Meyers-singleton table avoids static-init-order issues.
 // ---------------------------------------------------------------------------
+struct FFactoryEntryView { std::string typeName; std::string displayName; };
 template <class Base>
 class TFactory
 {
@@ -100,6 +101,7 @@ public:
     static ENGINE_API void UnregisterModule(FModuleHandle owner);
     static ENGINE_API Base* Create(const std::string& name);
     static ENGINE_API bool Has(const std::string& name);
+    static ENGINE_API std::vector<FFactoryEntryView> EntriesOwnedBy(FModuleHandle owner);
 };
 
 class UActorComponent;

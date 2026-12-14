@@ -2,6 +2,8 @@
 
 
 #include "../EditorEngine.h"
+#include "../../Serialization/FArchive.h"
+#include "../../Core/Reflection/FClassInfo.h"
 #include "FEditorPanels.h"
 #include "FReflectedDetails.h"
 #include "FEditorWidgets.h"
@@ -158,6 +160,7 @@ const char* AssetGlyph(const std::string& type) {
 }
 void EditorEngine::DrawMenuBar()
 {
+    const bool visualStudioDiscoveryComplete = StartVisualStudioDiscovery();
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8, 7));
     if (!ImGui::BeginMainMenuBar()) { ImGui::PopStyleVar(); return; }
     if (ImGui::BeginMenu("File"))
@@ -176,6 +179,18 @@ void EditorEngine::DrawMenuBar()
             ImGui::EndMenu();
         }
         ImGui::Separator();
+        const auto codeTarget = ResolvePlayTarget(FProcess::ExecutablePath());
+        if (ImGui::MenuItem("Open in Visual Studio", nullptr, false, codeTarget.buildFirst && visualStudioDiscoveryComplete)) {
+            const FClassInfo* info = nullptr;
+            if (editorWorld_ && selected_ >= 0 && selected_ < static_cast<int>(editorWorld_->GetScene().Actors.size())) {
+                const auto* actor = editorWorld_->GetScene().Actors[selected_];
+                if (actor) for (const auto& entry : FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr))
+                    if (entry.typeName == actor->TypeName()) { info = FindClassInfo(entry.typeName, EClassKind::Actor); break; }
+            }
+            std::filesystem::path source;
+            if (info && info->sourceFile) source = std::filesystem::u8path(info->sourceFile);
+            OpenInVisualStudio(std::filesystem::u8path(codeTarget.sln), source.empty() ? nullptr : &source, cbStatus_);
+        }
         if (ImGui::MenuItem("Project Settings...")) showProjectSettings_ = true;
         if (ImGui::MenuItem("Developer Settings...")) showDeveloperSettings_ = true;
         ImGui::Separator();
@@ -253,6 +268,11 @@ void EditorEngine::DrawToolbar()
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
         if (ImGui::MenuItem("Post Process Volume")) AddActor("PostProcessVolume", "PostProcessVolume");
+        ImGui::Separator(); ImGui::TextDisabled("Game");
+        const auto gameActors = FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
+        if (gameActors.empty()) ImGui::TextDisabled("(no game classes)");
+        for (const auto& entry : gameActors)
+            if (ImGui::MenuItem(entry.displayName.c_str())) AddGameActor(entry.typeName);
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -383,6 +403,11 @@ void EditorEngine::DrawOutliner()
         if (ImGui::MenuItem("Point Light")) AddActor("Light", "PointLight");
         if (ImGui::MenuItem("Env Light")) AddActor("EnvLight", "EnvLight");
         if (ImGui::MenuItem("Post Process Volume")) AddActor("PostProcessVolume", "PostProcessVolume");
+        ImGui::Separator(); ImGui::TextDisabled("Game");
+        const auto gameActors = FActorFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
+        if (gameActors.empty()) ImGui::TextDisabled("(no game classes)");
+        for (const auto& entry : gameActors)
+            if (ImGui::MenuItem(entry.displayName.c_str())) AddGameActor(entry.typeName);
         ImGui::EndPopup();
     }
     ImGui::EndDisabled();
@@ -1255,6 +1280,19 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
             actor.AddComponent<UScriptComponent>();
             detailComp_ = static_cast<int>(DetailScriptBase + actor.Components().size() - 1);
             scriptValidation_.clear();
+        }
+        ImGui::Separator(); ImGui::TextDisabled("Game");
+        const auto gameComponents = FComponentFactory::EntriesOwnedBy(gameModule_ ? gameModule_->Owner() : nullptr);
+        if (gameComponents.empty()) ImGui::TextDisabled("(no game classes)");
+        for (const auto& entry : gameComponents) if (ImGui::MenuItem(entry.displayName.c_str())) {
+            std::unique_ptr<UActorComponent> component(FComponentFactory::Create(entry.typeName));
+            if (component) {
+                PushUndo();
+                auto* scene = dynamic_cast<USceneComponent*>(component.get());
+                actor.AdoptComponent(component.get());
+                component.release();
+                if (scene) scene->AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent);
+            }
         }
         ImGui::EndPopup();
     }

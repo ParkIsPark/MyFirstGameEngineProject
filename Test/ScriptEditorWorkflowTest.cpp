@@ -131,6 +131,17 @@ int main()
 
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        int launches = 0; std::string status;
+        SetEditorShellLauncherForTest([&](const fs::path&, const std::wstring&) { ++launches; return true; });
+        Check(!OpenWithShell(root / "missing.lua", status) && !status.empty() && launches == 0, "missing script does not launch shell");
+        Check(!OpenInVisualStudio(root / "missing.sln", nullptr, status) && !status.empty() && launches == 0, "missing solution does not launch shell");
+        Write(root / "open.lua", "-- test");
+        Check(OpenWithShell(root / "open.lua", status) && launches == 1 && status.empty(), "script uses injected shell launcher");
+        SetEditorShellLauncherForTest([](const fs::path&, const std::wstring&) { return false; });
+        Check(!OpenWithShell(root / "open.lua", status) && !status.empty(), "shell failure returns a status");
+        SetEditorShellLauncherForTest({});
+    }
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {
         const auto previous=fs::current_path(); const auto settingsRoot=root/"viewport-settings";

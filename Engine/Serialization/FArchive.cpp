@@ -5,6 +5,7 @@
 #include <sstream>
 #include <iomanip>
 #include <cstdio>
+#include <algorithm>
 #ifdef ENGINE_DLL_EXPORT
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -48,6 +49,14 @@ template<class Base> Base* TFactory<Base>::Create(const std::string& name) {
 }
 template<class Base> bool TFactory<Base>::Has(const std::string& name) {
     return FactoryTable<Base>().find(name) != FactoryTable<Base>().end();
+}
+template<class Base> std::vector<FFactoryEntryView> TFactory<Base>::EntriesOwnedBy(FModuleHandle owner) {
+    std::vector<FFactoryEntryView> result;
+    if (!owner) return result;
+    for (const auto& entry : FactoryTable<Base>())
+        if (entry.second.owner == owner) result.push_back({entry.first, entry.first});
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.displayName < b.displayName; });
+    return result;
 }
 template class TFactory<AActor>;
 template class TFactory<UActorComponent>;
