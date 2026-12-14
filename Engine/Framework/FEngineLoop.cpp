@@ -27,6 +27,11 @@ public:
 };
 }
 
+bool ShouldQuitGame(const FInputState& input)
+{
+    return input.Key(GLFW_KEY_ESCAPE) || input.Key(GLFW_KEY_Q);
+}
+
 int FEngineLoop::Init(Engine& engine)
 {
     engine_ = &engine;
@@ -47,11 +52,11 @@ void FEngineLoop::Tick()
     if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
 
     FInputState worldInput = input_;
-    if (engine_->role_ == Engine::Role::Game || engine_->TickWorld()) {
-        if (engine_->role_ == Engine::Role::Game) {
-            int width=0,height=0; glfwGetWindowSize(engine_->window_,&width,&height);
-            engine_->WidgetApp().SetViewportRect({0,0},{(float)width,(float)height});
-        }
+    if (engine_->role_ == Engine::Role::Game) {
+        int width=0,height=0; glfwGetWindowSize(engine_->window_,&width,&height);
+        engine_->WidgetApp().SetViewportRect({0,0},{(float)width,(float)height});
+    }
+    if ((engine_->role_ == Engine::Role::Game || engine_->TickWorld()) && engine_->WidgetApp().NeedsInputRouting()) {
         FInputSnapshot snapshot; snapshot.world=input_; snapshot.cursor=input_.Cursor();
         snapshot.scroll=input_.Scroll(); snapshot.chars=input_.Characters();
         for(int i=0;i<3;++i) { snapshot.down[i]=input_.MouseButton(i); snapshot.pressed[i]=input_.MousePressed(i); snapshot.released[i]=input_.MouseReleased(i); }
@@ -64,10 +69,11 @@ void FEngineLoop::Tick()
             if(input_.KeyPressed(key)) snapshot.keyDowns.push_back({key,mods});
             if(input_.KeyReleased(key)) snapshot.keyUps.push_back({key,mods});
         }
+        engine_->FilterWidgetInput(snapshot);
         worldInput=engine_->WidgetApp().RouteInput(snapshot).world;
     }
     if (!finalCapture_ && engine_->role_ == Engine::Role::Game &&
-        (worldInput.Key(GLFW_KEY_ESCAPE) || worldInput.Key(GLFW_KEY_Q))) {
+        ShouldQuitGame(worldInput)) {
         glfwSetWindowShouldClose(engine_->window_, GLFW_TRUE); return;
     }
 

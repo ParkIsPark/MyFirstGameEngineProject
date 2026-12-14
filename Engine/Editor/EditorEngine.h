@@ -22,6 +22,7 @@ class UMesh;
 class AActor;
 class ALight;
 struct FPostProcessVolumeProperties;
+struct ImGuiWindow;
 
 // ---------------------------------------------------------------------------
 // EditorEngine (page 7) — an Engine variant that overlays a Dear ImGui editor
@@ -52,6 +53,7 @@ protected:
     UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
     IUIFrame* UIFrame() override { return nullptr; }
     void FilterWorldInput(FInputState& input) override;
+    void FilterWidgetInput(FInputSnapshot& input) override;
 
 private:
     friend class FEditorViewportClient;
@@ -257,4 +259,8 @@ private:
     float     camPitch_ = 0.0f;
     bool      flying_   = false;  // RMB held since pressed over the viewport
     bool      viewportFocused_ = false;
+    bool      viewportAcceptsPointer_ = false;
+    bool      viewportImageValid_ = false;
+    ImGuiWindow* viewportImageWindow_ = nullptr;
+    glm::vec2 viewportStatsMin_{}, viewportStatsMax_{};
 };

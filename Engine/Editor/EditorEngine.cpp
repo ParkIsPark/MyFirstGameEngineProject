@@ -83,7 +83,7 @@ void EditorEngine::TickEditorObjects(float dt) {
         if (buildMgr_.Succeeded()) {
             const bool ok = FProcess::LaunchDetached(pendingPlayExe_, pendingPlayArgs_);
             std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
-        }
+        } else { showBuildLog_ = true; std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
     }
 #else
     (void)dt;
@@ -638,7 +638,9 @@ void EditorEngine::LaunchGameProcess()
     std::error_code ec;
     fs::create_directories(contentDir_, ec);
     const std::string tmp = contentDir_ + "/__pie.world";
-    FWorldSerializer::SaveToFile(*editorWorld_, tmp.c_str());
+    if (!FWorldSerializer::SaveToFile(*editorWorld_, tmp.c_str())) {
+        std::printf("[Editor] Play (Window) cancelled: failed to save world snapshot\n"); return;
+    }
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
     const std::string args = "--game \"" + tmp + "\" --rhi=" +
@@ -849,6 +851,25 @@ void EditorEngine::Render()
     uiFrame_.EndFrame();
 }
 
+void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGuiWindow* hovered = nullptr;
+    ImGuiWindow* hoveredUnderMoving = nullptr;
+    ImGui::FindHoveredWindowEx(ImVec2(input.cursor.x, input.cursor.y), false, &hovered, &hoveredUnderMoving);
+    const bool inImage = viewportImageValid_ && input.cursor.x >= viewportImageX_ && input.cursor.y >= viewportImageY_ &&
+        input.cursor.x < viewportImageX_ + viewportWidth_ && input.cursor.y < viewportImageY_ + viewportHeight_;
+    const bool inBar = input.cursor.x >= viewportImageX_ + 6.f && input.cursor.x < viewportImageX_ + viewportWidth_ - 6.f &&
+        input.cursor.y >= viewportImageY_ + 6.f && input.cursor.y < viewportImageY_ + 32.f;
+    const bool inStats = input.cursor.x >= viewportStatsMin_.x && input.cursor.x < viewportStatsMax_.x &&
+        input.cursor.y >= viewportStatsMin_.y && input.cursor.y < viewportStatsMax_.y;
+    const bool sameMouse = input.cursor.x == io.MousePos.x && input.cursor.y == io.MousePos.y;
+    const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+    const bool pointerAllowed = inImage && !inBar && !inStats && !popup && hovered == viewportImageWindow_ &&
+        (!sameMouse || viewportAcceptsPointer_);
+    FilterWidgetInputSnapshot(input, !(io.WantTextInput || (!viewportFocused_ && io.WantCaptureKeyboard)), pointerAllowed);
+}
+
 void EditorEngine::FilterWorldInput(FInputState& input)
 {
     const ImGuiIO& io = ImGui::GetIO();
@@ -861,6 +882,7 @@ void EditorEngine::FilterWorldInput(FInputState& input)
 // ---------------------------------------------------------------------------
 void EditorEngine::DrawUI()
 {
+    viewportImageValid_ = false;
     uiStats_ = worldRenderer_.Stats();
     FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
 
@@ -1677,6 +1699,8 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 void EditorEngine::DrawViewport()
 {
     viewportFocused_ = ImGui::IsWindowFocused();
+    viewportAcceptsPointer_ = false;
+    viewportImageValid_ = false;
     const auto resolvedViewport = ResolveRenderFeatures(activeRS().features, activeRS().shadingModel,
         playing_ ? std::optional<int>{} : std::optional<int>{EditorViewportShading()}, ActiveWorld().GetScene().renderOverrides);
     const FRenderFeatures viewportFeatures = resolvedViewport.features;
@@ -1701,6 +1725,8 @@ void EditorEngine::DrawViewport()
     viewportImageX_ = imageMin.x; viewportImageY_ = imageMin.y;
     if (playing_) WidgetApp().SetViewportRect({imageMin.x, imageMin.y}, {(float)w, (float)h});
     const bool imageHovered = ImGui::IsItemHovered();
+    viewportImageWindow_ = ImGui::GetCurrentWindow();
+    viewportImageValid_ = true;
 
     // Content Browser -> viewport drops: a mesh spawns a new actor; a material is
     // applied to the actor under the cursor (ray-picked at the drop point).
@@ -1721,6 +1747,7 @@ void EditorEngine::DrawViewport()
     const std::string rtText = DescribeRayTracingStatus(viewportFeatures, uiStats_);
     const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
     const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
+    viewportStatsMin_ = {statsMin.x, statsMin.y}; viewportStatsMax_ = {statsMax.x, statsMax.y};
     draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
     draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
     draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
@@ -1780,6 +1807,7 @@ void EditorEngine::DrawViewport()
     const bool popupOpen = popupWasOpen || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const bool overlayBlocked = barHovered || inside(statsMin, statsMax) ||
         (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
+    viewportAcceptsPointer_ = imageHovered && !overlayBlocked;
     if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }
 
     if (shown)

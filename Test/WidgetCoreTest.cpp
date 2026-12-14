@@ -1,19 +1,35 @@
 #include "FWidgetApplication.h"
 #include "UCanvasPanel.h"
+#include "FEngineLoop.h"
+#define GLFW_INCLUDE_NONE
+#define GLFW_DLL
+#include <GLFW/glfw3.h>
+#include <functional>
 #include <cassert>
 #include <cmath>
 #include <iostream>
+struct FInputStateTestAccess {
+    static void SetKey(FInputState& state, int key, bool held) { state.keys_[key]=held; }
+};
 struct Probe : UCanvasPanel {
+    std::function<void()> onTick, onDown, onEnter; std::vector<int>* order=nullptr; int id=0;
     int downs=0, ups=0, keys=0, paints=0, clicks=0; bool handle=false, focusable=false, armed=false; float dt=0;
-    bool OnMouseDown(const FPointerEvent&) override { ++downs; armed=true; return handle; }
+    bool OnMouseDown(const FPointerEvent&) override { ++downs; armed=true; if(order) order->push_back(id); if(onDown) onDown(); return handle; }
+    void OnMouseEnter() override { if(onEnter) onEnter(); }
+    bool IsHitTestable() const override { return true; }
     bool OnMouseUp(const FPointerEvent& e) override { ++ups; const auto g=Geometry(); if(armed && e.pos.x>=g.pos.x && e.pos.y>=g.pos.y && e.pos.x<g.pos.x+g.size.x && e.pos.y<g.pos.y+g.size.y) ++clicks; armed=false; return handle; }
     bool OnKeyDown(const FKeyEvent&) override { ++keys; return handle; }
     bool IsFocusable() const override { return focusable; }
     bool OnChar(unsigned) override { return handle; }
-    void Tick(float v) override { dt=v; }
+    void Tick(float v) override { dt=v; if(onTick) onTick(); }
     void Paint(FWidgetDrawList&) const override { ++const_cast<Probe*>(this)->paints; }
 };
+struct ReleaseOnly : Probe {
+    bool OnMouseDown(const FPointerEvent&) override { ++downs; return false; }
+    bool OnMouseUp(const FPointerEvent&) override { ++ups; return true; }
+};
 int main() {
+    FWidgetApplication emptyApp; emptyApp.Tick(); assert(!emptyApp.NeedsInputRouting() && !emptyApp.TakeDrawList());
     FWidgetApplication app; app.SetViewportRect({100,50},{1280,720});
     auto root=std::make_shared<Probe>(); auto a=std::make_shared<Probe>(); auto b=std::make_shared<Probe>();
     FCanvasSlot corner; corner.anchors.min=corner.anchors.max={1,0}; corner.offsets={-210,10,200,40};
@@ -51,5 +67,83 @@ int main() {
     in={}; in.cursor={140,20}; in.released[0]=true; clicks.RouteInput(in); assert(left->clicks==0 && right->clicks==0);
     in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; clicks.RouteInput(in);
     in={}; in.cursor={20,20}; in.released[0]=true; clicks.RouteInput(in); assert(left->clicks==1);
+
+    // Three-level bubble order: leaf, parent handler, no root callback.
+    FWidgetApplication bubbleApp; bubbleApp.SetViewportRect({0,0},{200,200});
+    auto top=std::make_shared<Probe>(); auto middle=std::make_shared<Probe>(); auto leaf=std::make_shared<Probe>();
+    FCanvasSlot full; full.offsets={0,0,200,200}; std::vector<int> order;
+    top->id=1; middle->id=2; leaf->id=3; top->order=middle->order=leaf->order=&order; middle->handle=true;
+    top->AddChild(middle,full); middle->AddChild(leaf,full); bubbleApp.AddToViewport(top);
+    in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; bubbleApp.RouteInput(in);
+    assert((order==std::vector<int>{3,2}));
+    leaf->visibility=EVisibility::Collapsed; middle->handle=false; order.clear(); bubbleApp.Tick(); int oldPaint=leaf->paints;
+    bubbleApp.RouteInput(in); bubbleApp.Tick(); assert(leaf->paints==oldPaint && leaf->downs==1);
+
+    // Both quit keys remain suppressed for held frames after the handling edge.
+    FWidgetApplication keys; keys.SetViewportRect({0,0},{100,100}); auto keyWidget=std::make_shared<Probe>();
+    keyWidget->handle=true; keyWidget->focusable=true; keys.AddToViewport(keyWidget); keys.SetFocus(keyWidget.get());
+    for (int key : {GLFW_KEY_Q, GLFW_KEY_ESCAPE}) {
+        in={}; in.keyDowns={{key,0}}; FInputStateTestAccess::SetKey(in.world,key,true); out=keys.RouteInput(in);
+        assert(!out.world.Key(key) && !ShouldQuitGame(out.world));
+        in.keyDowns.clear(); out=keys.RouteInput(in); assert(!out.world.Key(key) && !ShouldQuitGame(out.world));
+        in={}; in.keyUps={{key,0}}; keys.RouteInput(in);
+        keys.SetFocus(nullptr); in={}; in.keyDowns={{key,0}}; FInputStateTestAccess::SetKey(in.world,key,true);
+        out=keys.RouteInput(in); assert(out.world.Key(key) && ShouldQuitGame(out.world)); keys.SetFocus(keyWidget.get());
+    }
+    in={}; in.chars={233}; in.keyDowns={{GLFW_KEY_Q,0}}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true;
+    FilterWidgetInputSnapshot(in,false,false); int before=keyWidget->downs, beforeKeys=keyWidget->keys;
+    out=keys.RouteInput(in); assert(keyWidget->downs==before && keyWidget->keys==beforeKeys && out.chars.empty());
+
+    // A release intercepted by an ImGui overlay still cancels the UI capture.
+    FWidgetApplication blockedPointer; blockedPointer.SetViewportRect({0,0},{100,100});
+    auto pressedWidget=std::make_shared<Probe>(); pressedWidget->handle=true; blockedPointer.AddToViewport(pressedWidget);
+    in={}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true; blockedPointer.RouteInput(in);
+    in={}; in.cursor={10,10}; in.released[0]=true; FilterWidgetInputSnapshot(in,true,false); out=blockedPointer.RouteInput(in);
+    assert(pressedWidget->ups==1 && pressedWidget->clicks==0 && !out.released[0]);
+
+    // Full-screen panel layers do not hide lower roots or siblings.
+    FWidgetApplication layers; layers.SetViewportRect({0,0},{200,200});
+    auto hud=std::make_shared<UCanvasPanel>(); auto hudButton=std::make_shared<Probe>(); hudButton->handle=true;
+    hud->AddChild(hudButton,full); layers.AddToViewport(hud,0);
+    auto menu=std::make_shared<UCanvasPanel>(); auto empty=std::make_shared<UCanvasPanel>();
+    menu->AddChild(empty,full); layers.AddToViewport(menu,1);
+    in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; layers.RouteInput(in); assert(hudButton->downs==1);
+    auto overlayPanel=std::make_shared<UCanvasPanel>(); FCanvasSlot high=full; high.zOrder=10; hud->AddChild(overlayPanel,high);
+    layers.RouteInput(in); assert(hudButton->downs==2);
+    auto unhandled=std::make_shared<Probe>(); unhandled->handle=false; menu->AddChild(unhandled,full);
+    layers.RouteInput(in); assert(unhandled->downs==1 && hudButton->downs==3);
+
+    FWidgetApplication siblings; siblings.SetViewportRect({0,0},{200,200});
+    auto common=std::make_shared<Probe>(); auto lowerSibling=std::make_shared<Probe>(); auto upperSibling=std::make_shared<Probe>();
+    lowerSibling->handle=true; FCanvasSlot upperSlot=full; upperSlot.zOrder=1;
+    common->AddChild(lowerSibling,full); common->AddChild(upperSibling,upperSlot); siblings.AddToViewport(common);
+    in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; siblings.RouteInput(in);
+    assert(upperSibling->downs==1 && lowerSibling->downs==1 && common->downs==1);
+
+    FWidgetApplication releaseLayers; releaseLayers.SetViewportRect({0,0},{200,200});
+    auto lowerRelease=std::make_shared<ReleaseOnly>(); auto upperRelease=std::make_shared<Probe>();
+    releaseLayers.AddToViewport(lowerRelease,0); releaseLayers.AddToViewport(upperRelease,1);
+    in={}; in.cursor={30,30}; in.down[0]=in.pressed[0]=true; out=releaseLayers.RouteInput(in); assert(out.pressed[0]);
+    in={}; in.cursor={30,30}; in.released[0]=true; out=releaseLayers.RouteInput(in);
+    assert(upperRelease->ups==1 && lowerRelease->ups==1 && !out.released[0]);
+
+    // Traversals retain shared ownership and skip detached nodes.
+    FWidgetApplication mutations; mutations.SetViewportRect({0,0},{200,200});
+    auto parent=std::make_shared<UCanvasPanel>(); auto first=std::make_shared<Probe>(); auto sibling=std::make_shared<Probe>();
+    auto added=std::make_shared<Probe>(); parent->AddChild(first,full); parent->AddChild(sibling,full); mutations.AddToViewport(parent);
+    int siblingTicks=0, addedTicks=0; sibling->onTick=[&]{++siblingTicks;}; added->onTick=[&]{++addedTicks;};
+    auto* siblingRaw=sibling.get(); bool didMutate=false;
+    first->onTick=[&]{ if (!didMutate) { didMutate=true; parent->RemoveChild(siblingRaw); sibling.reset(); mutations.AddToViewport(added,1); } };
+    mutations.Tick(); assert(siblingTicks==0 && addedTicks==0); mutations.Tick(); assert(addedTicks==1);
+    FWidgetApplication removeOnRoute; removeOnRoute.SetViewportRect({0,0},{200,200});
+    auto disappearingRoot=std::make_shared<UCanvasPanel>(); auto disappearingChild=std::make_shared<Probe>();
+    disappearingRoot->AddChild(disappearingChild,full); removeOnRoute.AddToViewport(disappearingRoot);
+    auto* rootRaw=disappearingRoot.get();
+    disappearingChild->onDown=[&]{removeOnRoute.RemoveFromViewport(rootRaw); disappearingRoot.reset(); disappearingChild.reset();};
+    in={}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true; out=removeOnRoute.RouteInput(in); assert(out.pressed[0]);
+    FWidgetApplication removeOnEnter; removeOnEnter.SetViewportRect({0,0},{200,200});
+    auto enterRoot=std::make_shared<UCanvasPanel>(); auto enterChild=std::make_shared<Probe>(); enterRoot->AddChild(enterChild,full);
+    removeOnEnter.AddToViewport(enterRoot); enterChild->onEnter=[&]{removeOnEnter.RemoveFromViewport(enterRoot.get());};
+    removeOnEnter.RouteInput(in);
     std::cout << "WidgetCoreTest passed\n";
 }

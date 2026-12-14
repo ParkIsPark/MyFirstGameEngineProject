@@ -28,6 +28,7 @@ struct FInputState
     void ClearMouse() { buttons_.fill(false); mousePressed_.fill(false); mouseReleased_.fill(false); scroll_ = glm::vec2(0.0f); mouseDelta_ = glm::vec2(0.0f); }
 
 private:
+    friend struct FInputStateTestAccess;
     std::array<bool, 349> keys_{};
     std::array<bool, 349> pressed_{};
     std::array<bool, 8> buttons_{}, mousePressed_{}, mouseReleased_{};

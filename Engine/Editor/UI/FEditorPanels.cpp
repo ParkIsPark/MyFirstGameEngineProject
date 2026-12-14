@@ -197,7 +197,7 @@ void EditorEngine::DrawMenuBar()
     }
     if (ImGui::BeginMenu("Build"))
     {
-        if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning()))
+        if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning() && !pendingPlayLaunch_))
         { buildMgr_.Start("Engine.sln", "Debug", "Engine"); showBuildLog_ = true; }
         if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
         ImGui::EndMenu();
@@ -1227,7 +1227,7 @@ void EditorEngine::DrawBuildLog()
                                               : ImVec4(0.6f, 0.6f, 0.6f, 1);
         ImGui::TextColored(col, "Status: %s", status);
         ImGui::SameLine();
-        ImGui::BeginDisabled(buildMgr_.IsRunning());
+        ImGui::BeginDisabled(buildMgr_.IsRunning() || pendingPlayLaunch_);
         if (ImGui::SmallButton("Rebuild Engine")) buildMgr_.Start("Engine.sln", "Debug", "Engine");
         ImGui::EndDisabled();
         ImGui::Separator();

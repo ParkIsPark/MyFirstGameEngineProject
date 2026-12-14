@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "FWidgetInput.h"
 #include "FWidgetDrawList.h"
 #include <memory>
@@ -21,6 +21,7 @@ public:
     virtual bool OnKeyUp(const FKeyEvent&) { return false; }
     virtual bool OnChar(unsigned) { return false; }
     virtual bool IsFocusable() const { return false; }
+    virtual bool IsHitTestable() const { return true; }
     const FWidgetGeometry& Geometry() const { return geometry_; }
     EVisibility visibility = EVisibility::Visible;
     UWidget* Parent() const { return parent_; }

@@ -75,6 +75,7 @@ protected:
     virtual UWorld* EndOfFrameUpdateWorld() { return world_; }
     virtual IUIFrame* UIFrame() { return nullptr; }
     virtual void FilterWorldInput(FInputState&) {}
+    virtual void FilterWidgetInput(FInputSnapshot&) {}
     virtual void    Render() {}                 // draw the frame (every frame)
     virtual bool    DrawsVulkanScene() const { return false; }
     virtual void    OnResize(int /*w*/, int /*h*/) {}

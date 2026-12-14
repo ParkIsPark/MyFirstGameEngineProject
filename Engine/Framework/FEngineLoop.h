@@ -4,6 +4,7 @@
 #include <string>
 
 class Engine;
+bool ShouldQuitGame(const FInputState& input);
 
 class IUIFrame
 {
