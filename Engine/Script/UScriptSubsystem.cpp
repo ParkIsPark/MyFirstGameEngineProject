@@ -128,6 +128,7 @@ void UScriptSubsystem::Init()
         registryThread_ = static_cast<int>(lua_tointeger(state_, -2));
         registryState_ = static_cast<lua_State*>(lua_touserdata(state_, -1));
         lua_pop(state_, 2);
+        events_.Bind(state_, registryState_);
         lua_pushcfunction(state_, BuildSafeGlobals);
         if (lua_pcall(state_, 0, 1, 0) != LUA_OK)
         {
@@ -156,6 +157,7 @@ void UScriptSubsystem::Shutdown()
     // Instances may be held by components through unique_ptr. Invalidate those
     // handles and release their references before closing the borrowed VM.
     while (!instances_.empty()) (*instances_.begin())->Release();
+    events_.Reset();
     cache_.reset();
     // Only an early Init failure can lack this private stack; in that case no
     // subsystem registry references have been created yet.
@@ -203,18 +205,18 @@ std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::LoadScriptAsset(const s
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateScriptInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, std::function<void(lua_State*)> actorPusher)
+    const std::filesystem::path& path, std::string diagnosticOwner, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId)
 {
-    return CreateInstance(path, std::move(diagnosticOwner), false, std::move(actorPusher));
+    return CreateInstance(path, std::move(diagnosticOwner), false, std::move(actorPusher), worldId);
 }
 
-std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(const std::filesystem::path& path)
+std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId)
 {
-    return CreateInstance(path, "ScriptSubsystem", true);
+    return CreateInstance(path, "ScriptSubsystem", true, {}, worldId);
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher)
+    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId)
 {
     try
     {
@@ -222,6 +224,8 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
         auto instance = std::unique_ptr<FLuaScriptInstance>(new FLuaScriptInstance(
             this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem, std::move(actorPusher)));
         instances_.insert(instance.get());
+        instance->eventOwner_ = events_.AddOwner(worldId, "Lua " + diagnosticOwner + " Path=\"" +
+            instance->asset_->projectRelativePath.generic_string() + "\"", logSink_);
         if (!instance->Initialize(safeGlobals_)) return {};
         return instance;
     }

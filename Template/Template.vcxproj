@@ -198,6 +198,7 @@
     <ClCompile Include="$(EngineRootDir)Engine\Player\ASpectatorCamera.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Input\FInputState.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaEventBus.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClCompile Include="$(EngineRootDir)Engine\Script\UScriptSubsystem.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
@@ -469,6 +470,7 @@
     <ClInclude Include="$(EngineRootDir)Engine\RayTracing\URay.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\LuaInclude.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaBindingRegistry.h" />
+    <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaEventBus.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaActorHandle.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\FLuaSol.h" />
     <ClInclude Include="$(EngineRootDir)Engine\Script\Bindings\LuaCoreBindings.h" />

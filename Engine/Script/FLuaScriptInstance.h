@@ -2,6 +2,7 @@
 
 #include "FLuaScriptAsset.h"
 #include <functional>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -20,6 +21,10 @@ public:
     bool BeginPlay() noexcept;
     bool Tick(float deltaSeconds) noexcept;
     void EndPlay() noexcept;
+    bool OnStart() noexcept;
+    bool OnLevelLoaded() noexcept;
+    bool OnActorSpawned(const std::function<void(lua_State*)>& pushActor) noexcept;
+    bool OnActorDestroyed(const std::function<void(lua_State*)>& pushActor) noexcept;
     bool HasFunction(std::string_view name) const;
     const std::shared_ptr<const FLuaScriptAsset>& Asset() const noexcept { return asset_; }
 
@@ -32,8 +37,10 @@ private:
     bool Initialize(int safeGlobals);
     void Release() noexcept;
     bool Call(int callback, const char* phase, bool hasDelta, float delta) noexcept;
+    bool CallActor(int callback, const char* phase, const std::function<void(lua_State*)>& pushActor) noexcept;
     void Report(const char* phase, const char* detail) noexcept;
     static int InitializeProtected(lua_State* state);
+    static int CallActorProtected(lua_State* state);
 
     UScriptSubsystem* owner_;
     lua_State* state_;
@@ -42,8 +49,9 @@ private:
     std::function<void(std::string_view)> errorSink_;
     int environment_ = -2; // LUA_NOREF, kept private to preserve ownership.
     int self_ = -2;
+    std::uint64_t eventOwner_ = 0;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;
-    int callbacks_[3] = {-2, -2, -2};
+    int callbacks_[7] = {-2, -2, -2, -2, -2, -2, -2};
 };

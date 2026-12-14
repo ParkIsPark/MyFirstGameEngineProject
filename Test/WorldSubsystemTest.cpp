@@ -3,6 +3,7 @@
 #include "../Engine/World/AActor.h"
 #include "../Engine/Core/FModuleRegistrar.h"
 #include <cassert>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,6 +40,8 @@ struct CachedSubsystemActor : AActor {
     void EndPlay() override { assert(cached && GetWorld()->GetSubsystem<First>() == cached); events.push_back("actor end"); }
 };
 struct BuiltinStable : UWorldSubsystem { void Initialize(UWorld&) override { events.push_back("builtin init"); } };
+struct StartedActor : AActor { void BeginPlay() override { events.push_back("spawned begin"); } void EndPlay() override { events.push_back("spawned end"); } };
+struct SpawningSubsystem : UWorldSubsystem { void OnWorldBeginPlay() override { GetWorld()->Spawn(new StartedActor()); } };
 int main() {
     int owner;
     FModuleRegistrar registrar(&owner);
@@ -110,6 +113,12 @@ int main() {
         UWorld next; next.InitializeSubsystems(EWorldKind::Game);
         assert((events==std::vector<std::string>{"builtin init", "first init"}));
     }
+    registrar.UnregisterAll();
+    registrar.RegisterWorldSubsystem<SpawningSubsystem>("SpawningSubsystem");
+    events.clear();
+    { UWorld world; world.BeginPlay(); assert(world.GetScene().Actors.size() == 1);
+      assert(std::count(events.begin(), events.end(), "spawned begin") == 1);
+      world.EndPlay(); assert(std::count(events.begin(), events.end(), "spawned end") == 1); }
     registrar.UnregisterAll();
     return 0;
 }

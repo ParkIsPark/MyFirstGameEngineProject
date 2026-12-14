@@ -5,12 +5,16 @@
 #include <string>
 #include <vector>
 
+class AActor;
 class ENGINE_API UScriptWorldSubsystem final : public UTickableWorldSubsystem {
 public:
     ~UScriptWorldSubsystem() override;
     void Initialize(UWorld& world) override;
     void Deinitialize() override;
     void Tick(float dt) override;
+    void OnWorldBeginPlay() override;
+    void OnActorSpawned(AActor& actor);
+    void OnActorDestroyed(AActor& actor);
     // Entries are UTF-8 paths relative to Content, with the Scripts/ prefix.
     static std::vector<std::string> LoadSettings();
     static bool SaveSettings(const std::vector<std::string>& paths, bool locked, std::string& error);

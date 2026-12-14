@@ -193,6 +193,7 @@ void UWorld::Spawn(AActor* a)
     for (const auto& component : a->Components())
         if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
     if (playing_) { DispatchScope scope(dispatching_); BeginActor(a); }
+    if (pendingEndPlay_ && !ticking_) { pendingEndPlay_ = false; EndPlay(); }
 }
 
 AActor* UWorld::ReleaseActor(AActor* actor)
@@ -216,7 +217,19 @@ bool UWorld::Destroy(AActor* actor)
     const auto found = std::find(scene_.Actors.begin(), scene_.Actors.end(), actor);
     if (found == scene_.Actors.end()) return false;
     if (ticking_) deferredDestroy_.push_back(actor);
-    if (playing_) { DispatchScope scope(dispatching_); EndActor(actor); }
+    if (playing_) {
+        DispatchScope scope(dispatching_);
+        if (HasLuaActorHandle(*actor)) EndActor(actor, true);
+        else {
+            // A subsystem may destroy a loaded actor before its BeginPlay.
+            // Notify scripts with a valid temporary handle without dispatching
+            // EndPlay for an actor that has not started.
+            RegisterLuaActor(*actor);
+            try { if (auto* scripts = GetSubsystem<UScriptWorldSubsystem>()) scripts->OnActorDestroyed(*actor); }
+            catch (...) { UnregisterLuaActor(*actor); throw; }
+            UnregisterLuaActor(*actor);
+        }
+    }
     if (renderScene_) for (const auto& component : actor->Components())
         if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component.get())) renderScene_->RemovePrimitive(primitive);
     if (auto* volume = dynamic_cast<APostProcessVolume*>(actor)) UnregisterPostProcessVolume(volume);
@@ -225,6 +238,7 @@ bool UWorld::Destroy(AActor* actor)
     scene_.Actors.erase(found);
     actor->world_ = nullptr;
     if (!ticking_) delete actor;
+    if (pendingEndPlay_ && !ticking_) { pendingEndPlay_ = false; EndPlay(); }
     return true;
 }
 
@@ -235,12 +249,16 @@ void UWorld::BeginActor(AActor* actor)
         if (auto* script = dynamic_cast<UScriptComponent*>(component.get())) script->ConfigureRuntime(scripts_);
     actor->DispatchBeginPlay(/*propagateFailure=*/false);
     actor->RegisterAllActorTickFunctions(true, true);
+    if (auto* scripts = GetSubsystem<UScriptWorldSubsystem>()) scripts->OnActorSpawned(*actor);
 }
 
-void UWorld::EndActor(AActor* actor) noexcept
+void UWorld::EndActor(AActor* actor, bool destroyed) noexcept
 {
     actor->RegisterAllActorTickFunctions(false, true);
     actor->DispatchEndPlay(/*propagateFailure=*/false);
+    if (destroyed) if (auto* scripts = GetSubsystem<UScriptWorldSubsystem>()) {
+        try { scripts->OnActorDestroyed(*actor); } catch (...) { /* isolate world teardown */ }
+    }
     UnregisterLuaActor(*actor);
 }
 
@@ -253,9 +271,15 @@ void UWorld::BeginPlay()
     // Standalone worlds default to Game; an explicitly assigned kind survives EndPlay.
     subsystemCollection_.InitializeAgain();
     playing_ = true;
-    subsystemCollection_.BeginPlay();
-    DispatchScope scope(dispatching_);
-    for (AActor* a : scene_.Actors) BeginActor(a);
+    {
+        DispatchScope scope(startingSubsystems_);
+        subsystemCollection_.BeginPlay();
+    }
+    {
+        DispatchScope scope(dispatching_);
+        for (AActor* a : scene_.Actors) if (!HasLuaActorHandle(*a)) BeginActor(a);
+    }
+    if (pendingEndPlay_) { pendingEndPlay_ = false; EndPlay(); }
 }
 
 void UWorld::Tick(float dt)
@@ -356,8 +380,8 @@ void UWorld::EndPhysics()
 
 void UWorld::EndPlay() noexcept
 {
-    if (!playing_ || dispatching_) return;
-    if (ticking_) { pendingEndPlay_ = true; return; }
+    if (!playing_) return;
+    if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();

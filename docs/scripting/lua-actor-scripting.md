@@ -45,6 +45,25 @@ Actor scripts can also return a table whose methods receive `self`. `self.Actor`
 
 The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. World spawning, Input and physics bindings and click-to-place are not part of this feature.
 
+## World callbacks and events
+
+Configured world scripts return a table with optional `Initialize(self)`, `OnStart(self)`, `OnLevelLoaded(self)`, `OnActorSpawned(self, actor)`, `OnActorDestroyed(self, actor)`, `Tick(self, dt)`, and `Deinitialize(self)` methods. `OnStart` and `OnLevelLoaded` run once, in that order, when Play begins. Actor spawn callbacks run after that actor's BeginPlay, including for actors already in the loaded world. Destroy callbacks run after its EndPlay while its handle is still valid. The current engine has no runtime level transition; `OnLevelLoaded` reports the world entering Play.
+
+Every script has an `Events` table. `Events.On(name, fn)` returns a token; `Events.Off(token)` removes its subscription; `Events.Emit(name, ...)` passes all additional arguments to listeners in registration order. Listeners are scoped to the world, newly registered listeners begin with the next emission, and removed listeners are skipped. When a script ends or fails to initialize, its listeners are removed. A listener error is reported with the owning script and traceback; remaining listeners still run. Events can also be emitted from Lua coroutines. Listeners execute synchronously and cannot yield.
+
+```lua
+-- Actor script
+function BeginPlay() Events.Emit("score", 5) end
+
+-- World script
+return {
+    Initialize = function(self)
+        self.token = Events.On("score", function(points) Engine.Log("score " .. points) end)
+    end,
+    Deinitialize = function(self) Events.Off(self.token) end
+}
+```
+
 ## Execution modes and lifecycle
 
 Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. There is no hot reload: source changes made while playing apply after Stop, on the next Play when the session cache is cleared and assets are read again.
@@ -216,7 +235,7 @@ Run the packaging acceptance harness (it generates a project in a path containin
 
 ## First-milestone limitations
 
-- Actor attachments and configured world script subsystems; no Project scripts.
+- Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.
 - No World spawning, input, or physics bindings.
 - no hot reload; restart Play to observe source edits.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.

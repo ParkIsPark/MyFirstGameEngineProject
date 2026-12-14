@@ -5,6 +5,7 @@
 #include "UScriptSubsystem.h"
 #include "FLuaActorHandle.h"
 #include "../World/AActor.h"
+#include "../World/UWorld.h"
 
 UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
 UScriptComponent::~UScriptComponent() { EndPlay(); }
@@ -36,7 +37,7 @@ void UScriptComponent::BeginPlay() noexcept
         instance_ = subsystem_->CreateScriptInstance(scriptPath_,
             "Actor=\"" + (actor ? actor->name : "(unowned)") +
             "\" Component=ScriptComponent[" + std::to_string(index) + "]",
-            [handle](lua_State* state) { PushLuaActorHandle(state, handle); });
+            [handle](lua_State* state) { PushLuaActorHandle(state, handle); }, actor->GetWorld()->RenderHistoryId);
         if (instance_ && !stopRequested_ && instance_->BeginPlay()) begun_ = true;
         else instance_.reset();
     }

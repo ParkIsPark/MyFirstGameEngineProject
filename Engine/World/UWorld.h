@@ -104,7 +104,7 @@ public:
 
 private:
     void BeginActor(AActor* actor);
-    void EndActor(AActor* actor) noexcept;
+    void EndActor(AActor* actor, bool destroyed = false) noexcept;
     void FlushDeferredDestroy() noexcept;
     void FinishTick() noexcept;
     void RequireMutationAllowed() const;
@@ -112,6 +112,7 @@ private:
     UScriptSubsystem* scripts_ = nullptr;
     bool playing_ = false;
     bool dispatching_ = false;
+    bool startingSubsystems_ = false;
     bool ticking_ = false;
     bool pendingEndPlay_ = false;
     bool paused_ = false;

@@ -200,6 +200,7 @@ void UnregisterLuaActor(AActor& actor) noexcept {
 FLuaActorHandle MakeLuaActorHandle(AActor& actor) {
     const auto found = ActorIds().find(&actor); if (found == ActorIds().end()) throw std::runtime_error("destroyed actor"); return found->second;
 }
+bool HasLuaActorHandle(AActor& actor) noexcept { return ActorIds().find(&actor) != ActorIds().end(); }
 void PrepareLuaActorBindings(lua_State* state) {
     if (!state) return;
     const int top = lua_gettop(state);

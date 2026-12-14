@@ -7,7 +7,8 @@
 namespace
 {
     const char* const CallbackNames[] = {"BeginPlay", "Tick", "EndPlay"};
-    const char* const WorldCallbackNames[] = {"Initialize", "Tick", "Deinitialize"};
+    const char* const WorldCallbackNames[] = {"Initialize", "Tick", "Deinitialize", "OnStart", "OnActorSpawned", "OnActorDestroyed", "OnLevelLoaded"};
+    struct FActorCall { int callback, self; const std::function<void(lua_State*)>* pushActor; };
     int Traceback(lua_State* state)
     {
         const char* message = lua_type(state, 1) == LUA_TSTRING ? lua_tostring(state, 1) : "non-string Lua error";
@@ -114,6 +115,8 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_pushboolean(state, 0);
     lua_setfield(state, -2, "__metatable");
     lua_setmetatable(state, environment);
+    instance->owner_->events_.PushTable(state, instance->eventOwner_);
+    lua_setfield(state, environment, "Events");
     lua_pushvalue(state, environment);
     instance->environment_ = luaL_ref(state, LUA_REGISTRYINDEX);
     lua_pushvalue(state, environment);
@@ -142,7 +145,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
         instance->actorTable_ = true;
     }
-    for (int index = 0; index != 3; ++index)
+    for (int index = 0; index != (instance->worldSubsystem_ ? 7 : 3); ++index)
     {
         const char* name = instance->worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index];
         lua_pushstring(state, name);
@@ -159,6 +162,8 @@ void FLuaScriptInstance::Release() noexcept
 {
     if (state_)
     {
+        if (eventOwner_) owner_->events_.RemoveOwner(eventOwner_);
+        eventOwner_ = 0;
         // A private subsystem thread shares this VM's registry and always has
         // scratch space. Cleanup must not depend on growing an occupied caller
         // stack, because destructors must also work under allocation failure.
@@ -204,11 +209,44 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
 
 bool FLuaScriptInstance::BeginPlay() noexcept { return Call(callbacks_[0], worldSubsystem_ ? "Initialize" : "BeginPlay", false, 0); }
 bool FLuaScriptInstance::Tick(float delta) noexcept { return Call(callbacks_[1], "Tick", true, delta); }
-void FLuaScriptInstance::EndPlay() noexcept { Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0); }
+void FLuaScriptInstance::EndPlay() noexcept {
+    Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0);
+    if (owner_ && eventOwner_) { owner_->events_.RemoveOwner(eventOwner_); eventOwner_ = 0; }
+}
+bool FLuaScriptInstance::OnStart() noexcept { return Call(callbacks_[3], "OnStart", false, 0); }
+bool FLuaScriptInstance::OnLevelLoaded() noexcept { return Call(callbacks_[6], "OnLevelLoaded", false, 0); }
+bool FLuaScriptInstance::OnActorSpawned(const std::function<void(lua_State*)>& pushActor) noexcept { return CallActor(callbacks_[4], "OnActorSpawned", pushActor); }
+bool FLuaScriptInstance::OnActorDestroyed(const std::function<void(lua_State*)>& pushActor) noexcept { return CallActor(callbacks_[5], "OnActorDestroyed", pushActor); }
+
+int FLuaScriptInstance::CallActorProtected(lua_State* state)
+{
+    const auto* context = static_cast<const FActorCall*>(lua_touserdata(state, 1));
+    lua_rawgeti(state, LUA_REGISTRYINDEX, context->callback);
+    lua_rawgeti(state, LUA_REGISTRYINDEX, context->self);
+    (*context->pushActor)(state);
+    lua_call(state, 2, 0);
+    return 0;
+}
+bool FLuaScriptInstance::CallActor(int callback, const char* phase, const std::function<void(lua_State*)>& pushActor) noexcept
+{
+    if (!state_) return false;
+    if (callback == LUA_NOREF) return true;
+    const int top = lua_gettop(state_);
+    if (!lua_checkstack(state_, 3)) { Report(phase, "cannot grow Lua stack"); return false; }
+    const FActorCall context{callback, self_, &pushActor};
+    lua_pushcfunction(state_, Traceback); const int handler = lua_gettop(state_);
+    lua_pushcfunction(state_, CallActorProtected); lua_pushlightuserdata(state_, const_cast<FActorCall*>(&context));
+    const int result = lua_pcall(state_, 1, 0, handler);
+    if (result != LUA_OK) {
+        const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
+        Report(phase, detail ? detail : "non-string Lua error");
+    }
+    lua_settop(state_, top); return result == LUA_OK;
+}
 
 bool FLuaScriptInstance::HasFunction(std::string_view name) const
 {
-    for (int index = 0; index != 3; ++index)
+    for (int index = 0; index != (worldSubsystem_ ? 7 : 3); ++index)
         if (name == (worldSubsystem_ ? WorldCallbackNames[index] : CallbackNames[index])) return state_ && callbacks_[index] != LUA_NOREF;
     return false;
 }

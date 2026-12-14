@@ -1,5 +1,6 @@
 ﻿#include "UScriptWorldSubsystem.h"
 #include "UScriptSubsystem.h"
+#include "FLuaActorHandle.h"
 #include "FScriptPath.h"
 #include "../Framework/FWorldSubsystemCollection.h"
 #include "../Serialization/FIniFile.h"
@@ -100,12 +101,26 @@ void UScriptWorldSubsystem::Initialize(UWorld& world) {
         std::string normalized,error;
         if (!NormalizeEntry(path,normalized,error)) { std::fprintf(stderr,"[ScriptSubsystem] Path=\"%s\" Phase=load: %s\n",path.c_str(),error.c_str()); continue; }
         if (!scripts) { std::fprintf(stderr,"[ScriptSubsystem] Path=\"%s\" Phase=load: Lua service unavailable\n",path.c_str()); continue; }
-        auto instance=scripts->CreateWorldScriptInstance(std::filesystem::path("Content") / std::filesystem::u8path(normalized));
+        auto instance=scripts->CreateWorldScriptInstance(std::filesystem::path("Content") / std::filesystem::u8path(normalized), world.RenderHistoryId);
         if (instance && instance->BeginPlay()) entries_.push_back({std::move(instance),false});
     }
 }
 void UScriptWorldSubsystem::Tick(float dt) {
     for(auto& entry : entries_) if(!entry.tickFailed && !entry.instance->Tick(dt)) entry.tickFailed=true;
+}
+void UScriptWorldSubsystem::OnWorldBeginPlay() {
+    for (auto& entry : entries_) entry.instance->OnStart();
+    for (auto& entry : entries_) entry.instance->OnLevelLoaded();
+}
+void UScriptWorldSubsystem::OnActorSpawned(AActor& actor) {
+    const auto handle = MakeLuaActorHandle(actor);
+    const std::function<void(lua_State*)> push = [handle](lua_State* state) { PushLuaActorHandle(state, handle); };
+    for (auto& entry : entries_) entry.instance->OnActorSpawned(push);
+}
+void UScriptWorldSubsystem::OnActorDestroyed(AActor& actor) {
+    const auto handle = MakeLuaActorHandle(actor);
+    const std::function<void(lua_State*)> push = [handle](lua_State* state) { PushLuaActorHandle(state, handle); };
+    for (auto& entry : entries_) entry.instance->OnActorDestroyed(push);
 }
 void UScriptWorldSubsystem::Deinitialize() {
     for(size_t i=entries_.size();i-->0;) if(entries_[i].instance) entries_[i].instance->EndPlay();

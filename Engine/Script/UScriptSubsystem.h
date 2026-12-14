@@ -5,6 +5,7 @@
 #include "FLuaBindingRegistry.h"
 #include "FLuaScriptCache.h"
 #include "FLuaScriptInstance.h"
+#include "FLuaEventBus.h"
 #include <set>
 #include <string_view>
 
@@ -33,8 +34,8 @@ public:
     std::shared_ptr<const FLuaScriptAsset> LoadScriptAsset(const std::filesystem::path& path);
     std::unique_ptr<FLuaScriptInstance> CreateScriptInstance(
         const std::filesystem::path& path, std::string diagnosticOwner,
-        std::function<void(lua_State*)> actorPusher = {});
-    std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path);
+        std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
+    std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId = 0);
     void ClearScriptCache();
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
@@ -44,9 +45,10 @@ private:
     friend class FLuaScriptInstance;
     static int Log(lua_State* state);
     void ReportInitFailure(std::string_view detail) noexcept;
-    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {});
+    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0);
 
     FLuaBindingRegistry bindings_;
+    FLuaEventBus events_;
     std::shared_ptr<FLuaCoreState> coreState_;
     FLuaLogSink logSink_;
     lua_State* state_ = nullptr;
