@@ -106,23 +106,43 @@ void UScriptWorldSubsystem::Initialize(UWorld& world) {
     }
 }
 void UScriptWorldSubsystem::Tick(float dt) {
-    for(auto& entry : entries_) { if(entry.tickFailed) entry.instance->AdvanceTimers(dt); else if(!entry.instance->Tick(dt)) entry.tickFailed=true; }
+    for(auto& entry : entries_) {
+        if (!entry.instance) continue;
+        auto* world=GetWorld();
+        if (world && world->IsPIE() && (entry.reloadPoll+=dt)>=.25f) {
+            entry.reloadPoll=0;
+            auto* scripts=world->GetScriptSubsystem();
+            if(scripts) {
+                const auto epoch=scripts->RefreshRequireWorld(world->RenderHistoryId);
+                auto asset=scripts->RefreshScriptAsset(entry.instance->Asset()->projectRelativePath);
+                if(asset && (asset!=entry.instance->Asset() || epoch!=entry.requireEpoch) && (asset->contentHash!=entry.failedReloadHash || epoch!=entry.failedReloadEpoch)) {
+                    auto replacement=scripts->CreateWorldScriptInstance(asset->projectRelativePath,world->RenderHistoryId);
+                    if(replacement) {
+                        entry.instance->EndPlay(); entry.instance=std::move(replacement); entry.tickFailed=false; entry.failedReloadHash=0; entry.requireEpoch=epoch;
+                        if(entry.instance->BeginPlay()) entry.instance->OnStart(); else entry.instance.reset();
+                    } else { entry.failedReloadHash=asset->contentHash; entry.failedReloadEpoch=epoch; }
+                }
+            }
+        }
+        if(!entry.instance) continue;
+        if(entry.tickFailed) entry.instance->AdvanceTimers(dt); else if(!entry.instance->Tick(dt)) entry.tickFailed=true;
+    }
 }
 void UScriptWorldSubsystem::OnWorldBeginPlay() {
-    for (auto& entry : entries_) entry.instance->OnStart();
+    for (auto& entry : entries_) if(entry.instance) entry.instance->OnStart();
 }
 void UScriptWorldSubsystem::OnLevelLoaded() {
-    for (auto& entry : entries_) entry.instance->OnLevelLoaded();
+    for (auto& entry : entries_) if(entry.instance) entry.instance->OnLevelLoaded();
 }
 void UScriptWorldSubsystem::OnActorSpawned(AActor& actor) {
     const auto handle = MakeLuaActorHandle(actor);
     const std::function<void(lua_State*)> push = [handle](lua_State* state) { PushLuaActorHandle(state, handle); };
-    for (auto& entry : entries_) entry.instance->OnActorSpawned(push);
+    for (auto& entry : entries_) if(entry.instance) entry.instance->OnActorSpawned(push);
 }
 void UScriptWorldSubsystem::OnActorDestroyed(AActor& actor) {
     const auto handle = MakeLuaActorHandle(actor);
     const std::function<void(lua_State*)> push = [handle](lua_State* state) { PushLuaActorHandle(state, handle); };
-    for (auto& entry : entries_) entry.instance->OnActorDestroyed(push);
+    for (auto& entry : entries_) if(entry.instance) entry.instance->OnActorDestroyed(push);
 }
 void UScriptWorldSubsystem::Deinitialize() {
     for(size_t i=entries_.size();i-->0;) if(entries_[i].instance) entries_[i].instance->EndPlay();

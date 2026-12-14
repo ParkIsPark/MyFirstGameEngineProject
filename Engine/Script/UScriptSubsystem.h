@@ -39,7 +39,10 @@ public:
         std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
     std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId = 0);
     void ClearScriptCache();
+    std::shared_ptr<const FLuaScriptAsset> RefreshScriptAsset(const std::filesystem::path& path);
     void ClearRequireWorld(std::uint64_t world) noexcept;
+    std::uint64_t RefreshRequireWorld(std::uint64_t world) noexcept;
+    std::uint64_t RequireEpoch(std::uint64_t world) const noexcept;
     bool InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults);
     void ResetTime() noexcept { coreState_->delta = 0; coreState_->now = 0; }
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }

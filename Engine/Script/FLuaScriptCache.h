@@ -13,9 +13,12 @@ public:
     FLuaScriptCache(lua_State* state, std::filesystem::path projectRoot);
     std::shared_ptr<const FLuaScriptAsset> Load(const std::filesystem::path& projectRelativePath);
     void Clear();
+    std::shared_ptr<const FLuaScriptAsset> Refresh(const std::filesystem::path& path);
 
 private:
     lua_State* state_;
     std::filesystem::path projectRoot_;
     std::map<std::filesystem::path, std::shared_ptr<const FLuaScriptAsset>> assets_;
+    struct FFailedRevision { std::filesystem::file_time_type time; std::uintmax_t size; };
+    std::map<std::filesystem::path, FFailedRevision> failed_;
 };

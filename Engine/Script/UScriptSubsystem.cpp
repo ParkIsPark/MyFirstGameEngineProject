@@ -267,6 +267,18 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
     return {};
 }
 
+std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::RefreshScriptAsset(const std::filesystem::path& path)
+{
+    try { return cache_ ? cache_->Refresh(path) : nullptr; }
+    catch (const std::exception& e) { try { logSink_(std::string("Lua hot reload: ")+e.what()); } catch (...) {} return {}; }
+}
+
+std::uint64_t UScriptSubsystem::RequireEpoch(std::uint64_t world) const noexcept { return require_ ? require_->Epoch(world) : 0; }
+std::uint64_t UScriptSubsystem::RefreshRequireWorld(std::uint64_t world) noexcept {
+    try { return require_ ? require_->RefreshWorld(world) : 0; }
+    catch (const std::exception& e) { try { logSink_(std::string("Lua module reload: ")+e.what()); } catch (...) {} return RequireEpoch(world); }
+}
+
 void UScriptSubsystem::ClearRequireWorld(std::uint64_t world) noexcept { if (require_) require_->ClearWorld(world); }
 
 void UScriptSubsystem::ClearScriptCache()

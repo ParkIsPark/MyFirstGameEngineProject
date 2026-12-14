@@ -42,6 +42,7 @@ private:
     friend class UWorld;
     void ConfigureRuntime(UScriptSubsystem* subsystem) noexcept;
     void OnHit(AActor& other) noexcept;
+    void TryHotReload() noexcept;
     std::filesystem::path scriptPath_;
     FLuaProperties properties_;
     bool propertiesAttempted_ = false;
@@ -51,6 +52,9 @@ private:
     bool attempted_ = false;
     bool begun_ = false;
     bool tickFailed_ = false;
+    std::uint64_t failedReloadHash_ = 0;
+    std::uint64_t requireEpoch_ = 0, failedReloadEpoch_ = 0;
+    float reloadPoll_ = 0;
     bool callbackActive_ = false;
     bool stopRequested_ = false;
 };

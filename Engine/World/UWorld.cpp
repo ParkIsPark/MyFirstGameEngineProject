@@ -198,6 +198,7 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 
 void UWorld::InitializeSubsystems(EWorldKind kind)
 {
+    worldKind_ = kind;
     RegisterLuaWorld(*this);
     if (scripts_ && kind != EWorldKind::Editor && !subsystemCollection_.IsInitialized()) scripts_->ResetTime();
     if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();

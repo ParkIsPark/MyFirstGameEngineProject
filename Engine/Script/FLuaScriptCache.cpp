@@ -200,6 +200,8 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
 
         auto asset = std::make_shared<FLuaScriptAsset>();
         asset->projectRelativePath = normalized;
+        asset->writeTime = std::filesystem::last_write_time(projectRoot_ / normalized);
+        asset->fileSize = std::filesystem::file_size(projectRoot_ / normalized);
         asset->contentHash = 14695981039346656037ull;
         for (const unsigned char byte : source)
         {
@@ -224,4 +226,20 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
     }
 }
 
-void FLuaScriptCache::Clear() { assets_.clear(); }
+void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); }
+std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::filesystem::path& path)
+{
+    const auto normalized=path.lexically_normal();
+    auto current=assets_.find(normalized);
+    if(current==assets_.end()) return Load(path);
+    const auto old=current->second;
+    std::error_code ec; const auto time=std::filesystem::last_write_time(projectRoot_/normalized,ec);
+    if(ec) return old;
+    const auto size=std::filesystem::file_size(projectRoot_/normalized,ec); if(ec) return old;
+    if(old->writeTime==time && old->fileSize==size) return old;
+    const auto failed=failed_.find(normalized);
+    if(failed!=failed_.end() && failed->second.time==time && failed->second.size==size) return old;
+    assets_.erase(current);
+    try { auto fresh=Load(path); failed_.erase(normalized); return fresh; }
+    catch(...) { assets_[normalized]=old; failed_[normalized]={time,size}; throw; }
+}

@@ -21,7 +21,7 @@ public:
     static bool SaveSettings(const std::vector<std::string>& paths, bool locked, std::string& error);
     static bool NormalizeEntry(const std::string& value, std::string& normalized, std::string& error);
 private:
-    struct FEntry { std::unique_ptr<FLuaScriptInstance> instance; bool tickFailed = false; };
+    struct FEntry { std::unique_ptr<FLuaScriptInstance> instance; bool tickFailed = false; std::uint64_t failedReloadHash = 0, requireEpoch = 0, failedReloadEpoch = 0; float reloadPoll = 0; };
     std::vector<FEntry> entries_;
 };
 ENGINE_API void RegisterScriptWorldSubsystem();

@@ -71,6 +71,7 @@ public:
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
     void InitializeSubsystems(EWorldKind kind);
+    bool IsPIE() const noexcept { return worldKind_ == EWorldKind::PIE; }
 
     void SetRenderScene(FScene* scene);
     FScene* GetRenderScene() const { return renderScene_; }
@@ -156,6 +157,7 @@ private:
     std::vector<AActor*> deferredDestroy_;
     AActor* deletingActor_ = nullptr;
     std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
+    EWorldKind worldKind_ = EWorldKind::Game;
     FWorldSubsystemCollection subsystemCollection_{*this};
     std::vector<UActorComponent*> endOfFrameUpdates_;
     std::vector<UActorComponent*>* processingEndOfFrameUpdates_ = nullptr;

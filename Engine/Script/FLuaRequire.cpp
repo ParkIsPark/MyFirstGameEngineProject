@@ -6,12 +6,13 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 std::atomic<std::uint64_t> nextSession{1};
 struct Session;
 std::map<std::uint64_t, Session*>& Sessions() { static std::map<std::uint64_t, Session*> value; return value; }
-struct Entry { bool loading = true; int reference = LUA_NOREF; };
+struct Entry { bool loading = true; int reference = LUA_NOREF; std::shared_ptr<const FLuaScriptAsset> asset; };
 struct Session { FLuaScriptCache* cache; lua_State* registry; int environment; std::map<std::string,Entry> modules; };
 struct Call { const FLuaScriptAsset* asset; int environment; int reference = LUA_NOREF; };
 int Execute(lua_State* L) {
@@ -52,7 +53,7 @@ int RequireImpl(lua_State* L, char* error, size_t errorSize) noexcept {
             const char* detail=lua_tostring(L,-1); std::snprintf(error,errorSize,"require '%s': %s",name.c_str(),detail?detail:"module error");
             lua_pop(L,1); session.modules.erase(name); return -1;
         }
-        auto& entry=session.modules.at(name); entry.reference=call.reference; entry.loading=false; return 1;
+        auto& entry=session.modules.at(name); entry.reference=call.reference; entry.loading=false; entry.asset=std::move(asset); return 1;
     } catch(const std::exception& e) { std::snprintf(error,errorSize,"require: %s",e.what()); }
       catch(...) { std::snprintf(error,errorSize,"require: unknown error"); }
     return -1;
@@ -63,14 +64,17 @@ struct FLuaRequire::Impl {
     lua_State* registry; FLuaScriptCache& cache;
     struct Owner { std::uint64_t id; std::unique_ptr<Session> session; };
     std::map<std::pair<std::uint64_t,std::uint64_t>,Owner> owners;
-    void Erase(decltype(owners)::iterator it) noexcept {
-        auto& s=*it->second.session; Sessions().erase(it->second.id);
+    std::vector<std::pair<std::uint64_t,Owner>> retired;
+    std::map<std::uint64_t,std::uint64_t> epochs;
+    void Cleanup(Owner& owner) noexcept {
+        auto& s=*owner.session; Sessions().erase(owner.id);
         for(auto& module:s.modules) if(!module.second.loading) luaL_unref(registry,LUA_REGISTRYINDEX,module.second.reference);
-        luaL_unref(registry,LUA_REGISTRYINDEX,s.environment); owners.erase(it);
+        luaL_unref(registry,LUA_REGISTRYINDEX,s.environment);
     }
+    void Erase(decltype(owners)::iterator it) noexcept { Cleanup(it->second); owners.erase(it); }
 };
-FLuaRequire::FLuaRequire(lua_State*,lua_State* registry,FLuaScriptCache& cache):impl_(new Impl{registry,cache,{}}) {}
-FLuaRequire::~FLuaRequire() { while(!impl_->owners.empty()) impl_->Erase(impl_->owners.begin()); }
+FLuaRequire::FLuaRequire(lua_State*,lua_State* registry,FLuaScriptCache& cache):impl_(new Impl{registry,cache,{},{},{}}) {}
+FLuaRequire::~FLuaRequire() { while(!impl_->owners.empty()) impl_->Erase(impl_->owners.begin()); for(auto& value:impl_->retired) impl_->Cleanup(value.second); }
 void FLuaRequire::Install(lua_State* L,int environment,std::uint64_t world,std::uint64_t owner) {
     const auto key=std::make_pair(world,world?0:owner); auto it=impl_->owners.find(key);
     if(it==impl_->owners.end()) {
@@ -80,5 +84,21 @@ void FLuaRequire::Install(lua_State* L,int environment,std::uint64_t world,std::
     }
     lua_pushinteger(L,static_cast<lua_Integer>(it->second.id)); lua_pushcclosure(L,Require,1); lua_setfield(L,environment,"require");
 }
-void FLuaRequire::ClearWorld(std::uint64_t world) noexcept { auto it=impl_->owners.find({world,0}); if(it!=impl_->owners.end()) impl_->Erase(it); }
+void FLuaRequire::ClearWorld(std::uint64_t world) noexcept {
+    auto it=impl_->owners.find({world,0}); if(it!=impl_->owners.end()) impl_->Erase(it);
+    for(auto i=impl_->retired.begin();i!=impl_->retired.end();) { if(i->first==world) { impl_->Cleanup(i->second); i=impl_->retired.erase(i); } else ++i; }
+    impl_->epochs.erase(world);
+}
+std::uint64_t FLuaRequire::Epoch(std::uint64_t world) const noexcept { auto i=impl_->epochs.find(world); return i==impl_->epochs.end()?0:i->second; }
+std::uint64_t FLuaRequire::RefreshWorld(std::uint64_t world) {
+    auto i=impl_->owners.find({world,0}); if(i==impl_->owners.end()) return Epoch(world);
+    bool changed=false;
+    for(auto& module:i->second.session->modules) if(module.second.asset) {
+        auto fresh=impl_->cache.Refresh(module.second.asset->projectRelativePath);
+        if(fresh->contentHash!=module.second.asset->contentHash) changed=true;
+        else module.second.asset=std::move(fresh);
+    }
+    if(changed) { impl_->retired.emplace_back(world,std::move(i->second)); impl_->owners.erase(i); ++impl_->epochs[world]; }
+    return Epoch(world);
+}
 void FLuaRequire::ClearOwner(std::uint64_t owner) noexcept { auto it=impl_->owners.find({0,owner}); if(it!=impl_->owners.end()) impl_->Erase(it); }
