@@ -316,3 +316,13 @@ foreach($gpu in @('NVIDIA','AMD')) {
     }
     Write-Host "Landscape viewport $gpu PASS"
 }
+
+$pieDir=Join-Path ([IO.Path]::GetTempPath()) 'renderer-pie-ui-smoke'
+New-Item -ItemType Directory -Path $pieDir -Force | Out-Null
+$pieLog=Join-Path $pieDir 'pie.log'
+$oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+try { & .\bin\Test.exe --rhi=vulkan --vk-editor-pie-ui-smoke "--capture=$pieDir/pie.png" *> $pieLog; $code=$LASTEXITCODE }
+finally { $ErrorActionPreference=$oldPreference }
+$output=Get-Content -Raw -LiteralPath $pieLog
+if($code -ne 0 -or $output -notmatch '\[PIE UI smoke\] click focus Tab stop PASS validation=0') { throw "PIE UI smoke failed; see $pieLog" }
+Write-Host "PIE UI smoke PASS validation=0 capture=$pieDir/pie.png"

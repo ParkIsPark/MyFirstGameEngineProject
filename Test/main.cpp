@@ -1,5 +1,7 @@
 #include "MaterialShading.h"
 #include "../Engine/UI/FWidgetFontAtlas.h"
+#include "../Engine/UI/UButton.h"
+#include "../Engine/UI/UCanvasPanel.h"
 #include "../Engine/UI/FWidgetTextureCache.h"
 #include <sstream>
 #include <iostream>
@@ -6829,6 +6831,10 @@ static int RunRenderPerformanceGates()
 }
 
 struct FEditorDeletionTestAccess {
+    static void StartDemoPIE(EditorEngine& e) { e.demoHUDEnabled_=true; e.BeginPIE(); }
+    static std::shared_ptr<UCanvasPanel> DemoRoot(EditorEngine& e) { return std::dynamic_pointer_cast<UCanvasPanel>(e.demoHUDRoot_); }
+    static bool IsPlaying(const EditorEngine& e) { return e.playing_; }
+
     static void PrepareComparison(EditorEngine& editor) {
         ImGui::GetIO().IniFilename=nullptr;
         ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse;
@@ -10996,6 +11002,42 @@ static int RunEditorCompare(int argc, char** argv) {
     }
 }
 
+static int RunVulkanEditorPIEUISmoke(int argc, char** argv) {
+    std::string capture;
+    for(int i=2;i<argc;++i) { std::string arg=argv[i]; if(arg.rfind("--capture=",0)==0) capture=arg.substr(10); }
+    if(capture.empty()) { std::fprintf(stderr,"PIE UI smoke requires --capture\n"); return 2; }
+    FRenderThreadTestEditor editor;
+    if(!editor.Init(1280,800,"PIE UI smoke")) return 1;
+    FEngineLoop loop;
+    try {
+        if(loop.Init(editor)!=0) return 1;
+        if(!editor.VulkanDevice()) { loop.Exit(); std::fprintf(stderr,"PIE UI smoke requires Vulkan\n"); return 1; }
+        for(int i=0;i<4;++i) loop.Tick();
+        FEditorDeletionTestAccess::StartDemoPIE(editor);
+        for(int i=0;i<4;++i) loop.Tick();
+        auto root=FEditorDeletionTestAccess::DemoRoot(editor);
+        if(!root || root->Children().size()<5) throw std::runtime_error("demo HUD absent");
+        auto button=std::dynamic_pointer_cast<UButton>(root->Children()[2]);
+        if(!button) throw std::runtime_error("demo button absent");
+        int clicks=0; button->OnClicked=[&]{++clicks;};
+        int x,y,w,h; FEditorDeletionTestAccess::ComparisonRect(editor,x,y,w,h);
+        if(x==0 && y==0) throw std::runtime_error("viewport not offset");
+        const auto g=button->Geometry(); FInputSnapshot in; in.cursor={float(x)+g.pos.x+5,float(y)+g.pos.y+5}; in.down[0]=in.pressed[0]=true;
+        auto out=editor.WidgetApp().RouteInput(in); if(out.pressed[0]) throw std::runtime_error("game received button press");
+        in.down[0]=in.pressed[0]=false; in.released[0]=true; editor.WidgetApp().RouteInput(in);
+        if(clicks!=1 || editor.WidgetApp().FocusedWidget()!=button.get()) throw std::runtime_error("click/focus failed");
+        in={}; in.keyDowns={{GLFW_KEY_TAB,0}}; editor.WidgetApp().RouteInput(in);
+        if(!editor.WidgetApp().FocusedWidget() || editor.WidgetApp().FocusedWidget()==button.get()) throw std::runtime_error("Tab focus failed");
+        for(int i=0;i<3;++i) loop.Tick();
+        if(!loop.CaptureFinalFrame(capture)) throw std::runtime_error("capture failed");
+        FEditorDeletionTestAccess::Stop(editor);
+        if(FEditorDeletionTestAccess::IsPlaying(editor) || editor.WidgetApp().HasRoots() || editor.WidgetApp().FocusedWidget()) throw std::runtime_error("editor input not restored");
+        const auto validation=editor.VulkanValidationMessageCount(); loop.Exit();
+        if(validation) throw std::runtime_error("Vulkan validation messages");
+        std::printf("[PIE UI smoke] click focus Tab stop PASS validation=0\n"); return 0;
+    } catch(const std::exception& e) { std::fprintf(stderr,"[PIE UI smoke] FAIL %s\n",e.what()); loop.Exit(); return 1; }
+}
+
 int main(int argc, char** argv)
 {
     std::vector<char*> filtered;
@@ -11046,6 +11088,7 @@ int main(int argc, char** argv)
     } forcedArgs;
     if (arg == "--render-thread-selftest" || arg == "--render-thread-evidence" || arg == "--render-thread-default-evidence") forcedArgs.enable();
     if (arg == "--render-thread-selftest") return RunRenderThreadSelfTest();
+    if (arg == "--vk-editor-pie-ui-smoke") return RunVulkanEditorPIEUISmoke(modeArgc,modeArgv);
     if (arg == "--editor-compare" || arg == "--editor-resize-smoke") return RunEditorCompare(modeArgc, modeArgv);
     if (arg == "--render-thread-evidence") return RunRenderThreadEvidence();
     if (arg == "--render-thread-default-evidence") return RunRenderThreadDefaultEvidence();
