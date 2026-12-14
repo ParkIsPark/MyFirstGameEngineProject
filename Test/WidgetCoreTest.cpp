@@ -5,6 +5,8 @@
 #include "UCheckBox.h"
 #include "UEditableText.h"
 #include "UProgressBar.h"
+#include "UImage.h"
+#include "FDemoHUD.h"
 #include "UTextBlock.h"
 #include "FWidgetApplication.h"
 #include "UCanvasPanel.h"
@@ -53,6 +55,27 @@ struct TrackingPanel : UCanvasPanel {
     int ups=0; bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
 struct SizedWidget : UWidget { glm::vec2 size; explicit SizedWidget(float h) : size(20,h) {} glm::vec2 DesiredSize() const override { return size; } };
+struct BlurClose : Probe {
+    FWidgetApplication* app=nullptr; UWidget* root=nullptr; int blurs=0;
+    void OnFocusChanged(bool focused) override { if(!focused) { ++blurs; app->RemoveFromViewport(root); } }
+};
+static void TestRound2() {
+    FWidgetApplication app; app.SetViewportRect({0,0},{300,400});
+    auto panel=std::make_shared<UCanvasPanel>(); auto button=std::make_shared<UButton>(); auto edit=std::make_shared<UEditableText>();
+    FCanvasSlot slot; slot.offsets={0,0,100,30}; panel->AddChild(button,slot); slot.offsets={0,40,100,30}; panel->AddChild(edit,slot); app.AddToViewport(panel);
+    app.SetFocus(button.get()); FInputSnapshot in; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; in.chars={'q'}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true);
+    auto out=app.RouteInput(in); assert(app.FocusedWidget()==edit.get() && edit->text=="q" && !ShouldQuitGame(out.world) && out.chars.empty());
+    in={}; in.keyUps={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; app.RouteInput(in);
+    in={}; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; in.chars={'q'}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true);
+    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && out.world.Key(GLFW_KEY_Q) && out.chars.size()==1 && edit->text=="q");
+    app.SetFocus(edit.get()); edit->text="abc"; in={}; in.keyDowns={{GLFW_KEY_HOME,0}}; app.RouteInput(in);
+    in={}; in.cursor={10,50}; in.down[0]=in.pressed[0]=true; app.RouteInput(in); in={}; in.chars={'x'}; app.RouteInput(in); assert(edit->text=="xabc");
+    FWidgetApplication close; close.SetViewportRect({0,0},{100,100}); auto closer=std::make_shared<BlurClose>(); closer->focusable=true; closer->app=&close; closer->root=closer.get(); close.AddToViewport(closer); close.SetFocus(closer.get()); close.SetFocus(nullptr); assert(closer->blurs==1 && !close.HasRoots());
+    FWidgetApplication layout; layout.SetViewportRect({0,0},{100,80}); auto b=std::make_shared<UButton>(); auto image=std::make_shared<UImage>(); b->AddChild(image); layout.AddToViewport(b); assert(image->Geometry().size==glm::vec2(100,80));
+    auto demo=FDemoHUD::Create(); auto field=std::dynamic_pointer_cast<UEditableText>(demo->Children().back()); assert(field && field->text.empty() && field->hintText=="Type here");
+    FWidgetApplication demoApp; demoApp.SetViewportRect({0,0},{300,500}); demoApp.AddToViewport(demo); assert(demo->Children()[1]->Geometry().pos.y>demo->Children()[2]->Geometry().pos.y+demo->Children()[2]->Geometry().size.y);
+    auto font=std::make_shared<FWidgetFontAtlas>(); assert(font->AddFont("Content/Engine/Fonts/Inter-Regular.ttf")); UTextBlock text; text.font=font; text.text="jW"; auto bounds=text.DesiredSize(); FWidgetDrawList list; text.PaintAt(list,{{0,0},bounds}); for(const auto& e:list.elements) assert(e.pos.x>=0 && e.pos.x+e.size.x<=bounds.x+.001f);
+}
 static void TestU3() {
     FWidgetApplication app; app.SetViewportRect({100,50},{400,300}); auto panel=std::make_shared<UCanvasPanel>();
     auto button=std::make_shared<UButton>(); FCanvasSlot slot; slot.offsets={10,10,80,30}; panel->AddChild(button,slot);
@@ -100,6 +123,7 @@ static void TestU3() {
 
 }
 int main() {
+    TestRound2();
     TestU3();
     FWidgetApplication emptyApp; emptyApp.Tick(); assert(!emptyApp.NeedsInputRouting() && !emptyApp.TakeDrawList());
     FWidgetApplication app; app.SetViewportRect({100,50},{1280,720});

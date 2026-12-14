@@ -6833,6 +6833,7 @@ static int RunRenderPerformanceGates()
 
 struct FEditorDeletionTestAccess {
     static void FilterWidget(EditorEngine& e, FInputSnapshot& in) { e.FilterWidgetInput(in); }
+    static void FocusViewport(EditorEngine& e) { e.viewportFocused_=true; }
     static void StartDemoPIE(EditorEngine& e) { e.demoHUDEnabled_=true; e.BeginPIE(); }
     static std::shared_ptr<UCanvasPanel> DemoRoot(EditorEngine& e) { return std::dynamic_pointer_cast<UCanvasPanel>(e.demoHUDRoot_); }
     static bool IsPlaying(const EditorEngine& e) { return e.playing_; }
@@ -11032,7 +11033,10 @@ static int RunVulkanEditorPIEUISmoke(int argc, char** argv) {
         auto out=editor.WidgetApp().RouteInput(in); if(out.pressed[0] || out.world.MousePressed(0)) throw std::runtime_error("game received button press");
         in={}; in.cursor={float(x)+g.pos.x+5,float(y)+g.pos.y+5}; in.released[0]=true; FEditorDeletionTestAccess::FilterWidget(editor,in); editor.WidgetApp().RouteInput(in);
         if(std::abs(health->percent-(before-.1f))>.001f || editor.WidgetApp().FocusedWidget()!=button.get()) throw std::runtime_error("demo click/focus failed");
-        glfwSetWindowSize(editor.Window(),1000,700); for(int i=0;i<8;++i) loop.Tick();
+        FEditorDeletionTestAccess::FocusViewport(editor);
+        in={}; in.keyDowns={{GLFW_KEY_TAB,0}}; FEditorDeletionTestAccess::FilterWidget(editor,in);
+        out=editor.WidgetApp().RouteInput(in); if(!out.keyDowns.empty() || editor.WidgetApp().FocusedWidget()==button.get()) throw std::runtime_error("PIE Tab traversal failed");
+        glfwSetWindowSize(editor.Window(),1600,900); for(int i=0;i<8;++i) loop.Tick();
         int rx,ry,rw,rh; FEditorDeletionTestAccess::ComparisonRect(editor,rx,ry,rw,rh);
         const auto hg=health->Geometry(); if(rw==w || std::abs(hg.pos.x+hg.size.x-(rw-30.f))>.01f) throw std::runtime_error("resized health margin failed");
         for(int i=0;i<3;++i) loop.Tick();

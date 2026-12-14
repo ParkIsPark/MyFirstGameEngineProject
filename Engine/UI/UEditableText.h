@@ -6,7 +6,7 @@
 #include <string>
 class ENGINE_API UEditableText : public UWidget {
 public:
-    std::string text; std::function<void(std::string)> OnTextCommitted;
+    std::string text, hintText; std::function<void(std::string)> OnTextCommitted;
     std::shared_ptr<FWidgetFontAtlas> font;
     void Paint(FWidgetDrawList&) const override;
     bool IsFocusable() const override { return true; }

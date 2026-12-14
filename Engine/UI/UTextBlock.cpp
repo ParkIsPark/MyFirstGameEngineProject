@@ -6,7 +6,9 @@ void UTextBlock::Paint(FWidgetDrawList& l) const { PaintAt(l,geometry_); }
 void UTextBlock::PaintAt(FWidgetDrawList& l, const FWidgetGeometry& geometry) const {
     if(text.empty()) return;
     if(!font || !font->HasFonts()) { if(!warned_) { std::cerr << "[UTextBlock] Missing font\n"; warned_=true; } return; }
-    font->SetPixelSize(fontSize); float x=geometry.pos.x; const float baseline=geometry.pos.y+font->VerticalMetrics().x;
+    font->SetPixelSize(fontSize); float x=geometry.pos.x;
+    // Shift negative left bearings into the measured layout box.
+    float left=0, pen=0; for(size_t i=0;i<text.size();) { unsigned c=static_cast<unsigned char>(text[i++]); unsigned n=0; if((c&0xe0)==0xc0){c&=31;n=1;} else if((c&0xf0)==0xe0){c&=15;n=2;} else if((c&0xf8)==0xf0){c&=7;n=3;} else if(c>=128)c=0xfffd; while(n && i<text.size() && (static_cast<unsigned char>(text[i])&0xc0)==0x80){c=(c<<6)|(static_cast<unsigned char>(text[i++])&63);--n;} if(n)c=0xfffd; const auto* g=font->Find(c); if(g){left=(std::min)(left,pen+g->bearing.x); pen+=g->advance;} else pen+=fontSize*.6f; } x-=left; const float baseline=geometry.pos.y+font->VerticalMetrics().x;
     const auto start=l.elements.size();
     for(size_t i=0;i<text.size();) {
         unsigned c=static_cast<unsigned char>(text[i++]); unsigned remaining=0;
@@ -22,13 +24,13 @@ void UTextBlock::PaintAt(FWidgetDrawList& l, const FWidgetGeometry& geometry) co
 
 glm::vec2 UTextBlock::DesiredSize() const {
     if (!font || !font->HasFonts()) return {float(text.size())*fontSize*.5f,fontSize};
-    font->SetPixelSize(fontSize); float width=0;
+    font->SetPixelSize(fontSize); float width=0, left=0, right=0;
     for (size_t i=0;i<text.size();) {
         unsigned c=static_cast<unsigned char>(text[i++]); unsigned n=0;
         if ((c&0xe0)==0xc0) { c&=31; n=1; } else if ((c&0xf0)==0xe0) { c&=15; n=2; } else if ((c&0xf8)==0xf0) { c&=7; n=3; } else if (c>=128) c=0xfffd;
         while (n && i<text.size() && (static_cast<unsigned char>(text[i])&0xc0)==0x80) { c=(c<<6)|(static_cast<unsigned char>(text[i++])&63); --n; }
         if (n) c=0xfffd;
-        const auto* glyph=font->Find(c); width+=glyph ? glyph->advance : fontSize*.6f;
+        const auto* glyph=font->Find(c); if(glyph) { left=(std::min)(left,width+glyph->bearing.x); right=(std::max)(right,width+glyph->bearing.x+glyph->size.x); width+=glyph->advance; } else width+=fontSize*.6f;
     }
-    const auto metrics=font->VerticalMetrics(); return {ceilf(width),metrics.x+metrics.y};
+    const auto metrics=font->VerticalMetrics(); return {ceilf((std::max)(width,right)-left),metrics.x+metrics.y};
 }

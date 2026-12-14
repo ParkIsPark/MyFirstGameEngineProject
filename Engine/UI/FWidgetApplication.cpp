@@ -78,6 +78,8 @@ void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
 void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     auto it = std::find_if(roots_.begin(), roots_.end(), [root](const Root& r) { return r.widget.get() == root; });
     if (it == roots_.end()) return;
+    auto removed = it->widget;
+    roots_.erase(it);
     if (auto focused = focused_.lock()) {
         for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
     }
@@ -89,7 +91,6 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     }), hover_.end());
     ++rootRemovalVersion_;
     for (int b=0; b<3; ++b) ClearCapture(b);
-    roots_.erase(it);
 }
 void FWidgetApplication::ClearViewport() {
     while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get());
@@ -108,13 +109,19 @@ UWidget* FWidgetApplication::FocusedWidget() const {
     return focused && Contains(focused.get()) ? focused.get() : nullptr;
 }
 void FWidgetApplication::SetFocus(UWidget* w) {
-    if (auto previous=focused_.lock()) previous->OnFocusChanged(false);
-    focused_.reset();
-    if (!w || !Contains(w) || !w->IsFocusable()) return;
-    for (const auto& root : roots_) {
-        Path path;
-        if (FindPath(Snapshot(root.widget), w, path)) { focused_=path.back(); w->OnFocusChanged(true); return; }
+    auto previous=focused_.lock();
+    std::shared_ptr<UWidget> next;
+    if (w && Contains(w) && w->IsFocusable()) {
+        for (const auto& root : roots_) {
+            Path path;
+            if (FindPath(Snapshot(root.widget), w, path)) { next=path.back(); break; }
+        }
     }
+    if (previous==next) { if (!previous) focused_.reset(); return; }
+    focused_=next;
+    const auto version=++focusVersion_;
+    if (previous) previous->OnFocusChanged(false);
+    if (version==focusVersion_ && next && Contains(next.get())) next->OnFocusChanged(true);
 }
 bool FWidgetApplication::HasVisibleWidgets() const { for (const auto& r : roots_) if (Visible(r.widget.get())) return true; return false; }
 void FWidgetApplication::ClearCapture(int button) {
@@ -147,7 +154,7 @@ void FWidgetApplication::Layout() {
 }
 void FWidgetApplication::Tick() {
     PruneCaptures();
-    if (!FocusedWidget()) { if (auto stale=focused_.lock()) stale->OnFocusChanged(false); focused_.reset(); }
+    if (!FocusedWidget()) SetFocus(nullptr);
     hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [&](const auto& w) { auto p=w.lock(); return !p || !Contains(p.get()); }), hover_.end());
     if (roots_.empty()) { drawList_.reset(); hasTime_ = false; return; }
     const double now=clock_ ? clock_() : glfwGetTime();
@@ -237,6 +244,21 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
         if (consumed_[b]) { out.down[b]=out.pressed[b]=out.released[b]=false; out.world.ClearMouseButton(b); }
         if (raw.released[b] || !raw.down[b]) { ClearCapture(b); consumed_[b]=false; }
     }
+    // Snapshots contain separate key and character arrays. Apply all Tab moves
+    // first so the remaining keys and characters share a single focus target.
+    if (!raw.keyboardBlocked) {
+        out.keyDowns.erase(std::remove_if(out.keyDowns.begin(),out.keyDowns.end(),[&](const FKeyEvent& e) {
+            if (e.key!=GLFW_KEY_TAB || !FocusedWidget()) return false;
+            std::vector<std::shared_ptr<UWidget>> all;
+            for (const auto& tree : trees) Flatten(tree,all);
+            all.erase(std::remove_if(all.begin(),all.end(),[&](const auto& w) { return !Contains(w.get()) || !w->IsFocusable() || w->visibility!=EVisibility::Visible; }),all.end());
+            if (all.empty()) return false;
+            auto it=std::find_if(all.begin(),all.end(),[&](const auto& w){return w.get()==FocusedWidget();});
+            size_t index=it==all.end() ? ((e.mods & GLFW_MOD_SHIFT) ? 0 : all.size()-1) : size_t(it-all.begin());
+            index=(e.mods & GLFW_MOD_SHIFT) ? (index+all.size()-1)%all.size() : (index+1)%all.size();
+            SetFocus(all[index].get()); consumedKeys_[e.key]=true; out.world.ClearKey(e.key); return true;
+        }),out.keyDowns.end());
+    }
     Path keyPath;
     UWidget* focus = FocusedWidget();
     const bool textWasFocused=dynamic_cast<UEditableText*>(focus)!=nullptr;
@@ -246,19 +268,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const FKeyEvent& e) {
             bool handled=false;
             if (textDismissed && e.key!=GLFW_KEY_TAB) handled=true;
-            else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_TAB && FocusedWidget()) {
-                std::vector<std::shared_ptr<UWidget>> all;
-                for (const auto& tree : trees) Flatten(tree,all);
-                all.erase(std::remove_if(all.begin(),all.end(),[&](const auto& w) { return !Contains(w.get()) || !w->IsFocusable() || w->visibility!=EVisibility::Visible; }),all.end());
-                if (!all.empty()) {
-                    auto it=std::find_if(all.begin(),all.end(),[&](const auto& w){return w.get()==FocusedWidget();});
-                    size_t index=it==all.end() ? ((e.mods & GLFW_MOD_SHIFT) ? 0 : all.size()-1) : size_t(it-all.begin());
-                    index=(e.mods & GLFW_MOD_SHIFT) ? (index+all.size()-1)%all.size() : (index+1)%all.size();
-                    SetFocus(all[index].get()); keyPath.clear();
-                    for (const auto& tree : trees) if (FindPath(tree,FocusedWidget(),keyPath)) break;
-                    handled=true;
-                }
-            } else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_ESCAPE && dynamic_cast<UEditableText*>(FocusedWidget())) {
+             else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_ESCAPE && dynamic_cast<UEditableText*>(FocusedWidget())) {
                 SetFocus(nullptr); textDismissed=true; handled=true;
             } else if (!raw.keyboardBlocked) handled=bubble(keyPath,[&](UWidget* w){return down ? w->OnKeyDown(e) : w->OnKeyUp(e);});
             if (e.key>=0 && e.key<349) {

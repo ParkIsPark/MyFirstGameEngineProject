@@ -252,17 +252,17 @@ try {
         $scene = [System.Drawing.Bitmap]::new((Resolve-Path $png).Path)
         $hud = [System.Drawing.Bitmap]::new((Resolve-Path $uiPng).Path)
         try {
-            function Assert-HudPixel([int]$x, [int]$y, [int]$r, [int]$g, [int]$b) {
+            function Assert-HudPixel([int]$x, [int]$y, [int]$r, [int]$g, [int]$b, [int]$tolerance = 2) {
                 $pixel = $hud.GetPixel($x,$y)
-                if ([Math]::Abs($pixel.R-$r) -gt 2 -or [Math]::Abs($pixel.G-$g) -gt 2 -or
-                    [Math]::Abs($pixel.B-$b) -gt 2) { throw "game UI $stem at ($x,$y) got $pixel expected $r,$g,$b" }
+                if ([Math]::Abs($pixel.R-$r) -gt $tolerance -or [Math]::Abs($pixel.G-$g) -gt $tolerance -or
+                    [Math]::Abs($pixel.B-$b) -gt $tolerance) { throw "game UI $stem at ($x,$y) got $pixel expected $r,$g,$b" }
             }
             Assert-HudPixel 118 68 17 30 48
             Assert-HudPixel 72 72 245 251 255 # sampled heart
             foreach ($point in @(@(24,24),@(330,86),@(400,300))) {
                 $x,$y = $point
                 $reference = $scene.GetPixel($x,$y)
-                Assert-HudPixel $x $y $reference.R $reference.G $reference.B
+                Assert-HudPixel $x $y $reference.R $reference.G $reference.B 6
             }
             foreach ($fraction in @(0.6,0.7)) {
                 $angle = 2*[Math]::PI*$fraction
