@@ -70,7 +70,7 @@
   - `Engine/Serialization/FArchive.h:80-118` (`TFactory` table out of line, explicitly instantiated in a .cpp, plus `Unregister`);
   - `Engine/Core/FConsoleManager.h/.cpp` (sink handle and `UnregisterSink`);
   - public engine headers that game code uses (`AActor`, `UActorComponent`/`USceneComponent` and subclasses, `UWorld`, `UScene`, `ACamera`, `FInputState`, `FConsoleManager`, `FArchive`/factories, `FWorldSerializer`, `UMesh`, `UMaterial`, `UScriptComponent`, subsystems, math utilities, `RenderingThread` queries): add `ENGINE_API`;
-  - `Engine.vcxproj` (new configuration `EditorDLL|Win32`: DynamicLibrary, `ENGINE_DLL_EXPORT`, `/wd4251 /wd4275`, output `bin/Engine.dll` + `bin/Engine.lib` import library with `TargetName=Engine`, intermediate dir separate from Debug).
+  - `Engine.vcxproj` (new configuration `EditorDLL|Win32`: DynamicLibrary, `ENGINE_DLL_EXPORT`, `/wd4251 /wd4275`, output `bin/Engine.dll` with its import library named `bin/EngineDll.lib` (never `bin/Engine.lib`, which stays the static library for Test.exe and standalone tests), intermediate dir separate from Debug).
 
 **Interfaces (produces):**
 ```cpp
@@ -190,7 +190,7 @@ ENGINE_API std::vector<const FPropInfo*> AllProps(const std::string& typeName); 
 **Files:**
 - Create: `Engine/Framework/FGameModuleHost.h/.cpp`, `Engine/Framework/FDllWatcher.h/.cpp`, `Template/Launcher/main.cpp`, `Template/Launcher/Launcher.vcxproj`, `Template/Source/SampleRotator.h/.cpp` (the `ARotatingCube`-style sample: `PROP(Speed)`, `PROP(Axis)`, rotates in Tick).
 - Modify:
-  - `Template/Template.vcxproj` + `.filters` (Editor: DynamicLibrary `<Project>.dll`, `ENGINE_DLL_IMPORT`, links `Engine.lib` import library, no engine sources; Game: Application as today plus `Source/**` and `CreateGameModuleStatic` call);
+  - `Template/Template.vcxproj` + `.filters` (Editor: DynamicLibrary `<Project>.dll`, `ENGINE_DLL_IMPORT`, links the `EngineDll.lib` import library, no engine sources; Game: Application as today plus `Source/**` and `CreateGameModuleStatic` call);
   - `Template/main.cpp` (Game role only);
   - `Engine/Framework/Engine.cpp` (`RunEditor` entry exported from Engine.dll);
   - `Scripts/GenerateProject.ps1` (solution with Engine (EditorDLL/Game-static configs), Launcher and the project; fix the `Source/main.cpp` comment at :13);
