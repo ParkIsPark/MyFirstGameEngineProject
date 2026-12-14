@@ -11,7 +11,7 @@ auto& Table() { static std::map<Key, Entry> t; return t; }
 }
 bool RegisterClassInfo(FClassInfo* info, FModuleHandle owner) {
     if (!info || !info->name || !*info->name || (info->kind == EClassKind::Actor ? !info->fromActor : !info->fromComponent)) return false;
-    static const std::unordered_set<std::string> reserved={"Type","Name","Loc","Rot","Scale","Root","Parent","ParentComponent","ParentActorIndex","MeshSlot","PhysicsSlot","LightSlot","Enabled","TickGroup","TickInterval","CustomTimeDilation"};
+    static const std::unordered_set<std::string> reserved={"Type","Name","Subobject","Loc","Rot","Scale","Root","Parent","ParentComponent","ParentActorIndex","MeshSlot","PhysicsSlot","LightSlot","Enabled","TickGroup","TickInterval","CustomTimeDilation"};
     for (const auto& prop : info->props) if (!prop.name || reserved.count(prop.name)) {
         std::fprintf(stderr,"[Reflection] Class %s has reserved property %s\n", info->name, prop.name ? prop.name : "<null>"); return false;
     }

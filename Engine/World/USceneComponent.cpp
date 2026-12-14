@@ -2,6 +2,7 @@
 #include "FArchive.h"
 #include "../Render/RenderingThread.h"
 #include <cassert>
+#include <cstdio>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -93,6 +94,12 @@ void USceneComponent::SetRelativeTransform(const glm::vec3& loc, const glm::vec3
 
 void USceneComponent::AttachTo(USceneComponent* parent)
 {
+    for (auto* ancestor = parent; ancestor; ancestor = ancestor->attachParent) {
+        if (ancestor == this) {
+            std::fprintf(stderr, "[World] rejected self or cyclic component attachment\n");
+            return;
+        }
+    }
     if (attachParent == parent) return;
     if (attachParent)
     {

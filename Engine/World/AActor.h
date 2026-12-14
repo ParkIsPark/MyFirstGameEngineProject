@@ -74,7 +74,7 @@ public:
     // The root scene component owns the actor's transform. Other components
     // attach under it (SetMesh / future attachments) to form the scene graph.
     USceneComponent*     RootComponent = nullptr;
-    void SetRootComponent(USceneComponent* component);
+    void SetRootComponent(USceneComponent* component, bool preserveOldDefault = false);
     USceneComponent* GetRootComponent() const { return RootComponent; }
     UMeshComponent*      mesh    = nullptr;   // non-owning alias; may itself be the root
     UShapeComponent* physics = nullptr;

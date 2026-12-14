@@ -25,6 +25,17 @@ public:
     AConstructedMesh() { builtin = new UMeshComponent(); SetMesh(builtin); }
     const char* TypeName() const override { return "ConstructedMesh"; }
 };
+class AMixedSubobjects : public AActor {
+public:
+    UMeshComponent* builtin;
+    USceneComponent* named;
+    AMixedSubobjects() {
+        builtin = new UMeshComponent(); SetMesh(builtin);
+        named = CreateDefaultSubobject<USceneComponent>("NamedChild");
+        named->AttachTo(RootComponent);
+    }
+    const char* TypeName() const override { return "MixedSubobjects"; }
+};
 class ANativeLayoutA : public AActor {
 public:
     UMeshComponent *head, *removed, *body;
@@ -90,6 +101,41 @@ struct FEditorDeletionTestAccess {
         { std::unique_ptr<UWorld> normal(FWorldSerializer::Load(componentText)); assert(normal); }
         assert(FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
         FActorFactory::Register("ConstructedMesh", []() -> AActor* { return new AConstructedMesh; }, &owner);
+        FActorFactory::Register("MixedSubobjects", []() -> AActor* { return new AMixedSubobjects; }, &owner);
+        {
+            auto world = std::make_unique<UWorld>();
+            auto* mixed = new AMixedSubobjects(); world->Spawn(mixed);
+            for (int i=0; i<3; ++i) {
+                world.reset(FWorldSerializer::LoadForReload(FWorldSerializer::Save(*world)));
+                auto* copy = dynamic_cast<AMixedSubobjects*>(world->GetScene().Actors[0]);
+                assert(copy && copy->Components().size() == 3 && copy->mesh == copy->builtin);
+            }
+        }
+        {
+            UWorld world;
+            auto* actor = new AMixedSubobjects(); world.Spawn(actor);
+            actor->SetRootComponent(actor->named, true);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::LoadForReload(FWorldSerializer::Save(world)));
+            auto* result = dynamic_cast<AMixedSubobjects*>(copy->GetScene().Actors[0]);
+            assert(result && result->RootComponent == result->named && result->Components().size() == 3);
+            assert(result->named->attachParent == nullptr);
+            assert(result->Components()[0].get() != result->Components()[2].get());
+            result->named->AttachTo(result->named);
+            assert(result->named->attachParent == nullptr);
+            result->named->AttachTo(result->builtin);
+            assert(result->named->attachParent == nullptr);
+        }
+        {
+            const std::string invalid = "WorldFormat = 3\n[Actor]\nType = Actor\n"
+                "[Component]\nType = Scene\nRoot = 1\nParentComponent = 1\n"
+                "[Component]\nType = Scene\nParentComponent = 0\n";
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(invalid));
+            assert(copy && copy->GetScene().Actors.size() == 1);
+            auto* actor = copy->GetScene().Actors[0];
+            assert(actor->Components().size() == 2);
+            auto* child = dynamic_cast<USceneComponent*>(actor->Components()[1].get());
+            assert(child && child->attachParent != actor->RootComponent);
+        }
         {
             auto world = std::make_unique<UWorld>();
             world->Spawn(new AConstructedMesh());

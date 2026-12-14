@@ -53,7 +53,7 @@ AActor::AActor()
     AdoptComponent(RootComponent);
 }
 
-void AActor::SetRootComponent(USceneComponent* component)
+void AActor::SetRootComponent(USceneComponent* component, bool preserveOldDefault)
 {
     RequireComponentMutationAllowed();
     if (!component || component == RootComponent) return;
@@ -71,7 +71,7 @@ void AActor::SetRootComponent(USceneComponent* component)
     }
     RootComponent = component;
     const auto* light = dynamic_cast<ALight*>(this);
-    if (old && old->TypeName() == "Scene" && old->name == "DefaultSceneRoot" &&
+    if (!preserveOldDefault && old && old->TypeName() == "Scene" && old->name == "DefaultSceneRoot" &&
         old != mesh && old != physics && (!light || old != light->lightComp)) RemoveOwnedComponent(old);
     else if (old) { old->SetRelativeTransform(glm::vec3(0.f), glm::vec3(0.f), glm::vec3(1.f)); old->AttachTo(component); }
 }

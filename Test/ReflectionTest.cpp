@@ -39,6 +39,8 @@ struct LightInfoComponent : USceneComponent { float Brightness=1; static FClassI
 REFLECT_BEGIN(LightInfoComponent, USceneComponent, "Light") PROP(Brightness, PF_Saved) REFLECT_END()
 struct BadNameActor : AActor { int Type=0; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(BadNameActor, AActor, "BadName") PROP(Type, PF_Saved) REFLECT_END()
+struct BadIdentityActor : AActor { int Subobject=0; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(BadIdentityActor, AActor, "BadIdentity") PROP(Subobject, PF_Saved) REFLECT_END()
 int main() {
  int owner;
  FModuleRegistrar reg(&owner);
@@ -51,6 +53,7 @@ int main() {
  assert(FindClassInfo("Light", EClassKind::Component));
  assert(!reg.RegisterClassInfo(LightInfoComponent::StaticClassInfo()));
  assert(!reg.RegisterClassInfo(BadNameActor::StaticClassInfo()));
+ assert(!reg.RegisterClassInfo(BadIdentityActor::StaticClassInfo()));
  reg.UnregisterAll(); assert(!FindClassInfo("Light", EClassKind::Component));
  assert(reg.RegisterClassInfo(LightInfoComponent::StaticClassInfo())); reg.UnregisterAll();
  assert(RegisterClassInfo(Base::StaticClassInfo(), &owner));
