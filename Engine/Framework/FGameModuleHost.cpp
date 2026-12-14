@@ -1,6 +1,7 @@
 #include "FGameModuleHost.h"
 #include "../Core/FModuleRegistrar.h"
 #include "../Core/IGameModule.h"
+#include "FWorldSubsystemCollection.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -85,6 +86,7 @@ bool FGameModuleHost::ActivatePrepared() {
     catch (...) { lastError_ = "Startup threw an unknown exception"; }
     // Exception metadata must remain mapped until after the handlers exit.
     if (!started) { if (lastError_.empty()) lastError_ = "CreateGameModule returned null"; Unload(); return false; }
+    FWorldSubsystemCollection::RefreshAll();
     loadedStamp_ = stamp; loadedSize_ = size;
     return true;
 }
@@ -97,6 +99,7 @@ bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
 
 void FGameModuleHost::Unload() {
     if (!library_) return;
+    FWorldSubsystemCollection::UnregisterModule(library_);
     if (module_) {
         try { module_->Shutdown(); } catch (...) { std::fprintf(stderr, "[GameModule] Shutdown failed\n"); }
     }

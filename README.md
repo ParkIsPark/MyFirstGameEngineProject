@@ -52,6 +52,8 @@ Generated projects use **Editor | Win32** and **Game | Win32**. Editor produces 
 
 Put game actors and components under the generated project's `Source/` directory. `Source/GameModule.cpp` implements `IGameModule` with `IMPLEMENT_GAME_MODULE` and registers the game types in `Startup` through `FModuleRegistrar`. The sample registers `ARotatingCube` and its class information. In a game DLL, use the registrar for actors, components, reflected classes, console sinks and Lua bindings; do not use the engine's static `REGISTER_*` macros.
 
+World subsystems can be registered with `registrar.RegisterWorldSubsystem<T>("TypeName")` and their reflected class information. The sample `UScoreSubsystem` ticks during Play and exposes `PointsPerSecond` in Project Settings → Subsystems. Settings are stored in `Config/GameSettings.ini` and shipped with the game. Subsystems default to PIE and Game worlds; override `ShouldCreateSubsystem` to opt into Editor worlds. Access an instance through `UWorld::GetSubsystem<T>()`.
+
 The sample exposes fields to Details and world saves with reflection:
 
 ```cpp

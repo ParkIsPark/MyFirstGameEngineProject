@@ -13,6 +13,7 @@ void FModuleRegistrar::RegisterLuaBinding(FLuaBindingRegistry& registry, std::st
 }
 void FModuleRegistrar::UnregisterAll() {
     if (!owner_) { std::fputs("[ModuleRegistrar] Cannot unregister the engine owner.\n", stderr); return; }
+    FWorldSubsystemCollection::UnregisterModule(owner_);
     UnregisterClassInfoModule(owner_);
     FActorFactory::UnregisterModule(owner_);
     FComponentFactory::UnregisterModule(owner_);

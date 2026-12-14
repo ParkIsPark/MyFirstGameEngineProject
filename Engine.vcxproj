@@ -570,4 +570,8 @@
     <ClCompile Include="Engine\Framework\FDllWatcher.cpp" />
     <ClInclude Include="Engine\Framework\FDllWatcher.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\Framework\FWorldSubsystemCollection.cpp"></ClCompile>
+    <ClInclude Include="Engine\Framework\FWorldSubsystemCollection.h" />
+  </ItemGroup>
 </Project>

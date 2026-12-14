@@ -32,6 +32,7 @@ std::uint64_t UWorld::LiveWorldCount() { return liveWorldCount.load(std::memory_
 UWorld::~UWorld() {
     --liveWorldCount;
     EndPlay();
+    subsystemCollection_.Clear();
     SetRenderScene(nullptr);
     for (auto& subsystem : subsystems_) subsystem->Deinitialize();
     for (AActor* actor : scene_.Actors) if (actor) actor->world_ = nullptr;
@@ -234,8 +235,11 @@ void UWorld::EndActor(AActor* actor) noexcept
 void UWorld::BeginPlay()
 {
     if (playing_ || dispatching_ || ticking_) return;
+    // Standalone worlds default to Game; an explicitly assigned kind survives EndPlay.
+    subsystemCollection_.InitializeAgain();
     if (scripts_) scripts_->ClearScriptCache();
     playing_ = true;
+    subsystemCollection_.BeginPlay();
     DispatchScope scope(dispatching_);
     for (AActor* a : scene_.Actors) BeginActor(a);
 }
@@ -263,6 +267,7 @@ void UWorld::Tick(float dt)
         FTickableGameObject::TickObjects(this, tickType, paused_, worldDelta, afterCallback);
         if (!afterCallback()) { FinishTick(); return; }
         tickTaskManager_.RunTickGroup(TG_PostUpdateWork, afterCallback);
+        if (!paused_ && !pendingEndPlay_) subsystemCollection_.Tick(worldDelta);
     } catch (...) { FinishTick(); throw; }
     FinishTick();
 }
@@ -339,6 +344,7 @@ void UWorld::EndPlay() noexcept
     if (!playing_ || dispatching_) return;
     if (ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
+    subsystemCollection_.Clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);

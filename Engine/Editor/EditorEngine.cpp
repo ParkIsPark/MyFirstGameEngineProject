@@ -66,6 +66,8 @@
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "UI/FReflectedDetails.h"
+#include "../Framework/FWorldSubsystemCollection.h"
 
 #include <cstdio>
 #include <cfloat>
@@ -361,6 +363,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;
     editorWorld_ = w;
+    editorWorld_->InitializeSubsystems(EWorldKind::Editor);
     AttachRenderScene(editorWorld_);
     renderedWorld_ = nullptr;
     worldName_   = name;
@@ -775,6 +778,7 @@ void EditorEngine::BeginPIE()
     // actor with a Box collider can serve as ground).
     candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
     candidate->SetWidgetApp(&WidgetApp());
+    candidate->InitializeSubsystems(EWorldKind::PIE);
     candidate->BeginPlay();
     pieWorld_ = candidate.release();
     AttachRenderScene(pieWorld_);
@@ -912,6 +916,7 @@ void EditorEngine::OnStartup()
     { FIniFile ini; if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", ""); }
     const std::string defPath = def.empty() ? std::string() : contentDir_ + "/" + def + ".world";
     if (!def.empty() && std::filesystem::exists(defPath)) LoadWorld(defPath);
+    editorWorld_->InitializeSubsystems(EWorldKind::Editor);
     AttachRenderScene(editorWorld_);         // no-op when LoadWorld already attached it
 
     for (int i=1; i<__argc; ++i) {
@@ -1865,6 +1870,8 @@ void EditorEngine::DrawProjectSettings()
             projectFeatures = FRenderQualityCVars::Read("Game").features;
             std::snprintf(buf, sizeof(buf), "%s", def.c_str());
         }
+        if (ImGui::BeginTabBar("ProjectSettingsTabs")) {
+        if (ImGui::BeginTabItem("General")) {
         ImGui::TextDisabled("DefaultWorld: loaded on editor startup (and by a packaged game).");
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##defworld", buf, sizeof(buf));
@@ -1913,6 +1920,34 @@ void EditorEngine::DrawProjectSettings()
         }
         ImGui::SameLine(); ImGui::TextDisabled("-> Setting/DefaultEngine.ini");
         if (saveFailed) ImGui::TextWrapped("Could not save project settings. Check the file and folder permissions.");
+        ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Subsystems")) {
+            if (playing_) ImGui::TextDisabled("Subsystem settings are locked during Play.");
+            ImGui::BeginDisabled(playing_);
+            for (const auto& type : FWorldSubsystemCollection::Types()) {
+                ImGui::PushID(type.name.c_str());
+                if (ImGui::CollapsingHeader(type.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    try {
+                        std::unique_ptr<UWorldSubsystem> settings(type.create());
+                        if (settings) {
+                            FWorldSubsystemCollection::ApplySettings(type.name, *settings);
+                            if (DrawReflectedDetails(settings.get(), type.name, EClassKind::WorldSubsystem,
+                                    [](const char*) { return true; }, [] {})) {
+                                if (!FWorldSubsystemCollection::SaveSettings(type.name, *settings))
+                                    std::fprintf(stderr, "[Editor] Could not save subsystem settings for %s\n", type.name.c_str());
+                            }
+                        }
+                    } catch (const std::exception& error) { ImGui::TextWrapped("Could not load settings: %s", error.what()); }
+                    catch (...) { ImGui::TextWrapped("Could not load subsystem settings."); }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+        }
     }
     ImGui::End();
 }

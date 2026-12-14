@@ -7,6 +7,7 @@
 #include <vector>
 #include <stdexcept>
 #include "../Script/FLuaBindingRegistry.h"
+#include "../Framework/FWorldSubsystemCollection.h"
 class FClassInfo;
 class ENGINE_API FModuleRegistrar {
 public:
@@ -20,6 +21,11 @@ public:
     template<class T> void RegisterComponent(const char* type) {
         VerifyTypeName<T>(type);
         FComponentFactory::Register(type, []() -> UActorComponent* { return new T(); }, owner_);
+    }
+    template<class T> void RegisterWorldSubsystem(const char* type) {
+        static_assert(std::is_base_of_v<UWorldSubsystem,T>, "T must be a world subsystem");
+        VerifyTypeName<T>(type);
+        FWorldSubsystemCollection::Register(type, owner_, []() -> UWorldSubsystem* { return new T(); });
     }
     FConsoleSinkHandle AddConsoleSink(std::function<void(const std::string&)> sink);
     void RegisterLuaBinding(FLuaBindingRegistry& registry, std::string name, FLuaBindingInstaller installer);

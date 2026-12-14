@@ -515,4 +515,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FDllWatcher.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FDllWatcher.h"><Filter>Engine\Framework</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.h"><Filter>Engine\Framework</Filter></ClInclude>
+  </ItemGroup>
 </Project>

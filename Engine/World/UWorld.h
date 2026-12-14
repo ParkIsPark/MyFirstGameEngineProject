@@ -9,6 +9,7 @@
 #include "FTickTaskManager.h"
 #include "FTimerManager.h"
 #include "UWorldSubsystem.h"
+#include "../Framework/FWorldSubsystemCollection.h"
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -56,6 +57,7 @@ public:
     void SetInput(const FInputState& input) { input_ = input; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
     void EndPlay() noexcept;   // dispatch EndPlay() to every actor
+    void InitializeSubsystems(EWorldKind kind) { subsystemCollection_.Initialize(kind); }
 
     void SetRenderScene(FScene* scene);
     FScene* GetRenderScene() const { return renderScene_; }
@@ -85,6 +87,7 @@ public:
     void RegisterPostProcessVolume(FPostProcessVolumeProperties* volume);
     void UnregisterPostProcessVolume(FPostProcessVolumeProperties* volume);
     template<class T> T* GetSubsystem() const {
+        for (const auto& subsystem : subsystemCollection_.Instances()) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
         for (const auto& subsystem : subsystems_) if (auto* result = dynamic_cast<T*>(subsystem.get())) return result;
         return nullptr;
     }
@@ -128,6 +131,7 @@ private:
     std::vector<AActor*> deferredDestroy_;
     AActor* deletingActor_ = nullptr;
     std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
+    FWorldSubsystemCollection subsystemCollection_{*this};
     std::vector<UActorComponent*> endOfFrameUpdates_;
     std::vector<UActorComponent*>* processingEndOfFrameUpdates_ = nullptr;
     FEndOfFrameStats endOfFrameStats_;

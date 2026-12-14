@@ -552,4 +552,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FDllWatcher.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FDllWatcher.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FWorldSubsystemCollection.h" />
+  </ItemGroup>
 </Project>

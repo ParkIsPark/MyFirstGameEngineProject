@@ -1,4 +1,5 @@
 #include "Tickable.h"
+#include "UWorldSubsystem.h"
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -40,6 +41,10 @@ void FTickableGameObject::TickObjects(UWorld* World, ELevelTick TickType, bool b
     for (const auto& Entry : Snapshot) {
         auto* Object = Entry->Object;
         if (!Object || TickType == LEVELTICK_TimeOnly) continue;
+        // Managed world subsystems are ticked and isolated by their collection,
+        // even if a derived class overrides its tick type.
+        if (auto* subsystem = dynamic_cast<UTickableWorldSubsystem*>(Object))
+            if (subsystem->collectionManaged_) continue;
         if (TickType == LEVELTICK_ViewportsOnly && !Object->IsTickableInEditor()) continue;
         if (bIsPaused && !Object->IsTickableWhenPaused()) continue;
         auto* ObjectWorld = Object->GetTickableGameObjectWorld();

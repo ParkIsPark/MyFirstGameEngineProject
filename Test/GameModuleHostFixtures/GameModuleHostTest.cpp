@@ -8,6 +8,9 @@
 #include <filesystem>
 #include <memory>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
+#include "../../Engine/Core/Reflection/FClassInfo.h"
 int main(int argc, char** argv) {
     assert(argc == 5);
     namespace fs = std::filesystem;
@@ -19,6 +22,21 @@ int main(int argc, char** argv) {
     assert(host.Load(argv[1]));
     assert(FActorFactory::Has("TestSpinner"));
     { std::unique_ptr<AActor> actor(FActorFactory::Create("TestSpinner")); assert(actor && actor->name == "A"); }
+    UWorld liveWorld;
+    liveWorld.InitializeSubsystems(EWorldKind::Editor);
+    auto types = FWorldSubsystemCollection::Types();
+    assert(types.size()==1);
+    std::unique_ptr<UWorldSubsystem> setting(types[0].create());
+    const auto* info=FindClassInfo("FixtureSubsystem", EClassKind::WorldSubsystem);
+    assert(info && setting);
+    float rate=7.5f;
+    WriteProp(info->props[0],info->fromWorldSubsystem(setting.get()),&rate);
+    std::string label="hash# equals= newline\ntext";
+    WriteProp(info->props[1],info->fromWorldSubsystem(setting.get()),&label);
+    assert(FWorldSubsystemCollection::SaveSettings("FixtureSubsystem",*setting));
+    setting.reset();
+    types.clear();
+    info=nullptr;
     std::string snapshot;
     {
         UWorld world;
@@ -37,6 +55,7 @@ int main(int argc, char** argv) {
     assert(!ec); // The build output is not the loaded image.
     host.Unload();
     assert(!FActorFactory::Has("TestSpinner"));
+    assert(FWorldSubsystemCollection::Types().empty());
     {
         std::unique_ptr<UWorld> placeholder(FWorldSerializer::Load(snapshot));
         assert(placeholder && placeholder->GetScene().Actors.size() == 1);
@@ -44,6 +63,15 @@ int main(int argc, char** argv) {
         assert(FWorldSerializer::Save(*placeholder).find("Type = TestSpinner") != std::string::npos);
     }
     assert(host.Load(argv[1]));
+    info=FindClassInfo("FixtureSubsystem", EClassKind::WorldSubsystem);
+    auto* recreated=liveWorld.GetSubsystem<UWorldSubsystem>();
+    assert(info && recreated);
+    void* self=info->fromWorldSubsystem(recreated);
+    assert(*reinterpret_cast<std::string*>(static_cast<char*>(self)+info->props[1].offset)==label);
+    { std::ifstream log("subsystem-events.log"); std::ostringstream contents; contents << log.rdbuf();
+      assert(contents.str().find("init A 1.0") != std::string::npos);
+      assert(contents.str().find("end A") != std::string::npos);
+      assert(contents.str().find("init B 7.5") != std::string::npos); }
     {
         std::unique_ptr<UWorld> restored(FWorldSerializer::Load(snapshot));
         assert(restored && restored->GetScene().Actors.size() == 1);
@@ -63,6 +91,7 @@ int main(int argc, char** argv) {
         assert(FWorldSerializer::Save(*restored).find("Subobject = Removed") != std::string::npos);
     }
     { std::unique_ptr<AActor> actor(FActorFactory::Create("TestSpinner")); assert(actor && actor->name == "B"); }
+    info=nullptr; recreated=nullptr; self=nullptr;
     host.Unload();
     assert(!FActorFactory::Has("TestSpinner"));
     std::puts("GameModuleHostTest: PASS");

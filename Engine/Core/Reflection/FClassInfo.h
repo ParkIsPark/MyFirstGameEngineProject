@@ -13,12 +13,14 @@ enum EPropFlags : uint32_t { PF_Editable=1, PF_Saved=2, PF_Script=4, PF_CustomUI
 struct FPropInfo { const char* name; EPropType type; size_t offset; uint32_t flags; void (*onChanged)(void*); };
 class AActor;
 class UActorComponent;
-enum class EClassKind { Actor, Component };
+class UWorldSubsystem;
+enum class EClassKind { Actor, Component, WorldSubsystem };
 struct FClassInfo {
     const char* name; const char* parent; std::vector<FPropInfo> props; EClassKind kind;
     void* (*fromActor)(AActor*); void* (*fromComponent)(UActorComponent*);
     const std::type_info* cppType;
     const char* sourceFile = nullptr;
+    void* (*fromWorldSubsystem)(UWorldSubsystem*) = nullptr;
 };
 struct FResolvedProp { const FClassInfo* declaring; const FPropInfo* prop; };
 template<class T> constexpr EPropType TypeOf() {
