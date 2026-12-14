@@ -7,3 +7,6 @@ Play builds the game project directly with `BuildProjectReferences=false` and a 
 Engine intermediates live under each consuming solution?s `Win32/Engine/<configuration>/` directory, so separate generated projects do not share compiler state. Linked projects import the live engine property sheet. BuildManager asks `vswhere` for MSBuild first, then falls back to standard VS 2022 locations, PATH, or the configured override.
 
 The generator writes the game module name to `Project.ini`; the editor reads it on startup, independently of the directory and launcher executable names.
+Older generated projects without this file migrate their identity from the single `.proj` manifest (or the original launcher name) at editor startup.
+
+Game DLL callbacks must remain owned until unload: use `FModuleRegistrar::AddConsoleSink` and `RegisterLuaBinding`, or pass the module owner to the explicit owned registration APIs. An owner cannot be null. Unregistering the module removes its sinks and Lua installers before the DLL is freed.

@@ -435,6 +435,10 @@ void EditorEngine::DrawOutliner()
             if(selected_==idx) ImGui::PopStyleColor();
             ImGui::PopStyleColor(3);
             const ImVec2 rowMin=ImGui::GetItemRectMin();
+            if (stressAutoDrop_ && stressDone_ == 1) {
+                if (actor->name == stressActorName_) { stressSourceX_ = rowMin.x + 80.f; stressSourceY_ = rowMin.y + 10.f; }
+                else if (actor->name == "Sphere") { stressTargetX_ = rowMin.x + 80.f; stressTargetY_ = rowMin.y + 10.f; }
+            }
             ImGui::GetWindowDrawList()->AddText(ImVec2(rowMin.x+ImGui::GetTreeNodeToLabelSpacing(),rowMin.y+ImGui::GetStyle().FramePadding.y),ImGui::GetColorU32(ActorIconColor(actor)),ActorGlyph(actor));
             if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen() && ImGui::GetIO().MousePos.x<labelRight) SetSelection(idx);
             if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) FocusActor(idx);
@@ -478,7 +482,15 @@ void EditorEngine::DrawOutliner()
     if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=nullptr; doReparent=true; } ImGui::EndDragDropTarget(); }
     ImGui::EndChild();
     ImGui::TextColored(ImVec4(.478f,.478f,.478f,1),"%s actors  \xc2\xb7  %d selected",FormatCount(actors.size()).c_str(),selected_>=0 && selected_<(int)actors.size()?1:0);
-    if(doReparent && reparentChild) SetActorParent(reparentChild,reparentParent);
+    if(doReparent && reparentChild) {
+        auto* before = reparentChild->RootComponent->attachParent;
+        SetActorParent(reparentChild,reparentParent);
+        if (stressRequireInteractions_ && stressDone_ == 1 &&
+            reparentChild->RootComponent->attachParent != before) {
+            stressSawDrop_ = true;
+            std::puts("[GameModule] stress observed Outliner drop");
+        }
+    }
     if(toDelete>=0) DeleteActorAt(toDelete);
 }
 

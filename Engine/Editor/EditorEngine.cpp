@@ -98,6 +98,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     const auto size = FDllWatcher::Size(builtDll_);
     attemptedStamp_ = stamp; attemptedSize_ = size;
     if (!stamp || !size || (stamp == loadedStamp_ && size == loadedSize_)) return EReloadResult::Unchanged;
+    ++reloadAttempts_;
     if (!Prepare(builtDll_)) {
         std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
         return EReloadResult::LoadFailed;
@@ -210,13 +211,16 @@ void EditorEngine::TickEditorObjects(float dt) {
         (void)result;
         RecordReloadAttempt(gameModule_->attemptedStamp_, gameModule_->attemptedSize_);
     }
-    if (reloadTestPending_ && !pendingPlayBuild_ && CanReloadNow()) { reloadTestPending_ = false; RunReloadTestHooks(); }
+    if (reloadTestPending_ && ++reloadTestFrames_ >= 61 && !pendingPlayBuild_ && CanReloadNow()) {
+        reloadTestPending_ = false; RunReloadTestHooks();
+    }
     if (autoPieOpenAwait_ && !reloadDeferred_) {
         autoPieOpenAwait_ = false;
         std::printf("[GameModule] deferred open safe point PASS\n");
         glfwSetWindowShouldClose(window_, GLFW_TRUE);
     }
     RunStressTestTick();
+    RunRetryTestTick();
     if (autoPlay_ && !autoPlayTriggered_) { autoPlayTriggered_ = true; OnPlay(); OnPlay(); }
     if (autoPlay_ && playing_) {
         ++autoPlayingFrames_;
@@ -896,6 +900,12 @@ void EditorEngine::OnStartup()
         if (arg.rfind("--auto-stress-a=",0)==0) stressA_ = arg.substr(16);
         if (arg.rfind("--auto-stress-b=",0)==0) stressB_ = arg.substr(16);
         if (arg.rfind("--auto-stress-cycles=",0)==0) stressCycles_ = (std::max)(0, std::atoi(arg.c_str()+21));
+        if (arg == "--auto-stress-interactions") stressRequireInteractions_ = true;
+        if (arg == "--auto-stress-simulate-drop") stressAutoDrop_ = true;
+        if (arg.rfind("--auto-retry-rejected=",0)==0) retryBad_ = arg.substr(std::string("--auto-retry-rejected=").size());
+        if (arg.rfind("--auto-retry-valid=",0)==0) retryValid_ = arg.substr(std::string("--auto-retry-valid=").size());
+        if (arg == "--auto-retry-restore") retryRestoreFixture_ = true;
+        if (arg == "--auto-retry-source-change") retrySourceChangeFixture_ = true;
     }
     reloadTestPending_ = !testThrowDll_.empty() || (!testMissingDll_.empty() && !testInvalidDll_.empty());
 
@@ -949,6 +959,56 @@ void EditorEngine::RunReloadTestHooks() {
 
 }
 
+void EditorEngine::RunRetryTestTick() {
+    if (!gameModule_ || retryBad_.empty() || retryValid_.empty()) return;
+    auto fail = [&](const char* message) {
+        std::fprintf(stderr, "[GameModule] rejected candidate retry FAILED: %s\n", message);
+        retryBad_.clear(); glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    };
+    auto stage = [&](const std::string& source) {
+        std::error_code ec;
+        auto target = gameModule_->BuiltDll();
+        const auto oldTime = std::filesystem::last_write_time(target, ec);
+        if (!ec) std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing, ec);
+        if (!ec) std::filesystem::last_write_time(target, oldTime + std::chrono::seconds(2), ec);
+        if (!ec) retryExpectedStamp_ = FDllWatcher::Stamp(target);
+        return !ec && retryExpectedStamp_ != 0;
+    };
+    if (retryPhase_ == 0 && ++retryFrames_ >= 61) {
+        if (retryRestoreFixture_) {
+            std::string snapshot = FWorldSerializer::Save(*editorWorld_);
+            const auto actor = snapshot.find("Type = RotatingCube");
+            const auto component = actor == std::string::npos ? std::string::npos : snapshot.find("Type = Mesh", actor);
+            if (component == std::string::npos) { fail("restore fixture missing"); return; }
+            snapshot.replace(component, std::string("Type = Mesh").size(), "Type = ThrowRestoreComponent");
+            UWorld* prepared = FWorldSerializer::Load(snapshot);
+            if (!prepared) { fail("restore fixture world"); return; }
+            SetEditorWorld(prepared, worldName_);
+        }
+        retryAttempts_ = gameModule_->reloadAttempts_;
+        if (!stage(retryBad_)) { fail("stage rejected candidate"); return; }
+        retryPhase_ = 1;
+    } else if (retryPhase_ == 1 && gameModule_->reloadAttempts_ > retryAttempts_) {
+        retryAttempts_ = gameModule_->reloadAttempts_; retryWorld_ = editorWorld_;
+        retryFrames_ = 0;
+        if (retrySourceChangeFixture_) {
+            retryExpectedStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
+            if (!retryExpectedStamp_ || retryExpectedStamp_ == gameModule_->attemptedStamp_) { fail("source did not change during startup"); return; }
+            retryPhase_ = 3;
+        } else retryPhase_ = 2;
+    } else if (retryPhase_ == 2) {
+        if (retryAttempts_ != gameModule_->reloadAttempts_ || retryWorld_ != editorWorld_) { fail("unchanged candidate retried"); return; }
+        if (++retryFrames_ >= 240) {
+            if (!stage(retryValid_)) { fail("stage changed candidate"); return; }
+            retryPhase_ = 3;
+        }
+    } else if (retryPhase_ == 3 && gameModule_->reloadAttempts_ > retryAttempts_) {
+        if (gameModule_->reloadAttempts_ != retryAttempts_ + 1 || gameModule_->LoadedStamp() != retryExpectedStamp_) { fail("changed candidate failed"); return; }
+        std::puts(retrySourceChangeFixture_ ? "[GameModule] source changed during activation PASS" : "[GameModule] rejected candidate retry PASS");
+        retryBad_.clear(); glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    }
+}
+
 void EditorEngine::RunStressTestTick() {
     if (!stressCycles_ || !gameModule_ || stressA_.empty() || stressB_.empty()) return;
     auto fail = [&](const char* reason) {
@@ -957,6 +1017,10 @@ void EditorEngine::RunStressTestTick() {
     };
     if (stressPhase_ == 0) {
         if (playing_ || pendingPlayBuild_ || reloadDeferred_ || ++stressFrames_ < 61) return;
+        if (stressRequireInteractions_ && stressDone_ == 1 && (!stressSawGizmo_ || !stressSawDrop_)) {
+            if (!stressInteractionPrompted_) { std::puts("[GameModule] stress awaiting gizmo drag and Outliner drop"); stressInteractionPrompted_ = true; }
+            return;
+        }
         if (stressDone_ == 0) {
             const auto& actors = editorWorld_->GetScene().Actors;
             for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
@@ -1133,6 +1197,22 @@ void EditorEngine::Render()
 {
     if (!imguiReady_) return;
     viewportClient_.Draw(worldRenderer_);
+    // Test input is queued one frame at a time, exercising the real ImGui
+    // drag source, payload, and drop target rather than calling reparent directly.
+    if (stressAutoDrop_ && stressDone_ == 1 && stressSawGizmo_ && !stressSawDrop_ &&
+        stressSourceX_ >= 0 && stressTargetX_ >= 0 && stressDropStep_ < 18) {
+        auto& io = ImGui::GetIO();
+        if (stressDropStep_ == 0) { glfwSetCursorPos(window_, stressSourceX_, stressSourceY_); io.AddMousePosEvent(stressSourceX_, stressSourceY_); }
+        if (stressDropStep_ == 2) io.AddMouseButtonEvent(0, true);
+        if (stressDropStep_ >= 4 && stressDropStep_ <= 10) {
+            const float t = (stressDropStep_ - 3) / 7.f;
+            const float x = stressSourceX_ + (stressTargetX_ - stressSourceX_) * t;
+            const float y = stressSourceY_ + (stressTargetY_ - stressSourceY_) * t;
+            glfwSetCursorPos(window_, x, y); io.AddMousePosEvent(x, y);
+        }
+        if (stressDropStep_ == 15) io.AddMouseButtonEvent(0, false);
+        ++stressDropStep_;
+    }
     uiFrame_.BeginFrame();
     if (comparisonMode_) {
         ImGui::GetIO().Framerate=60.f;
@@ -2160,6 +2240,9 @@ void EditorEngine::DrawViewport()
 
             if (changed)
             {
+                if (stressRequireInteractions_ && stressDone_ == 1 && !stressSawGizmo_) {
+                    stressSawGizmo_ = true; std::puts("[GameModule] stress observed gizmo drag");
+                }
                 // The gizmo edits the WORLD matrix; convert back to the parent's
                 // local space so a parented actor's relative TRS stays correct.
                 glm::mat4 local = model;

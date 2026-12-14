@@ -39,6 +39,7 @@ private:
     std::unique_ptr<FModuleRegistrar> registrar_;
     uint64_t loadedStamp_ = 0;
     uint64_t attemptedStamp_ = 0;
+    uint64_t reloadAttempts_ = 0;
     uintmax_t attemptedSize_ = 0;
     std::filesystem::path builtDll_;
     std::string lastError_;
