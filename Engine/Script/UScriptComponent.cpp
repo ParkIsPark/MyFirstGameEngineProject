@@ -3,6 +3,7 @@
 #include "FScriptPath.h"
 #include "FArchive.h"
 #include "UScriptSubsystem.h"
+#include "FLuaActorHandle.h"
 #include "../World/AActor.h"
 
 UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
@@ -22,7 +23,7 @@ void UScriptComponent::BeginPlay() noexcept
     callbackActive_ = true;
     try
     {
-        const auto* actor = GetOwner();
+        auto* actor = GetOwner();
         size_t index = 0;
         if (actor)
             for (const auto& component : actor->Components())
@@ -30,9 +31,12 @@ void UScriptComponent::BeginPlay() noexcept
                 if (component.get() == this) break;
                 ++index;
             }
+        if (!actor) { callbackActive_ = false; return; }
+        const auto handle = MakeLuaActorHandle(*actor);
         instance_ = subsystem_->CreateScriptInstance(scriptPath_,
             "Actor=\"" + (actor ? actor->name : "(unowned)") +
-            "\" Component=ScriptComponent[" + std::to_string(index) + "]");
+            "\" Component=ScriptComponent[" + std::to_string(index) + "]",
+            [handle](lua_State* state) { PushLuaActorHandle(state, handle); });
         if (instance_ && !stopRequested_ && instance_->BeginPlay()) begun_ = true;
         else instance_.reset();
     }

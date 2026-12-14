@@ -171,7 +171,7 @@ void URenderer::GBufferWorld(UScene& scene, const ACamera& cam, int nx, int ny)
     for (AActor* actor : scene.Actors)
     {
         UMeshComponent* comp = actor ? actor->mesh : nullptr;
-        if (!comp || !comp->mesh) continue;
+        if (!comp || !comp->IsVisible() || !comp->mesh) continue;
 
         const Material* materialOverride = comp->EffectiveOverride();
         const glm::vec3 albedo = materialOverride

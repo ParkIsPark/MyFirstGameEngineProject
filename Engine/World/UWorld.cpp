@@ -8,6 +8,7 @@
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
 #include "../Script/UScriptWorldSubsystem.h"
+#include "../Script/FLuaActorHandle.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
@@ -143,6 +144,7 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 {
     RequireMutationAllowed();
     if (playing_) throw std::logic_error("Cannot change script subsystem during Play");
+    if (subsystem) PrepareLuaActorBindings(subsystem->State());
     scripts_ = subsystem;
 }
 
@@ -228,6 +230,7 @@ bool UWorld::Destroy(AActor* actor)
 
 void UWorld::BeginActor(AActor* actor)
 {
+    RegisterLuaActor(*actor);
     for (const auto& component : actor->Components())
         if (auto* script = dynamic_cast<UScriptComponent*>(component.get())) script->ConfigureRuntime(scripts_);
     actor->DispatchBeginPlay(/*propagateFailure=*/false);
@@ -238,6 +241,7 @@ void UWorld::EndActor(AActor* actor) noexcept
 {
     actor->RegisterAllActorTickFunctions(false, true);
     actor->DispatchEndPlay(/*propagateFailure=*/false);
+    UnregisterLuaActor(*actor);
 }
 
 void UWorld::BeginPlay()

@@ -1,4 +1,18 @@
 #include "UMeshComponent.h"
+#include "../World/UWorld.h"
+#include "../World/AActor.h"
+#include "../Render/FScene.h"
+#include "../Render/RenderingThread.h"
+#include <cassert>
+
+void UMeshComponent::SetVisible(bool visible) {
+    assert(IsInGameThread());
+    if (visible_ == visible) return;
+    visible_ = visible;
+    auto* world = GetOwner() ? GetOwner()->GetWorld() : nullptr;
+    auto* scene = world ? world->GetRenderScene() : nullptr;
+    if (scene) { if (visible) scene->AddPrimitive(this); else scene->RemovePrimitive(this); }
+}
 #include "UMesh.h"
 #include "UMaterial.h"
 #include "URay.h"

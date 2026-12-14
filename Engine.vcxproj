@@ -219,6 +219,7 @@
     <ClCompile Include="Engine\Player\ASpectatorCamera.cpp" />
     <ClCompile Include="Engine\Input\FInputState.cpp" />
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp" />
+    <ClCompile Include="Engine\Script\FLuaActorHandle.cpp" />
     <ClCompile Include="Engine\Script\Bindings\LuaCoreBindings.cpp" />
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp" />
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp" />
@@ -491,6 +492,7 @@
     <ClInclude Include="Engine\RayTracing\URay.h" />
     <ClInclude Include="Engine\Script\LuaInclude.h" />
     <ClInclude Include="Engine\Script\FLuaBindingRegistry.h" />
+    <ClInclude Include="Engine\Script\FLuaActorHandle.h" />
     <ClInclude Include="Engine\Script\FLuaSol.h" />
     <ClInclude Include="Engine\Script\Bindings\LuaCoreBindings.h" />
     <ClInclude Include="Engine\Script\UScriptSubsystem.h" />

@@ -42,6 +42,7 @@ public:
 
     AActor* GetOwner() const noexcept;
     bool IsEnabled() const noexcept;
+    std::uint64_t RuntimeIdentity() const noexcept { return runtimeIdentity_; }
     void SetEnabled(bool enabled) noexcept;
 
 protected:
@@ -67,8 +68,10 @@ protected:
 private:
     friend class AActor;
     friend class UWorld;
+    static std::uint64_t NextRuntimeIdentity() noexcept;
     void MarkRenderDirty(uint8_t flags);
     AActor* owner_ = nullptr;
+    const std::uint64_t runtimeIdentity_ = NextRuntimeIdentity();
     UWorld* registeredWorld_ = nullptr;
     UWorld* processingWorld_ = nullptr;
     int32_t endOfFrameIndex_ = -1;

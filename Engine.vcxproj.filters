@@ -110,6 +110,7 @@
     <ClCompile Include="Engine\Player\ASpectatorCamera.cpp"><Filter>Engine\Player</Filter></ClCompile>
     <ClCompile Include="Engine\Input\FInputState.cpp"><Filter>Engine\Input</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaBindingRegistry.cpp"><Filter>Engine\Script</Filter></ClCompile>
+    <ClCompile Include="Engine\Script\FLuaActorHandle.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\Bindings\LuaCoreBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp"><Filter>Engine\Script</Filter></ClCompile>
@@ -463,6 +464,7 @@
     <ClInclude Include="Engine\Player\UPlayerController.h"><Filter>Engine\Player</Filter></ClInclude>
     <ClInclude Include="Engine\Script\LuaInclude.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="Engine\Script\FLuaBindingRegistry.h"><Filter>Engine\Script</Filter></ClInclude>
+    <ClInclude Include="Engine\Script\FLuaActorHandle.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="Engine\Script\FLuaSol.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="Engine\Script\Bindings\LuaCoreBindings.h"><Filter>Engine\Script</Filter></ClInclude>
     <ClInclude Include="Engine\Script\UScriptSubsystem.h"><Filter>Engine\Script</Filter></ClInclude>

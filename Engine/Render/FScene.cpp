@@ -2,6 +2,7 @@
 #include "FPrimitiveSceneProxy.h"
 #include "RenderCommand.h"
 #include "../Physics/UPrimitiveComponent.h"
+#include "../Mesh/UMeshComponent.h"
 #include <cmath>
 #include <utility>
 #include <cassert>
@@ -24,6 +25,7 @@ FScene::~FScene() {
 void FScene::AddPrimitive(UPrimitiveComponent* component) {
     assert(IsInGameThread());
     if (!component || component->SceneProxy) return;
+    if (auto* mesh = dynamic_cast<UMeshComponent*>(component)) if (!mesh->IsVisible()) return;
     auto* proxy = component->CreateSceneProxy();
     if (!proxy) return;
     component->SceneProxy = proxy; component->RenderScene = this;

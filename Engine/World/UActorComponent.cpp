@@ -5,6 +5,11 @@
 #include "../Render/RenderingThread.h"
 #include <cassert>
 
+std::uint64_t UActorComponent::NextRuntimeIdentity() noexcept {
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 UActorComponent::~UActorComponent()
 {
     if (registeredWorld_) registeredWorld_->ClearActorComponentEndOfFrameUpdate(this);

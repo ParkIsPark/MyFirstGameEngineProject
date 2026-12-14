@@ -19,6 +19,8 @@ class ENGINE_API UMeshComponent : public UPrimitiveComponent
 {
 public:
     UMeshComponent() { bSimulate = false; }
+    bool IsVisible() const noexcept { return visible_; }
+    void SetVisible(bool visible);
     FPrimitiveSceneProxy* CreateSceneProxy() override;
     UMesh* mesh = nullptr;             // shared asset (resolved from meshRef on load)
     std::string meshRef;               // descriptor ("Sphere 2 32 16") or "Content/x.mesh"
@@ -52,4 +54,6 @@ public:
 
     std::string_view TypeName() const override { return "Mesh"; }
     void        Serialize(FArchive& ar) override;   // base + material override
+private:
+    bool visible_ = true;
 };

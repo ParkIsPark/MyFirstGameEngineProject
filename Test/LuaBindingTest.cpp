@@ -6,6 +6,9 @@
 #include "UWorld.h"
 #include "AActor.h"
 #include "UScriptComponent.h"
+#include "UMeshComponent.h"
+#include "PointLightComponent.h"
+#include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -13,6 +16,17 @@
 #include <iostream>
 #include <string>
 #include <vector>
+
+struct LuaFixtureActor : AActor {
+    float Speed = 3.f;
+    int Count = 2; bool Active = false; glm::vec3 Axis{1,0,0}; glm::vec4 Tint{1,1,1,1}; std::string Label = "before";
+    const char* TypeName() const override { return "LuaFixtureActor"; }
+    static FClassInfo* StaticClassInfo();
+};
+REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
+ PROP(Speed, PF_Editable | PF_Saved) PROP(Count, PF_Saved) PROP(Active, PF_Saved)
+ PROP(Axis, PF_Saved) PROP(Tint, PF_Saved) PROP(Label, PF_Saved)
+REFLECT_END()
 
 int main()
 {
@@ -47,6 +61,8 @@ int main()
     scripts.Bindings().Register("TestExtension", [](lua_State* state) {
         sol::state_view lua(state);
         lua.set_function("ExtensionValue", [] { return 42; });
+        lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldActor"); lua_pushvalue(s, 2); lua_setglobal(s, "heldTransform"); lua_pushvalue(s, 3); lua_setglobal(s, "heldComponent"); return 0; });
+        lua_setglobal(state, "HoldHandles");
     });
     scripts.SetProjectRoot(root); scripts.Init(); assert(scripts.State());
     scripts.AdvanceTime(.25f); scripts.AdvanceTime(.25f);
@@ -63,6 +79,61 @@ int main()
       actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Clock.lua");
       world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.25f); world.EndPlay(); }
     assert(logs.size() == 9 && logs.back() == "world time");
+    int reflectionOwner;
+    assert(RegisterClassInfo(LuaFixtureActor::StaticClassInfo(), &reflectionOwner));
+    { std::ofstream file(root / "Content/Scripts/Actor.lua"); file << R"lua(
+      local script = {}
+      function script:BeginPlay()
+        assert(self.Actor:IsValid() and self.Actor.Name == 'Fixture')
+        local t = self.Actor.Transform
+        t.Location = Vec3(1,2,3); t.Rotation = Vec3(0,10,0); t.Scale = Vec3(2,2,2)
+        assert(t.Location == Vec3(1,2,3) and t.Rotation == Vec3(0,10,0) and t.Scale == Vec3(2,2,2))
+        assert(self.Actor:Get('Speed') == 3); self.Actor:Set('Speed', 8)
+        self.Actor:Set('Count', 9); self.Actor:Set('Active', true); self.Actor:Set('Axis', Vec3(0,1,0))
+        self.Actor:Set('Tint', Color(.2,.3,.4,1)); self.Actor:Set('Label', 'after')
+        assert(self.Actor:Get('Count') == 9 and self.Actor:Get('Active') and self.Actor:Get('Axis') == Vec3(0,1,0))
+        assert(math.abs(self.Actor:Get('Tint').r - .2) < .0001 and self.Actor:Get('Label') == 'after')
+        assert(not pcall(function() self.Actor:Set('Count', 'bad') end))
+        assert(not pcall(function() self.Actor:Get('Unknown') end))
+        local light = self.Actor:GetComponent('PointLight'); local mesh = self.Actor:GetComponent('Mesh')
+        light.Intensity = 5; light.Color = Color(.5,.6,.7,1); light.AttenuationRadius = 42
+        assert(light.Intensity == 5 and light.AttenuationRadius == 42)
+        mesh.Visible = false; assert(not mesh.Visible); mesh.Visible = true; assert(mesh.Visible)
+        HoldHandles(self.Actor, t, light)
+      end
+      function script:Tick(dt) self.Actor.Transform.Rotation = self.Actor.Transform.Rotation + Vec3(0,dt*10,0) end
+      return script
+    )lua"; }
+    { UWorld world; auto* actor = new LuaFixtureActor(); actor->name = "Fixture";
+      actor->SetMesh(new UMeshComponent()); actor->AddComponent<PointLightComponent>();
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Actor.lua");
+      world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.5f);
+      assert(actor->Speed == 8.f && actor->GetActorRotation().y == 15.f);
+      assert(actor->Count == 9 && actor->Active && actor->Axis == glm::vec3(0,1,0) && actor->Label == "after");
+      assert(world.Destroy(actor));
+      const char* stale = "assert(not heldActor:IsValid()); for _,fn in ipairs({function() return heldActor.Name end, function() return heldTransform.Location end, function() return heldComponent.Intensity end}) do local ok,err=pcall(fn); assert(not ok and err:find('destroyed actor',1,true)) end";
+      if (luaL_dostring(state, stale) != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Lifetime.lua"); file << "return { BeginPlay = function(self) HoldHandles(self.Actor, self.Actor.Transform, self.Actor:GetComponent('Mesh')) end, EndPlay = function(self) assert(self.Actor:IsValid()); Engine.Log('valid end') end }"; }
+    { UWorld world; auto* actor = new AActor(); actor->SetMesh(new UMeshComponent());
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Lifetime.lua");
+      world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      actor->SetMesh(new UMeshComponent());
+      const char* replaced = "assert(heldActor:IsValid()); local ok,err=pcall(function() return heldComponent.Visible end); assert(not ok and err:find('destroyed component',1,true))";
+      if (luaL_dostring(state, replaced) != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.EndPlay();
+      assert(logs.back() == "valid end");
+      if (luaL_dostring(state, "oldActor = heldActor; assert(not oldActor:IsValid())") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.BeginPlay();
+      if (luaL_dostring(state, "assert(heldActor:IsValid() and not oldActor:IsValid())") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Parented.lua"); file << "return { BeginPlay = function(self) self.Actor.Transform.Location = Vec3(1,2,3); assert(self.Actor.Transform.Location == Vec3(1,2,3)) end }"; }
+    { UWorld world; auto* parent = new AActor(); auto* child = new AActor();
+      parent->SetActorLocation(glm::vec3(5,0,0)); child->RootComponent->AttachTo(parent->RootComponent);
+      child->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Parented.lua");
+      world.Spawn(parent); world.Spawn(child); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      assert(child->GetActorLocation() == glm::vec3(1,2,3)); world.EndPlay(); }
+    UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";
 }

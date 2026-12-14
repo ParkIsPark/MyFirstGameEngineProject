@@ -22,7 +22,7 @@ msbuild Engine.sln /t:Build /p:Configuration=Debug /p:Platform=Win32 /m:1 /nr:fa
 
 The editor provides an Outliner, Details, Content Browser and viewport. Click to select; hold RMB with WASD/QE to fly; scroll to move the camera; double-click an Outliner Actor to focus it. Move/Rotate/Scale gizmos edit transforms. Ctrl+S saves, Ctrl+Z/Y undo/redo, Ctrl+C/V copy/paste, and Delete removes the selection. Parenting preserves world position and rejects cycles.
 
-**Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own, and Lua has no transform binding.
+**Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own; an attached Lua script can rotate them.
 
 ## Rendering
 
@@ -72,7 +72,7 @@ Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Brows
 
 World saves now use **format 3** with named `[RenderFeatures]`. Legacy format 1 and 2 files migrate on load and re-save as format 3; old numeric renderer settings are migration input only. ScriptComponent order, enabled state and paths survive this migration.
 
-Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. Scripts have `Engine.Log`, `Log`, `Vec3`, `Quat`, `Color`, and `Time`. There are no Lua Actor/transform/spawn/input/render APIs or hot reload. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md), [Lua provenance](ThirdParty/Lua/README.md), and [sol2 provenance](ThirdParty/sol2/README.md).
+Attach Lua through Details / Add Component / Script Component, then assign a `.lua` from `Content/Scripts`. Each attachment has its own environment; callbacks run only during Play. Scripts have `Engine.Log`, `Log`, `Vec3`, `Quat`, `Color`, `Time`, and a validated `self.Actor` handle with transforms and selected components. Spawn, input, physics and hot reload bindings remain future work. See [Lua Actor scripting](docs/scripting/lua-actor-scripting.md), [Lua provenance](ThirdParty/Lua/README.md), and [sol2 provenance](ThirdParty/sol2/README.md).
 
 ## Game UI
 

@@ -41,7 +41,9 @@ local delta, elapsed = Time.Delta, Time.Now -- read-only game seconds
 
 Future C++ modules register APIs through `FLuaBindingRegistry`; they must not bypass the subsystem's registry/lifetime boundary.
 
-The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. There are no Actor, transform, World, Input, render, physics, spawning, or reflection APIs. Lua cannot rotate or move an Actor in this milestone; click-to-place is not part of this feature.
+Actor scripts can also return a table whose methods receive `self`. `self.Actor` is a validated handle: `Name`, `IsValid()`, `Transform.Location/Rotation/Scale`, `GetComponent("Mesh" or "PointLight")`, and reflected `Get(name)` / `Set(name, value)` are available. Location is in world space; Rotation and Scale use the root component's relative values. Mesh components expose `Visible`; PointLight components expose scalar `Intensity`, `Color`, and `AttenuationRadius`. Handles become invalid at actor destruction or Play stop; access to an invalid actor raises `destroyed actor`. Existing global callbacks can access the same handle as `self.Actor`.
+
+The available standard libraries are exactly base, coroutine, table, string, math, and UTF-8. Scripts do not receive `io`, `os`, `package`, `debug`, `dofile`, `loadfile`, or per-instance `load`. World spawning, Input and physics bindings and click-to-place are not part of this feature.
 
 ## Execution modes and lifecycle
 
@@ -215,7 +217,7 @@ Run the packaging acceptance harness (it generates a project in a path containin
 ## First-milestone limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts.
-- No gameplay object APIs, transforms, input, rendering, or physics bindings.
+- No World spawning, input, or physics bindings.
 - no hot reload; restart Play to observe source edits.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.
 - Windows/Visual Studio Win32 is the integrated target; UCRT64 tests are standalone GL-free acceptance binaries.

@@ -411,7 +411,7 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
     {
         if (!actor) continue;
         const UMeshComponent* component = actor->mesh;
-        if (!world.GetRenderScene() && component && component->mesh &&
+        if (!world.GetRenderScene() && component && component->IsVisible() && component->mesh &&
             (!viewOptions || !viewOptions->hiddenActors.count(actor))) {
             const glm::mat4 transform = component->GetWorldMatrix();
             const glm::mat3 model3(transform);

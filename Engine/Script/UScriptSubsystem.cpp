@@ -203,9 +203,9 @@ std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::LoadScriptAsset(const s
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateScriptInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner)
+    const std::filesystem::path& path, std::string diagnosticOwner, std::function<void(lua_State*)> actorPusher)
 {
-    return CreateInstance(path, std::move(diagnosticOwner), false);
+    return CreateInstance(path, std::move(diagnosticOwner), false, std::move(actorPusher));
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(const std::filesystem::path& path)
@@ -214,13 +214,13 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem)
+    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher)
 {
     try
     {
         if (!cache_) throw std::runtime_error("script subsystem is not initialized");
         auto instance = std::unique_ptr<FLuaScriptInstance>(new FLuaScriptInstance(
-            this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem));
+            this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem, std::move(actorPusher)));
         instances_.insert(instance.get());
         if (!instance->Initialize(safeGlobals_)) return {};
         return instance;

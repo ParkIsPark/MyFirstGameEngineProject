@@ -8,6 +8,12 @@ namespace
 {
     const char* const CallbackNames[] = {"BeginPlay", "Tick", "EndPlay"};
     const char* const WorldCallbackNames[] = {"Initialize", "Tick", "Deinitialize"};
+    int Traceback(lua_State* state)
+    {
+        const char* message = lua_type(state, 1) == LUA_TSTRING ? lua_tostring(state, 1) : "non-string Lua error";
+        luaL_traceback(state, state, message, 1);
+        return 1;
+    }
 
     // All functions called inside Lua's protected frame use only trivial local
     // values; Lua allocation errors may longjmp, never bypass C++ destructors.
@@ -40,24 +46,26 @@ namespace
 
 FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
     std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
-    std::function<void(std::string_view)> errorSink, bool worldSubsystem)
+    std::function<void(std::string_view)> errorSink, bool worldSubsystem, std::function<void(lua_State*)> actorPusher)
     : owner_(owner), state_(state), asset_(std::move(asset)),
-      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), worldSubsystem_(worldSubsystem) {}
+      diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), worldSubsystem_(worldSubsystem), actorPusher_(std::move(actorPusher)) {}
 
 FLuaScriptInstance::~FLuaScriptInstance() { Release(); }
 
 bool FLuaScriptInstance::Initialize(int safeGlobals)
 {
     const int top = lua_gettop(state_);
-    if (!lua_checkstack(state_, 3))
+    if (!lua_checkstack(state_, 4))
     {
         Report("top-level", "cannot grow Lua stack for instance initialization");
         return false;
     }
+    lua_pushcfunction(state_, Traceback);
+    const int errorHandler = lua_gettop(state_);
     lua_pushcfunction(state_, InitializeProtected);
     lua_pushlightuserdata(state_, this);
     lua_rawgeti(state_, LUA_REGISTRYINDEX, safeGlobals);
-    const int result = lua_pcall(state_, 2, 0, 0);
+    const int result = lua_pcall(state_, 2, 0, errorHandler);
     if (result != LUA_OK)
     {
         const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
@@ -111,14 +119,28 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_pushvalue(state, environment);
     if (!lua_setupvalue(state, chunk, 1))
         return luaL_error(state, "cached chunk has no _ENV upvalue");
+    if (instance->actorPusher_) {
+        lua_newtable(state);
+        instance->actorPusher_(state);
+        lua_setfield(state, -2, "Actor");
+        lua_setfield(state, environment, "self");
+    }
     lua_pushvalue(state, chunk);
-    lua_call(state, 0, instance->worldSubsystem_ ? 1 : 0); // protected by Initialize's pcall
+    lua_call(state, 0, 1); // protected by Initialize's pcall
     int callbackTable = environment;
     if (instance->worldSubsystem_) {
         if (!lua_istable(state, -1)) return luaL_error(state, "script subsystem must return a table");
         lua_pushvalue(state, -1);
         instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
         callbackTable = lua_gettop(state);
+    }
+    else if (instance->actorPusher_ && lua_istable(state, -1)) {
+        callbackTable = lua_gettop(state);
+        instance->actorPusher_(state);
+        lua_setfield(state, callbackTable, "Actor");
+        lua_pushvalue(state, callbackTable);
+        instance->self_ = luaL_ref(state, LUA_REGISTRYINDEX);
+        instance->actorTable_ = true;
     }
     for (int index = 0; index != 3; ++index)
     {
@@ -164,11 +186,13 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
     if (!state_) return false;
     if (callback == LUA_NOREF) return true;
     const int top = lua_gettop(state_);
-    if (!lua_checkstack(state_, 3)) { Report(phase, "cannot grow Lua stack"); return false; }
+    if (!lua_checkstack(state_, 4)) { Report(phase, "cannot grow Lua stack"); return false; }
+    lua_pushcfunction(state_, Traceback);
+    const int errorHandler = lua_gettop(state_);
     lua_rawgeti(state_, LUA_REGISTRYINDEX, callback);
-    if (worldSubsystem_) lua_rawgeti(state_, LUA_REGISTRYINDEX, self_);
+    if (worldSubsystem_ || actorTable_) lua_rawgeti(state_, LUA_REGISTRYINDEX, self_);
     if (hasDelta) lua_pushnumber(state_, static_cast<lua_Number>(delta));
-    const int status = lua_pcall(state_, (worldSubsystem_ ? 1 : 0) + (hasDelta ? 1 : 0), 0, 0);
+    const int status = lua_pcall(state_, ((worldSubsystem_ || actorTable_) ? 1 : 0) + (hasDelta ? 1 : 0), 0, errorHandler);
     if (status != LUA_OK)
     {
         const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;

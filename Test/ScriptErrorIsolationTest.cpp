@@ -216,6 +216,9 @@ namespace
             "ScriptComponent[2]", "Content/Scripts/TickError.lua", "Tick",
             "TASK8_TICK_SENTINEL", "TickError.lua:7"),
             "Tick diagnostic has actor component normalized path phase message and line");
+        const auto* tickTrace = Find(output, "TASK8_TICK_SENTINEL");
+        Check(tickTrace && tickTrace->find("stack traceback") != std::string::npos,
+            "callback diagnostic contains a Lua traceback");
         Check(HasContext(Find(output, "TASK8_END_SENTINEL"), "LifecycleActor",
             "ScriptComponent[3]", "Content/Scripts/EndError.lua", "EndPlay",
             "TASK8_END_SENTINEL", "EndError.lua:11"),

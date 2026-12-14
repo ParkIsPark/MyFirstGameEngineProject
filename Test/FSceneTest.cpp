@@ -1,6 +1,7 @@
 // Run: powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name FSceneTest
 #include "FScene.h"
 #include "FPrimitiveSceneProxy.h"
+#include "FRenderScene.h"
 #include "UWorld.h"
 #include "AActor.h"
 #include "UMeshComponent.h"
@@ -51,6 +52,12 @@ int main() {
           updated->Snapshot.materialOverride->source != &e->mesh->materialOverride &&
           updated->Snapshot.materialOverride->source->texData == std::vector<unsigned char>({255,0,0}),
           "g live override revision refreshes render-owned texture snapshot");
+    a->mesh->SetVisible(false);
+    a->mesh->MarkRenderStateDirty(); world.SendAllEndOfFrameUpdates();
+    check(!a->mesh->SceneProxy && scene.Proxies.size()==2,"h hidden mesh stays out of render scene");
     world.SetRenderScene(nullptr);
+    check(ExtractRenderSceneGameThread(world, world.GetCamera(), nullptr, 0).meshes.size()==2,"i hidden mesh stays out of fallback extraction");
+    a->mesh->SetVisible(true);
+    check(ExtractRenderSceneGameThread(world, world.GetCamera(), nullptr, 0).meshes.size()==3,"j visible mesh returns to fallback extraction");
     std::printf("FSceneTest: %d/%d passed\n",checks-failures,checks); return failures ? 1 : 0;
 }
