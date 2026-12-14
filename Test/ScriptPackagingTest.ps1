@@ -93,7 +93,7 @@ Script = Content/Scripts/Referenced.lua
 </Project>
 "@
     Write-Utf8 (Join-Path $projectDir 'Fixture.proj') 'ProjectName = Fixture'
-    Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Rendering]`nShadows=false"
+    Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Render]`nShadows=0"
     Write-Utf8 (Join-Path $projectDir 'Config/EditorSettings.ini') 'editor-only'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Game.exe') 'game executable'
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
