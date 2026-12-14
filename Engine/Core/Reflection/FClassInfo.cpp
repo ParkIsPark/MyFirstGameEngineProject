@@ -15,7 +15,12 @@ void UnregisterClassInfoModule(FModuleHandle owner) {
     auto& t=Table(); for (auto i=t.begin(); i!=t.end();) if (i->second.owner==owner) i=t.erase(i); else ++i;
 }
 const FClassInfo* FindClassInfo(const std::string& name) {
-    auto i=Table().find(name); return i==Table().end()?nullptr:i->second.info;
+    auto i=Table().find(name);
+    if (i == Table().end()) i=Table().find("A" + name);
+    if (i == Table().end()) i=Table().find("U" + name);
+    if (i == Table().end()) i=Table().find(name + "Component");
+    if (i == Table().end()) i=Table().find("U" + name + "Component");
+    return i==Table().end()?nullptr:i->second.info;
 }
 std::vector<const FPropInfo*> AllProps(const std::string& name) {
     std::vector<const FPropInfo*> result; std::unordered_set<std::string> seen;

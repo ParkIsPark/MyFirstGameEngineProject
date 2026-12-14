@@ -6,6 +6,8 @@
 #include "../Engine/World/UWorld.h"
 #include "../Engine/World/UScene.h"
 #include <memory>
+#include <fstream>
+#include <sstream>
 struct Base { float Speed=1.f; static FClassInfo* StaticClassInfo(); };
 struct Derived : Base { int Count=2; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(Base, None) PROP(Speed, PF_Editable | PF_Saved) REFLECT_END()
@@ -42,4 +44,7 @@ int main() {
  std::unique_ptr<UWorld> fallback(FWorldSerializer::Load(withUnknown+"  [Component]\nType = GhostComponent\nGhostValue = 9\n"));
  auto restored=FWorldSerializer::Save(*fallback); assert(restored.find("Type = GameTest")!=std::string::npos && restored.find("Ghost = 7")!=std::string::npos && restored.find("GhostValue = 9")!=std::string::npos);
  UnregisterClassInfoModule(&owner); assert(!FindClassInfo("Derived"));
+ std::ifstream sample("Content/Samples/Batch2Showcase.world", std::ios::binary);
+ if (sample) { std::ostringstream input; input << sample.rdbuf(); std::unique_ptr<UWorld> w(FWorldSerializer::Load(input.str())); std::ofstream out(".superpowers/sdd/plan13-game-module/M3-sample-saved.world", std::ios::binary); out << FWorldSerializer::Save(*w); }
+
 }
