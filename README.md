@@ -32,7 +32,7 @@ Ray effects follow the active RHI. Vulkan uses its Vulkan ray-effects pipeline. 
 
 Materials store base color, metallic, roughness, ambient occlusion, micro occlusion and emissive values, with base color textures and component UV tiling. Multiple inverse-square point lights and environment/HDRI contribute in linear HDR. PBR reflects the sky where traced reflections are unavailable. Clear glass instead uses Unreal-familiar `Blend Mode = Translucent`, `Opacity`, `Refraction`, `Transmittance Color`, `Transmittance Distance`, and `Cast Ray Traced Shadows`; it is closed-volume dielectric transport, not general alpha blending. The mesh cache is keyed by immutable asset identity and explicit geometry revision: 1, 100 or 1000 Actors sharing one cube upload one geometry, then submit one indexed draw per cube. Unchanged frames and transform edits never reupload its vertices or indices. Editing geometry requires `MarkGeometryDirty`/`FinalizeGeometry`.
 
-Render Settings keeps separate Editor and Game quality profiles in `Config/EditorSettings.ini` and `Config/GameSettings.ini`. **Play** runs a cloned world in the editor; **Stop** ends it. **Play (Window)** saves a temporary world and starts the current Editor executable with `--game`, which still uses GameEngine and the shared renderer.
+Render Settings keeps separate Editor and Game quality profiles in `Config/EditorSettings.ini` and `Config/GameSettings.ini`. **Play** runs a cloned world in the editor; **Stop** ends it. In a generated project, **Play (Window)** builds and launches the separate Game executable with a temporary world.
 
 Developer Settings is an Editor-only diagnostic panel. Its local, gitignored `Config/DeveloperSettings.ini` stores `[Rendering]` keys `LegacyOverride=None`, `ShowDeprecatedFeatures=true`, and `ShowExperimentalWarnings=true`. Deprecated/Experimental badges and warnings describe feature status. The two explicit legacy overrides are `SoftwareRasterizer` and `PureGPURayTracer`. Old CPU software raster, whole-frame GPU ray tracing, and the CPU-G-buffer `UHybridPass` are educational/regression implementations, not normal render choices. Developer Settings is excluded from project settings, worlds and packaged Game behavior.
 
@@ -46,7 +46,26 @@ Run `GenerateProject.bat`, or:
 powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/GenerateProject.ps1 -Parent C:/Projects -Name MyGame
 ```
 
-Generated projects use **Editor | Win32** and **Game | Win32**. Their independent artifacts are `bin/MyGame-Editor.exe` and `bin/MyGame-Game.exe`; both remain alongside runtime DLLs, so alternating incremental builds cannot overwrite the other role. `EngineRoot.props` initially links back to this repository. Run the generated `Package.bat` to copy engine/dependency sources and switch to a self-contained project. Packaging preserves safe `.lua` assets beneath `Content/Scripts` and excludes local Developer Settings. Set the startup world in File / Project Settings (`Setting/DefaultEngine.ini`).
+Generated projects use **Editor | Win32** and **Game | Win32**. Editor produces `bin/MyGame-Editor.exe`, `bin/Engine.dll`, and the game module `bin/MyGame.dll`; Game produces the independent monolithic `bin/MyGame-Game.exe`. Alternating incremental builds preserves both executables. `EngineRoot.props` initially links back to this repository. Set the startup world in File / Project Settings (`Setting/DefaultEngine.ini`).
+
+## C++ game code and reload
+
+Put game actors and components under the generated project's `Source/` directory. `Source/GameModule.cpp` implements `IGameModule` with `IMPLEMENT_GAME_MODULE` and registers the game types in `Startup` through `FModuleRegistrar`. The sample registers `ARotatingCube` and its class information. In a game DLL, use the registrar for actors, components, reflected classes, console sinks and Lua bindings; do not use the engine's static `REGISTER_*` macros.
+
+The sample exposes fields to Details and world saves with reflection:
+
+```cpp
+REFLECT_BEGIN(ARotatingCube, AActor, "RotatingCube")
+    PROP(Speed, PF_Editable | PF_Saved)
+    PROP(Axis, PF_Editable | PF_Saved)
+REFLECT_END()
+```
+
+Declare `StaticClassInfo()` in the class, register it in the module, and give each constructor-created component a stable, unique name with `CreateDefaultSubobject<T>("Name")`. Keep names stable across builds so saved component values can be matched after a reload. `Source/SampleRotator.h` and `.cpp` show the complete actor and its `Tick` implementation.
+
+In the editor, **Play** builds the game project, reloads a changed game DLL, and starts Play-in-Editor. A build or reload failure stops Play and opens the Build Log. Building the Editor configuration in Visual Studio also triggers reload when the DLL changes; a change detected during PIE is applied after Stop. Engine DLL changes require an editor restart. The generated `Project.ini` stores the module name independently of the project folder; older generated projects create it from their manifest on first editor startup.
+
+Build **Game | Win32**, then run the generated `Package.bat`. Packaging freezes the linked engine and dependencies into the project and creates a separate `GamePackage-<id>/` delivery containing the Game executable, runtime DLLs, content, shaders and Game settings. It excludes the Editor executable, Engine.dll, game DLL and HotReload copies. Safe `.lua` assets beneath `Content/Scripts` are preserved; local Developer Settings is excluded. See [game module debugger symbols](docs/scripting/game-module-debugging.md) for PDB handling.
 
 Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Browser, Details, or OS drag/drop. Imports copy assets and supported sidecars into `Content`. Shared `.material` assets can be assigned to multiple objects; saving an imported MTL creates a `.material` file. Point/Environment lights and Sphere/Box colliders are Actor components.
 
