@@ -870,7 +870,10 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
     const ImGuiContext& context = *ImGui::GetCurrentContext();
     const bool editorNavigationActive = io.NavActive && context.NavWindow && context.NavWindow != viewportImageWindow_;
     const bool editorItemActive = context.ActiveId && context.ActiveIdWindow && context.ActiveIdWindow != viewportImageWindow_;
-    const bool editorFocusPending = (cbRenameFocus_ && contentBrowserVisible_) || resetLayout_ || editorItemActive;
+    // SetKeyboardFocusHere/Tab focus is applied in the next NewFrame; treat it as pending now.
+    const bool editorNavPending = context.NavMoveSubmitted || context.NavNextActivateId != 0;
+    const bool editorFocusPending = (cbRenameFocus_ && contentBrowserVisible_) || resetLayout_ || editorItemActive ||
+                                    editorNavPending;
     FilterEditorWidgetInput(input, io.WantTextInput, io.WantCaptureKeyboard, viewportFocused_, pointerAllowed,
                             editorNavigationActive, editorFocusPending);
 }
