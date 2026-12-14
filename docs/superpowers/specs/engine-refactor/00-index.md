@@ -227,6 +227,7 @@
 | 2026-12-13 | **계획 11 Specular 속성 추가**(C15 공부 중 사용자 "ㅇㅇ 그렇게 바꿔보자"): 비금속 F0를 0~8%로 미세 조정하는 `specular`(기본 0.5)를 재질에 더함, `F0 = lerp(0.08·Specular, BaseColor, Metallic)`. 강의 p.28("can be overridden by specularLevel", 0%~8% 막대)이 근거. 2026-12-12 줄의 "언리얼식 Specular 없음, 비금속 F0 = 0.04"는 이것으로 대체(기본값은 그대로 0.04). G-buffer 칸 4에 Metallic과 함께 → 16 | 확정 |
 | 2026-12-13 | **계획 11 반투명·유리 PBR**(C15 공부 중 사용자 "ㅇㅇ 그렇게 하자"): 알파 반투명도 ShadingModels/SHADING_PBR 공유, 디퓨즈만 opacity·스페큘러 그대로(premultiplied), opacity' = mix(opacity,1,F). RT 유리는 η→F0 = ((η−1)/(η+1))², 굴절 광선을 GGX로 샘플링(간유리), Metallic 0·transmittanceColor, 표면 하이라이트 CookTorranceBxDF. 강의 밖 판단 → 16 §3.10 | 확정 |
 | 2026-12-13 | **계획 11 RT GI 여러 번 튕김**(C15 공부 중 사용자 승인): RayAccumulate 재투영 누적(prevViewProj·깊이·법선 비교로 버림)을 전제로, GI 광선이 맞은 표면의 간접 항을 IBL 대신 이전 프레임 GI 결과를 재투영해 읽음(화면 밖·불일치면 IBL). 지금 레이 백엔드 유지, Surface Cache·SDF 안 함. 강의 밖 판단 → 16 §3.11 | 확정 |
+| 2026-12-14 | **Lua 스크립팅 설계안**(사용자 "ㅇㅇ", 설계 문서로 정리 요청): sol2 손 바인딩으로 시작 → 반복이 보이면 매크로 경량 리플렉션(표 하나를 Lua·Details·직렬화가 공유), 3층 구조(서브시스템 서비스 모듈 · 월드당 게임 스크립트 · 액터 스크립트) + 이벤트 버스, 액터는 (id, 세대) 핸들, 가장 큰 빈칸은 게임 UI. 구현은 "시작" 후 → 17 | 제 판단(설계안) |
 
 ## 열린 질문 (구현 시작 전 사용자에게)
 
