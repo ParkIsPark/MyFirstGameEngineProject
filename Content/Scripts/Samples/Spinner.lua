@@ -12,6 +12,10 @@ function Spinner:BeginPlay()
 end
 
 function Spinner:Flash()
+    if not self.light then
+        local lamp = World.Find("Light")
+        if lamp then self.light = lamp:GetComponent("PointLight") end
+    end
     if not self.light then return end
     self.light.Intensity = 0
     Log.Info("Spinner light off")
