@@ -16,7 +16,9 @@ int main() {
     FActorFactory::Register("TestEngineType", []() -> AActor* { return new FTestActor; });
     FActorFactory::UnregisterModule(nullptr);
     assert(FActorFactory::Has("TestEngineType"));
-    FModuleRegistrar nullOwner(nullptr); nullOwner.UnregisterAll();
+    bool rejected = false;
+    try { FModuleRegistrar nullOwner(nullptr); } catch (const std::invalid_argument&) { rejected = true; }
+    assert(rejected);
     assert(FActorFactory::Has("TestEngineType"));
     first.RegisterActor<FTestActor>("TestFoo");
     second.RegisterActor<FTestActor>("TestBar");

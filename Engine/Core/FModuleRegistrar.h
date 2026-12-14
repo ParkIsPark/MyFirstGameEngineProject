@@ -3,10 +3,13 @@
 #include "FConsoleManager.h"
 #include "../Serialization/FArchive.h"
 #include <vector>
+#include <stdexcept>
 class FClassInfo;
 class ENGINE_API FModuleRegistrar {
 public:
-    explicit FModuleRegistrar(FModuleHandle owner) : owner_(owner) {}
+    explicit FModuleRegistrar(FModuleHandle owner) : owner_(owner) {
+        if (!owner) throw std::invalid_argument("module registrar owner must not be null");
+    }
     template<class T> void RegisterActor(const char* type) {
         FActorFactory::Register(type, []() -> AActor* { return new T(); }, owner_);
     }

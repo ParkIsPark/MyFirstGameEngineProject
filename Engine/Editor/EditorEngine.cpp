@@ -93,6 +93,14 @@ void EditorEngine::TickEditorObjects(float dt) {
 namespace {
     EditorEngine* gQualityEditor = nullptr;
     const char* kShading[] = { "Flat", "Gouraud", "Phong", "PBR" };
+    bool SameComponentIdentity(const AActor& source, const AActor& copy) {
+        if (source.name != copy.name || std::string_view(source.TypeName()) != copy.TypeName()) return false;
+        const auto& a = source.Components(); const auto& b = copy.Components();
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (a[i]->TypeName() != b[i]->TypeName()) return false;
+        return true;
+    }
     // Load an image file into a Material's CPU diffuse texture (used by the CPU
     // raster's SampleDiffuse). stb impl is in USkyHDRI.cpp.
     bool LoadMaterialTexture(Material& m, const std::string& path)
@@ -495,16 +503,18 @@ AActor* EditorEngine::CloneActor(AActor* source, bool resetPhysics)
     if (copy->GetScene().Actors.empty()) return nullptr;
     auto* actor = copy->GetScene().Actors.front();
     const auto& sourceComponents = source->Components(); const auto& components = actor->Components();
-    for (size_t i = 0; i < sourceComponents.size() && i < components.size(); ++i) {
+    const bool sameIdentity = SameComponentIdentity(*source, *actor);
+    for (size_t i = 0; i < components.size(); ++i) {
         if (auto* physics = dynamic_cast<UShapeComponent*>(components[i].get())) {
             if (resetPhysics) physics->velocity = glm::vec3(0.0f);
             physics->force = glm::vec3(0.0f); physics->isGrounded = false;
         }
+        if (!sameIdentity) continue;
         auto* srcMesh = dynamic_cast<UMeshComponent*>(sourceComponents[i].get());
         auto* dstMesh = dynamic_cast<UMeshComponent*>(components[i].get());
         if (!srcMesh || !dstMesh) continue;
         if (auto* landscape = dynamic_cast<ULandscapeComponent*>(dstMesh)) {
-            if (auto* original = dynamic_cast<ULandscapeComponent*>(srcMesh)) landscape->RestoreUndoSnapshot(original);
+            if (auto* original = dynamic_cast<ULandscapeComponent*>(srcMesh)) landscape->ShareMeshFrom(*original);
         } else if (dstMesh->meshRef.empty()) dstMesh->mesh = srcMesh->mesh;
     }
     for (const auto& component : components)
@@ -524,18 +534,20 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapsho
     dst->GetCamera() = src.GetCamera();
     const auto& originals = src.GetScene().Actors;
     const auto& copies = dst->GetScene().Actors;
-    for (size_t i = 0; i < originals.size() && i < copies.size(); ++i) {
-        const auto& a = originals[i]->Components(); const auto& b = copies[i]->Components();
-        for (size_t j = 0; j < a.size() && j < b.size(); ++j) {
+    for (size_t i = 0; i < copies.size(); ++i) {
+        const auto& b = copies[i]->Components();
+        const bool sameIdentity = originals.size() == copies.size() && originals[i] && copies[i] && SameComponentIdentity(*originals[i], *copies[i]);
+        for (size_t j = 0; j < b.size(); ++j) {
             if (auto* physics = dynamic_cast<UShapeComponent*>(b[j].get())) {
                 if (resetPhysics) physics->velocity = glm::vec3(0.0f);
                 physics->force = glm::vec3(0.0f); physics->isGrounded = false;
             }
-            auto* sourceMesh = dynamic_cast<UMeshComponent*>(a[j].get());
+            if (!sameIdentity) continue;
+            auto* sourceMesh = dynamic_cast<UMeshComponent*>(originals[i]->Components()[j].get());
             auto* copyMesh = dynamic_cast<UMeshComponent*>(b[j].get());
             if (!sourceMesh || !copyMesh) continue;
             if (auto* landscape = dynamic_cast<ULandscapeComponent*>(copyMesh)) {
-                landscape->RestoreUndoSnapshot(dynamic_cast<ULandscapeComponent*>(sourceMesh));
+                if (auto* sourceLandscape = dynamic_cast<ULandscapeComponent*>(sourceMesh)) landscape->ShareMeshFrom(*sourceLandscape);
             // Text snapshots and clipboard require a meshRef/descriptor to restore non-landscape meshes.
             } else if (copyMesh->meshRef.empty()) copyMesh->mesh = sourceMesh->mesh;
         }

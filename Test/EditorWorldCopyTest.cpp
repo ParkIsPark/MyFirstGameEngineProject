@@ -5,6 +5,7 @@
 #include "UScene.h"
 #include "UMeshComponent.h"
 #include "UScriptComponent.h"
+#include "ULandscapeComponent.h"
 #include "UI/FEditorPanels.h"
 #include <cassert>
 #include <memory>
@@ -12,6 +13,10 @@
 class ATestSpinner : public AActor {
 public:
     const char* TypeName() const override { return "TestSpinner"; }
+};
+class FUnknownComponent : public UActorComponent {
+public:
+    std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
@@ -38,6 +43,25 @@ struct FEditorDeletionTestAccess {
         assert(actors[0]->Components().size() == parent->Components().size());
         auto* copiedScript = dynamic_cast<UScriptComponent*>(actors[0]->Components().back().get());
         assert(copiedScript && copiedScript->ScriptPath() == script->ScriptPath() && !copiedScript->IsEnabled());
+        {
+            UWorld source;
+            auto* actor = new AActor(); actor->name = "Landscapes";
+            actor->AdoptComponent(new FUnknownComponent());
+            auto* a = new ULandscapeComponent(); a->Resize(4,4);
+            auto* b = new ULandscapeComponent(); b->Resize(4,4); b->SetHeight(1,1,1.f);
+            actor->AdoptComponent(a); actor->AdoptComponent(b); source.Spawn(actor);
+            auto* aMesh = a->mesh; auto* bMesh = b->mesh;
+            std::unique_ptr<UWorld> pie(editor.CopyWorld(source, true));
+            assert(a->mesh == aMesh && b->mesh == bMesh && a->mesh && b->mesh);
+            assert(a->Heights[5] == 0.f && b->Heights[5] == 1.f);
+            const auto& parts = pie->GetScene().Actors[0]->Components();
+            assert(parts.size() == 3);
+            auto* ca = dynamic_cast<ULandscapeComponent*>(parts[1].get());
+            auto* cb = dynamic_cast<ULandscapeComponent*>(parts[2].get());
+            assert(ca && cb && ca->mesh && cb->mesh && ca->Heights[5] == 0.f && cb->Heights[5] == 1.f);
+            std::unique_ptr<AActor> clone(editor.CloneActor(actor, true));
+            assert(clone && a->mesh == aMesh && b->mesh == bMesh);
+        }
         editor.selected_ = 1;
         editor.PushUndo(); child->SetActorLocation({5.f, 0.f, 0.f}); editor.Undo();
         assert(editor.selected_ == 1);

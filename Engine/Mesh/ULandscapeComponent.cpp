@@ -51,6 +51,7 @@ void ULandscapeComponent::ShareMeshFrom(const ULandscapeComponent& other) {
     if (other.ownedMesh_ && NumX == other.NumX && NumZ == other.NumZ && SamplesPerSpan == other.SamplesPerSpan &&
         Spacing == other.Spacing && HeightScale == other.HeightScale && Heights == other.Heights) {
         ownedMesh_ = other.ownedMesh_; mesh = ownedMesh_.get(); MarkRenderStateDirty();
+        isUndoSnapshot_ = false; snapshotMesh_.reset();
     }
 }
 void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
