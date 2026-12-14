@@ -1001,12 +1001,13 @@ void EditorEngine::DrawLightDetails(ALight& light)
         else ImGui::SeparatorText("Point Light");
     }
     if(MatchesDetail("Light Color")) { ImGui::ColorEdit3("Light Color", &lc->LightColor.x); SnapshotDetailsEditStart(); }
-    if(MatchesDetail("Intensity")) { ImGui::DragFloat3("Intensity", &lc->LightIntensity.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); }
+    if(MatchesDetail("Intensity")) { bool changed=ImGui::DragFloat3("Intensity", &lc->LightIntensity.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); if (changed) lc->MarkRenderDynamicDataDirty(); }
 
     if (auto* point = dynamic_cast<PointLightComponent*>(lc)) {
         if (MatchesDetail("Attenuation Radius")) {
-            ImGui::DragFloat("Attenuation Radius", &point->AttenuationRadius, .1f, 0.f, 100000.f);
+            bool changed=ImGui::DragFloat("Attenuation Radius", &point->AttenuationRadius, .1f, 0.f, 100000.f);
             SnapshotDetailsEditStart();
+            if (changed) point->MarkRenderDynamicDataDirty();
         }
     }
     if (auto* sun = dynamic_cast<UDirectionalLightComponent*>(lc)) {

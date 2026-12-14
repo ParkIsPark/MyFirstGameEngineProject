@@ -45,6 +45,7 @@ protected:
     UActorComponent(const UActorComponent& other);
     UActorComponent& operator=(const UActorComponent& other)
     {
+        unknownProps = other.unknownProps;
         enabled_ = other.enabled_.load();
         PrimaryComponentTick.TickGroup = other.PrimaryComponentTick.TickGroup;
         PrimaryComponentTick.TickInterval = other.PrimaryComponentTick.TickInterval;
