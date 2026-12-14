@@ -583,7 +583,7 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
     }
     FGameModuleHost host;
     if (!host.Load(root / "bin" / (name + ".dll")))
-        std::cerr << "[GameModule] Failed to load game module; unknown types will be preserved\n";
+        std::cerr << "[GameModule] Failed to load game module (" << host.LastError() << "); unknown types will be preserved\n";
     bool place = false; std::string save, roundtrip;
     for (int i=1;i<argc;++i) {
         const std::string arg(argv[i]);

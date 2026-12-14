@@ -78,8 +78,8 @@
 
 void EditorEngine::ConfigureGameModule(FGameModuleHost& host) {
     gameModule_ = &host;
-    observedDllStamp_ = FDllWatcher::Stamp(host.BuiltDll());
-    observedDllSize_ = FDllWatcher::Size(host.BuiltDll());
+    observedDllStamp_ = host.LoadedStamp();
+    observedDllSize_ = host.loadedSize_;
     engineDllStamp_ = FDllWatcher::Stamp(host.BuiltDll().parent_path() / "Engine.dll");
 #ifdef ENGINE_ROOT_DIR
     engineImportStamp_ = FDllWatcher::Stamp(std::filesystem::path(ENGINE_ROOT_DIR) / "bin/EngineDll.lib");
@@ -92,7 +92,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     const auto size = FDllWatcher::Size(builtDll_);
     if (!stamp || !size || (stamp == loadedStamp_ && size == loadedSize_)) return EReloadResult::Unchanged;
     if (!Prepare(builtDll_)) {
-        std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid; keeping current module\n");
+        std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
         return EReloadResult::LoadFailed;
     }
     if (editor.landscapeDrag_) editor.EndLandscapeDrag(false);
@@ -121,14 +121,17 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     Unload();
     bool loaded = ActivatePrepared();
     UWorld* restored = nullptr;
+    std::string restoreError;
     if (loaded) {
         bool restoreFailed = false;
         try { restored = FWorldSerializer::LoadForReload(snapshot); }
-        catch (...) { restoreFailed = true; }
+        catch (const std::exception& error) { restoreError = error.what(); restoreFailed = true; }
+        catch (...) { restoreError = "unknown exception"; restoreFailed = true; }
         if (restoreFailed) { Unload(); loaded = false; }
     }
     if (!loaded) {
-        std::fprintf(stderr, "[GameModule] Reload failed; restoring world with engine types only\n");
+        const std::string reason = restoreError.empty() ? LastError() : "world restore: " + restoreError;
+        std::fprintf(stderr, "[GameModule] Reload failed (%s); restoring world with engine types only\n", reason.c_str());
         try { restored = FWorldSerializer::Load(snapshot); }
         catch (...) { restored = nullptr; }
     }

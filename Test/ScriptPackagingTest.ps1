@@ -221,6 +221,11 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($LASTEXITCODE -eq 0 -and ($generatedManifest -join "`n") -ceq 'Content/Scripts/ExampleActor.lua') `
         'generated project package dry-run discovers its example through the same manifest policy'
 
+    $engineProjectText = Get-Content -LiteralPath (Join-Path $repoRoot 'Engine.vcxproj') -Raw
+    Assert-True ($engineProjectText.Contains('$(EngineRootDir)OpenglViewer.props') -and
+                 $engineProjectText.Contains('$(SolutionDir)Win32\Engine\EditorDLL\') -and
+                 $engineProjectText.Contains('$(SolutionDir)Win32\Engine\GameStatic\')) `
+        'linked builds use live engine props and solution-local engine intermediates'
     [xml]$engineProject = Get-Content -LiteralPath (Join-Path $repoRoot 'Engine.vcxproj') -Raw
     $rootVisibleLua = @($engineProject.Project.ItemGroup.None | Where-Object { $_.Include -eq 'Content\Scripts\**\*.lua' })
     Assert-True ($rootVisibleLua.Count -eq 1) 'engine project exposes its root example Lua content in Solution Explorer'

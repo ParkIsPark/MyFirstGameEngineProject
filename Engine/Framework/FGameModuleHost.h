@@ -23,6 +23,7 @@ public:
 #endif
     uint64_t LoadedStamp() const { return loadedStamp_; }
     const std::filesystem::path& BuiltDll() const { return builtDll_; }
+    const std::string& LastError() const { return lastError_; }
 private:
     friend class EditorEngine;
     bool Prepare(const std::filesystem::path& builtDll);
@@ -38,4 +39,5 @@ private:
     std::unique_ptr<FModuleRegistrar> registrar_;
     uint64_t loadedStamp_ = 0;
     std::filesystem::path builtDll_;
+    std::string lastError_;
 };

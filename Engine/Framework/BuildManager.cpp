@@ -28,7 +28,26 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
     // MSBuild path from the engine-internal ini (fallback: rely on PATH).
     FIniFile ini;
     std::string msb = "msbuild";
+    char installerRoot[32768] = {};
+    size_t installerLength = 0;
+    if (getenv_s(&installerLength, installerRoot, sizeof(installerRoot), "ProgramFiles(x86)") == 0 && installerLength) {
+        const auto vswhere = std::filesystem::path(installerRoot) / "Microsoft Visual Studio/Installer/vswhere.exe";
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(vswhere, ec)) {
+            const std::string command = "\"" + vswhere.string() + "\" -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\\**\\Bin\\MSBuild.exe";
+            if (FILE* pipe = _popen(command.c_str(), "r")) {
+                char path[32768] = {};
+                if (std::fgets(path, sizeof(path), pipe)) {
+                    std::string candidate(path);
+                    while (!candidate.empty() && (candidate.back() == '\n' || candidate.back() == '\r')) candidate.pop_back();
+                    if (std::filesystem::is_regular_file(candidate, ec)) msb = candidate;
+                }
+                _pclose(pipe);
+            }
+        }
+    }
     for (const char* envName : {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}) {
+        if (msb != "msbuild") break;
         char root[32768] = {};
         size_t length = 0;
         if (getenv_s(&length, root, sizeof(root), envName) != 0 || length == 0) continue;

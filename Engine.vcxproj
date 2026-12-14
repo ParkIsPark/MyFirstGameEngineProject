@@ -53,25 +53,25 @@
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
     <Import Project="$(SolutionDir)EngineRoot.props" />
-    <Import Project="$(SolutionDir)OpenglViewer.props" />
+    <Import Project="$(EngineRootDir)OpenglViewer.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
-    <Import Project="$(SolutionDir)EngineRoot.props" /><Import Project="$(SolutionDir)OpenglViewer.props" />
+    <Import Project="$(SolutionDir)EngineRoot.props" /><Import Project="$(EngineRootDir)OpenglViewer.props" />
   </ImportGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'"><TargetName>Engine</TargetName><IntDir>$(Platform)\EditorDLL\Engine\</IntDir></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'"><TargetName>Engine</TargetName><IntDir>$(SolutionDir)Win32\Engine\EditorDLL\</IntDir></PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='EditorDLL|Win32'"><ClCompile><WarningLevel>Level3</WarningLevel><SDLCheck>true</SDLCheck><PreprocessorDefinitions>WIN32;_DEBUG;ENGINE_DLL_EXPORT;%(PreprocessorDefinitions)</PreprocessorDefinitions><AdditionalIncludeDirectories>$(EngineRootDir)ThirdParty\Lua\5.4.9\src;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories><ConformanceMode>true</ConformanceMode><RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary><DisableSpecificWarnings>4251;4275;%(DisableSpecificWarnings)</DisableSpecificWarnings></ClCompile><Link><ImportLibrary>$(OutDir)EngineDll.lib</ImportLibrary><ProgramDatabaseFile>$(OutDir)EngineDll.pdb</ProgramDatabaseFile></Link></ItemDefinitionGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
     <Import Project="$(SolutionDir)EngineRoot.props" />
-    <Import Project="$(SolutionDir)OpenglViewer.props" />
+    <Import Project="$(EngineRootDir)OpenglViewer.props" />
   </ImportGroup>
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
     <Import Project="$(SolutionDir)EngineRoot.props" />
-    <Import Project="$(SolutionDir)OpenglViewer.props" />
+    <Import Project="$(EngineRootDir)OpenglViewer.props" />
   </ImportGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'"><TargetName>EngineGame</TargetName><IntDir>$(Platform)\GameStatic\Engine\</IntDir></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='GameStatic|Win32'"><TargetName>EngineGame</TargetName><IntDir>$(SolutionDir)Win32\Engine\GameStatic\</IntDir></PropertyGroup>
   <PropertyGroup Label="UserMacros" />
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
