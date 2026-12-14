@@ -18,6 +18,7 @@ class GameEngine : public Engine
 public:
     explicit GameEngine(std::string worldPath) : worldPath_(std::move(worldPath)) {}
     ~GameEngine() override;
+    void SetDemoHUD(bool enabled) { demoHUD_=enabled; }
     FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
 
 protected:
@@ -30,6 +31,7 @@ protected:
 private:
     friend class FGameViewportClient;
     void RenderViewport(FSceneRenderer& renderer);
+    bool demoHUD_ = false;
     std::string    worldPath_;
     FSceneRenderer worldRenderer_;
     FGameViewportClient viewportClient_{*this};

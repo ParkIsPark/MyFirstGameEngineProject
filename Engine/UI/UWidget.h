@@ -1,4 +1,6 @@
 #pragma once
+#include "EngineAPI.h"
+#include "EngineAPI.h"
 #include "FWidgetInput.h"
 #include "FWidgetDrawList.h"
 #include <memory>
@@ -22,7 +24,7 @@ private:
 };
 class UPanelWidget;
 class FWidgetApplication;
-class UWidget {
+class ENGINE_API UWidget {
 public:
     virtual ~UWidget() = default;
     virtual void Tick(float) {}
@@ -31,6 +33,7 @@ public:
     virtual bool OnMouseDown(const FPointerEvent&) { return false; }
     virtual bool OnMouseUp(const FPointerEvent&) { return false; }
     virtual bool OnMouseMove(const FPointerEvent&) { return false; }
+    virtual void OnMouseCaptureLost() {}
     virtual void OnMouseEnter() {} virtual void OnMouseLeave() {}
     virtual bool OnKeyDown(const FKeyEvent&) { return false; }
     virtual bool OnKeyUp(const FKeyEvent&) { return false; }
@@ -42,7 +45,7 @@ public:
     UWidget* Parent() const { return parent_; }
     std::uint64_t AttachmentVersion() const { return attachmentVersion_; }
 protected:
-    friend class UPanelWidget; friend class FWidgetApplication; friend class UCanvasPanel;
+    friend class UPanelWidget; friend class FWidgetApplication; friend class UCanvasPanel; friend class UVerticalBox; friend class UHorizontalBox; friend class UUserWidget;
     virtual void ArrangeChildren() {}
     FWidgetGeometry geometry_{}; UWidget* parent_ = nullptr; std::uint64_t attachmentVersion_ = 0;
 };

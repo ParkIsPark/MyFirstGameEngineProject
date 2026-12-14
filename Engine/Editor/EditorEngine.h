@@ -91,6 +91,9 @@ private:
     void ImportAsset(const std::string& path);  // .obj/.fbx -> mesh actor; .world -> load
     UMesh* LoadMeshFile(const std::string& path);  // .obj/.fbx/.mesh/descriptor -> UMesh*
     void RebuildActorNames();            // resync actorNames_ from scene actors
+    void SetDemoHUD(bool enabled);
+    bool demoHUDEnabled_ = false;
+    std::shared_ptr<UWidget> demoHUDRoot_;
     void BeginPIE();
     void PollGameModule();
     bool CanReloadNow() const;

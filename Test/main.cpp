@@ -11127,6 +11127,7 @@ int main(int argc, char** argv)
         if (modeArgc > 3 && std::any_of(modeArgv+3,modeArgv+modeArgc,[](const char* value) { return std::string(value)=="--vk-game-smoke" || std::string(value)=="--vk-game-ui-smoke"; }))
             return RunVulkanGameSmoke(worldPath,modeArgc,modeArgv);
         GameEngine game(worldPath);
+        game.SetDemoHUD(std::any_of(argv+1, argv+argc, [](const char* v) { return std::string(v)=="--demo-hud"; }));
         if (!game.Init(1280, 800, "Game")) return -1;
         return GuardedMain(game, argc, argv);
     }

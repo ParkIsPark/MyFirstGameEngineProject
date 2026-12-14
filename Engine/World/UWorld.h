@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <vector>
 
+class FWidgetApplication;
 class FScene;
 class AActor;
 class UActorComponent;
@@ -49,6 +50,8 @@ public:
     // Borrowed for subsequent Play sessions; may only change outside Play.
     void SetScriptSubsystem(UScriptSubsystem* subsystem);
 
+    FWidgetApplication* WidgetApp() const { return widgetApp_; }
+    void SetWidgetApp(FWidgetApplication* app) { widgetApp_=app; }
     void BeginPlay();          // dispatch BeginPlay() to every actor once
     void SetInput(const FInputState& input) { input_ = input; }
     void Tick(float dt);       // physics.Tick(dt) -> each actor->Tick(dt)
@@ -101,6 +104,7 @@ private:
     void FlushDeferredDestroy() noexcept;
     void FinishTick() noexcept;
     void RequireMutationAllowed() const;
+    FWidgetApplication* widgetApp_ = nullptr;
     UScriptSubsystem* scripts_ = nullptr;
     bool playing_ = false;
     bool dispatching_ = false;

@@ -523,7 +523,7 @@ void Engine::BootWorld(const std::string& projectRoot)
     auto* scripts = subsystems_.Get<UScriptSubsystem>();
     scripts->SetProjectRoot(projectRoot);
     subsystems_.InitAll();
-    if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->BeginPlay(); }
+    if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->SetWidgetApp(&WidgetApp()); world_->BeginPlay(); }
 
 }
 #ifndef GAME_BUILD

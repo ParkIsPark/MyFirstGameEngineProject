@@ -21,12 +21,12 @@ inline void FilterWidgetInputSnapshot(FInputSnapshot& snapshot, bool keyboardAll
 // Conservative one-frame grace for editor clicks outside the viewport and Tab focus navigation.
 inline void FilterEditorWidgetInput(FInputSnapshot& snapshot, bool wantTextInput, bool wantCaptureKeyboard,
                                     bool viewportFocused, bool pointerAllowed, bool editorNavigationActive = false,
-                                    bool editorFocusPending = false) {
+                                    bool editorFocusPending = false, bool gameFocus = false) {
     const bool editorClick = !pointerAllowed && (snapshot.pressed[0] || snapshot.pressed[1] || snapshot.pressed[2]);
     constexpr int kGlfwKeyTab = 258, kGlfwKeyEnter = 257, kGlfwKeySpace = 32, kGlfwKeyKeypadEnter = 335;
     const bool focusNavigation = std::any_of(snapshot.keyDowns.begin(), snapshot.keyDowns.end(),
         [=](const FKeyEvent& event) {
-            return event.key == kGlfwKeyTab || (editorNavigationActive &&
+            return (event.key == kGlfwKeyTab && !gameFocus) || (editorNavigationActive &&
                 (event.key == kGlfwKeyEnter || event.key == kGlfwKeyKeypadEnter || event.key == kGlfwKeySpace));
         });
     FilterWidgetInputSnapshot(snapshot, !(wantTextInput || (!viewportFocused && wantCaptureKeyboard)),

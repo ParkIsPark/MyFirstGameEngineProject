@@ -1,6 +1,8 @@
 #pragma once
+#include "EngineAPI.h"
+#include "EngineAPI.h"
 #include "UWidget.h"
-class UPanelWidget : public UWidget {
+class ENGINE_API UPanelWidget : public UWidget {
 public:
     bool IsHitTestable() const override { return false; }
     virtual bool AddChild(std::shared_ptr<UWidget> child);

@@ -59,6 +59,8 @@ bool FWidgetFontAtlas::AddFont(const std::string& ttfPath) {
     return true;
 }
 
+bool FWidgetFontAtlas::HasFonts() const { return !impl_->fonts.empty(); }
+
 void FWidgetFontAtlas::SetPixelSize(float px) {
     if (std::isfinite(px)) impl_->px = std::clamp(px, 1.f, float(Page));
 }

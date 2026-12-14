@@ -15,6 +15,7 @@ public:
     FWidgetFontAtlas();
     ~FWidgetFontAtlas();
     bool AddFont(const std::string& ttfPath);
+    bool HasFonts() const;
     void SetPixelSize(float px);
     const FGlyph* Find(unsigned codepoint);
     // Bind after Find. A later glyph cannot change pixels in an earlier draw list.

@@ -1,6 +1,7 @@
 #include "FWidgetApplication.h"
 #include "UPanelWidget.h"
 #include "UCanvasPanel.h"
+#include "UUserWidget.h"
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <algorithm>
@@ -12,7 +13,7 @@ struct Node { std::shared_ptr<UWidget> widget; std::vector<Node> children; };
 Node Snapshot(const std::shared_ptr<UWidget>& widget) {
     Node node{widget, {}};
     auto* panel = dynamic_cast<UPanelWidget*>(widget.get());
-    if (!panel) return node;
+    if (!panel) { if (auto* user=dynamic_cast<UUserWidget*>(widget.get())) if (user->Root()) node.children.push_back(Snapshot(user->Root())); return node; }
     auto children = panel->Children();
     if (auto* canvas = dynamic_cast<UCanvasPanel*>(widget.get())) {
         const auto order = canvas->OrderedChildren();
@@ -29,6 +30,7 @@ bool Visible(const UWidget* w) { return w->visibility == EVisibility::Visible ||
 bool ContainsNode(const UWidget* widget, const UWidget* target) {
     if (!Visible(widget)) return false;
     if (widget == target) return true;
+    if (auto* user=dynamic_cast<const UUserWidget*>(widget)) if (user->Root() && ContainsNode(user->Root().get(),target)) return true;
     if (auto* panel = dynamic_cast<const UPanelWidget*>(widget))
         for (const auto& child : panel->Children()) if (ContainsNode(child.get(), target)) return true;
     return false;
@@ -87,6 +89,7 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     for (int b=0; b<3; ++b) ClearCapture(b);
     roots_.erase(it);
 }
+void FWidgetApplication::ClearViewport() { while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get()); drawList_.reset(); }
 bool FWidgetApplication::Contains(UWidget* w) const {
     if (!w) return false;
     for (const auto& root : roots_) if (ContainsNode(root.widget.get(), w)) return true;
@@ -106,6 +109,7 @@ void FWidgetApplication::SetFocus(UWidget* w) {
 }
 bool FWidgetApplication::HasVisibleWidgets() const { for (const auto& r : roots_) if (Visible(r.widget.get())) return true; return false; }
 void FWidgetApplication::ClearCapture(int button) {
+    if (auto widget=captured_[button].lock()) widget->OnMouseCaptureLost();
     captured_[button].reset(); capturedVisibility_[button].clear();
 }
 void FWidgetApplication::PruneCaptures() {
@@ -145,9 +149,17 @@ void FWidgetApplication::Tick() {
     Layout();
     if (roots_.empty()) { drawList_.reset(); return; }
     auto list = std::make_shared<FWidgetDrawList>(); list->viewportSize=size_;
-    widgets.clear(); const auto paintRoots = roots_;
-    for (const auto& r : paintRoots) Flatten(Snapshot(r.widget), widgets);
-    for (const auto& widget : widgets) if (Contains(widget.get())) widget->Paint(*list);
+    const auto paintRoots = roots_;
+    std::function<void(const Node&)> paint = [&](const Node& node) {
+        auto* widget=node.widget.get();
+        if (!Visible(widget) || !Contains(widget)) return;
+        const auto g=widget->Geometry();
+        list->PushClip({g.pos.x,g.pos.y,g.pos.x+g.size.x,g.pos.y+g.size.y});
+        const auto start=list->elements.size(); widget->Paint(*list); list->ApplyClip(start);
+        for(const auto& child:node.children) paint(child);
+        list->PopClip();
+    };
+    for (const auto& r : paintRoots) paint(Snapshot(r.widget));
     drawList_=std::move(list);
 }
 FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
@@ -171,7 +183,15 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
         }
         return false;
     };
-    if (bubble(hit,[&](UWidget* w){return w->OnMouseMove({pos,-1});})) out.world.ClearMouseDelta();
+    Path movePath = hit;
+    for (int b=0; b<3; ++b) if (raw.down[b]) {
+        if (auto captured=captured_[b].lock()) {
+            movePath.clear();
+            for (const auto& root : roots_) if (FindPath(Snapshot(root.widget), captured.get(), movePath)) break;
+            break;
+        }
+    }
+    if (bubble(movePath,[&](UWidget* w){return w->OnMouseMove({pos,-1});})) out.world.ClearMouseDelta();
     for (int b=0; b<3; ++b) {
         if (raw.pressed[b]) {
             ClearCapture(b); consumed_[b]=false;
@@ -211,7 +231,20 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     for (const auto& tree : trees) if (FindPath(tree, focus, keyPath)) break;
     auto eraseHandled=[&](std::vector<FKeyEvent>& events,bool down) {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const FKeyEvent& e) {
-            bool handled=!raw.keyboardBlocked && bubble(keyPath,[&](UWidget* w){return down ? w->OnKeyDown(e) : w->OnKeyUp(e);});
+            bool handled=false;
+            if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_TAB) {
+                std::vector<std::shared_ptr<UWidget>> all;
+                for (const auto& tree : trees) Flatten(tree,all);
+                all.erase(std::remove_if(all.begin(),all.end(),[&](const auto& w) { return !Contains(w.get()) || !w->IsFocusable() || w->visibility!=EVisibility::Visible; }),all.end());
+                if (!all.empty()) {
+                    auto it=std::find_if(all.begin(),all.end(),[&](const auto& w){return w.get()==FocusedWidget();});
+                    size_t index=it==all.end() ? ((e.mods & GLFW_MOD_SHIFT) ? 0 : all.size()-1) : size_t(it-all.begin());
+                    index=(e.mods & GLFW_MOD_SHIFT) ? (index+all.size()-1)%all.size() : (index+1)%all.size();
+                    SetFocus(all[index].get()); keyPath.clear();
+                    for (const auto& tree : trees) if (FindPath(tree,FocusedWidget(),keyPath)) break;
+                    handled=true;
+                }
+            } else if (!raw.keyboardBlocked) handled=bubble(keyPath,[&](UWidget* w){return down ? w->OnKeyDown(e) : w->OnKeyUp(e);});
             if (e.key>=0 && e.key<349) {
                 if (down) consumedKeys_[e.key]=handled;
                 else { handled=handled || consumedKeys_[e.key]; consumedKeys_[e.key]=false; }

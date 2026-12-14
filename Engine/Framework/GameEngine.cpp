@@ -1,4 +1,6 @@
 #include "GameEngine.h"
+#include "../UI/FDemoHUD.h"
+#include "../UI/UCanvasPanel.h"
 
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include <GL/glew.h>
@@ -27,6 +29,7 @@ GameEngine::~GameEngine()
 
 void GameEngine::OnStartup()
 {
+    if (demoHUD_) WidgetApp().AddToViewport(FDemoHUD::Create());
     if (VulkanDevice()) worldRenderer_.SetDevice(*VulkanDevice());
     worldRenderer_.Init();
     backbufferTarget_ = FRenderTarget::DefaultFramebuffer(Width(), Height(), ContextGeneration(), !VulkanDevice());

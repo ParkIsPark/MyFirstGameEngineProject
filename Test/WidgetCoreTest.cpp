@@ -1,3 +1,11 @@
+#include "UScrollBar.h"
+#include "UButton.h"
+#include "USlider.h"
+#include "UVerticalBox.h"
+#include "UCheckBox.h"
+#include "UEditableText.h"
+#include "UProgressBar.h"
+#include "UTextBlock.h"
 #include "FWidgetApplication.h"
 #include "UCanvasPanel.h"
 #include "FEngineLoop.h"
@@ -40,7 +48,38 @@ struct CaptureProbe : Probe {
 struct TrackingPanel : UCanvasPanel {
     int ups=0; bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
+struct SizedWidget : UWidget { glm::vec2 size; explicit SizedWidget(float h) : size(20,h) {} glm::vec2 DesiredSize() const override { return size; } };
+static void TestU3() {
+    FWidgetApplication app; app.SetViewportRect({100,50},{400,300}); auto panel=std::make_shared<UCanvasPanel>();
+    auto button=std::make_shared<UButton>(); FCanvasSlot slot; slot.offsets={10,10,80,30}; panel->AddChild(button,slot);
+    auto slider=std::make_shared<USlider>(); slot.offsets={10,50,100,20}; panel->AddChild(slider,slot);
+    auto edit=std::make_shared<UEditableText>(); slot.offsets={10,80,100,20}; panel->AddChild(edit,slot);
+    auto check=std::make_shared<UCheckBox>(); slot.offsets={10,110,20,20}; panel->AddChild(check,slot);
+    app.AddToViewport(panel); int clicks=0; button->OnClicked=[&] { ++clicks; };
+    FInputSnapshot in; in.cursor={120,70}; in.pressed[0]=in.down[0]=true; auto out=app.RouteInput(in); assert(!out.pressed[0]);
+    in={}; in.cursor={120,70}; in.released[0]=true; app.RouteInput(in); assert(clicks==1);
+    in={}; in.cursor={120,70}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    in={}; in.cursor={300,200}; in.released[0]=true; app.RouteInput(in); assert(clicks==1);
+    int changes=0; slider->OnValueChanged=[&](float) { ++changes; };
+    in={}; in.cursor={120,105}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    in={}; in.cursor={350,105}; in.down[0]=true; app.RouteInput(in); assert(slider->value==1.f);
+    in={}; in.cursor={350,105}; in.down[0]=true; app.RouteInput(in); assert(changes==2);
+    in={}; in.cursor={350,105}; in.released[0]=true; app.RouteInput(in);
+    in={}; in.cursor={120,140}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    std::string committed; edit->OnTextCommitted=[&](std::string t){committed=t;};
+    in={}; in.chars={'h',233}; app.RouteInput(in); in={}; in.keyDowns={{259,0},{257,0}}; app.RouteInput(in); assert(committed=="h");
+    in={}; in.cursor={115,165}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    in={}; in.cursor={115,165}; in.released[0]=true; app.RouteInput(in); assert(check->isChecked);
+    auto vertical=std::make_shared<UVerticalBox>(); vertical->padding=4; auto a=std::make_shared<SizedWidget>(20); auto b=std::make_shared<SizedWidget>(30); auto c=std::make_shared<SizedWidget>(40); vertical->AddChild(a); vertical->AddChild(b); vertical->AddChild(c);
+    FWidgetApplication layout; layout.SetViewportRect({0,0},{200,200}); layout.AddToViewport(vertical); assert(a->Geometry().pos.y==0 && b->Geometry().pos.y==24 && c->Geometry().pos.y==58);
+    auto progress=std::make_shared<UProgressBar>(); progress->radial=true; progress->percent=.65f; FWidgetApplication draw; draw.SetViewportRect({0,0},{100,100}); draw.AddToViewport(progress); draw.Tick(); assert(draw.TakeDrawList()->elements.back().ringFill==.65f);
+    UScrollBar scroll; scroll.thumbSize=2.f; FWidgetApplication scrollApp; scrollApp.SetViewportRect({0,0},{20,100}); scrollApp.AddToViewport(std::make_shared<UScrollBar>(scroll)); scrollApp.Tick(); assert(scrollApp.TakeDrawList()->elements.back().size.y==100);
+    FWidgetDrawList clipping; clipping.PushClip({0,0,50,50}); clipping.PushClip({20,10,80,70}); clipping.elements.emplace_back(); clipping.ApplyClip(0); assert(clipping.elements[0].clipEnabled && clipping.elements[0].clip==glm::vec4(20,10,50,50)); clipping.PopClip(); clipping.PopClip();
+    UTextBlock text; FWidgetDrawList list; text.Paint(list); text.text="missing"; text.Paint(list); text.Paint(list);
+    app.SetFocus(button.get()); in={}; in.keyDowns={{258,0}}; app.RouteInput(in); assert(app.FocusedWidget()==slider.get());
+}
 int main() {
+    TestU3();
     FWidgetApplication emptyApp; emptyApp.Tick(); assert(!emptyApp.NeedsInputRouting() && !emptyApp.TakeDrawList());
     FWidgetApplication app; app.SetViewportRect({100,50},{1280,720});
     auto root=std::make_shared<Probe>(); auto a=std::make_shared<Probe>(); auto b=std::make_shared<Probe>();

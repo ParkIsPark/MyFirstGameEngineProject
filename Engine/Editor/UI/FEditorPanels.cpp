@@ -191,6 +191,7 @@ void EditorEngine::DrawMenuBar()
     if (ImGui::BeginMenu("Window"))
     {
         ImGui::MenuItem("Build Log", nullptr, &showBuildLog_);
+        if (ImGui::MenuItem("Demo HUD (PIE)", nullptr, demoHUDEnabled_)) SetDemoHUD(!demoHUDEnabled_);
         ImGui::MenuItem("Render Settings", nullptr, &showRenderSettings_);
         ImGui::MenuItem("Developer Settings", nullptr, &showDeveloperSettings_);
         ImGui::MenuItem("ImGui Demo", nullptr, &showDemo_);

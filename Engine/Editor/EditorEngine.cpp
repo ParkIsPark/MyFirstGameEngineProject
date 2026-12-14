@@ -1,3 +1,5 @@
+#include "../UI/FDemoHUD.h"
+#include "../UI/UCanvasPanel.h"
 
 #ifndef GAME_BUILD
 #ifndef NOMINMAX
@@ -744,6 +746,12 @@ void EditorEngine::OnPlay()
     BeginPIE();
 }
 
+void EditorEngine::SetDemoHUD(bool enabled) {
+    demoHUDEnabled_=enabled;
+    if (demoHUDRoot_) { WidgetApp().RemoveFromViewport(demoHUDRoot_.get()); demoHUDRoot_.reset(); }
+    if (enabled && playing_) { demoHUDRoot_=FDemoHUD::Create(); WidgetApp().AddToViewport(demoHUDRoot_); }
+}
+
 void EditorEngine::BeginPIE()
 {
     if (landscapeDrag_) EndLandscapeDrag(false);
@@ -754,12 +762,14 @@ void EditorEngine::BeginPIE()
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
     candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
+    candidate->SetWidgetApp(&WidgetApp());
     candidate->BeginPlay();
     pieWorld_ = candidate.release();
     AttachRenderScene(pieWorld_);
     renderedWorld_ = nullptr;
     if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
     playing_ = true;
+    SetDemoHUD(demoHUDEnabled_);
 }
 
 void EditorEngine::OnShutdown()
@@ -778,6 +788,8 @@ void EditorEngine::OnStop()
     FlushRenderingCommands();
     if (pieWorld_) {
         pieWorld_->EndPlay();
+        WidgetApp().ClearViewport();
+        demoHUDRoot_.reset();
         DetachRenderScene();
         delete pieWorld_;
         pieWorld_ = nullptr;
@@ -1377,7 +1389,7 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
     const bool editorFocusPending = (cbRenameFocus_ && contentBrowserVisible_) || resetLayout_ || editorItemActive ||
                                     editorNavPending;
     FilterEditorWidgetInput(input, io.WantTextInput, io.WantCaptureKeyboard, viewportFocused_, pointerAllowed,
-                            editorNavigationActive, editorFocusPending);
+                            editorNavigationActive, editorFocusPending, playing_ && viewportFocused_ && WidgetApp().FocusedWidget());
 }
 
 void EditorEngine::FilterWorldInput(FInputState& input)

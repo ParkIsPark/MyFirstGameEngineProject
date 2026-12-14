@@ -1,11 +1,13 @@
 #pragma once
+#include "EngineAPI.h"
 #include "UWidget.h"
 #include <functional>
-class FWidgetApplication {
+class ENGINE_API FWidgetApplication {
 public:
     void SetViewportRect(glm::vec2 origin, glm::vec2 size);
     void AddToViewport(std::shared_ptr<UWidget> root, int zOrder = 0);
     void RemoveFromViewport(UWidget* root);
+    void ClearViewport();
     void Tick();
     FInputSnapshot RouteInput(const FInputSnapshot& raw);
     std::shared_ptr<const FWidgetDrawList> TakeDrawList() { return drawList_; }
