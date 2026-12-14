@@ -8,6 +8,7 @@
 #include "UScriptComponent.h"
 #include "UMeshComponent.h"
 #include "PointLightComponent.h"
+#include "UBoxComponent.h"
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
 #include <chrono>
@@ -133,6 +134,16 @@ int main()
       child->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Parented.lua");
       world.Spawn(parent); world.Spawn(child); world.SetScriptSubsystem(&scripts); world.BeginPlay();
       assert(child->GetActorLocation() == glm::vec3(1,2,3)); world.EndPlay(); }
+    { std::ofstream file(root / "Content/Scripts/Force.lua"); file << "return { BeginPlay = function(self) self.Actor:AddForce(Vec3(2,3,4)); self.Actor:SetVelocity(Vec3(5,6,7)); HoldHandles(self.Actor, self.Actor.Transform, self.Actor:GetComponent('Mesh')) end }"; }
+    { UWorld world; auto* actor = new AActor(); actor->SetPhysics(new UBoxComponent());
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Force.lua");
+      world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      assert(actor->physics->force == glm::vec3(2,3,4) && actor->physics->velocity == glm::vec3(5,6,7));
+      actor->physics->bSimulate = false;
+      if (luaL_dostring(state, "assert(not pcall(function() heldActor:AddForce(Vec3(1,0,0)) end)); assert(not pcall(function() heldActor:SetVelocity(Vec3(1,0,0)) end))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.Destroy(actor);
+      if (luaL_dostring(state, "assert(not pcall(function() heldActor:AddForce(Vec3(1,0,0)) end))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
+      world.EndPlay(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";

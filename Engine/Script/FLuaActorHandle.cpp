@@ -4,6 +4,7 @@
 #include "../World/UActorComponent.h"
 #include "../Mesh/UMeshComponent.h"
 #include "../Light/PointLightComponent.h"
+#include "../Physics/UShapeComponent.h"
 #include "../Core/Reflection/FClassInfo.h"
 #include "../Render/RenderingThread.h"
 #include <atomic>
@@ -78,6 +79,18 @@ int ActorComponent(lua_State* state) {
     if (!component) { lua_pushnil(state); return 1; }
     PushHandle(state, ComponentHandle{h, component->RuntimeIdentity()}, ComponentMeta); return 1;
 }
+int ActorAddForce(lua_State* state) {
+    auto& actor = Resolve(Check<FLuaActorHandle>(state, 1, ActorMeta));
+    const auto value = ReadValue<glm::vec3>(state, 2);
+    if (!actor.physics || actor.physics->IsStatic()) throw std::runtime_error("actor is not simulating physics");
+    actor.physics->AddForce(value); return 0;
+}
+int ActorSetVelocity(lua_State* state) {
+    auto& actor = Resolve(Check<FLuaActorHandle>(state, 1, ActorMeta));
+    const auto value = ReadValue<glm::vec3>(state, 2);
+    if (!actor.physics || actor.physics->IsStatic()) throw std::runtime_error("actor is not simulating physics");
+    actor.physics->velocity = value; return 0;
+}
 struct PropTarget { const FPropInfo* prop; void* object; };
 PropTarget Property(AActor& actor, const char* name) {
     for (const auto& resolved : ResolveProps(actor.TypeName(), EClassKind::Actor)) {
@@ -122,6 +135,8 @@ int ActorIndex(lua_State* state) {
     if (key == "Name") { lua_pushlstring(state, actor.name.data(), actor.name.size()); return 1; }
     if (key == "Transform") { PushHandle(state, TransformHandle{h}, TransformMeta); return 1; }
     if (key == "GetComponent") { lua_pushcfunction(state, Protected<ActorComponent>); return 1; }
+    if (key == "AddForce") { lua_pushcfunction(state, Protected<ActorAddForce>); return 1; }
+    if (key == "SetVelocity") { lua_pushcfunction(state, Protected<ActorSetVelocity>); return 1; }
     if (key == "Get") { lua_pushcfunction(state, Protected<ActorGet>); return 1; }
     if (key == "Set") { lua_pushcfunction(state, Protected<ActorSet>); return 1; }
     lua_pushnil(state); return 1;
