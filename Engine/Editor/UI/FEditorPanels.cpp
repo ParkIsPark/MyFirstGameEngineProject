@@ -588,11 +588,12 @@ void EditorEngine::DrawDetails()
     auto reflectedFilter=[](const char* name) { return MatchesDetail(name); };
     auto reflectedBegin=[&]() { PushUndo(); };
     ImGui::PushID(a);
-    DrawReflectedDetails(a, a->TypeName(), reflectedFilter, reflectedBegin);
+    DrawReflectedDetails(a, a->TypeName(), EClassKind::Actor, reflectedFilter, reflectedBegin);
     ImGui::PopID();
     for (const auto& component : a->Components()) {
+        if (component->unknownTypePlaceholder) continue;
         ImGui::PushID(component.get());
-        DrawReflectedDetails(component.get(), std::string(component->TypeName()), reflectedFilter, reflectedBegin);
+        DrawReflectedDetails(component.get(), std::string(component->TypeName()), EClassKind::Component, reflectedFilter, reflectedBegin);
         ImGui::PopID();
     }
     ImGui::EndDisabled();

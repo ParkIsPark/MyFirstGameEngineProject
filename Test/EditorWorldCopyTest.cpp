@@ -17,7 +17,7 @@ public:
     static FClassInfo* StaticClassInfo();
     const char* TypeName() const override { return "TestSpinner"; }
 };
-REFLECT_BEGIN(ATestSpinner, AActor) PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
+REFLECT_BEGIN(ATestSpinner, "", "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
@@ -63,9 +63,9 @@ struct FEditorDeletionTestAccess {
             assert(a->mesh == aMesh && b->mesh == bMesh && a->mesh && b->mesh);
             assert(a->Heights[5] == 0.f && b->Heights[5] == 1.f);
             const auto& parts = pie->GetScene().Actors[0]->Components();
-            assert(parts.size() == 3);
-            auto* ca = dynamic_cast<ULandscapeComponent*>(parts[1].get());
-            auto* cb = dynamic_cast<ULandscapeComponent*>(parts[2].get());
+            assert(parts.size() == 4);
+            auto* ca = dynamic_cast<ULandscapeComponent*>(parts[2].get());
+            auto* cb = dynamic_cast<ULandscapeComponent*>(parts[3].get());
             assert(ca && cb && ca->mesh && cb->mesh && ca->Heights[5] == 0.f && cb->Heights[5] == 1.f);
             std::unique_ptr<AActor> clone(editor.CloneActor(actor, true));
             assert(clone && a->mesh == aMesh && b->mesh == bMesh);

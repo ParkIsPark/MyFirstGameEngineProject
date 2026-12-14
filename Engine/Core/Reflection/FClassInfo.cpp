@@ -2,34 +2,41 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <functional>
+#include <map>
+#include <cstdio>
 namespace {
 struct Entry { FClassInfo* info; FModuleHandle owner; };
-auto& Table() { static std::unordered_map<std::string, Entry> t; return t; }
+using Key = std::pair<EClassKind, std::string>;
+auto& Table() { static std::map<Key, Entry> t; return t; }
 }
 bool RegisterClassInfo(FClassInfo* info, FModuleHandle owner) {
-    if (!info || !info->name || !*info->name) return false;
-    return Table().emplace(info->name, Entry{info, owner}).second;
+    if (!info || !info->name || !*info->name || (info->kind == EClassKind::Actor ? !info->fromActor : !info->fromComponent)) return false;
+    static const std::unordered_set<std::string> reserved={"Type","Name","Loc","Rot","Scale","Root","Parent","ParentComponent","ParentActorIndex","MeshSlot","PhysicsSlot","LightSlot","Enabled","TickGroup","TickInterval","CustomTimeDilation"};
+    for (const auto& prop : info->props) if (!prop.name || reserved.count(prop.name)) {
+        std::fprintf(stderr,"[Reflection] Class %s has reserved property %s\n", info->name, prop.name ? prop.name : "<null>"); return false;
+    }
+    auto result=Table().emplace(Key{info->kind, info->name}, Entry{info, owner});
+    if (!result.second) std::fprintf(stderr,"[Reflection] Duplicate class %s (existing owner %p, new owner %p)\n",info->name,result.first->second.owner,owner);
+    return result.second;
 }
 void UnregisterClassInfoModule(FModuleHandle owner) {
     if (!owner) return;
     auto& t=Table(); for (auto i=t.begin(); i!=t.end();) if (i->second.owner==owner) i=t.erase(i); else ++i;
 }
-const FClassInfo* FindClassInfo(const std::string& name) {
-    auto i=Table().find(name);
-    if (i == Table().end()) i=Table().find("A" + name);
-    if (i == Table().end()) i=Table().find("U" + name);
-    if (i == Table().end()) i=Table().find(name + "Component");
-    if (i == Table().end()) i=Table().find("U" + name + "Component");
-    return i==Table().end()?nullptr:i->second.info;
+const FClassInfo* FindClassInfo(const std::string& name, EClassKind kind) {
+    auto i=Table().find({kind,name}); return i==Table().end()?nullptr:i->second.info;
 }
-std::vector<const FPropInfo*> AllProps(const std::string& name) {
-    std::vector<const FPropInfo*> result; std::unordered_set<std::string> seen;
+std::vector<FResolvedProp> ResolveProps(const std::string& name, EClassKind kind) {
+    std::vector<FResolvedProp> result; std::unordered_set<std::string> seen;
     std::function<void(const std::string&)> add = [&](const std::string& n) {
         if (!seen.insert(n).second) return;
-        auto c=FindClassInfo(n); if (!c) return;
+        auto c=FindClassInfo(n,kind); if (!c) return;
         if (c->parent && *c->parent) add(c->parent);
-        for (const auto& p:c->props) result.push_back(&p);
+        for (const auto& p:c->props) result.push_back({c,&p});
     }; add(name); return result;
+}
+std::vector<const FPropInfo*> AllProps(const std::string& name, EClassKind kind) {
+    std::vector<const FPropInfo*> out; for (const auto& r:ResolveProps(name,kind)) out.push_back(r.prop); return out;
 }
 void NotifyPropChanged(const FPropInfo& p, void* self) { if (p.onChanged) p.onChanged(self); }
 

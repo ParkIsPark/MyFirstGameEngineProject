@@ -63,13 +63,19 @@ namespace
         return false;
     }
 
-    void SerializeReflected(FArchive& ar, void* object, const std::string& type)
+    // Loading assigns values without edit callbacks; objects are not attached yet.
+    template<class T> void SerializeReflected(FArchive& ar, T* object, const std::string& type)
     {
-        for (const FPropInfo* p : AllProps(type)) {
+        constexpr EClassKind kind = std::is_same_v<T,AActor> ? EClassKind::Actor : EClassKind::Component;
+        for (const FResolvedProp& resolved : ResolveProps(type,kind)) {
+            const FPropInfo* p=resolved.prop;
+            void* self;
+            if constexpr (std::is_same_v<T,AActor>) self=resolved.declaring->fromActor(object);
+            else self=resolved.declaring->fromComponent(object);
             if (!(p->flags & PF_Saved) || (p->flags & PF_CustomSerialized)) continue;
             if (!ar.IsLoading() && ar.HasField(p->name)) continue;
             if (ar.IsLoading() && !ar.HasField(p->name)) continue;
-            void* address = static_cast<char*>(object) + p->offset;
+            void* address = static_cast<char*>(self) + p->offset;
             switch (p->type) {
             case EPropType::Float: ar.Field(p->name, *static_cast<float*>(address)); break;
             case EPropType::Int: ar.Field(p->name, *static_cast<int*>(address)); break;
@@ -84,20 +90,21 @@ namespace
                 if (ar.IsLoading()) { std::istringstream in(value); glm::vec4 v=color; if (in >> v.x >> v.y >> v.z >> v.w) color=v; }
                 break;
             }}
-            if (ar.IsLoading()) NotifyPropChanged(*p, object);
         }
     }
     void SaveUnknown(FSaveArchive& ar, const std::map<std::string,std::string>& unknown) {
         for (const auto& entry: unknown) if (!ar.HasField(entry.first.c_str())) { auto value=entry.second; ar.Field(entry.first.c_str(), value); }
     }
 
-    std::vector<UActorComponent*> ComponentSlots(AActor& actor) {
-        std::vector<UActorComponent*> slots;
-        for (const auto& c : actor.Components()) slots.push_back(c.get());
-        for (const auto& entry : actor.unknownComponentBlocks)
-            slots.insert(slots.begin() + std::min(entry.first, slots.size()), nullptr);
-        return slots;
-    }
+    // A spatial proxy preserves unknown types as real attachment targets.
+    class FUnknownSceneComponent final : public USceneComponent {
+    public:
+        explicit FUnknownSceneComponent(std::string type) : type_(std::move(type)) { unknownTypePlaceholder = true; }
+        std::string_view TypeName() const override { return type_; }
+        bool meshSlot = false, physicsSlot = false, lightSlot = false;
+    private:
+        std::string type_;
+    };
 
     bool ApplyLegacyMode(int mode, FRenderFeatures& features)
     {
@@ -226,9 +233,9 @@ std::string FWorldSerializer::Save(UWorld& world)
             if (actor->RootComponent->attachParent && actor->RootComponent->attachParent->GetOwner()) {
                 auto* parentActor = actor->RootComponent->attachParent->GetOwner();
                 parentName = parentActor->name;
-                const auto parentComponents = ComponentSlots(*parentActor);
+                const auto& parentComponents = parentActor->Components();
                 for (size_t i = 0; i < parentComponents.size(); ++i)
-                    if (parentComponents[i] == actor->RootComponent->attachParent &&
+                    if (parentComponents[i].get() == actor->RootComponent->attachParent &&
                         actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
                         parentComponent = static_cast<int>(i);
                 size_t matches = 0;
@@ -245,11 +252,10 @@ std::string FWorldSerializer::Save(UWorld& world)
             SaveUnknown(a, actor->unknownProps);
             out += a.str();
         }
-        const auto components = ComponentSlots(*actor);
-        size_t unknownIndex = 0;
-        for (UActorComponent* c : components)
+        const auto& components = actor->Components();
+        for (const auto& owned : components)
         {
-            if (!c) { out += "  [Component]\n" + actor->unknownComponentBlocks[unknownIndex++].second; continue; }
+            UActorComponent* c = owned.get();
             out += "  [Component]\n";
             FSaveArchive a; std::string t(c->TypeName()); a.Field("Type", t);
             bool root = c == actor->RootComponent;
@@ -257,14 +263,17 @@ std::string FWorldSerializer::Save(UWorld& world)
             bool physicsSlot = c == actor->physics;
             bool lightSlot = false;
             if (auto* light = dynamic_cast<ALight*>(actor)) lightSlot = c == light->lightComp;
+            if (auto* unknown = dynamic_cast<FUnknownSceneComponent*>(c)) {
+                meshSlot = unknown->meshSlot; physicsSlot = unknown->physicsSlot; lightSlot = unknown->lightSlot;
+            }
             int parentIndex = -1;
             if (auto* scene = dynamic_cast<USceneComponent*>(c)) {
                 for (size_t i = 0; i < components.size(); ++i)
-                    if (components[i] == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
+                    if (components[i].get() == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
             }
             a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
             a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
-            c->Serialize(a); SerializeReflected(a, c, std::string(c->TypeName())); SaveUnknown(a, c->unknownProps); out += a.str();
+            c->Serialize(a); if (!dynamic_cast<FUnknownSceneComponent*>(c)) SerializeReflected(a, c, std::string(c->TypeName())); SaveUnknown(a, c->unknownProps); out += a.str();
         }
     }
     return out;
@@ -381,14 +390,15 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             if (type == "Box") comp = std::make_unique<UBoxComponent>();
             else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
             else comp.reset(FComponentFactory::Create(type));
-            if (!comp) { Warn("unknown component type '" + type + "' preserved"); curActor->unknownComponentBlocks.emplace_back(loadedComponents[curActor].size(), body); loadedComponents[curActor].push_back(nullptr); return; }
+            if (!comp) { Warn("unknown component type '" + type + "' preserved as scene component"); comp = std::make_unique<FUnknownSceneComponent>(type); }
             try { comp->Serialize(a); }
             catch (const std::exception& error) { Warn("component type '" + type + "' skipped: " + error.what()); loadedComponents[curActor].push_back(nullptr); return; }
             bool root = false, meshSlot = false, physicsSlot = false, lightSlot = false;
             int parentIndex = -1;
             a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
             a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
-            SerializeReflected(a, comp.get(), std::string(comp->TypeName()));
+            if (auto* unknown = dynamic_cast<FUnknownSceneComponent*>(comp.get())) { unknown->meshSlot=meshSlot; unknown->physicsSlot=physicsSlot; unknown->lightSlot=lightSlot; }
+            if (!dynamic_cast<FUnknownSceneComponent*>(comp.get())) SerializeReflected(a, comp.get(), std::string(comp->TypeName()));
             comp->unknownProps = a.Unconsumed();
             UActorComponent* raw = comp.get();
             auto* scene = dynamic_cast<USceneComponent*>(raw);

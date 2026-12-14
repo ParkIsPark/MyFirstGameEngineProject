@@ -17,6 +17,7 @@ class ENGINE_API UActorComponent
 {
 public:
     std::map<std::string, std::string> unknownProps;
+    bool unknownTypePlaceholder = false;
     virtual ~UActorComponent();
     void MarkRenderStateDirty();
     void MarkRenderTransformDirty();

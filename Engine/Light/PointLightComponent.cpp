@@ -8,8 +8,8 @@ void LightChanged(void* value) { static_cast<PointLightComponent*>(value)->MarkR
 FClassInfo pointInfo{ "PointLight", "", {
     {"LightIntensity", EPropType::Vec3, offsetof(PointLightComponent, LightIntensity), PF_Editable|PF_Saved|PF_CustomUI|PF_CustomSerialized, LightChanged},
     {"AttenuationRadius", EPropType::Float, offsetof(PointLightComponent, AttenuationRadius), PF_Editable|PF_Saved|PF_CustomUI|PF_CustomSerialized, LightChanged},
-}};
-struct RegisterPointInfo { RegisterPointInfo() { RegisterClassInfo(&pointInfo); } } registerPointInfo;
+}, EClassKind::Component, nullptr, [](UActorComponent* p)->void* { return static_cast<PointLightComponent*>(p); }};
+struct RegisterPointInfo { RegisterPointInfo() { RegisterClassInfo(&pointInfo, nullptr); } } registerPointInfo;
 }
 
 PointLightComponent::PointLightComponent()

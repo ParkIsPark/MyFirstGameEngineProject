@@ -17,7 +17,7 @@ public:
         FComponentFactory::Register(type, []() -> UActorComponent* { return new T(); }, owner_);
     }
     FConsoleSinkHandle AddConsoleSink(std::function<void(const std::string&)> sink);
-    void RegisterClassInfo(FClassInfo* info);
+    bool RegisterClassInfo(FClassInfo* info);
     void UnregisterAll();
 private:
     FModuleHandle owner_;
