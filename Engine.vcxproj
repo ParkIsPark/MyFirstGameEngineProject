@@ -101,6 +101,7 @@
     <ClCompile Include="Engine\Render\FRenderQualitySettings.cpp" />
     <ClCompile Include="Engine\Core\FConsoleManager.cpp" />
     <ClCompile Include="Engine\Core\FModuleRegistrar.cpp" />
+    <ClCompile Include="Engine\Core\Reflection\FClassInfo.cpp" />
     <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp" />
     <ClCompile Include="Engine\Render\FRenderScene.cpp" />
     <ClCompile Include="Engine\Render\FScene.cpp" />
@@ -283,6 +284,8 @@
     <ClInclude Include="Engine\Core\EngineAPI.h" />
     <ClInclude Include="Engine\Core\IGameModule.h" />
     <ClInclude Include="Engine\Core\FModuleRegistrar.h" />
+    <ClInclude Include="Engine\Core\Reflection\FClassInfo.h" />
+    <ClInclude Include="Engine\Core\Reflection\ReflectMacros.h" />
     <ClInclude Include="Engine\Render\FRenderQualityCVars.h" />
     <ClInclude Include="Engine\Render\FRenderOutputs.h" />
     <ClInclude Include="Engine\Render\FRenderScene.h" />

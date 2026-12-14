@@ -133,6 +133,7 @@
     <ClCompile Include="Engine\Render\FRenderQualitySettings.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Core\FConsoleManager.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Core\FModuleRegistrar.cpp"><Filter>Engine\Core</Filter></ClCompile>
+    <ClCompile Include="Engine\Core\Reflection\FClassInfo.cpp"><Filter>Engine\Core</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderQualityCVars.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FRenderScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
     <ClCompile Include="Engine\Render\FScene.cpp"><Filter>Engine\Render</Filter></ClCompile>
@@ -312,6 +313,8 @@
     <ClInclude Include="Engine\Core\EngineAPI.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\IGameModule.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Core\FModuleRegistrar.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\Reflection\FClassInfo.h"><Filter>Engine\Core</Filter></ClInclude>
+    <ClInclude Include="Engine\Core\Reflection\ReflectMacros.h"><Filter>Engine\Core</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderQualityCVars.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderOutputs.h"><Filter>Engine\Render</Filter></ClInclude>
     <ClInclude Include="Engine\Render\FRenderScene.h"><Filter>Engine\Render</Filter></ClInclude>

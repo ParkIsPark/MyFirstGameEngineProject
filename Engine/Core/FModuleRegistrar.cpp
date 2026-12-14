@@ -1,4 +1,5 @@
 #include "FModuleRegistrar.h"
+#include "Reflection/FClassInfo.h"
 #include <utility>
 #include <cstdio>
 FConsoleSinkHandle FModuleRegistrar::AddConsoleSink(std::function<void(const std::string&)> sink) {
@@ -6,9 +7,10 @@ FConsoleSinkHandle FModuleRegistrar::AddConsoleSink(std::function<void(const std
     sinks_.push_back(handle);
     return handle;
 }
-void FModuleRegistrar::RegisterClassInfo(FClassInfo*) { /* Reflection registry is added by M3. */ }
+void FModuleRegistrar::RegisterClassInfo(FClassInfo* info) { ::RegisterClassInfo(info, owner_); }
 void FModuleRegistrar::UnregisterAll() {
     if (!owner_) { std::fputs("[ModuleRegistrar] Cannot unregister the engine owner.\n", stderr); return; }
+    UnregisterClassInfoModule(owner_);
     FActorFactory::UnregisterModule(owner_);
     FComponentFactory::UnregisterModule(owner_);
     for (auto handle : sinks_) FConsoleManager::Get().UnregisterSink(handle);
