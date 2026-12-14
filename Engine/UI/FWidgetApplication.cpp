@@ -182,6 +182,7 @@ void FWidgetApplication::Tick() {
 }
 FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     if (!NeedsInputRouting()) return raw;
+    const bool textFocusedAtFrameStart=dynamic_cast<UEditableText*>(FocusedWidget())!=nullptr;
     if (!roots_.empty()) Layout();
     FInputSnapshot out=raw; const glm::vec2 pos=raw.cursor-origin_;
     std::vector<Node> trees; const auto roots = roots_;
@@ -272,7 +273,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
                 SetFocus(nullptr); textDismissed=true; handled=true;
             } else if (!raw.keyboardBlocked) handled=bubble(keyPath,[&](UWidget* w){return down ? w->OnKeyDown(e) : w->OnKeyUp(e);});
             if (e.key>=0 && e.key<349) {
-                if (down) consumedKeys_[e.key]=handled;
+                if (down) consumedKeys_[e.key]=handled || textFocusedAtFrameStart;
                 else { handled=handled || consumedKeys_[e.key]; consumedKeys_[e.key]=false; }
                 if (handled) out.world.ClearKey(e.key);
             }
@@ -283,7 +284,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     hasConsumedKeys_=false;
     for (int k=0;k<349;++k) if (consumedKeys_[k]) { out.world.ClearKey(k); hasConsumedKeys_=true; }
     out.chars.erase(std::remove_if(out.chars.begin(),out.chars.end(),[&](unsigned c){return textDismissed || bubble(keyPath,[&](UWidget* w){return w->OnChar(c);});}),out.chars.end());
-    if (textWasFocused) for (int k=0;k<349;++k) out.world.ClearKey(k);
+    if (textFocusedAtFrameStart || textWasFocused) for (int k=0;k<349;++k) out.world.ClearKey(k);
     out.world.SetCharacters(out.chars);
     return out;
 }

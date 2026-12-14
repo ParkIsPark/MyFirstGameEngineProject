@@ -67,7 +67,11 @@ static void TestRound2() {
     auto out=app.RouteInput(in); assert(app.FocusedWidget()==edit.get() && edit->text=="q" && !ShouldQuitGame(out.world) && out.chars.empty());
     in={}; in.keyUps={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; app.RouteInput(in);
     in={}; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; in.chars={'q'}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true);
-    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && out.world.Key(GLFW_KEY_Q) && out.chars.size()==1 && edit->text=="q");
+    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && !out.world.Key(GLFW_KEY_Q) && !ShouldQuitGame(out.world) && out.chars.size()==1 && edit->text=="q");
+    in.keyDowns.clear(); in.chars.clear(); out=app.RouteInput(in); assert(!out.world.Key(GLFW_KEY_Q) && !ShouldQuitGame(out.world));
+    in={}; in.keyUps={{GLFW_KEY_Q,0},{GLFW_KEY_TAB,0}}; app.RouteInput(in);
+    app.SetFocus(edit.get()); in={}; in.keyDowns={{GLFW_KEY_TAB,0},{GLFW_KEY_ESCAPE,0}}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_ESCAPE,true);
+    out=app.RouteInput(in); assert(app.FocusedWidget()==button.get() && !out.world.Key(GLFW_KEY_ESCAPE) && !ShouldQuitGame(out.world));
     app.SetFocus(edit.get()); edit->text="abc"; in={}; in.keyDowns={{GLFW_KEY_HOME,0}}; app.RouteInput(in);
     in={}; in.cursor={10,50}; in.down[0]=in.pressed[0]=true; app.RouteInput(in); in={}; in.chars={'x'}; app.RouteInput(in); assert(edit->text=="xabc");
     FWidgetApplication close; close.SetViewportRect({0,0},{100,100}); auto closer=std::make_shared<BlurClose>(); closer->focusable=true; closer->app=&close; closer->root=closer.get(); close.AddToViewport(closer); close.SetFocus(closer.get()); close.SetFocus(nullptr); assert(closer->blurs==1 && !close.HasRoots());
