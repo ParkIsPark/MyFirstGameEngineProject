@@ -20,6 +20,7 @@ class FScene;
 class AActor;
 class UActorComponent;
 class UScriptSubsystem;
+class UAudioSubsystem;
 struct FPostProcessVolumeProperties;
 struct FEndOfFrameStats { int renderStateUpdates = 0; int transformUpdates = 0; };
 struct FTickParallelStats {
@@ -52,6 +53,8 @@ public:
     // Borrowed for subsequent Play sessions; may only change outside Play.
     void SetScriptSubsystem(UScriptSubsystem* subsystem);
     UScriptSubsystem* GetScriptSubsystem() const { return scripts_; }
+    void SetAudioSubsystem(UAudioSubsystem* subsystem) { audio_ = subsystem; }
+    UAudioSubsystem* GetAudioSubsystem() const { return audio_; }
 
     FWidgetApplication* WidgetApp() const { return widgetApp_; }
     void SetWidgetApp(FWidgetApplication* app) { widgetApp_=app; }
@@ -116,6 +119,7 @@ private:
     void RequireMutationAllowed() const;
     FWidgetApplication* widgetApp_ = nullptr;
     UScriptSubsystem* scripts_ = nullptr;
+    UAudioSubsystem* audio_ = nullptr;
     bool playing_ = false;
     bool dispatching_ = false;
     bool startingSubsystems_ = false;

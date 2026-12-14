@@ -9,6 +9,7 @@
 #include "../Script/UScriptSubsystem.h"
 #include "../Script/UScriptWorldSubsystem.h"
 #include "../Script/FLuaActorHandle.h"
+#include "../Framework/UAudioSubsystem.h"
 #include "../Render/RenderingThread.h"
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
@@ -34,10 +35,11 @@ std::uint64_t UWorld::LiveWorldCount() { return liveWorldCount.load(std::memory_
 UWorld::~UWorld() {
     --liveWorldCount;
     EndPlay();
-    UnregisterLuaWorld(*this);
+    subsystemCollection_.Clear();
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear();
-    subsystemCollection_.Clear();
+    if (audio_) audio_->StopWorld(RenderHistoryId);
+    UnregisterLuaWorld(*this);
     SetRenderScene(nullptr);
     for (auto& subsystem : subsystems_) subsystem->Deinitialize();
     for (AActor* actor : scene_.Actors) if (actor) actor->world_ = nullptr;
@@ -458,5 +460,6 @@ void UWorld::EndPlay() noexcept
     subsystemCollection_.Clear();
     for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear();
+    if (audio_) audio_->StopWorld(RenderHistoryId);
     UnregisterLuaWorld(*this);
 }

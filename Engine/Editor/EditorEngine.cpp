@@ -1,5 +1,6 @@
 #include "../UI/FDemoHUD.h"
 #include "../UI/UCanvasPanel.h"
+#include "../Framework/UAudioSubsystem.h"
 
 #ifndef GAME_BUILD
 #ifndef NOMINMAX
@@ -793,6 +794,7 @@ void EditorEngine::BeginPIE()
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
     candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
+    candidate->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
     candidate->SetWidgetApp(&WidgetApp());
     candidate->InitializeSubsystems(EWorldKind::PIE);
     candidate->BeginPlay();

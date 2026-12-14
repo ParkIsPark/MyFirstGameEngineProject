@@ -3,6 +3,7 @@
 #include "../World/AActor.h"
 #include "../World/UWorld.h"
 #include "../Serialization/FArchive.h"
+#include "../Framework/UAudioSubsystem.h"
 #include <GLFW/glfw3.h>
 #include "../World/UActorComponent.h"
 #include "../Mesh/UMeshComponent.h"
@@ -23,9 +24,11 @@ namespace {
 constexpr const char* ActorMeta = "Engine.ActorHandle";
 constexpr const char* TransformMeta = "Engine.TransformHandle";
 constexpr const char* ComponentMeta = "Engine.ComponentHandle";
+constexpr const char* AudioMeta = "Engine.AudioHandle";
 struct Record { AActor* actor; std::uint64_t generation; bool active; };
 struct TransformHandle { FLuaActorHandle actor; };
 struct ComponentHandle { FLuaActorHandle actor; std::uint64_t component; };
+struct AudioHandle { std::uint64_t world, voice; };
 std::unordered_map<std::uint64_t, Record>& Actors() { static std::unordered_map<std::uint64_t, Record> map; return map; }
 std::unordered_map<AActor*, FLuaActorHandle>& ActorIds() { static std::unordered_map<AActor*, FLuaActorHandle> map; return map; }
 struct WorldRecord { UWorld* world; std::uint64_t token; };
@@ -289,6 +292,40 @@ int PhysicsRaycast(lua_State* state) {
     PushValue(state, normal); lua_setfield(state, -2, "Normal");
     lua_pushnumber(state, nearest); lua_setfield(state, -2, "Distance"); return 1;
 }
+UWorld& AudioWorld(AudioHandle handle) {
+    if (!IsInGameThread()) throw std::runtime_error("audio access requires the game thread");
+    const auto found = WorldTokens().find(handle.world);
+    if (found == WorldTokens().end()) throw std::runtime_error("world has ended");
+    return *found->second;
+}
+int AudioStop(lua_State* state) {
+    const auto handle = Check<AudioHandle>(state, 1, AudioMeta); auto& world = AudioWorld(handle);
+    if (auto* audio = world.GetAudioSubsystem()) audio->Stop(handle.voice); return 0;
+}
+int AudioVolume(lua_State* state) {
+    const auto handle = Check<AudioHandle>(state, 1, AudioMeta); auto& world = AudioWorld(handle);
+    const float volume = static_cast<float>(luaL_checknumber(state, 2));
+    if (auto* audio = world.GetAudioSubsystem()) audio->SetVolume(handle.voice, volume);
+    else if (!std::isfinite(volume) || volume < 0.f || volume > 1.f) throw std::runtime_error("volume must be between 0 and 1");
+    return 0;
+}
+int AudioIndex(lua_State* state) {
+    const auto handle = Check<AudioHandle>(state, 1, AudioMeta); (void)AudioWorld(handle);
+    const std::string_view key(Key(state, 2));
+    if (key == "Stop") lua_pushcfunction(state, Protected<AudioStop>);
+    else if (key == "SetVolume") lua_pushcfunction(state, Protected<AudioVolume>);
+    else lua_pushnil(state); return 1;
+}
+int AudioPlay(lua_State* state) {
+    auto& world = BoundWorld(state); const auto* path = Key(state, 1);
+    const float volume = lua_isnoneornil(state, 2) ? 1.f : static_cast<float>(luaL_checknumber(state, 2));
+    if (!std::isfinite(volume) || volume < 0.f || volume > 1.f) throw std::runtime_error("volume must be between 0 and 1");
+    std::uint64_t voice=0;
+    if (auto* audio = world.GetAudioSubsystem()) voice=audio->Play(std::filesystem::u8path(path), volume, world.RenderHistoryId);
+    else { static bool warned=false; if (!warned) { std::fprintf(stderr,"[Audio] No audio service; playback is disabled.\n"); warned=true; } }
+    const auto token=static_cast<std::uint64_t>(lua_tointeger(state, lua_upvalueindex(1)));
+    PushHandle(state, AudioHandle{token,voice}, AudioMeta); return 1;
+}
 void WorldFunction(lua_State* state, std::uint64_t id, const char* name, lua_CFunction fn) {
     lua_pushinteger(state, static_cast<lua_Integer>(id)); lua_pushcclosure(state, fn, 1); lua_setfield(state, -2, name);
 }
@@ -303,6 +340,7 @@ int InstallMetatables(lua_State* state) {
     Metatable(state, ActorMeta, Protected<ActorIndex>, nullptr);
     Metatable(state, TransformMeta, Protected<TransformIndex>, Protected<TransformSet>);
     Metatable(state, ComponentMeta, Protected<ComponentIndex>, Protected<ComponentSet>);
+    Metatable(state, AudioMeta, Protected<AudioIndex>, nullptr);
     return 0;
 }
 }
@@ -378,4 +416,5 @@ void PushLuaWorldBindings(lua_State* state, std::uint64_t id) {
     lua_newtable(state); WorldFunction(state, id, "SetLocation", Protected<CameraLocation>); WorldFunction(state, id, "SetRotation", Protected<CameraRotation>); WorldFunction(state, id, "LookAt", Protected<CameraLookAt>); WorldFunction(state, id, "Follow", Protected<CameraFollow>); lua_setfield(state, environment, "Camera");
     lua_newtable(state); WorldFunction(state, id, "Spawn", Protected<WorldSpawn>); WorldFunction(state, id, "Find", Protected<WorldFind>); WorldFunction(state, id, "FindAll", Protected<WorldFindAll>); lua_setfield(state, environment, "World");
     lua_newtable(state); WorldFunction(state, id, "Raycast", Protected<PhysicsRaycast>); lua_setfield(state, environment, "Physics");
+    lua_newtable(state); WorldFunction(state, id, "Play", Protected<AudioPlay>); lua_setfield(state, environment, "Audio");
 }

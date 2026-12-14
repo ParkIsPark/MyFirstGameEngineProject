@@ -522,8 +522,13 @@ void Engine::BootWorld(const std::string& projectRoot)
     }
     auto* scripts = subsystems_.Get<UScriptSubsystem>();
     scripts->SetProjectRoot(projectRoot);
+    auto* audio = subsystems_.Get<UAudioSubsystem>();
+    audio->SetProjectRoot(projectRoot);
+    bool headless = false;
+    for (int i=1; i<__argc; ++i) if (std::string_view(__argv[i]) == "--headless") headless = true;
+    audio->SetHeadless(headless);
     subsystems_.InitAll();
-    if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->SetWidgetApp(&WidgetApp()); world_->InitializeSubsystems(EWorldKind::Game); world_->BeginPlay(); }
+    if (role_ == Role::Game && world_) { AttachRenderScene(world_); world_->SetScriptSubsystem(scripts); world_->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>()); world_->SetWidgetApp(&WidgetApp()); world_->InitializeSubsystems(EWorldKind::Game); world_->BeginPlay(); }
 
 }
 #ifndef GAME_BUILD

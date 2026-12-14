@@ -262,6 +262,12 @@ sphere colliders. An actor script can implement `OnHit(self, other)` to receive
 physics contacts on the game thread. `self.Actor:AddForce(Vec3(...))` and
 `self.Actor:SetVelocity(Vec3(...))` require a simulated physics body.
 
+`Audio.Play("Audio/file.wav", volume)` loads a PCM 16-bit mono or stereo WAV
+beneath `Content`; volume is optional and ranges from 0 to 1. The returned
+handle supports `:Stop()` and `:SetVolume(volume)`. Playback is disabled with
+`--headless` or when no audio device is available, with one diagnostic; the
+same handle operations then safely do nothing. Voices stop with their world.
+
 ## Current limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts or runtime level transitions.

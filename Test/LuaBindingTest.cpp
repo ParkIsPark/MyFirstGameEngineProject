@@ -11,6 +11,7 @@
 #include "UBoxComponent.h"
 #include "USphereComponent.h"
 #include "FArchive.h"
+#include "UAudioSubsystem.h"
 #include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
@@ -72,6 +73,8 @@ int main()
         lua_setglobal(state, "HoldHandles");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldInput"); return 0; });
         lua_setglobal(state, "HoldInput");
+        lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldAudio"); return 0; });
+        lua_setglobal(state, "HoldAudio");
     });
     scripts.SetProjectRoot(root); scripts.Init(); assert(scripts.State());
     scripts.AdvanceTime(.25f); scripts.AdvanceTime(.25f);
@@ -241,6 +244,30 @@ int main()
       moving->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Hit.lua"); world.Spawn(moving);
       const auto start = logs.size(); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
       assert(logs.size()==start+2 && logs[start]=="other hit" && logs.back()=="hit passed" && world.GetScene().Actors.size()==1); world.EndPlay(); }
+    fs::create_directories(root / "Content/Audio");
+    { std::ofstream wav(root / "Content/Audio/silence.wav", std::ios::binary);
+      const auto u16 = [&](unsigned n) { wav.put(static_cast<char>(n)); wav.put(static_cast<char>(n>>8)); };
+      const auto u32 = [&](unsigned n) { u16(n); u16(n>>16); };
+      wav.write("RIFF",4); u32(36+32000); wav.write("WAVEfmt ",8); u32(16); u16(1); u16(1); u32(8000); u32(16000); u16(2); u16(16);
+      wav.write("data",4); u32(32000); for (int i=0;i<32000;++i) wav.put(0); }
+    { std::ofstream bad(root / "Content/Audio/bad.wav", std::ios::binary); bad << "invalid wave"; }
+    { std::ofstream file(root / "Content/Scripts/Audio.lua"); file << R"lua(
+      return { BeginPlay = function(self)
+        local sound=Audio.Play('Audio/silence.wav', .5); sound:SetVolume(.2); HoldAudio(sound); sound:Stop(); sound:Stop()
+        assert(not pcall(Audio.Play, '../outside.wav'))
+        assert(not pcall(Audio.Play, 'Audio/bad.wav'))
+        assert(not pcall(Audio.Play, 'Audio/silence.wav', -1))
+        Engine.Log('audio passed')
+      end }
+    )lua"; }
+    { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.Init();
+      UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Audio.lua"); world.Spawn(actor);
+      world.SetAudioSubsystem(&audio); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay();
+      assert(logs.size()==start+1 && logs.back()=="audio passed"); world.EndPlay();
+      if (luaL_dostring(state, "assert(not pcall(function() heldAudio:Stop() end))") != LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; }
+      audio.Shutdown(); }
+    { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.SetHeadless(true); audio.Init(); assert(!audio.HasDevice());
+      const auto sound=audio.Play("Audio/silence.wav", 1.f, 1); audio.SetVolume(sound,.5f); audio.Stop(sound); audio.StopWorld(1); audio.Shutdown(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";
