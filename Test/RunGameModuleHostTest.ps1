@@ -1,0 +1,34 @@
+﻿$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$work = Join-Path $env:TEMP ('game-module-test-' + [guid]::NewGuid())
+New-Item -ItemType Directory $work | Out-Null
+$vc = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat'
+$includes = @((Join-Path $root 'include')) + @((Get-ChildItem (Join-Path $root 'Engine') -Directory -Recurse).FullName)
+$flags = ($includes | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
+$fixture = Join-Path $root 'Test\GameModuleHostFixtures'
+$commands = @(
+  "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /DTEST_VARIANT=`"`"`"A`"`"`" /LD $flags `"$fixture\TestGame.cpp`" /Fe:TestGameA.dll `"$root\bin\EngineDll.lib`"",
+  "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT /DTEST_VARIANT=`"`"`"B`"`"`" /LD $flags `"$fixture\TestGame.cpp`" /Fe:TestGameB.dll `"$root\bin\EngineDll.lib`"",
+  "cl /nologo /LD `"$fixture\MissingEntry.cpp`" /Fe:MissingEntry.dll",
+  "cl /nologo /utf-8 /std:c++17 /EHsc /MDd /DENGINE_DLL_IMPORT $flags `"$fixture\GameModuleHostTest.cpp`" /Fe:GameModuleHostTest.exe `"$root\bin\EngineDll.lib`""
+)
+try {
+    Push-Location $work
+    foreach ($command in $commands) {
+        & cmd /d /c "call `"$vc`" -arch=x86 >nul && $command"
+        if ($LASTEXITCODE) { throw "Compiler failed: $LASTEXITCODE" }
+    }
+    $oldPath = $env:PATH
+    $env:PATH = "$root\bin;$env:PATH"
+    & .\GameModuleHostTest.exe (Join-Path $work 'TestGameA.dll') (Join-Path $work 'TestGameB.dll') (Join-Path $work 'MissingEntry.dll')
+    if ($LASTEXITCODE) { throw "Test failed: $LASTEXITCODE" }
+} finally {
+    if ($oldPath) { $env:PATH = $oldPath }
+    Pop-Location
+    $resolved = (Resolve-Path -LiteralPath $work).Path
+    $tempRoot = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\') + '\'
+    if (-not $resolved.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -or (Split-Path -Leaf $resolved) -notlike 'game-module-test-*') { throw 'Unexpected test directory' }
+    Remove-Item -LiteralPath $resolved -Recurse -ErrorAction Stop
+}
+
+

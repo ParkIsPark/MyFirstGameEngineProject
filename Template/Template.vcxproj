@@ -502,4 +502,8 @@
   <ItemGroup>
     <ClInclude Include="$(EngineRootDir)Engine\Mesh\MaterialShading.h"></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.cpp" />
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.h" />
+  </ItemGroup>
 </Project>
