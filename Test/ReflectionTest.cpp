@@ -4,7 +4,7 @@
 #include "../Engine/Serialization/FArchive.h"
 #include "../Engine/World/AActor.h"
 #include "../Engine/World/UWorld.h"
-#include "../Engine/World/UScene.h"
+#include "../Engine/Core/UScene.h"
 #include <memory>
 #include <fstream>
 #include <sstream>
@@ -41,8 +41,11 @@ int main() {
  std::string missing=text; auto start=missing.find("Speed = "); auto end=missing.find('\n',start); assert(start!=std::string::npos); missing.erase(start,end-start+1);
  std::unique_ptr<UWorld> defaults(FWorldSerializer::Load(missing)); assert(dynamic_cast<GameTest*>(defaults->GetScene().Actors.at(0))->Speed==12.f);
  FActorFactory::UnregisterModule(&owner);
- std::unique_ptr<UWorld> fallback(FWorldSerializer::Load(withUnknown+"  [Component]\nType = GhostComponent\nGhostValue = 9\n"));
+ auto unknownComponent = withUnknown; auto componentPos = unknownComponent.find("  [Component]\n"); assert(componentPos != std::string::npos);
+ unknownComponent.insert(componentPos, "  [Component]\nType = GhostComponent\nGhostValue = 9\n");
+ std::unique_ptr<UWorld> fallback(FWorldSerializer::Load(unknownComponent));
  auto restored=FWorldSerializer::Save(*fallback); assert(restored.find("Type = GameTest")!=std::string::npos && restored.find("Ghost = 7")!=std::string::npos && restored.find("GhostValue = 9")!=std::string::npos);
+ assert(restored.find("GhostValue = 9") < restored.find("Type = Scene"));
  UnregisterClassInfoModule(&owner); assert(!FindClassInfo("Derived"));
  std::ifstream sample("Content/Samples/Batch2Showcase.world", std::ios::binary);
  if (sample) { std::ostringstream input; input << sample.rdbuf(); std::unique_ptr<UWorld> w(FWorldSerializer::Load(input.str())); std::ofstream out(".superpowers/sdd/plan13-game-module/M3-sample-saved.world", std::ios::binary); out << FWorldSerializer::Save(*w); }

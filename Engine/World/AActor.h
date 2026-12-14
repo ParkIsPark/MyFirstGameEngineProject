@@ -17,7 +17,7 @@ class ENGINE_API AActor
 public:
     std::map<std::string, std::string> unknownProps;
     std::string unknownTypeName;
-    std::vector<std::string> unknownComponentBlocks;
+    std::vector<std::pair<size_t, std::string>> unknownComponentBlocks;
     AActor();
     virtual ~AActor();
 

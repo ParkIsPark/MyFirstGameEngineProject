@@ -1,5 +1,6 @@
 #include "EditorEngine.h"
 #include "FArchive.h"
+#include "../Engine/Core/Reflection/ReflectMacros.h"
 #include "FWorldSerializer.h"
 #include "AActor.h"
 #include "UScene.h"
@@ -12,8 +13,11 @@
 
 class ATestSpinner : public AActor {
 public:
+    float Speed = 3.5f;
+    static FClassInfo* StaticClassInfo();
     const char* TypeName() const override { return "TestSpinner"; }
 };
+REFLECT_BEGIN(ATestSpinner, AActor) PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
@@ -21,6 +25,7 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         int owner = 0;
+        RegisterClassInfo(ATestSpinner::StaticClassInfo(), &owner);
         FActorFactory::Register("TestSpinner", []() -> AActor* { return new ATestSpinner; }, &owner);
         EditorEngine editor;
         editor.editorWorld_ = new UWorld();
@@ -38,6 +43,9 @@ struct FEditorDeletionTestAccess {
         std::unique_ptr<UWorld> copy(editor.CopyWorld(*editor.editorWorld_, true));
         const auto& actors = copy->GetScene().Actors;
         assert(actors.size() == 2 && dynamic_cast<ATestSpinner*>(actors[0]));
+        assert(static_cast<ATestSpinner*>(actors[0])->Speed == 3.5f);
+        std::unique_ptr<AActor> reflectedClone(editor.CloneActor(parent));
+        assert(dynamic_cast<ATestSpinner*>(reflectedClone.get())->Speed == 3.5f);
         assert(actors[1]->RootComponent->attachParent == actors[0]->RootComponent);
         assert(actors[0]->mesh->mesh == mesh->mesh && actors[1]->mesh->mesh == mesh->mesh);
         assert(actors[0]->Components().size() == parent->Components().size());
@@ -77,7 +85,11 @@ struct FEditorDeletionTestAccess {
         assert(!FEditorOutliner::IsActorHidden(restored[0]) && FEditorOutliner::IsActorHidden(restored[1]));
         for (int i = 0; i < 10; ++i) editor.PushUndo();
         assert(UWorld::LiveWorldCount() == 1);
+        assert(dynamic_cast<ATestSpinner*>(editor.editorWorld_->GetScene().Actors[0])->Speed == 3.5f);
+        editor.selected_=0; editor.CopySelected(); editor.PasteClipboard();
+        assert(dynamic_cast<ATestSpinner*>(editor.editorWorld_->GetScene().Actors.back())->Speed == 3.5f);
         FActorFactory::UnregisterModule(&owner);
+        UnregisterClassInfoModule(&owner);
     }
 };
 int main() { FEditorDeletionTestAccess::Run(); }

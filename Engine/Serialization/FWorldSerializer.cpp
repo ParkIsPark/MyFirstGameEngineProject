@@ -91,6 +91,14 @@ namespace
         for (const auto& entry: unknown) if (!ar.HasField(entry.first.c_str())) { auto value=entry.second; ar.Field(entry.first.c_str(), value); }
     }
 
+    std::vector<UActorComponent*> ComponentSlots(AActor& actor) {
+        std::vector<UActorComponent*> slots;
+        for (const auto& c : actor.Components()) slots.push_back(c.get());
+        for (const auto& entry : actor.unknownComponentBlocks)
+            slots.insert(slots.begin() + std::min(entry.first, slots.size()), nullptr);
+        return slots;
+    }
+
     bool ApplyLegacyMode(int mode, FRenderFeatures& features)
     {
         if (mode < 0 || mode > 2) return false;
@@ -218,9 +226,9 @@ std::string FWorldSerializer::Save(UWorld& world)
             if (actor->RootComponent->attachParent && actor->RootComponent->attachParent->GetOwner()) {
                 auto* parentActor = actor->RootComponent->attachParent->GetOwner();
                 parentName = parentActor->name;
-                const auto& parentComponents = parentActor->Components();
+                const auto parentComponents = ComponentSlots(*parentActor);
                 for (size_t i = 0; i < parentComponents.size(); ++i)
-                    if (parentComponents[i].get() == actor->RootComponent->attachParent &&
+                    if (parentComponents[i] == actor->RootComponent->attachParent &&
                         actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
                         parentComponent = static_cast<int>(i);
                 size_t matches = 0;
@@ -237,10 +245,11 @@ std::string FWorldSerializer::Save(UWorld& world)
             SaveUnknown(a, actor->unknownProps);
             out += a.str();
         }
-        const auto& components = actor->Components();
-        for (const auto& owned : components)
+        const auto components = ComponentSlots(*actor);
+        size_t unknownIndex = 0;
+        for (UActorComponent* c : components)
         {
-            UActorComponent* c = owned.get();
+            if (!c) { out += "  [Component]\n" + actor->unknownComponentBlocks[unknownIndex++].second; continue; }
             out += "  [Component]\n";
             FSaveArchive a; std::string t(c->TypeName()); a.Field("Type", t);
             bool root = c == actor->RootComponent;
@@ -251,13 +260,12 @@ std::string FWorldSerializer::Save(UWorld& world)
             int parentIndex = -1;
             if (auto* scene = dynamic_cast<USceneComponent*>(c)) {
                 for (size_t i = 0; i < components.size(); ++i)
-                    if (components[i].get() == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
+                    if (components[i] == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
             }
             a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
             a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
             c->Serialize(a); SerializeReflected(a, c, std::string(c->TypeName())); SaveUnknown(a, c->unknownProps); out += a.str();
         }
-        for (const auto& raw : actor->unknownComponentBlocks) out += "  [Component]\n" + raw;
     }
     return out;
 }
@@ -373,7 +381,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             if (type == "Box") comp = std::make_unique<UBoxComponent>();
             else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
             else comp.reset(FComponentFactory::Create(type));
-            if (!comp) { Warn("unknown component type '" + type + "' preserved"); curActor->unknownComponentBlocks.push_back(body); loadedComponents[curActor].push_back(nullptr); return; }
+            if (!comp) { Warn("unknown component type '" + type + "' preserved"); curActor->unknownComponentBlocks.emplace_back(loadedComponents[curActor].size(), body); loadedComponents[curActor].push_back(nullptr); return; }
             try { comp->Serialize(a); }
             catch (const std::exception& error) { Warn("component type '" + type + "' skipped: " + error.what()); loadedComponents[curActor].push_back(nullptr); return; }
             bool root = false, meshSlot = false, physicsSlot = false, lightSlot = false;
