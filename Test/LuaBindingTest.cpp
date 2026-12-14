@@ -13,6 +13,7 @@
 #include "USphereComponent.h"
 #include "FArchive.h"
 #include "UAudioSubsystem.h"
+#include "FWidgetApplication.h"
 #include <GLFW/glfw3.h>
 #include "../Engine/Core/Reflection/ReflectMacros.h"
 #include <cassert>
@@ -76,6 +77,7 @@ int main()
         lua_setglobal(state, "HoldInput");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldAudio"); return 0; });
         lua_setglobal(state, "HoldAudio");
+        lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldUI"); return 0; }); lua_setglobal(state, "HoldUI");
         const auto key = sol::usertype_traits<glm::vec3>::gc_table();
         lua_pushlstring(state, key.data(), key.size()); lua_setglobal(state, "StorageKey");
         lua_pushlstring(state, key.data(), key.size());
@@ -290,6 +292,35 @@ int main()
       audio.Shutdown(); }
     { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.SetHeadless(true); audio.Init(); assert(!audio.HasDevice());
       const auto sound=audio.Play("Audio/silence.wav", 1.f, 1); audio.SetVolume(sound,.5f); audio.Stop(sound); audio.StopWorld(1); audio.Shutdown(); }
+    { std::ofstream image(root / "Content/ui.ppm",std::ios::binary); image << "P6\n1 1\n255\n"; image.put(0); image.put(0); image.put(0); }
+    { std::ofstream file(root / "Content/Scripts/UI.lua"); file << R"lua(
+      return { BeginPlay=function(self)
+        local label=UI.AddText('old',{x=0,y=100,width=100,height=20}); label:SetText('counter 1'); HoldUI(label)
+        local bar=UI.AddProgress(.2,{x=0,y=130,width=100,height=20}); bar:SetPercent(.6)
+        local image=UI.AddImage('ui.ppm',{x=0,y=160,width=20,height=20}); image:SetVisible(false)
+        assert(not pcall(UI.AddImage,'../outside.ppm'))
+        local bad=UI.AddButton('bad',{x=0,y=0,width=80,height=30}); bad:OnClicked(function() error('button boom') end)
+        local good=UI.AddButton('good',{x=100,y=0,width=80,height=30}); good:OnClicked(function() Engine.Log('button healthy') end)
+      end }
+    )lua"; }
+    { FWidgetApplication app; app.SetViewportRect({0,0},{300,240}); UWorld world; auto* actor=new AActor();
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/UI.lua"); world.Spawn(actor);
+      world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); app.Tick();
+      const auto click=[&](float x) { FInputSnapshot in; in.cursor={x,10}; in.pressed[0]=in.down[0]=true; app.RouteInput(in); in={}; in.cursor={x,10}; in.released[0]=true; app.RouteInput(in); };
+      click(10); click(110);
+      assert(logs.size()==start+2 && logs[start].find("Phase=UI.OnClicked")!=std::string::npos && logs[start].find("button boom")!=std::string::npos && logs[start].find("stack traceback")!=std::string::npos && logs.back()=="button healthy");
+      assert(world.Destroy(actor)); assert(!app.HasRoots()); world.EndPlay();
+      if (luaL_dostring(state,"assert(not pcall(function() heldUI:SetText('stale') end))")!=LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; } }
+    { FWidgetApplication app; app.SetViewportRect({0,0},{300,240}); UWorld world; auto* actor=new AActor();
+      actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/UI.lua"); world.Spawn(actor);
+      world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); world.BeginPlay(); assert(app.HasRoots()); world.EndPlay(); assert(!app.HasRoots()); }
+    { std::ofstream file(root / "Content/Scripts/UISecond.lua"); file << "return { BeginPlay=function(self) local b=UI.AddButton('second',{x=200,y=0,width=80,height=30}); b:OnClicked(function() Engine.Log('second owner') end) end }"; }
+    { FWidgetApplication app; app.SetViewportRect({0,0},{300,240}); UWorld world; auto* first=new AActor(); auto* second=new AActor();
+      first->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/UI.lua"); second->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/UISecond.lua"); world.Spawn(first); world.Spawn(second);
+      world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); world.BeginPlay(); app.Tick(); const auto start=logs.size();
+      const auto click=[&](float x) { FInputSnapshot in; in.cursor={x,10}; in.pressed[0]=in.down[0]=true; app.RouteInput(in); in={}; in.cursor={x,10}; in.released[0]=true; app.RouteInput(in); };
+      click(110); click(210); assert(logs.size()==start+2 && logs[start]=="button healthy" && logs.back()=="second owner");
+      assert(world.Destroy(first) && app.HasRoots()); assert(world.Destroy(second) && !app.HasRoots()); world.EndPlay(); }
     UnregisterClassInfoModule(&reflectionOwner);
     scripts.Shutdown(); fs::remove_all(root);
     std::cout << "PASS Lua core bindings and sandbox in VM and instance\n";

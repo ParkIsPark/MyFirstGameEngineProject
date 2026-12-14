@@ -182,7 +182,7 @@ void UWorld::SetScriptSubsystem(UScriptSubsystem* subsystem)
 {
     RequireMutationAllowed();
     if (playing_) throw std::logic_error("Cannot change script subsystem during Play");
-    if (subsystem) { PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldBinder(PushLuaWorldBindings); }
+    if (subsystem) { PrepareLuaActorBindings(subsystem->State()); subsystem->SetWorldBinder(PushLuaWorldBindings); subsystem->SetInstanceBinder(PushLuaUIBindings, RemoveLuaUIBindings); }
     scripts_ = subsystem;
 }
 

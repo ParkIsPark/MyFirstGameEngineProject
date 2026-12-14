@@ -63,6 +63,7 @@ FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state
     std::function<void(std::string_view)> errorSink, bool worldSubsystem, std::function<void(lua_State*)> actorPusher)
     : owner_(owner), state_(state), asset_(std::move(asset)),
       diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), worldSubsystem_(worldSubsystem), actorPusher_(std::move(actorPusher)) {
+    diagnosticContext_ = "Lua " + diagnosticOwner_ + " Path=\"" + asset_->projectRelativePath.generic_string() + "\"";
     schedulerId_ = nextScheduler.fetch_add(1, std::memory_order_relaxed);
     Schedulers().emplace(schedulerId_, this);
 }
@@ -147,6 +148,16 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         instance->owner_->worldBinder_(state, instance->worldId_);
         lua_pop(state, 1);
     }
+    if (instance->owner_->instanceBinder_ && instance->worldId_) {
+        lua_pushvalue(state, environment);
+        char error[1024]={};
+        try { instance->owner_->instanceBinder_(state, instance->owner_->registryState_, instance->worldId_, instance->schedulerId_,
+            instance->owner_->projectRoot_, instance->diagnosticContext_, instance->errorSink_); }
+        catch (const std::exception& e) { std::snprintf(error,sizeof(error),"%s",e.what()); }
+        catch (...) { std::snprintf(error,sizeof(error),"unknown UI initialization error"); }
+        if (error[0]) return luaL_error(state,"%s",error);
+        lua_pop(state, 1);
+    }
     lua_pushvalue(state, environment);
     instance->environment_ = luaL_ref(state, LUA_REGISTRYINDEX);
     lua_pushvalue(state, environment);
@@ -198,6 +209,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
 
 void FLuaScriptInstance::Release() noexcept
 {
+    if (owner_ && owner_->instanceCleanup_ && schedulerId_) { try { owner_->instanceCleanup_(schedulerId_); } catch (...) {} }
     Schedulers().erase(schedulerId_); schedulerId_ = 0;
     if (state_)
     {
@@ -237,6 +249,7 @@ void FLuaScriptInstance::EndPlay() noexcept {
     CancelCoroutines();
     Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0);
     CancelCoroutines();
+    if (owner_ && owner_->instanceCleanup_ && schedulerId_) { try { owner_->instanceCleanup_(schedulerId_); } catch (...) {} }
     if (owner_ && eventOwner_) { owner_->events_.RemoveOwner(eventOwner_); eventOwner_ = 0; }
 }
 bool FLuaScriptInstance::OnStart() noexcept { return Call(callbacks_[3], "OnStart", false, 0); }

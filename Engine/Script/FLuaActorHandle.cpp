@@ -377,6 +377,7 @@ FLuaActorHandle MakeLuaActorHandle(AActor& actor) {
 }
 bool HasLuaActorHandle(AActor& actor) noexcept { return ActorIds().find(&actor) != ActorIds().end(); }
 AActor* FindLuaActor(FLuaActorHandle handle) noexcept { return Find(handle); }
+UWorld* FindLuaWorld(std::uint64_t worldId) noexcept { const auto found=Worlds().find(worldId); return found==Worlds().end()?nullptr:found->second.world; }
 void RegisterLuaWorld(UWorld& world) {
     if (Worlds().find(world.RenderHistoryId) != Worlds().end()) return;
     const auto token = nextWorldToken.fetch_add(1, std::memory_order_relaxed);

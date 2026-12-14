@@ -113,6 +113,7 @@
     <ClCompile Include="Engine\Script\FLuaEventBus.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaActorHandle.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\Bindings\LuaCoreBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
+    <ClCompile Include="Engine\Script\Bindings\LuaUIBindings.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\UScriptSubsystem.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaScriptCache.cpp"><Filter>Engine\Script</Filter></ClCompile>
     <ClCompile Include="Engine\Script\FLuaScriptInstance.cpp"><Filter>Engine\Script</Filter></ClCompile>

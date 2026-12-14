@@ -1,6 +1,10 @@
 #pragma once
 #include "../Core/EngineAPI.h"
 #include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <string_view>
 struct lua_State;
 class AActor;
 class UWorld;
@@ -17,4 +21,7 @@ ENGINE_API void RegisterLuaWorld(UWorld& world);
 ENGINE_API void UnregisterLuaWorld(UWorld& world) noexcept;
 ENGINE_API void PushLuaWorldBindings(lua_State* state, std::uint64_t worldId);
 ENGINE_API AActor* FindLuaActor(FLuaActorHandle handle) noexcept;
+ENGINE_API UWorld* FindLuaWorld(std::uint64_t worldId) noexcept;
 ENGINE_API FLuaActorHandle ReserveLuaActor(AActor& actor);
+ENGINE_API void PushLuaUIBindings(lua_State*, lua_State*, std::uint64_t, std::uint64_t, const std::filesystem::path&, const std::string&, const std::function<void(std::string_view)>&);
+ENGINE_API void RemoveLuaUIBindings(std::uint64_t) noexcept;

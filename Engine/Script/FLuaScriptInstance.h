@@ -54,6 +54,7 @@ private:
     lua_State* state_;
     std::shared_ptr<const FLuaScriptAsset> asset_;
     std::string diagnosticOwner_;
+    std::string diagnosticContext_;
     std::function<void(std::string_view)> errorSink_;
     int environment_ = -2; // LUA_NOREF, kept private to preserve ownership.
     int self_ = -2;

@@ -41,6 +41,8 @@ public:
     void AdvanceTime(float delta) noexcept { coreState_->delta = delta; coreState_->now += delta; }
     std::weak_ptr<FLuaCoreState> CoreState() const noexcept { return coreState_; }
     void SetWorldBinder(std::function<void(lua_State*, std::uint64_t)> binder) { worldBinder_ = std::move(binder); }
+    using FInstanceBinder = std::function<void(lua_State*, lua_State*, std::uint64_t, std::uint64_t, const std::filesystem::path&, const std::string&, const FLuaLogSink&)>;
+    void SetInstanceBinder(FInstanceBinder binder, std::function<void(std::uint64_t)> cleanup) { instanceBinder_ = std::move(binder); instanceCleanup_ = std::move(cleanup); }
 
 private:
     friend class FLuaScriptInstance;
@@ -50,6 +52,8 @@ private:
 
     FLuaBindingRegistry bindings_;
     std::function<void(lua_State*, std::uint64_t)> worldBinder_;
+    FInstanceBinder instanceBinder_;
+    std::function<void(std::uint64_t)> instanceCleanup_;
     FLuaEventBus events_;
     std::shared_ptr<FLuaCoreState> coreState_;
     FLuaLogSink logSink_;
