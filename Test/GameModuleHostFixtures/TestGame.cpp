@@ -1,9 +1,10 @@
-﻿#include "../../Engine/Core/IGameModule.h"
+#include "../../Engine/Core/IGameModule.h"
 #include "../../Engine/Core/FModuleRegistrar.h"
 #include "../../Engine/World/AActor.h"
 class ATestSpinner : public AActor {
 public:
-    const char* TypeName() const override { return TEST_VARIANT; }
+    ATestSpinner() { name = TEST_VARIANT; }
+    const char* TypeName() const override { return "TestSpinner"; }
 };
 class FTestModule : public IGameModule {
 public:

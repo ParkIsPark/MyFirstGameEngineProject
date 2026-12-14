@@ -1,4 +1,4 @@
-﻿#include "FGameModuleHost.h"
+#include "FGameModuleHost.h"
 #include "../Core/FModuleRegistrar.h"
 #include "../Core/IGameModule.h"
 #define WIN32_LEAN_AND_MEAN
@@ -12,6 +12,7 @@ FGameModuleHost::~FGameModuleHost() { Unload(); }
 
 bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
     if (library_) return false;
+    builtDll_ = builtDll;
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto stamp = fs::last_write_time(builtDll, ec);
@@ -23,7 +24,8 @@ bool FGameModuleHost::Load(const std::filesystem::path& builtDll) {
     fs::path copy;
     // Include the process id to avoid another editor's active copies.
     do {
-        copy = dir / (builtDll.stem().wstring() + L"-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence) + L".dll");
+        const uint64_t number = (static_cast<uint64_t>(GetCurrentProcessId()) << 32) | ++sequence;
+        copy = dir / (builtDll.stem().wstring() + L"-" + std::to_wstring(number) + L".dll");
     } while (fs::exists(copy, ec) && !ec);
     if (ec || !fs::copy_file(builtDll, copy, fs::copy_options::none, ec)) return false;
     auto pdb = builtDll; pdb.replace_extension(L".pdb");

@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 #include "../Core/EngineAPI.h"
 #include <cstdint>
 #include <filesystem>
 #include <memory>
 
+class EditorEngine;
 class IGameModule;
 class FModuleRegistrar;
 
@@ -16,10 +17,17 @@ public:
     FGameModuleHost& operator=(const FGameModuleHost&) = delete;
     bool Load(const std::filesystem::path& builtDll);
     void Unload();
+    enum class EReloadResult { Unchanged, Reloaded, BuildFailed, LoadFailed };
+#ifndef GAME_BUILD
+    EReloadResult ReloadIfChanged(EditorEngine& editor);
+#endif
     uint64_t LoadedStamp() const { return loadedStamp_; }
+    const std::filesystem::path& BuiltDll() const { return builtDll_; }
 private:
+    friend class EditorEngine;
     void* library_ = nullptr;
     IGameModule* module_ = nullptr;
     std::unique_ptr<FModuleRegistrar> registrar_;
     uint64_t loadedStamp_ = 0;
+    std::filesystem::path builtDll_;
 };

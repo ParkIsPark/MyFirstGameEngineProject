@@ -498,4 +498,8 @@
     <ClCompile Include="Engine\Framework\FGameModuleHost.cpp"><Filter>Engine\Framework</Filter></ClCompile>
     <ClInclude Include="Engine\Framework\FGameModuleHost.h"><Filter>Engine\Framework</Filter></ClInclude>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\Framework\FDllWatcher.cpp"><Filter>Engine\Framework</Filter></ClCompile>
+    <ClInclude Include="Engine\Framework\FDllWatcher.h"><Filter>Engine\Framework</Filter></ClInclude>
+  </ItemGroup>
 </Project>

@@ -7,6 +7,8 @@
 #include "FSceneRenderer.h"
 #include "FViewportClient.h"
 #include "BuildManager.h"
+#include "../Framework/FDllWatcher.h"
+#include "../Framework/FGameModuleHost.h"
 #include "FEditorAssetWorkflow.h"
 #include "UMesh.h"
 #include "../Developer/FDeveloperWorldRenderRoute.h"
@@ -42,6 +44,7 @@ public:
     static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe);
     EditorEngine() : Engine(Role::Editor) {}
     ~EditorEngine() override;
+    void ConfigureGameModule(FGameModuleHost& host);
     FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }
     std::uint64_t ViewportCallsOutsideUI() const { return viewportCallsOutsideUI_; }
     std::uint64_t ViewportCallsInsideUI() const { return viewportCallsInsideUI_; }
@@ -58,6 +61,7 @@ protected:
     void FilterWidgetInput(FInputSnapshot& input) override;
 
 private:
+    friend class FGameModuleHost;
     friend class FEditorViewportClient;
     friend struct FEditorDeletionTestAccess;
     friend class FEditorToolbar; friend class FEditorMenuBar; friend class FEditorBottomTabs;
@@ -87,6 +91,8 @@ private:
     void ImportAsset(const std::string& path);  // .obj/.fbx -> mesh actor; .world -> load
     UMesh* LoadMeshFile(const std::string& path);  // .obj/.fbx/.mesh/descriptor -> UMesh*
     void RebuildActorNames();            // resync actorNames_ from scene actors
+    void BeginPIE();
+    void PollGameModule();
     void OnPlay();                       // Editor -> PIE: deep-copy + BeginPlay (in-window)
     void OnStop();                       // PIE -> Editor
     void LaunchGameProcess();            // save world -> spawn argv0 --game (new window)
@@ -187,6 +193,14 @@ private:
     FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
     bool pendingPlayLaunch_ = false;
+    bool pendingPlayBuild_ = false;
+    bool reloadDeferred_ = false;
+    FGameModuleHost* gameModule_ = nullptr;
+    FDllWatcher dllWatcher_;
+    uint64_t observedDllStamp_ = 0, engineDllStamp_ = 0;
+    bool engineRestartReported_ = false;
+    bool autoPlay_ = false, autoPlayTriggered_ = false;
+    int autoPlayFrames_ = 120, autoPlayingFrames_ = 0, autoReloads_ = 0;
     std::string pendingPlayExe_, pendingPlayArgs_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
     bool viewportMaximized_ = false;

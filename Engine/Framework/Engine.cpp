@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <atomic>
 #include <algorithm>
+#include <vector>
 #include <cctype>
 #if !defined(ENGINE_WITH_GL) || ENGINE_WITH_GL
 #include "../Render/OpenGL/FOpenGLContext.h"
@@ -539,13 +540,25 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
     if (ec) { std::cerr << "[GameModule] Cannot enter project directory\n"; return 1; }
     const fs::path hot = root / "bin" / "HotReload";
     if (fs::is_directory(hot, ec)) {
+        std::vector<fs::path> copies;
         for (fs::directory_iterator it(hot, ec), end; !ec && it != end; it.increment(ec)) {
             const auto& entry = *it;
             const auto file = entry.path().filename().string();
-            if (file.rfind(name + "-", 0) == 0 && !entry.is_symlink(ec) && entry.is_regular_file(ec) &&
-                (entry.path().extension() == ".dll" || entry.path().extension() == ".pdb")) {
-                std::error_code ignored; fs::remove(entry.path(), ignored);
+            if (file.rfind(name + "-", 0) == 0 && !entry.is_symlink(ec) && entry.is_regular_file(ec))
+                copies.push_back(entry.path());
+        }
+        for (const auto& copy : copies) if (copy.extension() == ".dll") {
+            // Do not remove the PDB of a copy still loaded by another editor.
+            std::error_code ignored;
+            if (fs::remove(copy, ignored) && !ignored) {
+                auto pdb = copy; pdb.replace_extension(".pdb");
+                fs::remove(pdb, ignored);
             }
+        }
+        for (const auto& copy : copies) if (copy.extension() == ".pdb") {
+            auto dll = copy; dll.replace_extension(".dll");
+            std::error_code ignored;
+            if (!fs::exists(dll, ignored) && !ignored) fs::remove(copy, ignored);
         }
     }
     FGameModuleHost host;
@@ -579,6 +592,7 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
         return FWorldSerializer::SaveToFile(*world, save.c_str()) ? 0 : 1;
     }
     EditorEngine editor;
+    editor.ConfigureGameModule(host);
     const std::string title = name + " Editor";
     if (!editor.Init(1280, 800, title.c_str())) return 1;
     const auto manifest = (root / (name + ".proj")).string();

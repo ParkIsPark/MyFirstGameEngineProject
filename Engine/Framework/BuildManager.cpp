@@ -2,6 +2,8 @@
 #include "FIniFile.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <filesystem>
 
 BuildManager::~BuildManager()
 {
@@ -26,12 +28,23 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
     // MSBuild path from the engine-internal ini (fallback: rely on PATH).
     FIniFile ini;
     std::string msb = "msbuild";
+    for (const char* envName : {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}) {
+        char root[32768] = {};
+        size_t length = 0;
+        if (getenv_s(&length, root, sizeof(root), envName) != 0 || length == 0) continue;
+        for (const char* edition : {"Community", "Professional", "Enterprise", "BuildTools"}) {
+            const auto candidate = std::filesystem::path(root) / "Microsoft Visual Studio" / "2022" / edition / "MSBuild/Current/Bin/MSBuild.exe";
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(candidate, ec)) { msb = candidate.string(); break; }
+        }
+        if (msb != "msbuild") break;
+    }
     if (ini.LoadFromFile(iniPath.c_str()))
-        msb = ini.GetString("Build", "MSBuildPath", "msbuild");
+        msb = ini.GetString("Build", "MSBuildPath", msb);
 
     std::string cmd = "\"" + msb + "\" \"" + solution + "\"";
     if (!target.empty()) cmd += " /t:" + target;
-    cmd += " /p:Configuration=" + config + " /p:Platform=Win32 /v:minimal /nologo 2>&1";
+    cmd += " /p:Configuration=" + config + " /p:Platform=Win32 /m:1 /nr:false /v:minimal /nologo 2>&1";
 
     worker_ = std::thread([this, cmd] { run(cmd); });
 }

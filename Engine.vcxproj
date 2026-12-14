@@ -530,4 +530,8 @@
     <ClCompile Include="Engine\Framework\FGameModuleHost.cpp" />
     <ClInclude Include="Engine\Framework\FGameModuleHost.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Engine\Framework\FDllWatcher.cpp" />
+    <ClInclude Include="Engine\Framework\FDllWatcher.h" />
+  </ItemGroup>
 </Project>

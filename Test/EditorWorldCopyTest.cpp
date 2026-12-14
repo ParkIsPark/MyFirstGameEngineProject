@@ -18,6 +18,30 @@ public:
     const char* TypeName() const override { return "TestSpinner"; }
 };
 REFLECT_BEGIN(ATestSpinner, AActor, "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
+class AConstructedMesh : public AActor {
+public:
+    UMeshComponent* builtin = nullptr;
+    AConstructedMesh() { builtin = new UMeshComponent(); SetMesh(builtin); }
+    const char* TypeName() const override { return "ConstructedMesh"; }
+};
+class AThrowingActor : public AActor {
+public:
+    static int live;
+    AThrowingActor() { ++live; }
+    ~AThrowingActor() override { --live; }
+    const char* TypeName() const override { return "ThrowingActor"; }
+    void Serialize(FArchive&) override { throw std::runtime_error("test serialization failure"); }
+};
+int AThrowingActor::live = 0;
+class FThrowingComponent : public UActorComponent {
+public:
+    static int live;
+    FThrowingComponent() { ++live; }
+    ~FThrowingComponent() override { --live; }
+    std::string_view TypeName() const override { return "ThrowingComponent"; }
+    void Serialize(FArchive&) override { throw std::runtime_error("test component failure"); }
+};
+int FThrowingComponent::live = 0;
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
@@ -25,6 +49,29 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         int owner = 0;
+        FActorFactory::Register("ThrowingActor", []() -> AActor* { return new AThrowingActor; }, &owner);
+        const auto beforeWorlds = UWorld::LiveWorldCount();
+        try { std::unique_ptr<UWorld> rejected(FWorldSerializer::Load("WorldFormat = 3\n[Actor]\nType = ThrowingActor\n")); assert(false); }
+        catch (const std::runtime_error&) {}
+        assert(AThrowingActor::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
+        FComponentFactory::Register("ThrowingComponent", []() -> UActorComponent* { return new FThrowingComponent; }, &owner);
+        const std::string componentText = "WorldFormat = 3\n[Actor]\nType = Actor\n[Component]\nType = ThrowingComponent\n";
+        try { std::unique_ptr<UWorld> rejected(FWorldSerializer::LoadForReload(componentText)); assert(false); }
+        catch (const std::runtime_error&) {}
+        assert(FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
+        { std::unique_ptr<UWorld> normal(FWorldSerializer::Load(componentText)); assert(normal); }
+        assert(FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
+        FActorFactory::Register("ConstructedMesh", []() -> AActor* { return new AConstructedMesh; }, &owner);
+        {
+            auto world = std::make_unique<UWorld>();
+            world->Spawn(new AConstructedMesh());
+            for (int i=0; i<5; ++i) {
+                auto text = FWorldSerializer::Save(*world);
+                world.reset(FWorldSerializer::LoadForReload(text));
+                auto* actor = dynamic_cast<AConstructedMesh*>(world->GetScene().Actors[0]);
+                assert(actor && actor->Components().size() == 2 && actor->builtin == actor->mesh);
+            }
+        }
         RegisterClassInfo(ATestSpinner::StaticClassInfo(), &owner);
         FActorFactory::Register("TestSpinner", []() -> AActor* { return new ATestSpinner; }, &owner);
         EditorEngine editor;
@@ -93,6 +140,7 @@ struct FEditorDeletionTestAccess {
         editor.selected_=0; editor.CopySelected(); editor.PasteClipboard();
         assert(dynamic_cast<ATestSpinner*>(editor.editorWorld_->GetScene().Actors.back())->Speed == 3.5f);
         auto pasteText=FWorldSerializer::Save(*editor.editorWorld_); auto lastActor=pasteText.rfind("[Actor]\n"); assert(lastActor!=std::string::npos && pasteText.find("Zulu = 77",lastActor)!=std::string::npos && pasteText.find("Type = UnknownBeforeLandscapes",lastActor)!=std::string::npos && pasteText.find("Ghost = 99",lastActor)!=std::string::npos);
+        FComponentFactory::UnregisterModule(&owner);
         FActorFactory::UnregisterModule(&owner);
         UnregisterClassInfoModule(&owner);
     }

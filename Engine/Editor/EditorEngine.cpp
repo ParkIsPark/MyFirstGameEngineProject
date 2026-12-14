@@ -75,9 +75,92 @@
 #include <functional>
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 
+
+void EditorEngine::ConfigureGameModule(FGameModuleHost& host) {
+    gameModule_ = &host;
+    observedDllStamp_ = FDllWatcher::Stamp(host.BuiltDll());
+    engineDllStamp_ = FDllWatcher::Stamp(host.BuiltDll().parent_path() / "Engine.dll");
+}
+
+FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& editor) {
+    if (editor.playing_ || !editor.editorWorld_ || builtDll_.empty()) return EReloadResult::Unchanged;
+    const auto stamp = FDllWatcher::Stamp(builtDll_);
+    if (stamp == loadedStamp_ && stamp != 0) return EReloadResult::Unchanged;
+    if (editor.landscapeDrag_) editor.EndLandscapeDrag(false);
+    editor.FinalizeShapePreview();
+    std::string snapshot;
+    try { snapshot = FWorldSerializer::Save(*editor.editorWorld_); }
+    catch (...) { std::fprintf(stderr, "[GameModule] Snapshot failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
+    const auto selection = editor.RememberSelection();
+    const auto eye = editor.camEye_; const float yaw = editor.camYaw_, pitch = editor.camPitch_;
+    editor.CancelPendingPick();
+    FlushRenderingCommands();
+    editor.DetachRenderScene();
+    FEditorOutliner::RestoreHidden(nullptr, {});
+    editor.detailsLocked_ = false; editor.detailsLockedActor_ = nullptr;
+    editor.detailsNameActor_ = editor.detailsDisplayedActor_ = nullptr;
+    editor.detailsNameEditing_ = false;
+    editor.activeMaterialUndoTarget_ = nullptr;
+    editor.materialUndoCaptured_ = false;
+    editor.selected_ = -1; editor.renderedWorld_ = nullptr;
+    editor.editorWorld_->EndPlay();
+    delete editor.editorWorld_; editor.editorWorld_ = nullptr;
+    FlushRenderingCommands();
+    const auto dll = builtDll_;
+    Unload();
+    bool loaded = Load(dll);
+    UWorld* restored = nullptr;
+    if (loaded) {
+        try { restored = FWorldSerializer::LoadForReload(snapshot); }
+        catch (...) { Unload(); loaded = false; }
+    }
+    if (!loaded) {
+        std::fprintf(stderr, "[GameModule] Reload failed; restoring world with engine types only\n");
+        try { restored = FWorldSerializer::Load(snapshot); }
+        catch (...) { restored = nullptr; }
+    }
+    if (!restored) { std::fprintf(stderr, "[GameModule] World restoration failed\n"); restored = new UWorld(); }
+    editor.SetEditorWorld(restored, editor.worldName_);
+    editor.RestoreSelection(selection);
+    editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
+    if (loaded) std::printf("[GameModule] Reloaded %s\n", dll.string().c_str());
+    return loaded ? EReloadResult::Reloaded : EReloadResult::LoadFailed;
+}
+
+void EditorEngine::PollGameModule() {
+    if (!gameModule_ || !dllWatcher_.Due()) return;
+    const auto engineStamp = FDllWatcher::Stamp(gameModule_->BuiltDll().parent_path() / "Engine.dll");
+    if (engineDllStamp_ && engineStamp && engineStamp > engineDllStamp_ && !engineRestartReported_) {
+        engineRestartReported_ = true;
+        std::fprintf(stderr, "[GameModule] restart the editor to apply engine changes\n");
+    }
+    if (pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning()) return;
+    const auto stamp = FDllWatcher::Stamp(gameModule_->BuiltDll());
+    if (stamp == observedDllStamp_) return;
+    if (playing_) { if (!reloadDeferred_) std::puts("[GameModule] DLL change deferred until Stop"); reloadDeferred_ = true; return; }
+    observedDllStamp_ = stamp;
+    gameModule_->ReloadIfChanged(*this);
+}
+
 void EditorEngine::TickEditorObjects(float dt) {
 #ifndef GAME_BUILD
     FTickableEditorObject::TickObjects(dt);
+    if (pendingPlayBuild_ && buildMgr_.Done()) {
+        pendingPlayBuild_ = false;
+        if (buildMgr_.Succeeded()) {
+            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
+            const auto result = gameModule_->ReloadIfChanged(*this);
+            if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) { std::puts("[Editor] Play build succeeded; starting PIE"); BeginPIE(); }
+            else { showBuildLog_ = true; std::puts("[Editor] Play cancelled: game module reload failed"); if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE); }
+        } else {
+            observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
+            showBuildLog_ = true; std::puts("[Editor] Play cancelled: Editor build failed");
+            if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        }
+    }
+    PollGameModule();
+    if (autoPlay_ && !autoPlayTriggered_) { autoPlayTriggered_ = true; OnPlay(); OnPlay(); }
+    if (autoPlay_ && playing_ && ++autoPlayingFrames_ >= autoPlayFrames_) glfwSetWindowShouldClose(window_, GLFW_TRUE);
     if (pendingPlayLaunch_ && buildMgr_.Done()) {
         pendingPlayLaunch_ = false;
         if (buildMgr_.Succeeded()) {
@@ -559,6 +642,21 @@ UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapsho
 
 void EditorEngine::OnPlay()
 {
+    if (playing_ || pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning()) return;
+    if (gameModule_) {
+        const auto target = ResolvePlayTarget(FProcess::ExecutablePath());
+        if (target.buildFirst) {
+            pendingPlayBuild_ = true; showBuildLog_ = true;
+            std::printf("[Editor] Play: building %s Editor\n", target.project.c_str());
+            buildMgr_.Start(target.sln, "Editor", target.project);
+            return;
+        }
+    }
+    BeginPIE();
+}
+
+void EditorEngine::BeginPIE()
+{
     if (landscapeDrag_) EndLandscapeDrag(false);
     if (playing_ || !editorWorld_) return;
     FlushRenderingCommands();
@@ -597,6 +695,11 @@ void EditorEngine::OnStop()
         renderedWorld_ = nullptr;
     }
     playing_ = false;
+    if (reloadDeferred_ && gameModule_ && editorWorld_) {
+        reloadDeferred_ = false;
+        observedDllStamp_ = FDllWatcher::Stamp(gameModule_->BuiltDll());
+        gameModule_->ReloadIfChanged(*this);
+    }
     if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
 }
 
@@ -693,6 +796,67 @@ void EditorEngine::OnStartup()
     const std::string defPath = def.empty() ? std::string() : contentDir_ + "/" + def + ".world";
     if (!def.empty() && std::filesystem::exists(defPath)) LoadWorld(defPath);
     AttachRenderScene(editorWorld_);         // no-op when LoadWorld already attached it
+
+    std::string testMissingDll, testInvalidDll;
+    for (int i=1; i<__argc; ++i) {
+        const std::string arg(__argv[i]);
+        if (arg.rfind("--auto-missing-entry=",0)==0) testMissingDll = arg.substr(21);
+        if (arg.rfind("--auto-invalid-dll=",0)==0) testInvalidDll = arg.substr(19);
+        if (arg.rfind("--auto-world=",0)==0) LoadWorld(arg.substr(13));
+        if (arg == "--auto-play-after-reload") autoPlay_ = true;
+        if (arg.rfind("--auto-play-frames=",0)==0) autoPlayFrames_ = (std::max)(1, std::atoi(arg.c_str()+19));
+        if (arg.rfind("--auto-reloads=",0)==0) autoReloads_ = (std::max)(0, std::atoi(arg.c_str()+15));
+    }
+    if (gameModule_ && !testMissingDll.empty() && !testInvalidDll.empty()) {
+        const auto original = gameModule_->builtDll_;
+        const auto& actors = editorWorld_->GetScene().Actors;
+        for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
+        PushUndo();
+        bool ok = selected_ >= 0;
+        for (const auto& invalid : {testMissingDll, testInvalidDll}) {
+            gameModule_->builtDll_ = invalid;
+            ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
+            const auto& current = editorWorld_->GetScene().Actors;
+            ok = ok && selected_ >= 0 && (size_t)selected_ < current.size() && current[selected_]->unknownTypeName == "RotatingCube";
+            ok = ok && FWorldSerializer::Save(*editorWorld_).find("Speed = 45") != std::string::npos;
+        }
+        gameModule_->builtDll_ = original;
+        ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Reloaded) && ok;
+        ok = ok && selected_ >= 0 && std::string(editorWorld_->GetScene().Actors[selected_]->TypeName()) == "RotatingCube" && !undoStack_.empty();
+        observedDllStamp_ = FDllWatcher::Stamp(original);
+        std::printf("[GameModule] failure restoration %s\n", ok ? "PASS" : "FAILED");
+    }
+    if (autoReloads_ && gameModule_) {
+        const auto& actors = editorWorld_->GetScene().Actors;
+        for (size_t i=0; i<actors.size(); ++i) if (std::string(actors[i]->TypeName()) == "RotatingCube") { SetSelection((int)i); break; }
+        PushUndo();
+        const std::string selectedName = selected_ >= 0 ? editorWorld_->GetScene().Actors[selected_]->name : "";
+        if (selected_ >= 0) {
+            detailsLocked_ = true; detailsLockedActor_ = editorWorld_->GetScene().Actors[selected_];
+            FEditorOutliner::RestoreHidden(editorWorld_, {selectedName}, {selected_});
+        }
+        bool stressOk = !selectedName.empty();
+        const auto expectedComponents = selected_ >= 0 ? editorWorld_->GetScene().Actors[selected_]->Components().size() : 0;
+        for (int i=0; i<autoReloads_; ++i) {
+            std::error_code ec;
+            const auto path = gameModule_->BuiltDll();
+            const auto time = std::filesystem::last_write_time(path, ec);
+            if (!ec) std::filesystem::last_write_time(path, time + std::chrono::seconds(2), ec);
+            if (ec || gameModule_->ReloadIfChanged(*this) != FGameModuleHost::EReloadResult::Reloaded || selected_ < 0 || undoStack_.empty() ||
+                editorWorld_->GetScene().Actors[selected_]->name != selectedName || detailsLockedActor_ != editorWorld_->GetScene().Actors[selected_] ||
+                editorWorld_->GetScene().Actors[selected_]->Components().size() != expectedComponents ||
+                !FEditorOutliner::IsActorHidden(editorWorld_->GetScene().Actors[selected_])) {
+                stressOk = false; std::fprintf(stderr, "[GameModule] reload stress FAILED at %d\n", i+1); break;
+            }
+            observedDllStamp_ = FDllWatcher::Stamp(path);
+            std::printf("[GameModule] reload stress %d/%d\n", i+1, autoReloads_);
+        }
+        if (stressOk) {
+            Undo();
+            stressOk = selected_ >= 0 && editorWorld_->GetScene().Actors[selected_]->name == selectedName;
+            std::printf("[GameModule] reload stress undo %s\n", stressOk ? "PASS" : "FAILED");
+        }
+    }
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);

@@ -510,4 +510,8 @@
     <ClCompile Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.cpp" ><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
     <ClInclude Include="$(EngineRootDir)Engine\Framework\FGameModuleHost.h" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(EngineRootDir)Engine\Framework\FDllWatcher.cpp"><ExcludedFromBuild>true</ExcludedFromBuild></ClCompile>
+    <ClInclude Include="$(EngineRootDir)Engine\Framework\FDllWatcher.h" />
+  </ItemGroup>
 </Project>

@@ -33,6 +33,7 @@
 namespace
 {
     FWorldSerializer::FWarningSink g_warningSink;
+    thread_local bool g_strictReload = false;
 
     void Warn(const std::string& message)
     {
@@ -318,7 +319,8 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     RegisterLandscapeComponentType();
     RegisterScriptComponentType();
     RegisterPostProcessVolumeTypes();
-    UWorld* world = new UWorld();
+    auto ownedWorld = std::make_unique<UWorld>();
+    UWorld* world = ownedWorld.get();
     UScene& sc = world->GetScene();
     (void)defaults; // Profile defaults are resolved at render time, not copied into the world.
     AActor* curActor = nullptr;
@@ -392,8 +394,9 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         else if (hdr == "Actor")
         {
             std::string type = "Actor"; a.Field("Type", type);
-            AActor* act = FActorFactory::Create(type);
-            if (!act) { Warn("unknown actor type '" + type + "' replaced with Actor"); act = new AActor(); act->unknownTypeName = type; }
+            std::unique_ptr<AActor> ownedActor(FActorFactory::Create(type));
+            if (!ownedActor) { Warn("unknown actor type '" + type + "' replaced with Actor"); ownedActor = std::make_unique<AActor>(); ownedActor->unknownTypeName = type; }
+            AActor* act = ownedActor.get();
             act->Serialize(a);
             std::string parentName; a.Field("Parent", parentName);
             int parentComponent = -1; a.Field("ParentComponent", parentComponent);
@@ -402,33 +405,47 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             act->unknownProps = a.Unconsumed();
             act->serializedFieldOrder = a.FieldOrder();
             if (!parentName.empty() || parentActorIndex >= 0) pendingParents.push_back({ act, parentName, parentComponent, parentActorIndex });
-            world->Spawn(act);
+            try { world->Spawn(act); }
+            catch (...) {
+                if (std::find(sc.Actors.begin(), sc.Actors.end(), act) != sc.Actors.end()) ownedActor.release();
+                throw;
+            }
+            ownedActor.release();
             curActor = act;
         }
         else if (hdr == "Component")
         {
             if (!curActor) return;
             std::string type = "Scene"; a.Field("Type", type);
+            // Reuse matching constructor-created components in serialized order.
+            // Their owning actor may retain typed pointers to them, and creating a
+            // second copy would grow the component list on every world reload.
+            const size_t index = loadedComponents[curActor].size();
+            const auto& existing = curActor->Components();
+            UActorComponent* raw = index < existing.size() && existing[index]->TypeName() == type
+                && !existing[index]->unknownTypePlaceholder ? existing[index].get() : nullptr;
             std::unique_ptr<UActorComponent> comp;
-            if (type == "Box") comp = std::make_unique<UBoxComponent>();
-            else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
-            else comp.reset(FComponentFactory::Create(type));
-            if (!comp) { Warn("unknown component type '" + type + "' preserved as scene component"); comp = std::make_unique<FUnknownSceneComponent>(type); }
-            try { comp->Serialize(a); }
-            catch (const std::exception& error) { Warn("component type '" + type + "' skipped: " + error.what()); loadedComponents[curActor].push_back(nullptr); return; }
+            if (!raw) {
+                if (type == "Box") comp = std::make_unique<UBoxComponent>();
+                else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
+                else comp.reset(FComponentFactory::Create(type));
+                if (!comp) { Warn("unknown component type '" + type + "' preserved as scene component"); comp = std::make_unique<FUnknownSceneComponent>(type); }
+                raw = comp.get();
+            }
+            try { raw->Serialize(a); }
+            catch (const std::exception& error) { if (g_strictReload) throw; Warn("component type '" + type + "' skipped: " + error.what()); loadedComponents[curActor].push_back(nullptr); return; }
             bool root = false, meshSlot = false, physicsSlot = false, lightSlot = false;
             int parentIndex = -1;
             a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
             a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
-            if (auto* unknown = dynamic_cast<FUnknownSceneComponent*>(comp.get())) { unknown->meshSlot=meshSlot; unknown->physicsSlot=physicsSlot; unknown->lightSlot=lightSlot; }
-            if (!dynamic_cast<FUnknownSceneComponent*>(comp.get())) SerializeReflected(a, comp.get(), std::string(comp->TypeName()));
-            comp->unknownProps = a.Unconsumed();
-            comp->serializedFieldOrder = a.FieldOrder();
-            UActorComponent* raw = comp.get();
+            if (auto* unknown = dynamic_cast<FUnknownSceneComponent*>(raw)) { unknown->meshSlot=meshSlot; unknown->physicsSlot=physicsSlot; unknown->lightSlot=lightSlot; }
+            if (!dynamic_cast<FUnknownSceneComponent*>(raw)) SerializeReflected(a, raw, std::string(raw->TypeName()));
+            raw->unknownProps = a.Unconsumed();
+            raw->serializedFieldOrder = a.FieldOrder();
             auto* scene = dynamic_cast<USceneComponent*>(raw);
             glm::vec3 loc, rot, scale;
             if (scene) { loc = scene->relLocation; rot = scene->relRotation; scale = scene->relScale; }
-            curActor->AdoptComponent(raw); comp.release();
+            if (comp) { curActor->AdoptComponent(raw); comp.release(); }
             if (root && scene) { curActor->SetRootComponent(scene); scene->SetRelativeTransform(loc, rot, scale); }
             if (meshSlot) curActor->mesh = dynamic_cast<UMeshComponent*>(raw);
             if (physicsSlot) curActor->physics = dynamic_cast<UShapeComponent*>(raw);
@@ -481,7 +498,17 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     }
 
     for (AActor* a : sc.Actors) if (a) a->RootComponent->UpdateComponentToWorld();
-    return world;
+    return ownedWorld.release();
+}
+
+UWorld* FWorldSerializer::LoadForReload(const std::string& text)
+{
+    struct StrictGuard {
+        bool previous = g_strictReload;
+        StrictGuard() { g_strictReload = true; }
+        ~StrictGuard() { g_strictReload = previous; }
+    } guard;
+    return Load(text);
 }
 
 void FWorldSerializer::SetWarningSink(FWarningSink sink)

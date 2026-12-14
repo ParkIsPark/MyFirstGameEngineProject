@@ -200,6 +200,7 @@ void EditorEngine::DrawMenuBar()
     {
         if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning() && !pendingPlayLaunch_))
         { buildMgr_.Start("Engine.sln", "Debug", "Engine"); showBuildLog_ = true; }
+        ImGui::TextDisabled("Restart the editor to apply engine changes");
         if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
         ImGui::EndMenu();
     }
@@ -265,8 +266,8 @@ void EditorEngine::DrawToolbar()
     ImGui::SameLine(); ImGui::Checkbox("Local", &gizmoLocal_);
     ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetScrollX() + ImGui::GetStyle().ItemSpacing.x, ImGui::GetWindowWidth() * .36f));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.18f,.49f,.20f,1));
-    ImGui::BeginDisabled(playing_);
-    if (ImGui::Button("Play", ImVec2(55,28))) OnPlay();
+    ImGui::BeginDisabled(playing_ || pendingPlayBuild_ || pendingPlayLaunch_ || buildMgr_.IsRunning());
+    if (ImGui::Button(pendingPlayBuild_ ? u8"Building\u2026" : "Play", ImVec2(pendingPlayBuild_ ? 85 : 55,28))) OnPlay();
     ImGui::EndDisabled();
     ImGui::PopStyleColor();
     ImGui::SameLine();
