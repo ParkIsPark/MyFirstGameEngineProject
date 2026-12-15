@@ -41,6 +41,12 @@ public:
     AConstructedMesh() { builtin = new UMeshComponent(); SetMesh(builtin); }
     const char* TypeName() const override { return "ConstructedMesh"; }
 };
+class ANamedDefaultMesh : public AActor {
+public:
+    UMeshComponent* builtin;
+    ANamedDefaultMesh() { builtin=CreateDefaultSubobject<UMeshComponent>("Visual"); builtin->meshRef="Cube 1 1 1"; builtin->mesh=UMesh::Resolve(builtin->meshRef); SetMesh(builtin); }
+    const char* TypeName() const override { return "NamedDefaultMesh"; }
+};
 class AWideAttachment : public AActor {
 public:
     AWideAttachment() {
@@ -136,6 +142,18 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            int owner=0; FActorFactory::Register("NamedDefaultMesh",[]()->AActor* { return new ANamedDefaultMesh; },&owner);
+            UWorld world; auto* actor=new ANamedDefaultMesh(); actor->builtin->meshRef="Sphere 2 16 8"; actor->builtin->mesh=UMesh::Resolve(actor->builtin->meshRef); UMesh* expected=actor->builtin->mesh; world.Spawn(actor);
+            auto text=FWorldSerializer::Save(world); std::unique_ptr<UWorld> copy(FWorldSerializer::LoadForReload(text));
+            auto* loaded=dynamic_cast<ANamedDefaultMesh*>(copy->GetScene().Actors[0]); assert(loaded && loaded->builtin->meshRef=="Sphere 2 16 8" && loaded->builtin->mesh==expected);
+            actor->builtin->meshRef.clear(); actor->builtin->mesh=nullptr; copy.reset(FWorldSerializer::LoadForReload(FWorldSerializer::Save(world)));
+            loaded=dynamic_cast<ANamedDefaultMesh*>(copy->GetScene().Actors[0]); assert(loaded && loaded->builtin->meshRef.empty() && !loaded->builtin->mesh);
+            const auto start=text.find("Mesh = Sphere 2 16 8\n"); assert(start!=std::string::npos); text.erase(start,std::string("Mesh = Sphere 2 16 8\n").size());
+            copy.reset(FWorldSerializer::LoadForReload(text)); loaded=dynamic_cast<ANamedDefaultMesh*>(copy->GetScene().Actors[0]);
+            assert(loaded && loaded->builtin->meshRef=="Cube 1 1 1" && loaded->builtin->mesh==UMesh::Resolve("Cube 1 1 1"));
+            copy.reset(); FActorFactory::UnregisterModule(&owner);
+        }
         {
             int owner=0; FActorFactory::Register("ProxyThrowActor",[]()->AActor* { return new AProxyThrowActor; },&owner);
             FComponentFactory::Register("ProxyThrowComponent",[]()->UActorComponent* { return new FProxyThrowComponent; },&owner);

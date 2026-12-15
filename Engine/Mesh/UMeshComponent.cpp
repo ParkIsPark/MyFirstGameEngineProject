@@ -55,6 +55,7 @@ void UMeshComponent::Serialize(FArchive& ar)
     if (ar.IsLoading() && GetOwner()) FlushRenderingCommands();
     USceneComponent::Serialize(ar);
     ar.Field("MaxDrawDistance", MaxDrawDistance); ar.Field("CastShadow", bCastShadow);
+    const bool meshSaved=ar.IsLoading() && ar.HasField("Mesh");
     ar.Field("Mesh", meshRef);
     ar.Field("Material", materialRef);      // shared material asset (Content/x.material)
     ar.Field("UVTiling", uvTiling);         // per-instance texture repeat
@@ -63,7 +64,7 @@ void UMeshComponent::Serialize(FArchive& ar)
     if (ar.IsLoading())
     {
         if (hasMaterialOverride) UMaterial::LoadTextureForDeserialization(materialOverride);
-        if (!meshRef.empty() && !mesh)         mesh = UMesh::Resolve(meshRef);          // descriptor / .mesh
+        if (meshSaved)                         mesh = meshRef.empty() ? nullptr : UMesh::Resolve(meshRef);
         if (!materialRef.empty())              sharedMaterial = UMaterial::Resolve(materialRef);
         MarkRenderStateDirty();
     }
