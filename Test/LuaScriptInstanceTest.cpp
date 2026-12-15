@@ -20,6 +20,8 @@ extern "C" {
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <atomic>
+#include <thread>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -422,8 +424,37 @@ static void CheckValidatedHandleSurvivesSubstitution()
     };
     auto instance = scripts.CreateScriptInstance("Content/Scripts/Swap/Race.lua", "race-owner");
     assert(attempted && substituted && !afterSourceResolution);
-    assert(instance && (logs == std::vector<std::string>{"validated bytes"}) &&
-        "loader read bytes from the substituted path, not the validated handle");
+    assert(!instance && "a replaced path must not tag old bytes with new metadata");
+#endif
+}
+
+static void CheckReplacementMetadata()
+{
+#ifdef _WIN32
+    Project project;
+    const auto file=project.root / "Content/Scripts/Replace.lua";
+    const std::string a="return 1\n", b="return 222222222222\n";
+    { std::ofstream out(file, std::ios::binary); out << a; }
+    auto hash=[](const std::string& text) { std::uint64_t h=14695981039346656037ull; for(unsigned char c:text) { h^=c; h*=1099511628211ull; } return h; };
+    std::atomic<bool> running{true};
+    std::thread writer([&] {
+        for(int i=0;i<500;++i) {
+            const auto temp=project.root / "Content/Scripts/Replace.tmp";
+            { std::ofstream out(temp,std::ios::binary|std::ios::trunc); out << (i%2 ? a : b); }
+            MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING);
+        }
+        running=false;
+    });
+    lua_State* state=luaL_newstate(); assert(state);
+    do {
+        FLuaScriptCache cache(state, project.root);
+        try {
+            auto asset=cache.Load("Content/Scripts/Replace.lua");
+            assert((asset->contentHash==hash(a) && asset->fileSize==a.size()) ||
+                   (asset->contentHash==hash(b) && asset->fileSize==b.size()));
+        } catch (const std::exception&) { /* A concurrent replacement may invalidate the read. */ }
+    } while(running);
+    writer.join(); lua_close(state);
 #endif
 }
 
@@ -583,6 +614,7 @@ int main(int argc, char** argv)
         return 0;
     }
     CheckValidatedHandleSurvivesSubstitution();
+    CheckReplacementMetadata();
     CheckCaseSensitiveContainment();
     CheckOccupiedStackInitialization(false);
     CheckOccupiedStackInitialization(true);

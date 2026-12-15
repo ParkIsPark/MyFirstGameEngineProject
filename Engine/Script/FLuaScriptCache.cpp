@@ -104,7 +104,8 @@ namespace
     }
 
     std::string ReadValidatedSource(const std::filesystem::path& root,
-        const std::filesystem::path& relative, size_t maxBytes)
+        const std::filesystem::path& relative, size_t maxBytes,
+        std::filesystem::file_time_type& writeTime, std::uintmax_t& fileSize)
     {
 #ifdef _WIN32
         // Allow renames, but keep reading this exact file object afterward.
@@ -154,10 +155,33 @@ namespace
                 throw std::system_error(errno, std::generic_category(), "cannot read script source");
             }
 #endif
-            if (!count) return bytes;
+            if (!count) break;
             if(static_cast<size_t>(count)>maxBytes-bytes.size()) throw std::runtime_error("script source exceeds inspection limit");
             bytes.append(buffer.data(), static_cast<size_t>(count));
         }
+        // Metadata must describe the same file object whose bytes were read.
+        // The path can be atomically replaced while the source handle stays open.
+        writeTime = std::filesystem::last_write_time(root / relative);
+        fileSize = std::filesystem::file_size(root / relative);
+#ifdef _WIN32
+        SourceHandle current(CreateFileW((root / relative).c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+        BY_HANDLE_FILE_INFORMATION after{};
+        if (!GetFileInformationByHandle(current.value, &after) ||
+            information.dwVolumeSerialNumber != after.dwVolumeSerialNumber ||
+            information.nFileIndexHigh != after.nFileIndexHigh || information.nFileIndexLow != after.nFileIndexLow ||
+            information.ftLastWriteTime.dwHighDateTime != after.ftLastWriteTime.dwHighDateTime ||
+            information.ftLastWriteTime.dwLowDateTime != after.ftLastWriteTime.dwLowDateTime ||
+            information.nFileSizeHigh != after.nFileSizeHigh || information.nFileSizeLow != after.nFileSizeLow)
+            throw std::runtime_error("script changed while reading");
+#else
+        struct stat after{};
+        if (stat((root / relative).c_str(), &after) != 0 || information.st_dev != after.st_dev ||
+            information.st_ino != after.st_ino || information.st_size != after.st_size ||
+            information.st_mtime != after.st_mtime)
+            throw std::runtime_error("script changed while reading");
+#endif
+        return bytes;
     }
 
     struct BytecodeTarget { std::vector<std::byte>* bytes; size_t limit; };
@@ -199,12 +223,9 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
         const auto cached = assets_.find(normalized);
         if (cached != assets_.end()) return cached->second;
 
-        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_);
-
         auto asset = std::make_shared<FLuaScriptAsset>();
+        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_, asset->writeTime, asset->fileSize);
         asset->projectRelativePath = normalized;
-        asset->writeTime = std::filesystem::last_write_time(projectRoot_ / normalized);
-        asset->fileSize = std::filesystem::file_size(projectRoot_ / normalized);
         asset->contentHash = 14695981039346656037ull;
         for (const unsigned char byte : source)
         {
