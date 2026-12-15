@@ -109,7 +109,8 @@ bool EditScriptWithShell(const fs::path& path, std::string& status) {
     try {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec)) { status = "Script file does not exist."; return false; }
-        if (!LaunchEditorFile(path, {}, L"edit") && !LaunchEditorFile(path, {}, L"openas")) {
+        if (!LaunchEditorFile(path, {}, L"edit") && !LaunchEditorFile(path, {}, L"openas") &&
+            !LaunchEditorFile(fs::path(L"notepad.exe"), L"\"" + path.wstring() + L"\"")) {
             status = "Could not open a script editor."; return false;
         }
         status.clear(); return true;

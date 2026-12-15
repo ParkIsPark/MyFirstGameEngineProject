@@ -1,3 +1,4 @@
+#include <tuple>
 // Current complete recipe: powershell -NoProfile -ExecutionPolicy Bypass -File Test/RunStandaloneTests.ps1 -Name ScriptEditorWorkflowTest
 // Prerequisite: Engine.sln Debug|Win32. Older direct compile examples follow.
 // ScriptEditorWorkflowTest.cpp -- focused GL-free Task 7 coverage.
@@ -144,6 +145,15 @@ int main()
         std::vector<std::wstring> verbs;
         SetEditorShellVerbLauncherForTest([&](const fs::path&, const std::wstring&, const wchar_t* verb) { verbs.emplace_back(verb); return verbs.size()==2; });
         Check(EditScriptWithShell(root / "open.lua", status) && verbs==std::vector<std::wstring>{L"edit",L"openas"}, "script editing falls back from edit to openas without open");
+        std::vector<std::tuple<fs::path, std::wstring, std::wstring>> attempts;
+        SetEditorShellVerbLauncherForTest([&](const fs::path& target, const std::wstring& args, const wchar_t* verb) {
+            attempts.emplace_back(target, args, verb); return target == fs::path(L"notepad.exe");
+        });
+        Check(EditScriptWithShell(root / "open.lua", status) && attempts.size() == 3 &&
+              std::get<2>(attempts[0]) == L"edit" && std::get<2>(attempts[1]) == L"openas" &&
+              std::get<0>(attempts[2]) == fs::path(L"notepad.exe") &&
+              std::get<1>(attempts[2]) == L"\"" + (root / "open.lua").wstring() + L"\"",
+              "script editing falls back to Notepad without executing Lua");
         SetEditorShellVerbLauncherForTest({});
 #ifdef _WIN32
         const fs::path korean = root / fs::path(L"\ud55c\uae00");
