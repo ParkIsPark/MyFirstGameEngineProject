@@ -61,8 +61,11 @@ int main() {
     auto* restored = dynamic_cast<APostProcessVolume*>(loaded->GetScene().Actors[0]);
     assert(restored && restored->bUnbound && restored->Settings.bOverride_Filters);
     assert(Near(restored->Settings.Filters.at(0).Weight, .8f));
-    assert(!restored->Settings.bOverride_ExposureBiasEV && Near(restored->Settings.GetExposureBiasEV(), 0.f));
-    assert(saved.find("ExposureBiasEV = 4") == std::string::npos);
+    assert(!restored->Settings.bOverride_ExposureBiasEV && Near(restored->Settings.GetExposureBiasEV(), 4.f));
+    assert(saved.find("ExposureBiasEV = 4") != std::string::npos);
+    restored->Settings.bOverride_ExposureBiasEV = true;
+    assert(Near(restored->Settings.GetExposureBiasEV(), 4.f));
+    restored->Settings.bOverride_ExposureBiasEV = false;
     assert(saved.find("\nExposureBiasEV = 0\n") != std::string::npos);
     auto* restoredComponent = loaded->GetScene().Actors[2]->FindComponent<UPostProcessComponent>();
     assert(restoredComponent && dynamic_cast<UBoxComponent*>(restoredComponent->attachParent));
@@ -113,6 +116,9 @@ int main() {
     auto& attached = dynamicActor->AddComponent<UPostProcessComponent>();
     attached.bUnbound = true; attached.Settings.bOverride_Contrast = true; attached.Settings.Contrast = 3.f;
     assert(dynamic.PostProcessVolumes().size() == 1 && Near(dynamic.ResolvePostProcessSettings({}, 0.f).Contrast, 3.f));
+    dynamic.GetScene().Actors.clear();
+    assert(Near(dynamic.ResolvePostProcessSettings({}, 0.f).Contrast, 1.f));
+    dynamic.GetScene().Actors.push_back(dynamicActor);
     assert(dynamic.Destroy(dynamicActor));
     assert(dynamic.PostProcessVolumes().empty() && Near(dynamic.ResolvePostProcessSettings({}, 0.f).Contrast, 1.f));
     UWorld tieRoundTrip;

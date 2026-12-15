@@ -147,21 +147,26 @@ FPostProcessSettings BlendPostProcessVolumes(const UWorld& world, const glm::vec
     for (size_t i = 0; i < actors.size(); ++i) actorIndices.emplace(actors[i], i);
     std::vector<Entry> entries;
     for (const auto* registered : world.PostProcessVolumes()) {
-        if (const auto* volume = dynamic_cast<const APostProcessVolume*>(registered))
-            entries.push_back({volume, volume->RootComponent, volume->HalfExtents, 0.f, volume, 0, actorIndices.at(volume), nullptr});
+        if (const auto* volume = dynamic_cast<const APostProcessVolume*>(registered)) {
+            const auto index = actorIndices.find(volume);
+            if (index == actorIndices.end()) continue;
+            entries.push_back({volume, volume->RootComponent, volume->HalfExtents, 0.f, volume, 0, index->second, nullptr});
+        }
         else if (const auto* component = dynamic_cast<const UPostProcessComponent*>(registered)) {
             if (!component->IsEnabled()) continue;
             const auto* box = dynamic_cast<const UBoxComponent*>(component->attachParent);
             const auto* sphere = dynamic_cast<const USphereComponent*>(component->attachParent);
             const auto* primitive = !box && !sphere ? dynamic_cast<const UPrimitiveComponent*>(component->attachParent) : nullptr;
             const AActor* owner = component->GetOwner();
+            const auto index = actorIndices.find(owner);
+            if (index == actorIndices.end()) continue;
             size_t ordinal = 1;
             if (owner) for (const auto& candidate : owner->Components()) {
                 if (candidate.get() == component) break;
                 ++ordinal;
             }
             entries.push_back({component, box ? static_cast<const USceneComponent*>(box) : sphere ? static_cast<const USceneComponent*>(sphere) : primitive,
-                               box ? box->halfExtents : glm::vec3(0.f), sphere ? sphere->radius : 0.f, owner, ordinal, actorIndices.at(owner), primitive});
+                               box ? box->halfExtents : glm::vec3(0.f), sphere ? sphere->radius : 0.f, owner, ordinal, index->second, primitive});
         }
     }
     std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {

@@ -142,7 +142,7 @@ namespace
         int method = static_cast<int>(pp.ExposureMethod);
         a.Field("ExposureMethod", method);
         if (a.IsLoading()) pp.ExposureMethod = method == 1 ? EExposureMethod::AutoHistogram : EExposureMethod::Manual;
-        if ((!a.IsLoading() && (worldDefault || pp.HasExposureBiasEV())) || (a.IsLoading() && a.HasField("ExposureBiasEV"))) {
+        if (!a.IsLoading() || a.HasField("ExposureBiasEV")) {
             float exposure = pp.GetExposureBiasEV();
             a.Field("ExposureBiasEV", exposure);
             if (a.IsLoading()) pp.SetExposureBiasEV(exposure);
