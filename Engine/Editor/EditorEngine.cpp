@@ -663,6 +663,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     FinalizeShapePreview();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
+    detailSelectedComponent_ = nullptr;
     actorRenameActor_ = nullptr; actorRenameFocus_ = false;
     scriptValidation_.clear();
     scriptGestureId_=0; scriptGestureScript_=nullptr;
@@ -949,7 +950,7 @@ void EditorEngine::DeleteActorAt(int index)
     if (actorRenameActor_ == removed) { actorRenameActor_ = nullptr; actorRenameFocus_ = false; }
     if (detailsLockedActor_ == removed) { detailsLocked_ = false; detailsLockedActor_ = nullptr; }
     if (detailsNameActor_ == removed) { detailsNameActor_ = nullptr; detailsNameEditing_ = false; }
-    if (detailsDisplayedActor_ == removed) { detailsDisplayedActor_ = nullptr; scriptValidation_.clear(); }
+    if (detailsDisplayedActor_ == removed) { detailsDisplayedActor_ = nullptr; detailSelectedComponent_ = nullptr; detailComp_ = DetailActor; scriptValidation_.clear(); }
     // Capture every surviving actor attached to a scene node owned by the
     // removed actor before changing any links. Descendants keep their parents.
     std::vector<std::pair<AActor*, glm::mat4>> children;
@@ -2150,7 +2151,7 @@ bool EditorEngine::RemoveEditorComponent(AActor& actor, UActorComponent* compone
     FlushRenderingCommands();
     for (const auto& state : children) { state.child->AttachTo(parent); state.child->SetRelativeTransform(state.location, state.rotation, state.scale); }
     if (!actor.RemoveEditableComponent(component)) { cbStatus_ = "Could not remove the component."; return false; }
-    detailComp_ = DetailActor; scriptValidation_.clear(); shapePreviewTarget_ = nullptr; return true;
+    detailComp_ = DetailActor; detailSelectedComponent_ = nullptr; scriptValidation_.clear(); shapePreviewTarget_ = nullptr; return true;
 }
 
 void FEditorViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }

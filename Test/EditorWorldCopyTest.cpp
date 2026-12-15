@@ -148,6 +148,13 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             EditorEngine editor; editor.editorWorld_=new UWorld();
+            auto* actor=new AActor(); actor->SetMesh(new UMeshComponent()); editor.editorWorld_->Spawn(actor);
+            editor.detailsDisplayedActor_=actor; editor.detailSelectedComponent_=actor->mesh; editor.detailComp_=EditorEngine::DetailMesh;
+            editor.SetEditorWorld(new UWorld(),"Other");
+            assert(!editor.detailSelectedComponent_ && !editor.detailsDisplayedActor_);
+        }
+        {
+            EditorEngine editor; editor.editorWorld_=new UWorld();
             auto* actor=new ANamedDefaultMesh(); editor.editorWorld_->Spawn(actor);
             assert(!editor.RemoveEditorComponent(*actor, actor->builtin));
             assert(actor->mesh==actor->builtin && editor.undoStack_.empty());

@@ -341,6 +341,7 @@ private:
     AActor* detailsLockedActor_ = nullptr;
     AActor* detailsNameActor_ = nullptr;
     AActor* detailsDisplayedActor_ = nullptr;
+    UActorComponent* detailSelectedComponent_ = nullptr;
     char detailsNameBuffer_[256] = {};
     bool detailsNameEditing_ = false;
     int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
