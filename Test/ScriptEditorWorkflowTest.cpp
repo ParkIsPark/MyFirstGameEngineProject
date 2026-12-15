@@ -370,6 +370,17 @@ int main()
     Check(ImportEditorContentFile(content, root / "External/model.obj", "Imported", copiedEntry, copyEntryError) &&
           fs::exists(content / "Imported/model.obj") && fs::exists(content / "Imported/model.mtl") &&
           fs::exists(content / "Imported/texture.png"), "import external OBJ and sidecars into selected folder");
+    Write(root / "External/space.obj", "mtllib \"space model.mtl\" missing.mtl ../outside.mtl C:/outside.mtl\n");
+    Write(root / "External/space model.mtl", "newmtl sample\nmap_Kd \"texture space.png\"\nmap_Bump missing.png\n");
+    Write(root / "External/texture space.png", "spaced image");
+    fs::create_directories(content / "ImportedSpaced");
+    Check(ImportEditorContentFile(content, root / "External/space.obj", "ImportedSpaced", copiedEntry, copyEntryError) &&
+          fs::exists(content / "ImportedSpaced/space model.mtl") && fs::exists(content / "ImportedSpaced/texture space.png") &&
+          copyEntryError.find("skipped") != std::string::npos, "import reports missing and unsafe sidecars while copying names with spaces");
+    fs::create_directories(content / "Collision"); Write(content / "Collision/texture.png", "different");
+    Check(!ImportEditorContentFile(content, root / "External/model.obj", "Collision", copiedEntry, copyEntryError) &&
+          !fs::exists(content / "Collision/model.obj") && Read(content / "Collision/texture.png")=="different",
+          "conflicting sidecar aborts without overwriting destination");
     const fs::path nestedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/NewNested");
     const fs::path dottedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/New.Version");
     Check(nestedWorldSave == content / "Worlds/NewNested.world" &&

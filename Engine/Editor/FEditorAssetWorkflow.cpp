@@ -18,6 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <set>
+#include <iomanip>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -634,27 +635,48 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
             leaf = source.stem(); leaf += "_" + std::to_string(index); leaf += source.extension().native();
         }
         std::vector<fs::path> refs;
-        auto addRef = [&](const fs::path& base, const std::string& text) {
-            const fs::path ref = fs::u8path(text);
-            if (!IsSafeRelative(ref)) throw std::runtime_error("OBJ sidecar path is unsafe.");
-            const fs::path relative = (base / ref).lexically_normal();
-            const fs::path absolute = source.parent_path() / relative;
-            if (!IsSafeRelative(relative) || HasAnyReparsePoint(absolute) || !fs::is_regular_file(absolute)) throw std::runtime_error("OBJ sidecar is missing or unsafe.");
-            if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
+        std::vector<std::string> skipped;
+        auto trim=[](std::string text) {
+            const auto first=text.find_first_not_of(" \t\r\n"), last=text.find_last_not_of(" \t\r\n");
+            if (first==std::string::npos) return std::string();
+            return text.substr(first,last-first+1);
+        };
+        auto addRef = [&](const fs::path& base, const std::string& text, bool warn) {
+            try {
+                std::string spelling=trim(text);
+                if (spelling.size()>=2 && spelling.front()=='"' && spelling.back()=='"') spelling=spelling.substr(1,spelling.size()-2);
+                const fs::path ref = fs::u8path(spelling);
+                const fs::path relative = (base / ref).lexically_normal();
+                const fs::path absolute = source.parent_path() / relative;
+                std::error_code ec;
+                if (IsSafeRelative(ref) && IsSafeRelative(relative) && !HasAnyReparsePoint(absolute) && fs::is_regular_file(absolute,ec) && !ec) {
+                    if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
+                    return true;
+                }
+            } catch (...) {}
+            if (warn && skipped.size()<16) skipped.push_back(text);
+            return false;
         };
         if (Lower(source.extension().u8string()) == ".obj" && source.parent_path() != folder) {
             std::ifstream obj(source); if (!obj) throw std::runtime_error("Could not read OBJ.");
             std::string line;
-            while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value; in >> key;
-                if (key == "mtllib") while (in >> value) addRef({}, value);
+            while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value, rest; in >> key;
+                if (key != "mtllib") continue;
+                std::getline(in,rest); rest=trim(rest);
+                if (!addRef({},rest,false)) { std::istringstream names(rest); while (names >> std::quoted(value)) addRef({},value,true); }
             }
             const auto materialRefs = refs;
             for (const auto& material : materialRefs) {
                 std::ifstream in(source.parent_path() / material);
-                while (std::getline(in, line)) { std::istringstream fields(line); std::string key, value, last; fields >> key;
+                while (std::getline(in, line)) { std::istringstream fields(line); std::string key, rest; fields >> key;
                     if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") continue;
-                    while (fields >> value) last = value;
-                    if (!last.empty()) addRef(material.parent_path(), last);
+                    std::getline(fields,rest); rest=trim(rest); bool found=false;
+                    for (size_t start=0; start<rest.size();) {
+                        if (addRef(material.parent_path(),rest.substr(start),false)) { found=true; break; }
+                        const auto space=rest.find_first_of(" \t",start); if (space==std::string::npos) break;
+                        start=rest.find_first_not_of(" \t",space); if (start==std::string::npos) break;
+                    }
+                    if (!found && !rest.empty() && skipped.size()<16) skipped.push_back(rest);
                 }
             }
         }
@@ -679,7 +701,9 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
             }
             fs::copy_file(source, folder / leaf, fs::copy_options::none);
         } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); throw; }
-        out = destination / leaf; return true;
+        out = destination / leaf;
+        if (!skipped.empty()) { error="Imported with missing or unsafe sidecars skipped:"; for (const auto& ref : skipped) error += " " + ref; }
+        return true;
     } catch (const std::exception& e) { error = e.what(); return false; }
 }
 
