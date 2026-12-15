@@ -403,7 +403,8 @@ static void CheckValidatedHandleSurvivesSubstitution()
     fs::create_directories(project.root / "Content/Scripts/Swap");
     fs::create_directories(project.root / "Outside");
     { std::ofstream file(project.root / "Content/Scripts/Swap/Race.lua"); file << "Engine.Log('validated bytes')"; }
-    { std::ofstream file(project.root / "Outside/Race.lua"); file << "Engine.Log('unvalidated bytes')"; }
+    { std::ofstream file(project.root / "Outside/Race.lua"); file << "Engine.Log('replaced! bytes')"; }
+    fs::last_write_time(project.root / "Outside/Race.lua", fs::last_write_time(project.root / "Content/Scripts/Swap/Race.lua"));
     std::vector<std::string> logs;
     UScriptSubsystem scripts([&](std::string_view message) { logs.emplace_back(message); });
     scripts.SetProjectRoot(project.root);
@@ -424,7 +425,12 @@ static void CheckValidatedHandleSurvivesSubstitution()
     };
     auto instance = scripts.CreateScriptInstance("Content/Scripts/Swap/Race.lua", "race-owner");
     assert(attempted && substituted && !afterSourceResolution);
-    assert(!instance && "a replaced path must not tag old bytes with new metadata");
+    assert(instance && logs == std::vector<std::string>{"validated bytes"});
+    auto old = instance->Asset();
+    auto fresh = scripts.RefreshScriptAsset("Content/Scripts/Swap/Race.lua");
+    assert(fresh && fresh != old && fresh->contentHash != old->contentHash && fresh->fileSize == old->fileSize);
+    auto replacement = scripts.CreateScriptInstance(fresh->projectRelativePath, "new-owner");
+    assert(replacement && logs == (std::vector<std::string>{"validated bytes", "replaced! bytes"}));
 #endif
 }
 

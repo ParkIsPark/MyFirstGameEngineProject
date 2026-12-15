@@ -25,6 +25,5 @@ private:
     lua_State* state_;
     std::filesystem::path projectRoot_;
     std::map<std::filesystem::path, std::shared_ptr<const FLuaScriptAsset>> assets_;
-    struct FFailedRevision { std::filesystem::file_time_type time; std::uintmax_t size; };
-    std::map<std::filesystem::path, FFailedRevision> failed_;
+    std::map<std::filesystem::path, FLuaSourceRevision> failed_;
 };

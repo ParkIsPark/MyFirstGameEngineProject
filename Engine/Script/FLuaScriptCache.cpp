@@ -33,6 +33,21 @@ namespace
         SourceHandle& operator=(const SourceHandle&) = delete;
     };
 
+    FLuaSourceRevision Revision(HANDLE handle)
+    {
+        BY_HANDLE_FILE_INFORMATION i{};
+        if (!GetFileInformationByHandle(handle, &i)) throw std::runtime_error("cannot inspect script source");
+        return {(std::uint64_t(i.ftLastWriteTime.dwHighDateTime) << 32) | i.ftLastWriteTime.dwLowDateTime,
+            (std::uint64_t(i.nFileSizeHigh) << 32) | i.nFileSizeLow, i.dwVolumeSerialNumber,
+            (std::uint64_t(i.nFileIndexHigh) << 32) | i.nFileIndexLow};
+    }
+    FLuaSourceRevision ProbeRevision(const std::filesystem::path& path)
+    {
+        SourceHandle handle(CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
+        return Revision(handle.value);
+    }
+
     std::filesystem::path FinalPath(HANDLE handle)
     {
         // Some MinGW standard libraries only normalize junction paths. The OS
@@ -74,6 +89,17 @@ namespace
         SourceHandle& operator=(const SourceHandle&) = delete;
     };
 
+    FLuaSourceRevision Revision(int descriptor)
+    {
+        struct stat i{}; if (fstat(descriptor, &i) != 0) throw std::runtime_error("cannot inspect script source");
+        return {std::uint64_t(i.st_mtim.tv_sec) * 1000000000ull + std::uint64_t(i.st_mtim.tv_nsec),
+            std::uint64_t(i.st_size), std::uint64_t(i.st_dev), std::uint64_t(i.st_ino)};
+    }
+    FLuaSourceRevision ProbeRevision(const std::filesystem::path& path)
+    {
+        SourceHandle handle(open(path.c_str(), O_RDONLY | O_CLOEXEC)); return Revision(handle.value);
+    }
+
     std::filesystem::path CanonicalPath(const std::filesystem::path& path)
     {
         const auto canonical = std::filesystem::canonical(path);
@@ -105,7 +131,7 @@ namespace
 
     std::string ReadValidatedSource(const std::filesystem::path& root,
         const std::filesystem::path& relative, size_t maxBytes,
-        std::filesystem::file_time_type& writeTime, std::uintmax_t& fileSize)
+        FLuaSourceRevision& revision, std::uintmax_t& fileSize)
     {
 #ifdef _WIN32
         // Allow renames, but keep reading this exact file object afterward.
@@ -139,6 +165,7 @@ namespace
         if (fstat(source.value, &information) != 0 || !S_ISREG(information.st_mode))
             throw std::runtime_error("script is not a regular file");
 #endif
+        const auto initial = Revision(source.value);
         std::string bytes;
         std::array<char, 8192> buffer{};
         for (;;)
@@ -159,28 +186,9 @@ namespace
             if(static_cast<size_t>(count)>maxBytes-bytes.size()) throw std::runtime_error("script source exceeds inspection limit");
             bytes.append(buffer.data(), static_cast<size_t>(count));
         }
-        // Metadata must describe the same file object whose bytes were read.
-        // The path can be atomically replaced while the source handle stays open.
-        writeTime = std::filesystem::last_write_time(root / relative);
-        fileSize = std::filesystem::file_size(root / relative);
-#ifdef _WIN32
-        SourceHandle current(CreateFileW((root / relative).c_str(), FILE_READ_ATTRIBUTES,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr));
-        BY_HANDLE_FILE_INFORMATION after{};
-        if (!GetFileInformationByHandle(current.value, &after) ||
-            information.dwVolumeSerialNumber != after.dwVolumeSerialNumber ||
-            information.nFileIndexHigh != after.nFileIndexHigh || information.nFileIndexLow != after.nFileIndexLow ||
-            information.ftLastWriteTime.dwHighDateTime != after.ftLastWriteTime.dwHighDateTime ||
-            information.ftLastWriteTime.dwLowDateTime != after.ftLastWriteTime.dwLowDateTime ||
-            information.nFileSizeHigh != after.nFileSizeHigh || information.nFileSizeLow != after.nFileSizeLow)
-            throw std::runtime_error("script changed while reading");
-#else
-        struct stat after{};
-        if (stat((root / relative).c_str(), &after) != 0 || information.st_dev != after.st_dev ||
-            information.st_ino != after.st_ino || information.st_size != after.st_size ||
-            information.st_mtime != after.st_mtime)
-            throw std::runtime_error("script changed while reading");
-#endif
+        revision = Revision(source.value);
+        if (revision != initial || revision.size != bytes.size()) throw std::runtime_error("script changed while reading");
+        fileSize = revision.size;
         return bytes;
     }
 
@@ -224,7 +232,7 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
         if (cached != assets_.end()) return cached->second;
 
         auto asset = std::make_shared<FLuaScriptAsset>();
-        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_, asset->writeTime, asset->fileSize);
+        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_, asset->revision, asset->fileSize);
         asset->projectRelativePath = normalized;
         asset->contentHash = 14695981039346656037ull;
         for (const unsigned char byte : source)
@@ -260,20 +268,17 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::files
     const auto normalized=path.lexically_normal();
     auto current=assets_.find(normalized);
     if(current==assets_.end()) {
-        std::error_code ec; const auto time=std::filesystem::last_write_time(projectRoot_/normalized,ec); if(ec) return {};
-        const auto size=std::filesystem::file_size(projectRoot_/normalized,ec); if(ec) return {};
-        const auto failed=failed_.find(normalized); if(failed!=failed_.end() && failed->second.time==time && failed->second.size==size) return {};
+        FLuaSourceRevision revision; try { revision=ProbeRevision(projectRoot_/normalized); } catch (...) { return {}; }
+        const auto failed=failed_.find(normalized); if(failed!=failed_.end() && failed->second==revision) return {};
         try { auto fresh=Load(path); failed_.erase(normalized); return fresh; }
-        catch(...) { failed_[normalized]={time,size}; throw; }
+        catch(...) { failed_[normalized]=revision; throw; }
     }
     const auto old=current->second;
-    std::error_code ec; const auto time=std::filesystem::last_write_time(projectRoot_/normalized,ec);
-    if(ec) return old;
-    const auto size=std::filesystem::file_size(projectRoot_/normalized,ec); if(ec) return old;
-    if(old->writeTime==time && old->fileSize==size) return old;
+    FLuaSourceRevision revision; try { revision=ProbeRevision(projectRoot_/normalized); } catch (...) { return old; }
+    if(old->revision==revision) return old;
     const auto failed=failed_.find(normalized);
-    if(failed!=failed_.end() && failed->second.time==time && failed->second.size==size) return old;
+    if(failed!=failed_.end() && failed->second==revision) return old;
     assets_.erase(current);
     try { auto fresh=Load(path); failed_.erase(normalized); return fresh; }
-    catch(...) { assets_[normalized]=old; failed_[normalized]={time,size}; throw; }
+    catch(...) { assets_[normalized]=old; failed_[normalized]=revision; throw; }
 }
