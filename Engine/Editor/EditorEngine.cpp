@@ -817,7 +817,7 @@ void EditorEngine::LoadWorld(const std::filesystem::path& path)
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
     try {
-        std::unique_ptr<UWorld> w(FWorldSerializer::LoadFromFile(path, proj_.defaultRenderFeatures));
+        std::unique_ptr<UWorld> w(FWorldSerializer::LoadEditorFile(path, proj_.defaultRenderFeatures));
         if (!w) throw std::runtime_error("cannot open world");
         const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_u8string();
         SetEditorWorld(w.release(), worldName);

@@ -155,6 +155,19 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             namespace fs=std::filesystem;
+            const auto path=fs::temp_directory_path() / ("editor-malformed-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".world");
+            std::ofstream(path) << "WorldFormat = 3\n[Actor\nType = Actor\n";
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            auto* original=editor.editorWorld_; editor.undoStack_.push_back("undo"); editor.undoRevisions_.push_back(1);
+            editor.redoStack_.push_back("redo"); editor.redoRevisions_.push_back(2); editor.revision_=4; editor.savedRevision_=1;
+            editor.RequestWorldAction(EditorEngine::EWorldRequest::Open,path);
+            editor.ExecuteWorldAction();
+            assert(editor.editorWorld_==original && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==4 && !editor.cbStatus_.empty());
+            fs::remove(path);
+            std::unique_ptr<UWorld> legacy(FWorldSerializer::LoadEditorFile("Test/Fixtures/WorldFormat1Mode2.world")); assert(legacy);
+        }
+        {
+            namespace fs=std::filesystem;
             const auto previous=fs::current_path();
             const auto root=fs::temp_directory_path() / ("editor-native-drop-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(root/"Project/Content"); fs::create_directories(root/"External"); fs::current_path(root/"Project");

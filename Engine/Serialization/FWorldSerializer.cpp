@@ -722,6 +722,16 @@ UWorld* FWorldSerializer::LoadFromFile(const std::filesystem::path& path, const 
     return Load(ss.str(), defaults);
 }
 
+UWorld* FWorldSerializer::LoadEditorFile(const std::filesystem::path& path, const FRenderFeatures& defaults)
+{
+    std::ifstream f(path, std::ios::binary);
+    if (!f) throw std::runtime_error("cannot open world file");
+    std::stringstream stream; stream << f.rdbuf();
+    if (f.bad()) throw std::runtime_error("cannot read world file");
+    struct Guard { bool previous=g_strictRuntime; Guard() { g_strictRuntime=true; } ~Guard() { g_strictRuntime=previous; } } guard;
+    return Load(stream.str(),defaults);
+}
+
 UWorld* FWorldSerializer::LoadContainedFile(const std::filesystem::path& path, const std::filesystem::path& root, const FRenderFeatures& defaults)
 {
     struct Handle { HANDLE value; ~Handle() { if(value!=INVALID_HANDLE_VALUE) CloseHandle(value); } };
