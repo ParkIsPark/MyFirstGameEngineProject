@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <glm/glm.hpp>
 
 #include "Vertex.h"
@@ -56,6 +57,7 @@ public:
 
     FMeshAssetId AssetId() const { return assetId_; }
     std::uint64_t GeometryRevision() const { return geometryRevision_; }
+    bool LocalBounds(glm::vec3& minimum, glm::vec3& maximum) const;
     const std::vector<FMeshSection>& Sections() const { return sections_; }
     bool HasValidGeometry() const { return validGeometry_; }
     FMeshRenderData* RenderData() const { return renderData_.get(); }
@@ -141,6 +143,10 @@ private:
     mutable std::unique_ptr<FMeshRenderData> renderData_;
     const FMeshAssetId assetId_;
     std::uint64_t geometryRevision_ = 1;
+    mutable std::mutex boundsMutex_;
+    mutable std::uint64_t cachedBoundsRevision_ = 0;
+    mutable glm::vec3 cachedBoundsMin_{0.f}, cachedBoundsMax_{0.f};
+    mutable bool cachedHasBounds_ = false;
     std::vector<FMeshSection> sections_;
     std::vector<uint32_t> positionIds_;
     bool validGeometry_ = false;

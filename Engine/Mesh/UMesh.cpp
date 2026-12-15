@@ -110,6 +110,21 @@ UMesh::~UMesh()
     if (IsRenderingThreadRunning() && !IsInRenderingThread()) FlushRenderingCommands();
 }
 
+bool UMesh::LocalBounds(glm::vec3& minimum, glm::vec3& maximum) const
+{
+    std::lock_guard<std::mutex> lock(boundsMutex_);
+    if (cachedBoundsRevision_ != geometryRevision_) {
+        cachedHasBounds_=!vertices.empty();
+        if (cachedHasBounds_) {
+            cachedBoundsMin_=cachedBoundsMax_=vertices.front().position;
+            for (const auto& vertex:vertices) { cachedBoundsMin_=glm::min(cachedBoundsMin_,vertex.position); cachedBoundsMax_=glm::max(cachedBoundsMax_,vertex.position); }
+        }
+        cachedBoundsRevision_=geometryRevision_;
+    }
+    minimum=cachedBoundsMin_; maximum=cachedBoundsMax_;
+    return cachedHasBounds_;
+}
+
 std::unique_ptr<UMesh> UMesh::CloneFinalizedGeometry(const UMesh& source)
 {
     if (!source.validGeometry_) throw std::logic_error("Cannot clone unfinalized geometry");

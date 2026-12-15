@@ -36,7 +36,7 @@ The Details component tree lists owned components. Select a component and use Re
 
 Window → Output Log shows bounded Build, Lua and Editor messages with channel and severity filters, Copy and Clear. Select a Lua message containing a script path to open that script; recent editor errors also appear briefly over the viewport.
 
-The viewport projection menu offers Perspective, Top, Front and Side views. In orthographic views, drag with RMB to pan and scroll to zoom; F frames the selection. View controls viewport overlays; Window reopens closed core panels. Help → Keyboard Shortcuts lists editor controls and links to scripting and game-module documentation.
+The viewport projection menu offers Perspective, Top, Front and Side views. In orthographic views, drag with RMB to pan and scroll to zoom; F frames the selection. Orthographic editing shows meshes regardless of their Max Draw Distance because its camera depth is fitted to the scene. View controls viewport overlays; Window reopens closed core panels. Help → Keyboard Shortcuts lists editor controls and links to scripting and game-module documentation.
 
 The viewport Snap menu enables translation, rotation and scale snapping and selects their increments; these choices persist in local editor preferences. In the Content Browser, Duplicate (Ctrl+D) copies a single world, material or Lua asset beside the original and starts renaming the copy.
 

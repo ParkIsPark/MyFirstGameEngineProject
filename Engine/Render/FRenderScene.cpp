@@ -93,13 +93,7 @@ void UpdateBounds(FRenderMeshInstance& instance)
 {
     if (!instance.mesh) return;
     instance.boundsRevision = instance.mesh->GeometryRevision();
-    instance.hasBounds = !instance.mesh->vertices.empty();
-    if (!instance.hasBounds) return;
-    instance.boundsMin = instance.boundsMax = instance.mesh->vertices.front().position;
-    for (const auto& vertex : instance.mesh->vertices) {
-        instance.boundsMin = glm::min(instance.boundsMin, vertex.position);
-        instance.boundsMax = glm::max(instance.boundsMax, vertex.position);
-    }
+    instance.hasBounds = instance.mesh->LocalBounds(instance.boundsMin,instance.boundsMax);
 }
 }
 
@@ -258,7 +252,7 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
 }
 
 // Conservative world AABB contains the transformed local box and its displacement.
-static void RenderWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo, glm::vec3& hi)
+void GetRenderMeshWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo, glm::vec3& hi)
 {
     lo = glm::vec3(1.e30f); hi = glm::vec3(-1.e30f);
     for (int i = 0; i < 8; ++i) {
@@ -274,8 +268,8 @@ static void RenderWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo
 
 bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance)
 {
-    if (instance.maxDrawDistance <= 0.f || !instance.hasBounds) return true;
-    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    if (camera.orthographic || instance.maxDrawDistance <= 0.f || !instance.hasBounds) return true;
+    glm::vec3 lo, hi; GetRenderMeshWorldBounds(instance, lo, hi);
     const glm::vec3 nearest = glm::clamp(camera.eye, lo, hi);
     const glm::vec3 delta = camera.eye - nearest;
     const float distanceSquared = glm::dot(delta, delta);
@@ -285,7 +279,7 @@ bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshIn
 bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::vec3& origin, float radius)
 {
     if (radius <= 0.f || !instance.hasBounds) return true;
-    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    glm::vec3 lo, hi; GetRenderMeshWorldBounds(instance, lo, hi);
     const glm::vec3 delta = origin - glm::clamp(origin, lo, hi);
     const float distanceSquared = glm::dot(delta, delta);
     return !std::isfinite(distanceSquared) || distanceSquared <= radius * radius;
@@ -294,7 +288,7 @@ bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::ve
 bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::mat4& worldToClip)
 {
     if (!instance.hasBounds) return true;
-    glm::vec3 lo, hi; RenderWorldBounds(instance, lo, hi);
+    glm::vec3 lo, hi; GetRenderMeshWorldBounds(instance, lo, hi);
     glm::vec4 corners[8];
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 p(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);

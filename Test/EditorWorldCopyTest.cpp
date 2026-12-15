@@ -263,6 +263,17 @@ struct FEditorDeletionTestAccess {
             assert(view.eye.y>4000.f && view.eye.y-view.farDistance < -4000.f);
         }
         {
+            auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            EditorEngine editor; editor.editorWorld_=new UWorld(); editor.viewportProjection_=1;
+            auto* nearActor=new AActor(); auto* nearMesh=nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->MaxDrawDistance=2.f;
+            nearMesh->hasMaterialOverride=true; nearMesh->materialOverride.bTessellation=true; nearMesh->materialOverride.displacementMagnitude=40.f; editor.editorWorld_->Spawn(nearActor);
+            const ACamera fitted=editor.PrepareViewportCamera(*editor.editorWorld_,101,101);
+            assert(fitted.eye.y>40.f && fitted.eye.y-fitted.farDistance < -40.f && fitted.d>.1f);
+            auto* farActor=new AActor(); farActor->SetActorLocation({100,4000,0}); editor.editorWorld_->Spawn(farActor);
+            ACamera view=editor.PrepareViewportCamera(*editor.editorWorld_,101,101); UMeshComponent* hit=nullptr;
+            assert(view.eye.y>4000.f && editor.PickActorAt(view,50,50,101,101,false,&hit) && hit==nearMesh);
+        }
+        {
             namespace fs = std::filesystem;
             const fs::path previous=fs::current_path();
             const fs::path project=fs::temp_directory_path() / ("editor-new-material-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

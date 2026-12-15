@@ -80,6 +80,19 @@ int main()
           "orthographic projection preserves screen position and depth");
 
     auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(0.5f)));
+    {
+        glm::vec3 lo,hi,againLo,againHi;
+        check(cube->LocalBounds(lo,hi), "mesh local bounds exist");
+        const float originalX=cube->vertices.front().position.x;
+        cube->vertices.front().position.x=50.f;
+        check(cube->LocalBounds(againLo,againHi) && againHi==hi, "shared mesh bounds reused within geometry revision");
+        cube->MarkGeometryDirty();
+        check(cube->LocalBounds(againLo,againHi) && againHi.x==50.f, "shared mesh bounds refresh after geometry revision");
+        cube->vertices.front().position.x=originalX; cube->MarkGeometryDirty();
+        box.maxDrawDistance=1.f; view.eye={0,4000,0}; view.orthographic=true;
+        check(IsRenderMeshWithinDistance(view,box), "orthographic view ignores synthetic eye for max draw distance");
+        box.maxDrawDistance=0.f;
+    }
     auto cubeUnit = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.0f)));
     auto plane = std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(5.0f)));
     auto bakedCube = std::unique_ptr<UMesh>(UMesh::LoadBinary("Engine/Content/BasicShapes/Cube.mesh"));

@@ -3414,9 +3414,11 @@ ACamera EditorEngine::PrepareViewportCamera(UWorld& world, int w, int h)
             else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
             else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
             float minDepth=0.f, maxDepth=0.f;
-            for (const auto* actor : world.GetScene().Actors) if (actor) {
-                for (const auto& component : actor->Components()) if (const auto* mesh=dynamic_cast<const UMeshComponent*>(component.get())) {
-                    glm::vec3 lo,hi; mesh->GetWorldBounds(lo,hi);
+            for (const auto* actor : world.GetScene().Actors) if (actor && !FEditorOutliner::IsActorHidden(actor)) {
+                for (const auto& component : actor->Components()) if (const auto* mesh=dynamic_cast<const UMeshComponent*>(component.get()); mesh && mesh->IsVisible() && mesh->mesh) {
+                    auto snapshot=MakeRenderMeshSnapshot(*mesh); if (!snapshot.hasBounds) continue;
+                    snapshot.modelTransform=mesh->GetWorldMatrix();
+                    glm::vec3 lo,hi; GetRenderMeshWorldBounds(snapshot,lo,hi);
                     for (int i=0;i<8;++i) {
                         const glm::vec3 p(i&1?hi.x:lo.x,i&2?hi.y:lo.y,i&4?hi.z:lo.z);
                         const float depth=glm::dot(p-orthoCenter_,cam.w);
@@ -3429,6 +3431,7 @@ ACamera EditorEngine::PrepareViewportCamera(UWorld& world, int w, int h)
             const float margin=std::max(10.f,orthoHeight_);
             const float eyeDistance=maxDepth+margin;
             cam.eye=orthoCenter_+cam.w*eyeDistance;
+            cam.d=std::max(.01f,margin*.1f);
             cam.farDistance=std::max(eyeDistance-minDepth+margin,cam.d+1.f);
             cam.SetFOV(60.0f, float(w) / float(h));
         }
