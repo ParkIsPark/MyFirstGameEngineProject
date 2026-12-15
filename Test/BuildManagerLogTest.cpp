@@ -21,6 +21,7 @@ int main(int argc, char** argv) {
     manager.Append(std::string(20000, 'x'));
     log = manager.Snapshot();
     assert(log.size() == 4096 && log.back().size() < 16400 && log.back().find("[truncated]") != std::string::npos);
+    manager.Clear(); assert(manager.Snapshot().empty());
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path() / ("build-manager-discovery-"+std::to_string(GetCurrentProcessId()));
     const auto installer=root / "Microsoft Visual Studio/Installer"; fs::create_directories(installer);

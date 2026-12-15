@@ -33,6 +33,7 @@ public:
     bool Succeeded() const { return success_; }
     std::vector<std::string> Snapshot() const;   // thread-safe copy of the log
     void Append(const std::string& text);
+    void Clear();
 
 private:
     void run(std::string cmd);

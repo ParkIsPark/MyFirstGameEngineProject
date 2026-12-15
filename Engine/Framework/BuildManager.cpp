@@ -24,13 +24,18 @@ void BuildManager::Append(const std::string& text)
     log_.push_back(text.size() <= maxEntryBytes ? text : text.substr(0, maxEntryBytes) + " [truncated]");
 }
 
+void BuildManager::Clear()
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    log_.clear();
+}
+
 void BuildManager::Start(const std::string& solution, const std::string& config,
                          const std::string& target, const std::string& iniPath, bool projectOnly)
 {
     if (running_) return;
     if (worker_.joinable()) worker_.join();   // reap a finished previous build
 
-    { std::lock_guard<std::mutex> lk(mtx_); log_.clear(); }
     done_ = false; success_ = false; running_ = true;
 
     worker_ = std::thread([this, solution, config, target, iniPath, projectOnly] {

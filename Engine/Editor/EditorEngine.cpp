@@ -388,8 +388,9 @@ void EditorEngine::TickEditorObjects(float dt) {
         pendingPlayLaunch_ = false;
         if (buildMgr_.Succeeded()) {
             const bool ok = FProcess::LaunchDetached(pendingPlayExe_, pendingPlayArgs_);
+            if (!ok) { cbStatus_ = "Game build succeeded; launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); }
             std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
-        } else { showBuildLog_ = true; std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
+        } else { showBuildLog_ = true; cbStatus_ = "Game build FAILED; launch cancelled."; buildMgr_.Append("[Editor] " + cbStatus_); std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
     }
 #else
     (void)dt;
@@ -1308,6 +1309,7 @@ void EditorEngine::LaunchGameProcess()
         std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); return;
     }
     const bool ok = FProcess::LaunchDetached(target.gameExe, args);
+    if (!ok) { cbStatus_ = "Game launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); }
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
 }
 
@@ -2201,6 +2203,17 @@ void EditorEngine::DrawUI()
     }
     if (showMatEditor_) DrawMaterialEditor();
     if (showProjectSettings_) DrawProjectSettings();
+    if (!cbStatus_.empty() && cbStatus_ != observedEditorStatus_) {
+        observedEditorStatus_ = cbStatus_; statusToastUntil_ = ImGui::GetTime() + 5.0;
+        buildMgr_.Append("[Editor] " + cbStatus_);
+    } else if (cbStatus_.empty()) observedEditorStatus_.clear();
+    if (!cbStatus_.empty() && ImGui::GetTime() < statusToastUntil_) {
+        ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12.f, vp->WorkPos.y + vp->WorkSize.y - 30.f), ImGuiCond_Always, ImVec2(1.f, 1.f));
+        ImGui::SetNextWindowBgAlpha(.9f);
+        if (ImGui::Begin("##EditorStatusToast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings)) ImGui::TextWrapped("%s", cbStatus_.c_str());
+        ImGui::End();
+    }
+    if (showOutputLog_) DrawOutputLog();
     if (showDemo_) ImGui::ShowDemoWindow(&showDemo_);
 }
 

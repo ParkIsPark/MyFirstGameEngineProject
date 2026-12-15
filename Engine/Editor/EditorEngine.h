@@ -171,6 +171,10 @@ private:
     void DrawContentBrowser();
     void NavigateContentFolder(const std::string& folder);
     void DrawBuildLog();                  // background-build output panel
+    void DrawOutputLog();
+    bool showOutputLog_ = false;
+    std::string observedEditorStatus_;
+    double statusToastUntil_ = 0;
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
     void DrawMaterialEditor();            // double-click a .material -> edit the shared asset
     bool DrawMaterialFields(Material& m, UMeshComponent* componentTarget = nullptr); // shared material widgets
