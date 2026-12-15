@@ -1028,7 +1028,7 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
     std::string local;
     if (!EditorLegacyPathFromUtf8(identity.generic_u8string(),local)) { cbStatus_="Imported mesh path is unsupported by the renderer code page."; return; }
     UMesh* mesh = LoadMeshFile(local);
-    if (!mesh) { cbStatus_="Could not import mesh: "+assetPath.generic_u8string(); return; }
+    if (!mesh || !mesh->HasValidGeometry() || mesh->vertices.empty() || mesh->indices.empty()) { cbStatus_="Could not import mesh: "+assetPath.generic_u8string(); return; }
 
     if (!TryPushUndo()) return;
 
