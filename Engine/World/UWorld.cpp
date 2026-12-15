@@ -23,6 +23,10 @@ namespace
 {
     std::atomic<std::uint64_t> nextWorldId{1};
     std::atomic<std::uint64_t> liveWorldCount{0};
+    void ReportLuaMutation(UScriptSubsystem* scripts,const char* message) noexcept {
+        try { if(scripts) if(auto core=scripts->CoreState().lock()) { core->log(message); return; } } catch (...) {}
+        std::fprintf(stderr,"%s\n",message);
+    }
     struct DispatchScope
     {
         bool& active;
@@ -78,7 +82,7 @@ void UWorld::FlushLuaMutations()
         if (!playing_) { UnregisterLuaActor(*actor); delete actor; continue; }
         try { Spawn(actor); }
         catch (...) {
-            std::fprintf(stderr,"[Lua World] deferred actor spawn failed\n");
+            ReportLuaMutation(scripts_,"[Lua World] deferred actor spawn failed");
             if (std::find(scene_.Actors.begin(), scene_.Actors.end(), actor) != scene_.Actors.end()) {
                 try { Destroy(actor); } catch (...) { /* scene retains ownership */ }
             } else { UnregisterLuaActor(*actor); delete actor; }
@@ -86,7 +90,7 @@ void UWorld::FlushLuaMutations()
     }
     for (auto handle : destroys) {
         if (!playing_) break;
-        if (auto* actor = FindLuaActor(handle); actor && actor->GetWorld() == this) { try { Destroy(actor); } catch (...) { std::fprintf(stderr,"[Lua World] deferred actor destruction failed\n"); } }
+        if (auto* actor = FindLuaActor(handle); actor && actor->GetWorld() == this) { try { Destroy(actor); } catch (...) { ReportLuaMutation(scripts_,"[Lua World] deferred actor destruction failed"); } }
     }
 }
 
