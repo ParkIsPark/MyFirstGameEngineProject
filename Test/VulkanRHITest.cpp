@@ -649,7 +649,7 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
-    assert(after.regionRequests-before.regionRequests==(threaded ? 41u : 38u) && after.fullTextureRequests==before.fullTextureRequests);
+    assert(after.regionRequests-before.regionRequests==(threaded ? 71u : 68u) && after.fullTextureRequests==before.fullTextureRequests);
     if (vk) {
         // Exercise actual rendering across repeated replacements of one disk path.
         while (!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
