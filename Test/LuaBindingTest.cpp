@@ -618,6 +618,10 @@ int main(int argc, char** argv)
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/LegacyActor.world";
       std::ofstream(path) << "WorldFormat = 3\n[Actor]\nType = Actor\nName = legacy\n";
       before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="legacy"); }
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/Bom.world";
+      fs::copy_file("Test/Fixtures/GameEngineTypes.world",path,fs::copy_options::overwrite_existing);
+      before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply();
+      assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="EngineTypes"); }
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/Spaced.world";
       std::ofstream(path) << "WorldFormat = 3\n[ World ]\n[ Actor ]\nType = Actor\nName = spaced\n";
       before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="spaced"); }

@@ -369,8 +369,9 @@ bool FWorldSerializer::SaveToFile(UWorld& world, const char* path)
     }
 }
 
-UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& defaults, bool deferLandscapeBuild)
+UWorld* FWorldSerializer::Load(const std::string& source, const FRenderFeatures& defaults, bool deferLandscapeBuild)
 {
+    const std::string text = source.compare(0, 3, "\xEF\xBB\xBF", 3)==0 ? source.substr(3) : source;
     // A direct symbol reference forces the concrete script component TU from a
     // static Engine.lib before factory lookup.
     RegisterLandscapeComponentType();
