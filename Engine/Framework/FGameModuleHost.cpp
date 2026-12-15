@@ -36,7 +36,7 @@ bool FGameModuleHost::Prepare(const std::filesystem::path& builtDll) {
     HANDLE probe = CreateFileW(builtDll.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (probe == INVALID_HANDLE_VALUE) { lastError_ = "opening source DLL (Windows error " + std::to_string(GetLastError()) + ")"; return false; }
     CloseHandle(probe);
-    const fs::path base = builtDll.parent_path() / L"HotReload";
+    const fs::path base = (builtDll_.empty() ? builtDll.parent_path() : builtDll_.parent_path()) / L"HotReload";
     fs::create_directories(base, ec);
     if (ec) { lastError_ = "creating HotReload directory: " + ec.message(); return false; }
     static std::atomic<unsigned long> sequence{0};

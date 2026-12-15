@@ -126,7 +126,6 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
             if (entry.recoveryComplete) editor.pendingSubsystemSettings_.erase(entry.name);
         }
     }
-    editor.WidgetApp().ClearViewport();
     ++reloadAttempts_;
     if (!Prepare(builtDll_)) {
         std::fprintf(stderr, "[GameModule] Candidate unavailable or invalid (%s); keeping current module\n", LastError().c_str());
@@ -138,6 +137,12 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     std::string snapshot;
     try { snapshot = FWorldSerializer::Save(*editor.editorWorld_); }
     catch (...) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Snapshot failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
+    std::unique_ptr<UWorld> recoveryWorld;
+    try { recoveryWorld.reset(FWorldSerializer::LoadWithoutModule(snapshot, Owner())); }
+    catch (...) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Recovery world preparation failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
+    if (!recoveryWorld) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Recovery world preparation failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
+    editor.lastReloadSnapshot_ = snapshot;
+    editor.WidgetApp().ClearViewport();
     const auto selection = editor.RememberSelection();
     const auto eye = editor.camEye_; const float yaw = editor.camYaw_, pitch = editor.camPitch_;
     editor.CancelPendingPick();
@@ -158,6 +163,10 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     const auto dll = builtDll_;
     editor.subsystemSettings_.clear();
     editor.subsystemSettingsLoaded_ = false;
+    const auto previousCopy = activeCopy_;
+    const auto previousStamp = loadedStamp_;
+    const auto previousSize = loadedSize_;
+    activeCopy_.clear(); // Keep the previous DLL available for rollback.
     Unload();
     bool loaded = ActivatePrepared();
     UWorld* restored = nullptr;
@@ -167,15 +176,28 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         try { restored = FWorldSerializer::LoadForReload(snapshot); }
         catch (const std::exception& error) { restoreError = error.what(); restoreFailed = true; }
         catch (...) { restoreError = "unknown exception"; restoreFailed = true; }
-        if (restoreFailed) { Unload(); loaded = false; }
+        if (restoreFailed || !restored) { Unload(); loaded = false; }
     }
     if (!loaded) {
         const std::string reason = restoreError.empty() ? LastError() : "world restore: " + restoreError;
-        std::fprintf(stderr, "[GameModule] Reload failed (%s); restoring world with engine types only\n", reason.c_str());
-        try { restored = FWorldSerializer::Load(snapshot); }
-        catch (...) { restored = nullptr; }
+        std::fprintf(stderr, "[GameModule] Reload failed (%s); attempting previous module\n", reason.c_str());
+        if (!previousCopy.empty() && Prepare(previousCopy) && ActivatePrepared()) {
+            loadedStamp_ = previousStamp;
+            loadedSize_ = previousSize;
+            try { restored = FWorldSerializer::LoadForReload(snapshot); }
+            catch (...) { restored = nullptr; }
+            if (!restored) Unload();
+        }
+        if (!restored) std::fprintf(stderr, "[GameModule] Rollback failed; retaining recovery world and snapshot\n");
     }
-    if (!restored) { std::fprintf(stderr, "[GameModule] World restoration failed\n"); restored = new UWorld(); }
+    if (!previousCopy.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(previousCopy, ec);
+        auto pdb = previousCopy; pdb.replace_extension(L".pdb");
+        std::filesystem::remove(pdb, ec);
+        std::filesystem::remove(previousCopy.parent_path(), ec);
+    }
+    if (!restored) restored = recoveryWorld.release();
     editor.SetEditorWorld(restored, editor.worldName_);
     editor.RestoreSelection(selection);
     editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;

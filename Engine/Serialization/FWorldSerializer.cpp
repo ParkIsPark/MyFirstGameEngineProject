@@ -34,6 +34,8 @@ namespace
 {
     FWorldSerializer::FWarningSink g_warningSink;
     thread_local bool g_strictReload = false;
+    thread_local const std::unordered_set<std::string>* g_excludedActors = nullptr;
+    thread_local const std::unordered_set<std::string>* g_excludedComponents = nullptr;
 
     void Warn(const std::string& message)
     {
@@ -399,7 +401,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         else if (hdr == "Actor")
         {
             std::string type = "Actor"; a.Field("Type", type);
-            std::unique_ptr<AActor> ownedActor(FActorFactory::Create(type));
+            std::unique_ptr<AActor> ownedActor(g_excludedActors && g_excludedActors->count(type) ? nullptr : FActorFactory::Create(type));
             if (!ownedActor) { Warn("unknown actor type '" + type + "' replaced with Actor"); ownedActor = std::make_unique<AActor>(); ownedActor->unknownTypeName = type; }
             AActor* act = ownedActor.get();
             for (const auto& component : act->Components()) constructorComponents[act].push_back(component.get());
@@ -462,7 +464,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                 if (orphanNative) comp = std::make_unique<FUnknownSceneComponent>(type);
                 else if (type == "Box") comp = std::make_unique<UBoxComponent>();
                 else if (type == "Sphere") comp = std::make_unique<USphereComponent>();
-                else comp.reset(FComponentFactory::Create(type));
+                else if (!g_excludedComponents || !g_excludedComponents->count(type)) comp.reset(FComponentFactory::Create(type));
                 if (!comp) { Warn("unknown component type '" + type + "' preserved as scene component"); comp = std::make_unique<FUnknownSceneComponent>(type); }
                 raw = comp.get();
                 if (named) raw->defaultSubobjectName = subobject;
@@ -556,6 +558,23 @@ UWorld* FWorldSerializer::LoadForReload(const std::string& text)
         StrictGuard() { g_strictReload = true; }
         ~StrictGuard() { g_strictReload = previous; }
     } guard;
+    return Load(text);
+}
+
+UWorld* FWorldSerializer::LoadWithoutModule(const std::string& text, FModuleHandle owner)
+{
+    std::unordered_set<std::string> actors, components;
+    if (owner) {
+        for (const auto& entry : FActorFactory::EntriesOwnedBy(owner)) actors.insert(entry.typeName);
+        for (const auto& entry : FComponentFactory::EntriesOwnedBy(owner)) components.insert(entry.typeName);
+    }
+    struct Guard {
+        const std::unordered_set<std::string>* actors = g_excludedActors;
+        const std::unordered_set<std::string>* components = g_excludedComponents;
+        ~Guard() { g_excludedActors = actors; g_excludedComponents = components; }
+    } guard;
+    g_excludedActors = &actors;
+    g_excludedComponents = &components;
     return Load(text);
 }
 

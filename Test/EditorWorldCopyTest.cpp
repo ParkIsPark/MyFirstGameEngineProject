@@ -98,6 +98,15 @@ struct FEditorDeletionTestAccess {
         try { std::unique_ptr<UWorld> rejected(FWorldSerializer::LoadForReload(componentText)); assert(false); }
         catch (const std::runtime_error&) {}
         assert(FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
+        {
+            const std::string text = "WorldFormat = 3\n[Actor]\nType = ThrowingActor\nName = Unsaved\nCustom = retained\n[Component]\nType = ThrowingComponent\nOther = retained\n";
+            std::unique_ptr<UWorld> recovery(FWorldSerializer::LoadWithoutModule(text, &owner));
+            assert(recovery && recovery->GetScene().Actors.size() == 1);
+            const auto saved = FWorldSerializer::Save(*recovery);
+            assert(saved.find("Type = ThrowingActor") != std::string::npos && saved.find("Custom = retained") != std::string::npos);
+            assert(saved.find("Type = ThrowingComponent") != std::string::npos && saved.find("Other = retained") != std::string::npos);
+        }
+        assert(AThrowingActor::live == 0 && FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
         { std::unique_ptr<UWorld> normal(FWorldSerializer::Load(componentText)); assert(normal); }
         assert(FThrowingComponent::live == 0 && UWorld::LiveWorldCount() == beforeWorlds);
         FActorFactory::Register("ConstructedMesh", []() -> AActor* { return new AConstructedMesh; }, &owner);
@@ -207,7 +216,7 @@ struct FEditorDeletionTestAccess {
             auto* a = new ULandscapeComponent(); a->Resize(4,4);
             auto* b = new ULandscapeComponent(); b->Resize(4,4); b->SetHeight(1,1,1.f);
             actor->AdoptComponent(a); actor->AdoptComponent(b); source.Spawn(actor);
-            auto* aMesh = a->mesh; auto* bMesh = b->mesh;
+            UMesh* aMesh = a->mesh; UMesh* bMesh = b->mesh;
             std::unique_ptr<UWorld> pie(editor.CopyWorld(source, true));
             assert(a->mesh == aMesh && b->mesh == bMesh && a->mesh && b->mesh);
             assert(a->Heights[5] == 0.f && b->Heights[5] == 1.f);

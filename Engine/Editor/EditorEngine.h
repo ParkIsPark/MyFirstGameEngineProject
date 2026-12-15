@@ -279,6 +279,7 @@ private:
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
     std::vector<std::string> undoStack_, redoStack_;
+    std::string lastReloadSnapshot_; // retained if module/world restoration fails
     ULandscapeComponent* landscapeDrag_ = nullptr;
     int landscapeDragX_ = 0, landscapeDragZ_ = 0;
     std::size_t landscapeDragActorIndex_=0, landscapeDragComponentIndex_=0;
