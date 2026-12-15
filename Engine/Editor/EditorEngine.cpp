@@ -2353,16 +2353,26 @@ void EditorEngine::SaveRenderSettings()
 void EditorEngine::NewMaterial()
 {
     namespace fs = std::filesystem;
-    std::error_code ec; fs::create_directories(contentDir_, ec);
+    std::error_code ec;
+    const fs::path folder = ResolveEditorContentFolder(contentDir_, fs::u8path(cbFolder_));
+    if (folder.empty()) { cbStatus_ = "Cannot create material in this Content folder."; return; }
     std::string path;
-    for (int i = 1; i < 1000; ++i)
-    {
-        path = contentDir_ + "/Material_" + std::to_string(i) + ".material";
-        if (!fs::exists(path, ec)) break;
+    fs::path target;
+    for (int i = 1; i < 100000; ++i) {
+        target = folder / ("Material_" + std::to_string(i) + ".material");
+        HANDLE file = CreateFileW(target.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); break; }
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) { target.clear(); break; }
+        target.clear();
+    }
+    if (target.empty()) { cbStatus_ = "Could not create a unique material file."; return; }
+    if (!EditorLegacyPathFromUtf8(target.generic_u8string(), path)) {
+        fs::remove(target, ec); cbStatus_ = "Cannot create material: unsupported path encoding."; return;
     }
     Material m; m.baseColor = glm::vec3(0.7f); m.roughness = 0.2425356f;
-    UMaterial::Save(path, m);
+    if (!UMaterial::Save(path, m)) { fs::remove(target, ec); cbStatus_ = "Could not save the new material."; return; }
     content_.clear(); ScanContent();
+    cbSelected_ = (fs::u8path(cbFolder_) / target.filename()).generic_u8string(); cbStatus_.clear();
     matEditPath_ = path; showMatEditor_ = true;   // open the editor on the new material
 }
 
