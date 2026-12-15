@@ -177,7 +177,7 @@ void FWidgetApplication::Tick() {
     drawList_=std::move(list);
 }
 FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
-    if (!NeedsInputRouting()) return raw;
+    NeedsInputRouting();
     if (!raw.edges.empty()) {
         // Replay transitions in poll order so a press and release in one poll
         // reach the widget that was under the pointer for each transition.
@@ -193,13 +193,14 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
         out.chars.clear();
         for(const auto& edge:events) {
             if(edge.mouse && (edge.code<0 || edge.code>=3)) { out.edges.push_back(edge); continue; }
-            if(edge.mouse && !edge.pointerAllowed && edge.pressed) { ClearCapture(edge.code); consumed_[edge.code]=false; held[edge.code]=true; out.edges.push_back(edge); continue; }
+            if(edge.mouse && !edge.pointerAllowed && edge.pressed) { ClearCapture(edge.code); consumed_[edge.code]=true; held[edge.code]=true; out.pressed[edge.code]=false; continue; }
             FInputSnapshot step=raw; step.edges.clear(); step.keyDowns.clear(); step.keyUps.clear(); step.chars.clear(); step.world=out.world;
+            step.keyboardBlocked=raw.keyboardBlocked || !edge.keyboardAllowed;
             for(int b=0;b<3;++b) { step.down[b]=held[b]; step.pressed[b]=step.released[b]=false; }
             step.pointerCancelled=!edge.pointerAllowed;
             if(edge.pointerAllowed) step.cursor=edge.cursor;
             if(edge.mouse) { held[edge.code]=edge.pressed; step.down[edge.code]=edge.pressed; (edge.pressed?step.pressed:step.released)[edge.code]=true; }
-            else if(edge.character) { if(!raw.keyboardBlocked) step.chars.push_back(static_cast<unsigned>(edge.code)); }
+            else if(edge.character) { if(!step.keyboardBlocked) step.chars.push_back(static_cast<unsigned>(edge.code)); }
             else (edge.pressed?step.keyDowns:step.keyUps).push_back({edge.code,edge.mods});
             auto routed=RouteInput(step); out.world=std::move(routed.world);
             const bool kept=edge.mouse ? (edge.pressed?routed.pressed[edge.code]:routed.released[edge.code]) : edge.character ? !routed.chars.empty() : !(edge.pressed?routed.keyDowns:routed.keyUps).empty();
@@ -220,6 +221,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     const bool textFocusedAtFrameStart=dynamic_cast<UEditableText*>(focusedAtFrameStart)!=nullptr;
     if (!roots_.empty()) Layout();
     FInputSnapshot out=raw; const glm::vec2 pos=raw.cursor-origin_;
+    if (raw.pointerCancelled) out.world.ClearMouse();
     std::vector<Node> trees; const auto roots = roots_;
     for (const auto& root : roots) trees.push_back(Snapshot(root.widget));
     Path hit;
@@ -317,7 +319,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     bool textDismissed=false;
     auto eraseHandled=[&](std::vector<FKeyEvent>& events,bool down) {
         events.erase(std::remove_if(events.begin(),events.end(),[&](const FKeyEvent& e) {
-            bool handled=false;
+            bool handled=raw.keyboardBlocked;
             if (textDismissed && e.key!=GLFW_KEY_TAB) handled=true;
              else if (!raw.keyboardBlocked && down && e.key==GLFW_KEY_ESCAPE && dynamic_cast<UEditableText*>(FocusedWidget())) {
                 SetFocus(nullptr); textDismissed=true; handled=true;

@@ -23,6 +23,20 @@ inline void FilterWidgetInputSnapshot(FInputSnapshot& snapshot, bool keyboardAll
 inline void FilterEditorWidgetInput(FInputSnapshot& snapshot, bool wantTextInput, bool wantCaptureKeyboard,
                                     bool viewportFocused, bool pointerAllowed, bool editorNavigationActive = false,
                                     bool editorFocusPending = false, bool gameFocus = false) {
+    if (snapshot.perEventPointer && !snapshot.edges.empty()) {
+        bool blocked=wantTextInput || (!viewportFocused && wantCaptureKeyboard) || editorFocusPending;
+        for (auto& edge : snapshot.edges) {
+            if (edge.mouse && edge.pressed && !edge.pointerAllowed) blocked=true;
+            if (!edge.mouse) {
+                constexpr int tab=258, enter=257, space=32, keypadEnter=335;
+                if (!edge.character && edge.pressed && ((edge.code==tab && !gameFocus) ||
+                    (editorNavigationActive && (edge.code==enter || edge.code==keypadEnter || edge.code==space)))) blocked=true;
+                edge.keyboardAllowed=!blocked;
+            }
+        }
+        FilterWidgetInputSnapshot(snapshot, !(wantTextInput || (!viewportFocused && wantCaptureKeyboard) || editorFocusPending), pointerAllowed);
+        return;
+    }
     const bool editorClick = snapshot.perEventPointer ? std::any_of(snapshot.edges.begin(),snapshot.edges.end(),[](const FInputEdge& e){ return e.mouse && e.pressed && !e.pointerAllowed; }) : !pointerAllowed && (snapshot.pressed[0] || snapshot.pressed[1] || snapshot.pressed[2]);
     constexpr int kGlfwKeyTab = 258, kGlfwKeyEnter = 257, kGlfwKeySpace = 32, kGlfwKeyKeypadEnter = 335;
     const bool focusNavigation = std::any_of(snapshot.keyDowns.begin(), snapshot.keyDowns.end(),

@@ -5,7 +5,7 @@
 #include <glm/glm.hpp>
 
 struct GLFWwindow;
-struct FInputEdge { bool mouse=false; int code=0; bool pressed=false; int mods=0; glm::vec2 cursor{}; bool character=false; bool pointerAllowed=true; };
+struct FInputEdge { bool mouse=false; int code=0; bool pressed=false; int mods=0; glm::vec2 cursor{}; bool character=false; bool pointerAllowed=true; bool keyboardAllowed=true; };
 
 struct ENGINE_API FInputState
 {

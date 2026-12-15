@@ -1713,6 +1713,7 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
 
 void EditorEngine::FilterWorldInput(FInputState& input)
 {
+    if (playing_) return; // PIE eligibility was applied to each input edge before widget routing.
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || (!viewportFocused_ && io.WantCaptureKeyboard))
         input.ClearKeyboard();

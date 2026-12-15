@@ -11,6 +11,14 @@
 #include "UI/FEditorPanels.h"
 #include "../Engine/UI/FWidgetApplication.h"
 #include "../Engine/UI/UWidget.h"
+#include "../Engine/UI/UButton.h"
+#include "../Engine/UI/UCanvasPanel.h"
+#include "../Engine/UI/UEditableText.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+#define GLFW_INCLUDE_NONE
+#define GLFW_DLL
+#include <GLFW/glfw3.h>
 #include <cassert>
 #include <memory>
 
@@ -96,12 +104,46 @@ public:
     FPrimitiveSceneProxy* CreateSceneProxy() override { if (fail) throw std::runtime_error("proxy failure"); return nullptr; }
 };
 bool FProxyThrowComponent::fail=false;
+struct FInputStateTestAccess {
+    static void SetEdges(FInputState& state, std::vector<FInputEdge> edges) { state.edges_=std::move(edges); state.ApplyEdges(); }
+};
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={400,300}; io.DeltaTime=1.f/60.f;
+            unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+            io.MousePos={80,80};
+            for(int frame=0;frame<2;++frame) { ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({300,250}); ImGui::Begin("PIE viewport",nullptr,ImGuiWindowFlags_NoDecoration); ImGui::End(); ImGui::EndFrame(); }
+            ImGui::NewFrame();
+            {
+                EditorEngine editor; editor.playing_=true; editor.viewportFocused_=true; editor.viewportAcceptsPointer_=true;
+                editor.viewportImageValid_=true; editor.viewportImageWindow_=ImGui::FindWindowByName("PIE viewport");
+                editor.viewportImageX_=0; editor.viewportImageY_=0; editor.viewportWidth_=300; editor.viewportHeight_=250;
+                editor.WidgetApp().SetViewportRect({0,0},{300,250}); UWorld world;
+                auto deliver=[&](FInputSnapshot input) {
+                    FInputStateTestAccess::SetEdges(input.world,input.edges);
+                    for(const auto& edge:input.edges) if(edge.mouse && edge.code==0) (edge.pressed?input.pressed:input.released)[0]=true;
+                    editor.FilterWidgetInput(input); auto routed=editor.WidgetApp().RouteInput(input);
+                    editor.FilterWorldInput(routed.world); world.SetInput(routed.world);
+                };
+                FInputSnapshot click; click.cursor={80,80}; click.edges={{true,0,true,0,{80,80}},{true,0,false,0,{80,80}}}; deliver(click);
+                assert(world.GetInput().MousePressed(0));
+                click.cursor={350,10}; deliver(click); assert(world.GetInput().MousePressed(0)); click.cursor={80,80};
+                auto panel=std::make_shared<UCanvasPanel>(); auto button=std::make_shared<UButton>(); FCanvasSlot slot; slot.offsets={60,60,50,50}; panel->AddChild(button,slot); editor.WidgetApp().AddToViewport(panel);
+                deliver(click); assert(!world.GetInput().MousePressed(0));
+                editor.WidgetApp().ClearViewport(); click.cursor={10,10}; click.edges={{true,0,true,0,{10,10}},{true,0,false,0,{10,10}}}; deliver(click);
+                assert(!world.GetInput().MousePressed(0));
+                auto edit=std::make_shared<UEditableText>(); editor.WidgetApp().AddToViewport(edit); editor.WidgetApp().SetFocus(edit.get());
+                FInputSnapshot mixed; mixed.cursor={350,10}; mixed.chars={'x'}; mixed.edges={{false,'x',false,0,{80,80},true},{true,0,true,0,{350,10}},{true,0,false,0,{350,10}}}; deliver(mixed);
+                assert(edit->text=="x" && !world.GetInput().MousePressed(0));
+                editor.playing_=false;
+            }
+            ImGui::EndFrame(); ImGui::DestroyContext();
+        }
         {
             UWorld world; auto* root=new AActor(); root->name="Duplicate"; world.Spawn(root);
             auto* duplicate=new AActor(); duplicate->name="Duplicate"; world.Spawn(duplicate);

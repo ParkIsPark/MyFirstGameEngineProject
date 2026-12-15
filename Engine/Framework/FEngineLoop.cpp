@@ -95,7 +95,8 @@ void FEngineLoop::Tick()
         int width=0,height=0; glfwGetWindowSize(engine_->window_,&width,&height);
         engine_->WidgetApp().SetViewportRect({0,0},{(float)width,(float)height});
     }
-    if ((engine_->role_ == Engine::Role::Game || engine_->TickWorld()) && engine_->WidgetApp().NeedsInputRouting()) {
+    if ((engine_->role_ == Engine::Role::Game || engine_->TickWorld()) &&
+        (engine_->role_ == Engine::Role::Editor || engine_->WidgetApp().NeedsInputRouting())) {
         FInputSnapshot snapshot; snapshot.world=input_; snapshot.cursor=input_.Cursor();
         snapshot.edges=input_.Edges();
         snapshot.pointerCancelled=!input_.HasMousePosition();
