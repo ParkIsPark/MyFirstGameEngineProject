@@ -53,6 +53,7 @@ private:
     bool StartCoroutine(int callback, const char* phase, bool hasDelta, float delta, const std::function<void(lua_State*)>* pushActor) noexcept;
     bool ResumeCoroutine(int threadRef, int args, const char* phase) noexcept;
     bool TickCoroutines(float delta) noexcept;
+    void CancelTickCoroutines() noexcept;
     void CancelCoroutines() noexcept;
     static int Wait(lua_State* state);
     static int TimerAfter(lua_State* state);

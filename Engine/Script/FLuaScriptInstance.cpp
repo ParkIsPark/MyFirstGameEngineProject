@@ -316,7 +316,11 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
 }
 
 bool FLuaScriptInstance::BeginPlay() noexcept { return Call(callbacks_[0], worldSubsystem_ ? "Initialize" : "BeginPlay", false, 0); }
-bool FLuaScriptInstance::Tick(float delta) noexcept { if(!TickCoroutines(delta)) return false; return Call(callbacks_[1], "Tick", true, delta); }
+bool FLuaScriptInstance::Tick(float delta) noexcept {
+    if(!TickCoroutines(delta)) return false;
+    if(!Call(callbacks_[1], "Tick", true, delta)) { CancelTickCoroutines(); return false; }
+    return true;
+}
 void FLuaScriptInstance::EndPlay() noexcept {
     CancelCoroutines();
     Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0);
@@ -423,13 +427,19 @@ bool FLuaScriptInstance::TickCoroutines(float delta) noexcept
             catch (...) { ReleaseThread(owner_->registryState_,task.reference); Report("Timer", "cannot schedule coroutine"); }
         }
     }
-    if(!tickSucceeded) {
-        for(auto i=coroutines_.begin();i!=coroutines_.end();) {
-            if(i->phase=="Tick") { ReleaseThread(owner_->registryState_,i->reference); i=coroutines_.erase(i); }
-            else ++i;
-        }
-    }
+    if(!tickSucceeded) CancelTickCoroutines();
     return tickSucceeded;
+}
+void FLuaScriptInstance::CancelTickCoroutines() noexcept
+{
+    std::vector<FCoroutine> pending; pending.swap(coroutines_);
+    for(auto& task:pending) if(task.phase!="Tick") {
+        try { coroutines_.push_back(std::move(task)); }
+        catch (...) { ReleaseThread(owner_->registryState_,task.reference); Report("Timer","cannot schedule coroutine"); }
+    }
+    // Closing may invoke Lua __close, which may enqueue new timers. Never hold
+    // an iterator into coroutines_ while running user code.
+    for(auto& task:pending) if(task.phase=="Tick") ReleaseThread(owner_->registryState_,task.reference);
 }
 void FLuaScriptInstance::CancelCoroutines() noexcept
 {

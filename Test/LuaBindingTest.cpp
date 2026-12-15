@@ -488,6 +488,19 @@ int main(int argc, char** argv)
       assert(logs.size()==start+2 && logs[start]=="wall hit" && logs[start+1]=="body hit"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/TimerAfterError.lua"); file << "return { BeginPlay=function(self) Timer.After(.1,function() Engine.Log('timer survived') end) end, Tick=function(self) error('tick failed') end, EndPlay=function(self) Wait(0) end }"; }
     { std::ofstream file(root / "Content/Scripts/DelayedTickError.lua"); file << "return {BeginPlay=function() Timer.After(.2,function() Engine.Log('delayed timer survived') end) end, Tick=function() Engine.Log('delayed tick started'); Wait(.1); error('delayed tick failed') end}"; }
+    { std::ofstream file(root / "Content/Scripts/SyncTickCancels.lua"); file << R"lua(
+      return {Tick=function(self)
+        self.count=(self.count or 0)+1
+        if self.count==1 then
+          local closer <close> = setmetatable({}, {__close=function() Engine.Log('pending tick closed'); Timer.After(0,function() Engine.Log('close timer ran') end) end})
+          Wait(100); Engine.Log('old tick resumed')
+        else error('later tick failed') end
+      end}
+    )lua"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SyncTickCancels.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size();
+      world.Tick(.01f); world.Tick(.01f); world.Tick(.01f); world.Tick(101.f);
+      int closed=0,timer=0,resumed=0,failed=0; for(size_t i=start;i<logs.size();++i) { closed+=logs[i]=="pending tick closed"; timer+=logs[i]=="close timer ran"; resumed+=logs[i]=="old tick resumed"; failed+=logs[i].find("later tick failed")!=std::string::npos; }
+      assert(closed==1 && timer==1 && resumed==0 && failed==1); world.EndPlay(); }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/DelayedTickError.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
       const auto start=logs.size(); world.Tick(.01f); world.Tick(.05f); world.Tick(.06f); world.Tick(.15f); world.Tick(.2f);
       int started=0, failures=0, timers=0; for(size_t i=start;i<logs.size();++i) { started+=logs[i]=="delayed tick started"; failures+=logs[i].find("delayed tick failed")!=std::string::npos; timers+=logs[i]=="delayed timer survived"; }
