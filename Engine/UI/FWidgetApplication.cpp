@@ -63,7 +63,7 @@ void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
     if (!root || root->Parent() || Contains(root.get()) ||
         std::any_of(roots_.begin(), roots_.end(), [&](const Root& r) { return r.widget == root; })) return;
     if (auto* user=dynamic_cast<UUserWidget*>(root.get())) user->EnsureConstructed();
-    roots_.push_back({std::move(root),z});
+    roots_.push_back({std::move(root),z,++rootSerial_});
     rootWidgets_.insert(roots_.back().widget.get());
     membership_.clear();
     std::stable_sort(roots_.begin(), roots_.end(), [](const Root& a, const Root& b) { return a.z < b.z; });
@@ -73,20 +73,19 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     auto it = std::find_if(roots_.begin(), roots_.end(), [root](const Root& r) { return r.widget.get() == root; });
     if (it == roots_.end()) return;
     auto removed = it->widget;
+    const auto tree=Snapshot(removed);
+    std::unordered_set<UWidget*> members; std::vector<const Node*> pending{&tree};
+    while(!pending.empty()) { const auto* node=pending.back(); pending.pop_back(); if(removalVisits_) ++*removalVisits_; members.insert(node->widget.get()); for(const auto& child:node->children) pending.push_back(&child); }
     roots_.erase(it);
     rootWidgets_.erase(root);
     membership_.clear();
-    if (auto focused = focused_.lock()) {
-        for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
-    }
-    hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [root](const auto& weak) {
+    if (auto focused = focused_.lock()) if(members.count(focused.get())) SetFocus(nullptr);
+    hover_.erase(std::remove_if(hover_.begin(), hover_.end(), [&](const auto& weak) {
+        if(removalVisits_) ++*removalVisits_;
         auto w=weak.lock();
-        if (!w) return true;
-        for (UWidget* p=w.get(); p; p=p->Parent()) if (p==root) return true;
-        return false;
+        return !w || members.count(w.get())!=0;
     }), hover_.end());
-    ++rootRemovalVersion_;
-    for (int b=0; b<3; ++b) ClearCapture(b);
+    for (int b=0; b<3; ++b) if(auto captured=captured_[b].lock()) if(members.count(captured.get())) ClearCapture(b);
 }
 void FWidgetApplication::ClearViewport() {
     while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get());
@@ -264,7 +263,8 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     for (int b=0; b<3; ++b) {
         if (raw.pressed[b]) {
             ClearCapture(b); consumed_[b]=false;
-            const auto rootVersion=rootRemovalVersion_;
+            UWidget* const hitRoot=hit.empty()?nullptr:hit.front().get(); std::uint64_t rootVersion=0;
+            for(const auto& root:roots_) if(root.widget.get()==hitRoot) { rootVersion=root.serial; break; }
             std::shared_ptr<UWidget> target;
             std::uint64_t attachment=0;
             std::vector<CaptureVisibility> visibilityPath, candidatePath;
@@ -285,7 +285,8 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
                 auto widget=item.widget.lock();
                 if (widget && widget->visibility.HiddenVersion()!=item.hiddenVersion) visibleThroughout=false;
             }
-            if (target && visibleThroughout && attachment==target->AttachmentVersion() && rootVersion==rootRemovalVersion_ && Contains(target.get())) {
+            const bool rootStillPresent=std::any_of(roots_.begin(),roots_.end(),[&](const Root& root){return root.widget.get()==hitRoot && root.serial==rootVersion;});
+            if (target && visibleThroughout && attachment==target->AttachmentVersion() && rootStillPresent && Contains(target.get())) {
                 captured_[b]=target; capturedVersion_[b]=attachment; capturedVisibility_[b]=std::move(visibilityPath);
             } else if (target && consumed_[b]) target->OnMouseCaptureLost();
             UWidget* focus=nullptr;

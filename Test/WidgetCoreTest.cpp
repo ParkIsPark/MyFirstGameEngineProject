@@ -346,16 +346,17 @@ int main() {
         in={}; in.cursor={20,20}; in.released[0]=true; out=lifetime.RouteInput(in);
         assert(widget->ups==0 && !out.released[0]); lifeRoot->RemoveChild(widget.get());
     }
-    auto movedWidget=std::make_shared<Probe>(); movedWidget->handle=true; lifeRoot->AddChild(movedWidget,full);
+    auto movedWidget=std::make_shared<Probe>(); movedWidget->handle=true; movedWidget->focusable=true; lifeRoot->AddChild(movedWidget,full);
     in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
     lifeRoot->RemoveChild(movedWidget.get()); lifeRoot->AddChild(movedWidget,full);
     in={}; in.cursor={20,20}; in.released[0]=true; lifetime.RouteInput(in); assert(movedWidget->ups==0);
     in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
     auto unrelated=std::make_shared<UCanvasPanel>(); lifetime.AddToViewport(unrelated,1); lifetime.RemoveFromViewport(unrelated.get());
-    in={}; in.cursor={20,20}; in.released[0]=true; lifetime.RouteInput(in); assert(movedWidget->ups==0);
+    assert(lifetime.FocusedWidget()==movedWidget.get());
+    in={}; in.cursor={20,20}; in.released[0]=true; lifetime.RouteInput(in); assert(movedWidget->ups==1);
     in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; lifetime.RouteInput(in);
     lifetime.RemoveFromViewport(lifeRoot.get()); in={}; in.released[0]=true; lifetime.RouteInput(in);
-    assert(!lifetime.NeedsInputRouting() && movedWidget->ups==0);
+    assert(!lifetime.NeedsInputRouting() && movedWidget->ups==1);
 
     // Reparent an ancestor while the target stays attached: release bubbles through the current ancestry.
     FWidgetApplication ancestry; ancestry.SetViewportRect({0,0},{200,200});
@@ -384,6 +385,8 @@ int main() {
         deep.SetHoverVisitCounterForTest(nullptr);
         FInputSnapshot press; press.cursor={10,10}; press.down[0]=press.pressed[0]=true; deep.RouteInput(press);
         visits=0; deep.NeedsInputRouting(); assert(visits < 3u*depth);
+        std::size_t removalVisits=0; deep.SetRemovalVisitCounterForTest(&removalVisits); deep.RemoveFromViewport(root.get());
+        assert(removalVisits < 3u*depth); deep.SetRemovalVisitCounterForTest(nullptr);
         deep.SetContainsVisitCounterForTest(nullptr);
     }
     FWidgetApplication mutations; mutations.SetViewportRect({0,0},{200,200});
