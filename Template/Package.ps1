@@ -115,8 +115,10 @@ function Get-GameImports([string]$Path) {
 }
 
 function Test-SystemImport([string]$Name) {
-    $system=@('kernel32.dll','kernelbase.dll','user32.dll','gdi32.dll','gdi32full.dll','advapi32.dll','shell32.dll','ole32.dll','oleaut32.dll','comdlg32.dll','comctl32.dll','winmm.dll','ws2_32.dll','imm32.dll','version.dll','setupapi.dll','cfgmgr32.dll','shlwapi.dll','ntdll.dll','rpcrt4.dll','bcrypt.dll','crypt32.dll','secur32.dll','opengl32.dll','glu32.dll','ucrtbase.dll','ucrtbased.dll','msvcrt.dll','dwmapi.dll','dxgi.dll','d3d11.dll','vulkan-1.dll')
-    return $system -contains $Name -or $Name -match '^(api-ms-win-|ext-ms-win-)' -or $Name -match '^(msvcp|vcruntime)\d+(_\d+)?d?\.dll$'
+    if($Name -match '^(api-ms-win-|ext-ms-win-)') { return $true }
+    # Game is Win32: check the 32-bit system directory on a 64-bit OS.
+    $system=if([Environment]::Is64BitOperatingSystem) { Join-Path $env:WINDIR 'SysWOW64' } else { Join-Path $env:WINDIR 'System32' }
+    return Test-Path -LiteralPath (Join-Path $system $Name) -PathType Leaf
 }
 function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
     $pending=[Collections.Generic.Queue[string]]::new(); $pending.Enqueue($Game)
@@ -125,9 +127,10 @@ function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
     while($pending.Count) {
         $image=$pending.Dequeue()
         foreach($name in @(Get-GameImports $image)) {
-            if(Test-SystemImport $name) { continue }
-            if(-not $seen.Add($name)) { continue }
             $dll=Join-Path $Root "bin/$name"
+            $localRuntime=$name -match '^(msvcp|vcruntime)\d+(_\d+)?d?\.dll$' -and (Test-Path -LiteralPath $dll -PathType Leaf)
+            if(!$localRuntime -and (Test-SystemImport $name)) { continue }
+            if(-not $seen.Add($name)) { continue }
             if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Test-PathContainsReparsePoint $dll $Root)) { throw "Required Game runtime DLL missing or unsafe: $name" }
             $result.Add($dll); $pending.Enqueue($dll)
         }

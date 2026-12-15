@@ -21,7 +21,7 @@ function Write-Spv([string]$Path, [string]$Tag) {
     [Text.Encoding]::ASCII.GetBytes($Tag).CopyTo($bytes,4); [IO.File]::WriteAllBytes($Path,$bytes)
 }
 
-function Write-GameFixture([string]$Path, [string[]]$Imports=@('glfw3.dll','glew32.dll','assimp-vc143-mt.dll'), [string[]]$DelayImports=@()) {
+function Write-GameFixture([string]$Path, [string[]]$Imports=@('glfw3.dll','glew32.dll','assimp-vc143-mt.dll','winhttp.dll','vcruntime140.dll'), [string[]]$DelayImports=@()) {
     $parent=Split-Path -Parent $Path; New-Item -ItemType Directory -Force -Path $parent | Out-Null
     $bytes=New-Object byte[] 4096
     function Put16([int]$Offset,[uint16]$Value) { [BitConverter]::GetBytes($Value).CopyTo($bytes,$Offset) }
@@ -126,7 +126,7 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $projectDir 'bin/Engine.dll') 'engine editor module'
     Write-Utf8 (Join-Path $projectDir 'bin/EngineDll.lib') 'editor import library'
     Write-Utf8 (Join-Path $projectDir 'bin/HotReload/old/Fixture.dll') 'old loaded copy'
-    foreach($runtime in @('glew32.dll','assimp-vc143-mt.dll','delayed.dll')) { Write-GameFixture (Join-Path $projectDir "bin/$runtime") -Imports @() }
+    foreach($runtime in @('glew32.dll','assimp-vc143-mt.dll','delayed.dll','vcruntime140.dll')) { Write-GameFixture (Join-Path $projectDir "bin/$runtime") -Imports @() }
     Write-GameFixture (Join-Path $projectDir 'bin/glfw3.dll') -Imports @('extra.dll')
     Write-GameFixture (Join-Path $projectDir 'bin/extra.dll') -Imports @() -DelayImports @('delayed.dll')
     $regularOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir)
@@ -135,6 +135,7 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
     $delivery = $deliveries[0].FullName
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/extra.dll')) -and (Test-Path -LiteralPath (Join-Path $delivery 'bin/delayed.dll'))) 'recursive direct and delay imports are packaged'
+    Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/vcruntime140.dll')) -and -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/winhttp.dll'))) 'system WinHTTP is accepted and app-local VC runtime is packaged'
     Assert-True ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $delivery 'bin/Shaders/TestCube.p0.vert.spv')),4,4) -ceq 'GAME') 'delivery uses Game build shader bytes rather than engine cache'
     $junctionProject = Join-Path $tempRoot 'Ancestor Junction Project'
     $junctionTarget = Join-Path $tempRoot 'External Engine'
@@ -143,7 +144,7 @@ Script = Content/Scripts/Referenced.lua
     Write-GameFixture (Join-Path $junctionProject 'bin/Fixture-Game.exe')
     Write-Utf8 (Join-Path $junctionProject 'Shaders/Vulkan/manifest.json') '{"shaders":[{"name":"TestCube","stages":["vert"],"permutations":[{"id":0}]}]}'
     Write-Spv (Join-Path $junctionProject 'bin/Shaders/TestCube.p0.vert.spv') 'GAME'
-    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll')) { Write-GameFixture (Join-Path $junctionProject "bin/$runtime") -Imports @() }
+    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll','vcruntime140.dll')) { Write-GameFixture (Join-Path $junctionProject "bin/$runtime") -Imports @() }
     Write-Utf8 (Join-Path $junctionTarget 'Content/secret.txt') 'outside project'
     $junction = Join-Path $junctionProject 'Engine'
     & cmd.exe /d /c "mklink /J `"$junction`" `"$junctionTarget`"" | Out-Null
