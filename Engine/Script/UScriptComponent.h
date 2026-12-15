@@ -48,7 +48,7 @@ private:
     FLuaProperties properties_, propertyDefaults_;
     bool propertiesAttempted_ = false;
     bool propertiesValid_ = false;
-    std::uint64_t inspectedHash_ = 0;
+    std::uint64_t attemptedHash_ = 0;
     UScriptSubsystem* subsystem_ = nullptr;
     std::unique_ptr<FLuaScriptInstance> instance_;
     bool attempted_ = false;

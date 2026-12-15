@@ -127,14 +127,14 @@ void RegisterScriptComponentType()
 void UScriptComponent::SetScriptPath(std::filesystem::path projectRelativePath)
 {
     const std::filesystem::path normalized = NormalizeScriptProjectPath(projectRelativePath);
-    if (normalized != scriptPath_) { properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; inspectedHash_=0; }
+    if (normalized != scriptPath_) { properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedHash_=0; }
     scriptPath_ = normalized;
 }
 
 void UScriptComponent::ClearScriptPath() noexcept
 {
     scriptPath_.clear();
-    properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; inspectedHash_=0;
+    properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedHash_=0;
 }
 
 bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
@@ -142,10 +142,10 @@ bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
     if(scriptPath_.empty()) { propertiesAttempted_=true; return propertiesValid_=true; }
     const auto asset=subsystem.RefreshScriptAsset(scriptPath_);
     if(!asset) return propertiesAttempted_ && propertiesValid_;
-    if(propertiesAttempted_ && propertiesValid_ && inspectedHash_==asset->contentHash) return true;
-    propertiesAttempted_=true; FLuaProperties defaults;
+    if(propertiesAttempted_ && attemptedHash_==asset->contentHash) return propertiesValid_;
+    propertiesAttempted_=true; attemptedHash_=asset->contentHash; FLuaProperties defaults;
     try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return propertiesValid_; } catch (...) { return propertiesValid_; }
-    propertyDefaults_=std::move(defaults); inspectedHash_=asset->contentHash; return propertiesValid_=true;
+    propertyDefaults_=std::move(defaults); return propertiesValid_=true;
 }
 
 void UScriptComponent::Serialize(FArchive& ar)
@@ -169,5 +169,5 @@ void UScriptComponent::Serialize(FArchive& ar)
         try { SetScriptPath(serialized); }
         catch (...) { SetEnabled(priorEnabled); throw; }
     }
-    std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false;
+    std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false; attemptedHash_=0;
 }

@@ -43,8 +43,8 @@ void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
             lua_getfield(s,-1,"Type"); const char* declared=lua_type(s,-1)==LUA_TSTRING?lua_tostring(s,-1):nullptr;
             const bool integer=declared && std::string_view(declared)=="int"; lua_pop(s,1);
             lua_getfield(s,-1,"Default");
-            if(!integer || !lua_isnumber(s,-1)) throw std::runtime_error("property declaration must be {Type='int', Default=integer}");
-            int valid=0; const auto value=lua_tointegerx(s,-1,&valid); lua_pop(s,1); if(!valid) throw std::runtime_error("integer property default must be a whole number");
+            if(!integer || !lua_isinteger(s,-1)) throw std::runtime_error("property declaration must be {Type='int', Default=integer literal}");
+            const auto value=lua_tointeger(s,-1); lua_pop(s,1);
             out.emplace(std::string(name,size),static_cast<std::int64_t>(value));
         }
         else if(type==LUA_TUSERDATA) {

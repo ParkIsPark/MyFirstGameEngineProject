@@ -60,7 +60,7 @@ void WrapPathValue(lua_State* L,int path) {
     if(lua_isfunction(L,-1)) { lua_pop(L,1); lua_pushvalue(L,path); lua_pushcclosure(L,CallModuleFunction,1); }
     else if(lua_istable(L,-1)) {
         const int target=lua_gettop(L); lua_newtable(L); lua_newtable(L);
-        lua_pushvalue(L,path); lua_pushcclosure(L,ModuleServiceIndex,1); lua_setfield(L,-2,"__index");
+        lua_pushvalue(L,path); lua_newtable(L); lua_pushcclosure(L,ModuleServiceIndex,2); lua_setfield(L,-2,"__index");
         lua_pushvalue(L,path); lua_pushcclosure(L,ModuleServicePairs,1); lua_setfield(L,-2,"__pairs");
         lua_pushvalue(L,path); lua_pushcclosure(L,ModuleServiceLength,1); lua_setfield(L,-2,"__len");
         lua_pushcfunction(L,ReadOnlyModuleService); lua_setfield(L,-2,"__newindex");
@@ -71,8 +71,18 @@ void WrapPathValue(lua_State* L,int path) {
 }
 int ModuleServiceIndex(lua_State* L) {
     const char* key=lua_type(L,2)==LUA_TSTRING?lua_tostring(L,2):nullptr;
-    if(key && key[0]=='_' && key[1]=='_') { lua_pushnil(L); return 1; }
-    PushChildPath(L,lua_upvalueindex(1),2); const int path=lua_gettop(L); PushPathValue(L,path); WrapPathValue(L,path); return 1;
+    if(lua_isnil(L,2) || (key && key[0]=='_' && key[1]=='_')) { lua_pushnil(L); return 1; }
+    lua_pushvalue(L,2); lua_rawget(L,lua_upvalueindex(2));
+    if(!lua_isnil(L,-1)) {
+        PushPathValue(L,lua_upvalueindex(1));
+        if(lua_istable(L,-1)) { lua_pushvalue(L,2); lua_gettable(L,-2); lua_remove(L,-2); }
+        else { lua_pop(L,1); lua_pushnil(L); }
+        const bool reusable=lua_type(L,-1)==lua_type(L,-2) && (lua_istable(L,-1) || lua_isfunction(L,-1)); lua_pop(L,1);
+        if(reusable) return 1;
+    }
+    lua_pop(L,1); PushChildPath(L,lua_upvalueindex(1),2); const int path=lua_gettop(L); PushPathValue(L,path); WrapPathValue(L,path);
+    if(lua_istable(L,-1) || lua_isfunction(L,-1)) { lua_pushvalue(L,2); lua_pushvalue(L,-2); lua_rawset(L,lua_upvalueindex(2)); }
+    return 1;
 }
 int ModuleServiceNext(lua_State* L) {
     PushPathValue(L,lua_upvalueindex(1)); if(!lua_istable(L,-1)) return luaL_error(L,"module service is unavailable");
@@ -88,8 +98,14 @@ int ModuleServiceNext(lua_State* L) {
 int ModuleIndex(lua_State* L) {
     const char* key=lua_type(L,2)==LUA_TSTRING?lua_tostring(L,2):nullptr;
     if(!key || !std::strcmp(key,"self") || !std::strcmp(key,"_G")) { lua_pushnil(L); return 1; }
-    lua_createtable(L,1,0); const int path=lua_gettop(L); lua_pushvalue(L,2); lua_rawseti(L,path,1);
-    PushPathValue(L,path); WrapPathValue(L,path); return 1;
+    lua_pushvalue(L,2); lua_rawget(L,lua_upvalueindex(1)); PushActiveService(L,2);
+    const bool reusable=lua_type(L,-1)==lua_type(L,-2) && (lua_istable(L,-1) || lua_isfunction(L,-1));
+    if(reusable) { lua_pop(L,1); return 1; }
+    lua_remove(L,-2);
+    if(!lua_istable(L,-1) && !lua_isfunction(L,-1)) return 1;
+    const int value=lua_gettop(L); lua_createtable(L,1,0); const int path=lua_gettop(L); lua_pushvalue(L,2); lua_rawseti(L,path,1);
+    lua_pushvalue(L,value); WrapPathValue(L,path);
+    lua_pushvalue(L,2); lua_pushvalue(L,-2); lua_rawset(L,lua_upvalueindex(1)); return 1;
 }
 void CopyKeys(lua_State* L,int source,int target) {
     source=lua_absindex(L,source); target=lua_absindex(L,target); lua_pushnil(L);
@@ -101,7 +117,7 @@ int Execute(lua_State* L) {
     if(luaL_loadbufferx(L,reinterpret_cast<const char*>(bytes.data()),bytes.size(),"required module","b")!=LUA_OK) return lua_error(L);
     lua_newtable(L); const int environment=lua_gettop(L);
     lua_pushvalue(L,environment); lua_setfield(L,environment,"_G");
-    lua_newtable(L); lua_pushcfunction(L,ModuleIndex); lua_setfield(L,-2,"__index");
+    lua_newtable(L); lua_newtable(L); lua_pushcclosure(L,ModuleIndex,1); lua_setfield(L,-2,"__index");
     lua_pushboolean(L,0); lua_setfield(L,-2,"__metatable"); lua_setmetatable(L,environment);
     if(!lua_setupvalue(L,-2,1)) return luaL_error(L,"module has no environment");
     lua_call(L,0,1);

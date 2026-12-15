@@ -1154,8 +1154,8 @@ LUA_API int lua_gc (lua_State *L, int what, ...) {
       break;
     }
     case LUA_GCINSPECT: {
-      /* Emergency collection deliberately skips finalizers: Lua disables
-         instruction hooks while running __gc, so inspection must defer them. */
+      /* LOCAL MODIFICATION (engine): emergency collection defers finalizers;
+         Lua disables instruction hooks while running __gc. */
       luaC_fullgc(L, 1);
       break;
     }

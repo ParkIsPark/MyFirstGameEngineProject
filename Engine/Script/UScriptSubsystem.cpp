@@ -337,8 +337,9 @@ bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLua
     struct Restore {
         lua_State* state; lua_Hook hook; int mask,count,stringIndex,finalizerTable,top,gcRunning; lua_Alloc allocator; void* allocatorData; FLuaScriptCache* cache; size_t sourceLimit;
         ~Restore() {
+            lua_setallocf(state,allocator,allocatorData);
             lua_pushcfunction(state,CollectInspectionGarbage); if(lua_pcall(state,0,0,0)!=LUA_OK) lua_pop(state,1);
-            lua_sethook(state,hook,mask,count); lua_setallocf(state,allocator,allocatorData); if(cache) cache->SetSourceLimit(sourceLimit);
+            lua_sethook(state,hook,mask,count); if(cache) cache->SetSourceLimit(sourceLimit);
             lua_pushliteral(state,""); if(lua_getmetatable(state,-1)) { lua_rawgeti(state,LUA_REGISTRYINDEX,stringIndex); lua_setfield(state,-2,"__index"); lua_pop(state,1); }
             lua_settop(state,top); luaL_unref(state,LUA_REGISTRYINDEX,stringIndex);
             lua_pushcfunction(state,RestoreInspectionFinalizers); lua_rawgeti(state,LUA_REGISTRYINDEX,finalizerTable); if(lua_pcall(state,1,0,0)!=LUA_OK) lua_pop(state,1);

@@ -338,7 +338,7 @@ LUA_API void (lua_warning)  (lua_State *L, const char *msg, int tocont);
 #define LUA_GCISRUNNING		9
 #define LUA_GCGEN		10
 #define LUA_GCINC		11
-/* Engine inspection: collect without running arbitrary pending finalizers. */
+/* LOCAL MODIFICATION (engine): inspection GC defers pending finalizers. */
 #define LUA_GCINSPECT		12
 
 LUA_API int (lua_gc) (lua_State *L, int what, ...);
