@@ -215,8 +215,9 @@ private:
     // world transform when representable; parent==nullptr detaches. Rejects cycles and shear.
     void SetActorParent(AActor* child, AActor* parent);
     void UpdateEditorCamera(int w, int h);   // RMB-fly + WASD (when viewport active)
-    bool PickActor(int w, int h, bool preserveOnMiss = false);
-    bool PickActorAt(const ACamera& camera, int px, int py, int w, int h, bool preserveOnMiss = false);
+    bool PickActor(int w, int h, bool preserveOnMiss = false, UMeshComponent** hitMesh = nullptr);
+    bool PickActorAt(const ACamera& camera, int px, int py, int w, int h, bool preserveOnMiss = false, UMeshComponent** hitMesh = nullptr);
+    void ApplyMaterialToComponent(UMeshComponent& component, const std::string& path);
     void SetSelection(int index);
     void CancelPendingPick();
     void ApplyViewportPick();

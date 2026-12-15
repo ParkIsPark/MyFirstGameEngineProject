@@ -2840,10 +2840,16 @@ void EditorEngine::ApplyMaterialToSelected(const std::string& path)
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     UMeshComponent* mc = actors[selected_]->mesh;
     if (!mc) return;
+    ApplyMaterialToComponent(*mc,path);
+}
+
+void EditorEngine::ApplyMaterialToComponent(UMeshComponent& component, const std::string& path)
+{
+    if (playing_) return;
     if (!TryPushUndo()) return;
-    mc->materialRef = path;
-    mc->sharedMaterial = UMaterial::Resolve(path);
-    mc->MarkRenderStateDirty();
+    component.materialRef = path;
+    component.sharedMaterial = UMaterial::Resolve(path);
+    component.MarkRenderStateDirty();
 }
 
 // Shared kd/ks/shininess/mirror/texture widgets (Details + Material Editor).
@@ -3521,7 +3527,7 @@ void EditorEngine::DrawViewport()
             std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) ImportAsset(path);
         }
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path) && PickActor(w, h, true)) ApplyMaterialToSelected(path); }
+        { std::string path; UMeshComponent* hit=nullptr; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path) && PickActor(w, h, true, &hit) && hit) ApplyMaterialToComponent(*hit,path); }
         ImGui::EndDragDropTarget();
     }
 
@@ -3783,7 +3789,7 @@ void EditorEngine::UpdateEditorCamera(int /*w*/, int h)
     if (ImGui::IsKeyDown(ImGuiKey_Q)) camEye_ -= up    * speed;
 }
 
-bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
+bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss, UMeshComponent** hitMesh)
 {
     const ImVec2 mn(viewportImageX_, viewportImageY_);
     const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -3792,11 +3798,13 @@ bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
     const int px = (int)(fx * w);
     const int py = h - 1 - (int)(fy * h);               // FBO/ray origin = bottom-left
 
-    return PickActorAt(renderedCamera_,px,py,w,h,preserveOnMiss);
+    return PickActorAt(renderedCamera_,px,py,w,h,preserveOnMiss,hitMesh);
 }
 
-bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss)
+bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss, UMeshComponent** hitMesh)
 {
+    if (hitMesh) *hitMesh=nullptr;
+    if (w<=0 || h<=0 || px<0 || py<0 || px>=w || py>=h) return false;
     // SetFOV already includes aspect in l/r; generateRay applies it again.
     URay ray;
     const float sx=cam.l+(cam.r-cam.l)*(px+0.5f)/w;
@@ -3805,23 +3813,30 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
     ray.direction=cam.orthographic ? -cam.w : glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
 
     auto& actors = ActiveWorld().GetScene().Actors;
-    float best = 1e30f; int bestIdx = -1;
+    float best = 1e30f; int bestIdx = -1; UMeshComponent* bestMesh=nullptr;
+    FRenderCamera view; view.eye=cam.eye; view.right=cam.u; view.up=cam.v; view.backward=cam.w;
+    view.left=cam.l; view.rightPlane=cam.r; view.bottom=cam.b; view.top=cam.t; view.nearDistance=cam.d; view.farDistance=cam.farDistance; view.orthographic=cam.orthographic;
     for (int i = 0; i < (int)actors.size(); ++i)
     {
         if (!playing_ && FEditorOutliner::IsActorHidden(actors[i])) continue;
-        UMeshComponent* mc = actors[i]->mesh;
-        if (!mc || !mc->mesh) continue;
-        if (mc->MaxDrawDistance > 0.f) {
+        for (const auto& owned : actors[i]->Components()) {
+        auto* mc=dynamic_cast<UMeshComponent*>(owned.get());
+        if (!mc || !mc->IsVisible() || !mc->mesh) continue;
+        {
             auto snapshot = MakeRenderMeshSnapshot(*mc);
             snapshot.modelTransform = mc->GetWorldMatrix();
-            FRenderCamera view; view.eye = cam.eye;
-            if (!IsRenderMeshWithinDistance(view, snapshot)) continue;
+            if (!IsRenderMeshWithinDistance(view, snapshot) || !IsRenderMeshVisible(view,snapshot)) continue;
         }
         float t, u, v; int tri;
-        if (mc->intersect(ray, t, tri, u, v) && t < best) { best = t; bestIdx = i; }
+        if (mc->intersect(ray, t, tri, u, v) && t < best) {
+            const float depth=glm::dot((ray.origin+t*ray.direction)-cam.eye,-cam.w);
+            if (depth>=cam.d && depth<=(cam.orthographic ? cam.farDistance : 1000.f)) { best = t; bestIdx = i; bestMesh=mc; }
+        }
+        }
     }
     if (bestIdx >= 0 || !preserveOnMiss) SetSelection(bestIdx);
     else CancelPendingPick();
+    if (hitMesh) *hitMesh=bestMesh;
     return bestIdx >= 0;
 }
 
