@@ -859,7 +859,8 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     }
     if (ImGui::IsItemClicked())
     {
-        std::string p = FFileDialog::OpenAsset();
+        const auto selectedPath = FFileDialog::OpenAsset();
+        std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
         if (!p.empty()) { edited.diffuseTexPath = CopyToContent(p); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
     }
     if (!edited.diffuseTexPath.empty() && ImGui::SmallButton("Clear Texture"))
@@ -883,7 +884,8 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
             ImGui::EndDragDropTarget();
         }
         if (ImGui::IsItemClicked()) {
-            const std::string picked = FFileDialog::OpenAsset();
+            const auto selectedPath = FFileDialog::OpenAsset();
+            std::string picked; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),picked)) cbStatus_="Selected path is unsupported by the renderer code page.";
             if (!picked.empty()) { path = CopyToContent(picked); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
         }
         if (!path.empty() && ImGui::SmallButton("Clear")) { path.clear(); reloadTexture = true; ch = true; }
@@ -1078,7 +1080,8 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     }
     if (ImGui::IsItemClicked())
     {
-        std::string p = FFileDialog::OpenAsset();
+        const auto selectedPath = FFileDialog::OpenAsset();
+        std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
         if (!p.empty())
         {
             p = CopyToContent(p);
@@ -1221,7 +1224,8 @@ void EditorEngine::DrawLightDetails(ALight& light)
         }
         if (ImGui::IsItemClicked())
         {
-            std::string p = FFileDialog::OpenAsset();
+            const auto selectedPath = FFileDialog::OpenAsset();
+        std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
             if (!p.empty()) { FlushRenderingCommands(); PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
         }
         if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { FlushRenderingCommands(); PushUndo(); el->skyTexPath.clear(); }
@@ -1334,7 +1338,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
 
     if (ImGui::Button("Import External .lua..."))
     {
-        const std::string selected = FFileDialog::OpenLuaScript();
+        const auto selected = FFileDialog::OpenLuaScript();
         if (!selected.empty()) assign(selected);
     }
     if (!script.ScriptPath().empty())

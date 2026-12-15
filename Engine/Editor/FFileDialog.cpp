@@ -10,37 +10,37 @@ namespace FFileDialog
 {
     namespace
     {
-        std::string OpenWithFilter(const char* filter, const char* title)
+        std::filesystem::path OpenWithFilter(const wchar_t* filter, const wchar_t* title)
         {
-            char buf[2048] = {};
-            OPENFILENAMEA ofn = {};
+            wchar_t buf[32768] = {};
+            OPENFILENAMEW ofn = {};
             ofn.lStructSize = sizeof(ofn);
             ofn.hwndOwner   = GetActiveWindow();
             ofn.lpstrFilter = filter;
             ofn.lpstrFile   = buf;
-            ofn.nMaxFile    = sizeof(buf);
+            ofn.nMaxFile    = static_cast<DWORD>(sizeof(buf)/sizeof(buf[0]));
             ofn.lpstrTitle  = title;
             // OFN_NOCHANGEDIR: keep the process CWD (Content/ paths stay relative).
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
-            if (GetOpenFileNameA(&ofn)) return std::string(buf);
-            return std::string();
+            if (GetOpenFileNameW(&ofn)) return std::filesystem::path(buf);
+            return {};
         }
     }
 
-    std::string OpenAsset()
+    std::filesystem::path OpenAsset()
     {
-        static const char kFilter[] =
-            "Assets (*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg)\0*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg\0"
-            "All Files (*.*)\0*.*\0";
-        return OpenWithFilter(kFilter, "Import Asset");
+        static const wchar_t kFilter[] =
+            L"Assets (*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg)\0*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg\0"
+            L"All Files (*.*)\0*.*\0";
+        return OpenWithFilter(kFilter, L"Import Asset");
     }
 
-    std::string OpenLuaScript()
+    std::filesystem::path OpenLuaScript()
     {
-        static const char kFilter[] =
-            "Lua Scripts (*.lua)\0*.lua\0"
-            "All Files (*.*)\0*.*\0";
-        return OpenWithFilter(kFilter, "Assign Lua Script");
+        static const wchar_t kFilter[] =
+            L"Lua Scripts (*.lua)\0*.lua\0"
+            L"All Files (*.*)\0*.*\0";
+        return OpenWithFilter(kFilter, L"Assign Lua Script");
     }
 }

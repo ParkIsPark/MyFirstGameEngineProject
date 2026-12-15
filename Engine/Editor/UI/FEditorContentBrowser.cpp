@@ -152,7 +152,7 @@ void EditorEngine::DrawContentBrowser()
         }
     };
     bool importClicked=false, newWorldClicked=false, newMaterialClicked=false;
-    std::string deferredWorld, deferredImport;
+    fs::path deferredWorld; std::string deferredImport;
     const float treeWidth=std::min(180.0f,std::max(105.0f,ImGui::GetContentRegionAvail().x*.26f));
     ImGui::BeginChild("##folders",ImVec2(treeWidth,0),true);
     std::set<fs::path> dirs(contentFolders_.begin(),contentFolders_.end());
@@ -247,9 +247,9 @@ void EditorEngine::DrawContentBrowser()
         if(shown % cols) ImGui::SameLine(0,8);
         ImGui::PushID(name.c_str());
         ImGui::BeginGroup();
-        if(EditorWidgets::AssetTile("asset",leaf.c_str(),cat.c_str(),AssetGlyph(cat),AssetColor(cat),cbSelected_==name) && e.codePageSupported) cbSelected_=name;
-        if (!e.codePageSupported) ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0,0,0,145), 4.f);
-        if (!e.codePageSupported && ImGui::IsItemHovered()) ImGui::SetTooltip("code page unsupported name");
+        if(EditorWidgets::AssetTile("asset",leaf.c_str(),cat.c_str(),AssetGlyph(cat),AssetColor(cat),cbSelected_==name) && (e.codePageSupported || cat=="World")) cbSelected_=name;
+        if (!e.codePageSupported && cat!="World") ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0,0,0,145), 4.f);
+        if (!e.codePageSupported && cat!="World" && ImGui::IsItemHovered()) ImGui::SetTooltip("code page unsupported name");
 
         // Mesh / Material / Texture / HDRI assets are drag sources -> drop onto a
         // slot. HDRI (.hdr) and Texture both drag as ASSET_TEX so an .hdr can be
@@ -265,13 +265,13 @@ void EditorEngine::DrawContentBrowser()
             ImGui::EndDragDropSource();
         }
 
-        if ((e.codePageSupported || cat == "Script") && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        if ((e.codePageSupported || cat == "Script" || cat == "World") && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
             std::string full;
-            if (cat == "Script") { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
+            if (cat == "World") deferredWorld=ResolveEditorContentPath(contentDir_,e);
+            else if (cat == "Script") { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             else if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), full)) {
-                if      (cat == "World")    deferredWorld = full;
-                else if (cat == "Mesh")     deferredImport = full;
+                if      (cat == "Mesh")     deferredImport = full;
                 else if (cat == "Material") { matEditPath_ = full; showMatEditor_ = true; }
             }
             // HDRI: assign via an Environment Light's Sky Image slot (drag the .hdr there).
@@ -280,7 +280,7 @@ void EditorEngine::DrawContentBrowser()
         {
             const std::string utf8 = ResolveEditorContentPath(contentDir_, e).generic_u8string();
             std::string full;
-            if (cat == "World"    && ImGui::MenuItem("Open", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredWorld = full;
+            if (cat == "World"    && ImGui::MenuItem("Open")) deferredWorld = ResolveEditorContentPath(contentDir_, e);
             if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredImport = full;
             if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) { matEditPath_ = full; showMatEditor_ = true; }
             if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_ && e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ApplyMaterialToSelected(full);
@@ -348,7 +348,7 @@ void EditorEngine::DrawContentBrowser()
     // here so it is never invoked while an ImGui popup is mid-frame.
     if (importClicked)
     {
-        std::string p = FFileDialog::OpenAsset();
+        const fs::path p = FFileDialog::OpenAsset();
         if (!p.empty()) {
             try {
                 const fs::path source(p);

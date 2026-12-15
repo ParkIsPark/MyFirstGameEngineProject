@@ -1,5 +1,5 @@
 #pragma once
-#include <string>
+#include <filesystem>
 
 // ---------------------------------------------------------------------------
 // FFileDialog — native Win32 "Open File" dialog (GetOpenFileName), isolated in
@@ -11,7 +11,7 @@ namespace FFileDialog
 {
     // Opens the OS file picker filtered to supported Content assets.
     // Returns the chosen absolute path, or "" if the user cancelled.
-    std::string OpenAsset();
+    std::filesystem::path OpenAsset();
     // Lua-only picker used by Script Component assignment/import.
-    std::string OpenLuaScript();
+    std::filesystem::path OpenLuaScript();
 }
