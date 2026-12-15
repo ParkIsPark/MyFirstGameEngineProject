@@ -258,10 +258,11 @@ int main()
       world.Tick(.05f); assert(logs.size() == start); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/Raycast.lua"); file << R"lua(
       return { BeginPlay = function(self)
-        local hit=Physics.Raycast(Vec3(0,0,0), Vec3(2,0,0), 10)
+        assert(Physics.Raycast(Vec3(0,0,0), Vec3(2,0,0), 10).Actor.Name=='source')
+        local hit=Physics.Raycast(Vec3(0,0,0), Vec3(2,0,0), 10, {Ignore=self.Actor})
         assert(hit and hit.Actor.Name=='target' and math.abs(hit.Distance-4.5)<.001)
         assert(hit.Location==Vec3(4.5,0,0) and hit.Normal==Vec3(-1,0,0))
-        assert(Physics.Raycast(Vec3(0,0,0), Vec3(-1,0,0), 10)==nil)
+        assert(Physics.Raycast(Vec3(0,0,0), Vec3(-1,0,0), 10, {Ignore=self.Actor})==nil)
         local sphere=Physics.Raycast(Vec3(0,2,0), Vec3(1,0,0), 10)
         assert(sphere and sphere.Actor.Name=='sphere' and math.abs(sphere.Distance-4.5)<.001 and sphere.Normal==Vec3(-1,0,0))
         assert(not pcall(Physics.Raycast, Vec3(0,0,0), Vec3(0,0,0), 10))
@@ -271,7 +272,7 @@ int main()
     { UWorld world; auto* target = new AActor(); target->name = "target"; target->SetPhysics(new UBoxComponent());
       target->physics->bSimulate = false; target->SetActorLocation(glm::vec3(5,0,0)); world.Spawn(target);
       auto* sphere = new AActor(); sphere->name="sphere"; sphere->SetPhysics(new USphereComponent()); sphere->physics->bSimulate=false; sphere->SetActorLocation(glm::vec3(5,2,0)); world.Spawn(sphere);
-      auto* source = new AActor(); source->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Raycast.lua"); world.Spawn(source);
+      auto* source = new AActor(); source->name="source"; source->SetPhysics(new UBoxComponent()); source->physics->bSimulate=false; source->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/Raycast.lua"); world.Spawn(source);
       const auto start = logs.size(); world.SetScriptSubsystem(&scripts); world.BeginPlay();
       assert(logs.size()==start+1 && logs.back()=="raycast passed"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/Hit.lua"); file << R"lua(
@@ -294,6 +295,10 @@ int main()
       wav.write("RIFF",4); u32(36+32000); wav.write("WAVEfmt ",8); u32(16); u16(1); u16(1); u32(8000); u32(16000); u16(2); u16(16);
       wav.write("data",4); u32(32000); for (int i=0;i<32000;++i) wav.put(0); }
     { std::ofstream bad(root / "Content/Audio/bad.wav", std::ios::binary); bad << "invalid wave"; }
+    { std::ofstream wav(root / "Content/Audio/extended.wav", std::ios::binary);
+      const auto u16=[&](unsigned n){wav.put(static_cast<char>(n));wav.put(static_cast<char>(n>>8));}; const auto u32=[&](unsigned n){u16(n);u16(n>>16);};
+      wav.write("RIFF",4); u32(4+8+40+8+2+8+1); wav.write("WAVEfmt ",8); u32(40); u16(0xfffe); u16(1); u32(8000); u32(16000); u16(2); u16(16); u16(22); u16(16); u32(0); u32(1); u16(0); u16(0x10); const unsigned char guid[]={0x80,0,0,0xaa,0,0x38,0x9b,0x71}; wav.write(reinterpret_cast<const char*>(guid),8); wav.write("data",4); u32(2); u16(0); wav.write("JUNK",4); u32(1); wav.put(0); }
+    { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.SetHeadless(true); audio.Init(); const auto one=audio.Play("Audio/extended.wav",1.f,1); const auto two=audio.Play("Audio/extended.wav",1.f,1); audio.Stop(one); audio.Stop(two); audio.Shutdown(); }
     { std::ofstream file(root / "Content/Scripts/Audio.lua"); file << R"lua(
       return { BeginPlay = function(self)
         local sound=Audio.Play('Audio/silence.wav', .5); sound:SetVolume(.2); HoldAudio(sound); sound:Stop(); sound:Stop()
@@ -310,7 +315,7 @@ int main()
       if (luaL_dostring(state, "assert(not pcall(function() heldAudio:Stop() end))") != LUA_OK) { std::cerr << lua_tostring(state,-1) << '\n'; return 1; }
       audio.Shutdown(); }
     { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.SetHeadless(true); audio.Init(); assert(!audio.HasDevice());
-      const auto sound=audio.Play("Audio/silence.wav", 1.f, 1); audio.SetVolume(sound,.5f); audio.Stop(sound); audio.StopWorld(1); audio.Shutdown(); }
+      const auto sound=audio.Play("Audio/silence.wav", 1.f, 1); audio.SetVolume(sound,.5f); audio.Stop(sound); audio.StopWorld(1); audio.Shutdown(); const auto stopped=audio.Play("Audio/missing.wav",1.f,1); audio.Stop(stopped); assert(!audio.HasDevice()); }
     { std::ofstream wav(root / "Content/Audio/short.wav", std::ios::binary);
       const auto u16=[&](unsigned n){wav.put(static_cast<char>(n));wav.put(static_cast<char>(n>>8));}; const auto u32=[&](unsigned n){u16(n);u16(n>>16);};
       wav.write("RIFF",4); u32(36+320); wav.write("WAVEfmt ",8); u32(16); u16(1); u16(1); u32(8000); u32(16000); u16(2); u16(16); wav.write("data",4); u32(320); for(int i=0;i<320;++i) wav.put(0); }
@@ -378,7 +383,7 @@ int main()
     { UWorld world; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/CameraOwner.lua"); world.Spawn(actor);
       world.SetScriptSubsystem(&scripts); world.SetInput(FInputStateTestAccess::HoldW()); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye==glm::vec3(0,0,5));
       world.EndPlay(); component.ClearScriptPath(); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye.z<5.f); world.EndPlay(); }
-    { std::ofstream file(root / "Content/Scripts/BasicSpawns.lua"); file << "return { Tick=function(self) if not self.done then self.done=true; local c=World.Spawn('Cube'); assert(not c:IsValid()); HoldHandles(c,nil,nil); World.Spawn('Sphere'); World.Spawn('Plane'); World.Spawn('Light'); World.Spawn('DirectionalLight'); World.Spawn('EnvLight') end end }"; }
+    { std::ofstream file(root / "Content/Scripts/BasicSpawns.lua"); file << "return { Tick=function(self) if not self.done then self.done=true; local cancelled=World.Spawn('Cube'); cancelled:Destroy(); assert(not cancelled:IsValid()); local c=World.Spawn('Cube'); assert(not c:IsValid()); HoldHandles(c,nil,nil); World.Spawn('Sphere'); World.Spawn('Plane'); World.Spawn('Light'); World.Spawn('DirectionalLight'); World.Spawn('EnvLight') end end }"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/BasicSpawns.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
       assert(world.GetScene().Actors.size()==7); for(size_t i=1;i<=3;++i) assert(world.GetScene().Actors[i]->mesh && world.GetScene().Actors[i]->mesh->mesh);
       for(size_t i=4;i<=6;++i) assert(dynamic_cast<ALight*>(world.GetScene().Actors[i]));

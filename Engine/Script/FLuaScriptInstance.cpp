@@ -17,6 +17,7 @@ namespace
     std::atomic<std::uint64_t> nextScheduler{1};
     std::unordered_map<std::uint64_t, FLuaScriptInstance*>& Schedulers() { static std::unordered_map<std::uint64_t, FLuaScriptInstance*> map; return map; }
     struct FRunning { FLuaScriptInstance* owner; bool canWait; };
+    thread_local std::vector<lua_State*> runningStack;
     std::unordered_map<lua_State*, FRunning>& RunningCoroutines() { static std::unordered_map<lua_State*, FRunning> map; return map; }
     int Traceback(lua_State* state)
     {
@@ -343,8 +344,11 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     const bool canWait=std::strcmp(phase,"EndPlay")!=0 && std::strcmp(phase,"Deinitialize")!=0;
     try { RunningCoroutines().emplace(thread, FRunning{this,canWait}); }
     catch (...) { luaL_unref(registry, LUA_REGISTRYINDEX, reference); Report(phase, "cannot schedule coroutine"); return false; }
-    int results = 0; const int status = lua_resume(thread, state_, args, &results);
-    RunningCoroutines().erase(thread);
+    lua_State* from=state_;
+    if(!runningStack.empty()) { const auto it=RunningCoroutines().find(runningStack.back()); if(it!=RunningCoroutines().end() && it->second.owner->state_==state_) from=runningStack.back(); }
+    try { runningStack.push_back(thread); } catch (...) { RunningCoroutines().erase(thread); luaL_unref(registry,LUA_REGISTRYINDEX,reference); Report(phase,"cannot schedule coroutine"); return false; }
+    int results = 0; const int status = lua_resume(thread, from, args, &results);
+    runningStack.pop_back(); RunningCoroutines().erase(thread);
     if (status == LUA_YIELD) {
         const bool valid = results == 1 && lua_type(thread, -1) == LUA_TNUMBER;
         const double seconds = valid ? lua_tonumber(thread, -1) : -1;

@@ -44,7 +44,8 @@ std::uint16_t U16(const std::vector<std::uint8_t>& b,size_t i) { return static_c
 std::uint32_t U32(const std::vector<std::uint8_t>& b,size_t i) { return static_cast<std::uint32_t>(U16(b,i)) | (static_cast<std::uint32_t>(U16(b,i+2))<<16); }
 bool Tag(const std::vector<std::uint8_t>& b,size_t i,const char* text) { return std::equal(text,text+4,b.begin()+i); }
 struct Wave { WAVEFORMATEX format{}; std::vector<std::uint8_t> pcm; };
-Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path) {
+struct WaveCache { std::filesystem::path finalPath; FILETIME modified{}; std::uint64_t size=0; Wave wave; };
+Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path, WaveCache& cache) {
     auto text=path.generic_u8string(); std::replace(text.begin(),text.end(),'\\','/');
     if (text.empty() || text.find(':')!=std::string::npos || text.find('\0')!=std::string::npos || path.has_root_path()) throw std::invalid_argument("audio path must be beneath Content");
     path=std::filesystem::u8path(text);
@@ -54,10 +55,12 @@ Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path) {
     FileHandle content(CreateFileW((root/L"Content").c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
     FileHandle source(CreateFileW((root/path).c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr));
     const auto contentPath=FinalPath(content.value);
-    if (!Within(contentPath,FinalPath(project.value)) || !Within(FinalPath(source.value),contentPath)) throw std::runtime_error("audio path escapes Content");
+    const auto finalPath=FinalPath(source.value);
+    if (!Within(contentPath,FinalPath(project.value)) || !Within(finalPath,contentPath)) throw std::runtime_error("audio path escapes Content");
     BY_HANDLE_FILE_INFORMATION info{};
     if (GetFileType(source.value)!=FILE_TYPE_DISK || !GetFileInformationByHandle(source.value,&info) || (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) throw std::runtime_error("audio path is not a file");
     LARGE_INTEGER size{}; if (!GetFileSizeEx(source.value,&size) || size.QuadPart<12 || size.QuadPart>64*1024*1024) throw std::runtime_error("invalid WAV size");
+    if(cache.finalPath==finalPath && cache.size==static_cast<std::uint64_t>(size.QuadPart) && CompareFileTime(&cache.modified,&info.ftLastWriteTime)==0) return cache.wave;
     std::vector<std::uint8_t> data(static_cast<size_t>(size.QuadPart));
     for (size_t offset=0; offset<data.size();) {
         DWORD read=0;
@@ -70,17 +73,23 @@ Wave LoadWave(const std::filesystem::path& root, std::filesystem::path path) {
         const auto length=U32(data,p+4); const size_t begin=p+8;
         if (length>end-begin) throw std::runtime_error("invalid WAV chunk");
         if (Tag(data,p,"fmt ")) {
-            if (length<16 || U16(data,begin)!=1 || U16(data,begin+14)!=16) throw std::runtime_error("WAV must be PCM 16-bit");
+            if (length<16 || U16(data,begin+14)!=16) throw std::runtime_error("WAV must be PCM 16-bit");
+            const auto format=U16(data,begin);
+            if(format==WAVE_FORMAT_EXTENSIBLE) {
+                static const std::uint8_t pcmGuid[16]={1,0,0,0,0,0,16,0,128,0,0,170,0,56,155,113};
+                if(length<40 || U16(data,begin+16)<22 || U16(data,begin+18)!=16 || !std::equal(pcmGuid,pcmGuid+16,data.begin()+begin+24)) throw std::runtime_error("WAV must be PCM 16-bit");
+            } else if(format!=WAVE_FORMAT_PCM) throw std::runtime_error("WAV must be PCM 16-bit");
             auto& f=wave.format; f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=U16(data,begin+2); f.nSamplesPerSec=U32(data,begin+4);
             f.nAvgBytesPerSec=U32(data,begin+8); f.nBlockAlign=U16(data,begin+12); f.wBitsPerSample=16; f.cbSize=0;
             if ((f.nChannels!=1 && f.nChannels!=2) || f.nSamplesPerSec<8000 || f.nSamplesPerSec>192000 || f.nBlockAlign!=f.nChannels*2 || f.nAvgBytesPerSec!=f.nSamplesPerSec*f.nBlockAlign) throw std::runtime_error("invalid WAV format");
             formatFound=true;
         } else if (Tag(data,p,"data") && !dataFound) { wave.pcm.assign(data.begin()+begin,data.begin()+begin+length); dataFound=true; }
         const size_t advance=static_cast<size_t>(length)+(length&1u);
-        if (advance>end-begin) throw std::runtime_error("invalid WAV chunk padding");
+        if (advance>end-begin) { if(length==end-begin && (length&1u)) { p=end; continue; } throw std::runtime_error("invalid WAV chunk padding"); }
         p=begin+advance;
     }
     if (!formatFound || !dataFound || wave.pcm.empty() || wave.pcm.size()%wave.format.nBlockAlign) throw std::runtime_error("invalid WAV data");
+    cache.finalPath=finalPath; cache.modified=info.ftLastWriteTime; cache.size=static_cast<std::uint64_t>(size.QuadPart); cache.wave=wave;
     return wave;
 }
 void CheckVolume(float value) { if (!std::isfinite(value) || value<0.f || value>1.f) throw std::invalid_argument("volume must be between 0 and 1"); }
@@ -89,7 +98,8 @@ void CheckVolume(float value) { if (!std::isfinite(value) || value<0.f || value>
 struct UAudioSubsystem::FImpl {
     struct Voice { IXAudio2SourceVoice* source=nullptr; std::vector<std::uint8_t> pcm; std::uint64_t world=0; ~Voice() { if (source) source->DestroyVoice(); } };
     IXAudio2* engine=nullptr; IXAudio2MasteringVoice* master=nullptr;
-    bool initialized=false, comInitialized=false, warned=false, headless=false;
+    bool initialized=false, comInitialized=false, warned=false, headless=false, shutDown=false;
+    WaveCache cache;
     std::filesystem::path root="."; std::uint64_t next=1;
     std::unordered_map<std::uint64_t,std::unique_ptr<Voice>> voices;
 };
@@ -99,7 +109,7 @@ void UAudioSubsystem::SetProjectRoot(const std::filesystem::path& root) { impl_-
 void UAudioSubsystem::SetHeadless(bool value) { if (impl_->initialized) throw std::logic_error("cannot change audio mode after initialization"); impl_->headless=value; }
 void UAudioSubsystem::Init() {
     if (impl_->initialized) return;
-    impl_->initialized=true;
+    impl_->initialized=true; impl_->shutDown=false;
     if (impl_->headless) {
         if (!impl_->warned) { std::fprintf(stderr,"[Audio] Headless mode; playback is disabled.\n"); impl_->warned=true; }
         return;
@@ -114,11 +124,16 @@ void UAudioSubsystem::Init() {
 bool UAudioSubsystem::HasDevice() const noexcept { return impl_->master!=nullptr; }
 size_t UAudioSubsystem::ActiveVoiceCount() const noexcept { return impl_->voices.size(); }
 std::uint64_t UAudioSubsystem::Play(const std::filesystem::path& path,float volume,std::uint64_t world) {
-    CheckVolume(volume); auto wave=LoadWave(impl_->root,path); if (!impl_->initialized) Init();
-    const auto id=impl_->next++;
+    CheckVolume(volume); const auto id=impl_->next++; if(impl_->shutDown) return id;
+    auto wave=LoadWave(impl_->root,path,impl_->cache); if (!impl_->initialized) Init();
     if (!impl_->master) return id;
     auto voice=std::make_unique<FImpl::Voice>(); voice->pcm=std::move(wave.pcm); voice->world=world;
-    if (FAILED(impl_->engine->CreateSourceVoice(&voice->source,&wave.format))) throw std::runtime_error("cannot create audio voice");
+    if (FAILED(impl_->engine->CreateSourceVoice(&voice->source,&wave.format))) {
+        impl_->voices.clear(); if(impl_->master) { impl_->master->DestroyVoice(); impl_->master=nullptr; }
+        if(impl_->engine) { impl_->engine->Release(); impl_->engine=nullptr; }
+        if(!impl_->warned) { std::fprintf(stderr,"[Audio] Device unavailable; playback is disabled.\n"); impl_->warned=true; }
+        return id;
+    }
     XAUDIO2_BUFFER buffer{}; buffer.AudioBytes=static_cast<UINT32>(voice->pcm.size()); buffer.pAudioData=voice->pcm.data(); buffer.Flags=XAUDIO2_END_OF_STREAM;
     if (FAILED(voice->source->SetVolume(volume)) || FAILED(voice->source->SubmitSourceBuffer(&buffer)) || FAILED(voice->source->Start())) {
         throw std::runtime_error("cannot start audio playback");
@@ -152,5 +167,5 @@ void UAudioSubsystem::Shutdown() {
     if (impl_->master) { impl_->master->DestroyVoice(); impl_->master=nullptr; }
     if (impl_->engine) { impl_->engine->Release(); impl_->engine=nullptr; }
     if (impl_->comInitialized) { CoUninitialize(); impl_->comInitialized=false; }
-    impl_->initialized=false;
+    impl_->initialized=false; impl_->shutDown=true; impl_->cache=WaveCache{};
 }

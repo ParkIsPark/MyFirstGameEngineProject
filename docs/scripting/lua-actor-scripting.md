@@ -242,7 +242,7 @@ editor window, not the viewport. `Input.IsMouseDown(button)` and
 `Input.WasMousePressed(button)` use GLFW button indices starting at zero.
 
 `World.Spawn(type, {Location = Vec3(...)})` queues a factory-registered actor
-for the end of the frame. Its handle becomes valid after that flush.
+for the end of the frame. Its handle becomes valid after that flush. Calling `:Destroy()` on a still-pending spawn cancels it.
 `actor:Destroy()` is also deferred. `World.Find(name)` returns one handle or
 nil; `World.FindAll(type)` returns the matching handles. A handle from a
 stopped Play session stays invalid when Play starts again.
@@ -259,14 +259,14 @@ an event handler. A `Tick` that waits does not suppress later Tick callbacks;
 guard against overlap when necessary. Wait is unavailable during EndPlay and
 Deinitialize. Timers continue after the script's Tick callback fails.
 
-`Physics.Raycast(origin, direction, maxDistance)` returns nil or a table with
+`Physics.Raycast(origin, direction, maxDistance, {Ignore = actor})` (the options table is optional) returns nil or a table with
 `Actor`, `Location`, `Normal`, and `Distance`. It tests the engine's box and
 sphere colliders. An actor script can implement `OnHit(self, other)` to receive
 new physics contact pairs on the game thread, once until contact ends and
 begins again. `self.Actor:AddForce(Vec3(...))` and
 `self.Actor:SetVelocity(Vec3(...))` require a simulated physics body.
 
-`Audio.Play("Audio/file.wav", volume)` loads a PCM 16-bit mono or stereo WAV
+`Audio.Play("Audio/file.wav", volume)` loads a PCM 16-bit mono or stereo WAV (including extensible PCM)
 beneath `Content`; volume is optional and ranges from 0 to 1. The returned
 handle supports `:Stop()` and `:SetVolume(volume)`. Playback is disabled with
 `--headless` or when no audio device is available, with one diagnostic; the

@@ -15,6 +15,7 @@
 #include "../Threading/FTaskGraph.h"
 #include <algorithm>
 #include <cassert>
+#include <cstdio>
 #include <atomic>
 #include <stdexcept>
 
@@ -52,14 +53,21 @@ FLuaActorHandle UWorld::QueueLuaSpawn(AActor* actor)
 {
     if (!actor) throw std::invalid_argument("invalid spawned actor");
     const auto handle = ReserveLuaActor(*actor);
-    try { luaSpawnQueue_.push_back(actor); }
+    try { SetLuaReservedWorld(handle,*this); luaSpawnQueue_.push_back(actor); }
     catch (...) { UnregisterLuaActor(*actor); throw; }
     return handle;
 }
 void UWorld::QueueLuaDestroy(FLuaActorHandle handle)
 {
     AActor* actor = FindLuaActor(handle);
-    if (!actor || actor->GetWorld() != this) throw std::runtime_error("destroyed actor");
+    if (!actor) {
+        for(auto it=luaSpawnQueue_.begin();it!=luaSpawnQueue_.end();++it) {
+            const auto pending=MakeLuaActorHandle(**it);
+            if(pending.id==handle.id && pending.generation==handle.generation) { auto* cancelled=*it; luaSpawnQueue_.erase(it); UnregisterLuaActor(*cancelled); delete cancelled; return; }
+        }
+        throw std::runtime_error("destroyed actor");
+    }
+    if (actor->GetWorld() != this) throw std::runtime_error("destroyed actor");
     luaDestroyQueue_.push_back(handle);
 }
 void UWorld::FlushLuaMutations()
@@ -70,6 +78,7 @@ void UWorld::FlushLuaMutations()
         if (!playing_) { UnregisterLuaActor(*actor); delete actor; continue; }
         try { Spawn(actor); }
         catch (...) {
+            std::fprintf(stderr,"[Lua World] deferred actor spawn failed\n");
             if (std::find(scene_.Actors.begin(), scene_.Actors.end(), actor) != scene_.Actors.end()) {
                 try { Destroy(actor); } catch (...) { /* scene retains ownership */ }
             } else { UnregisterLuaActor(*actor); delete actor; }
@@ -77,7 +86,7 @@ void UWorld::FlushLuaMutations()
     }
     for (auto handle : destroys) {
         if (!playing_) break;
-        if (auto* actor = FindLuaActor(handle); actor && actor->GetWorld() == this) Destroy(actor);
+        if (auto* actor = FindLuaActor(handle); actor && actor->GetWorld() == this) { try { Destroy(actor); } catch (...) { std::fprintf(stderr,"[Lua World] deferred actor destruction failed\n"); } }
     }
 }
 

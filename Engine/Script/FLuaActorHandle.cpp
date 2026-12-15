@@ -25,7 +25,7 @@ constexpr const char* ActorMeta = "Engine.ActorHandle";
 constexpr const char* TransformMeta = "Engine.TransformHandle";
 constexpr const char* ComponentMeta = "Engine.ComponentHandle";
 constexpr const char* AudioMeta = "Engine.AudioHandle";
-struct Record { AActor* actor; std::uint64_t generation; bool active; };
+struct Record { AActor* actor; std::uint64_t generation; bool active; UWorld* pendingWorld=nullptr; };
 struct TransformHandle { FLuaActorHandle actor; };
 struct ComponentHandle { FLuaActorHandle actor; std::uint64_t component; };
 struct AudioHandle { std::uint64_t world, voice; };
@@ -103,9 +103,11 @@ int ActorSetVelocity(lua_State* state) {
 }
 int ActorDestroy(lua_State* state) {
     auto handle = Check<FLuaActorHandle>(state, 1, ActorMeta);
-    auto& actor = Resolve(handle);
-    if (!actor.GetWorld()) throw std::runtime_error("destroyed actor");
-    actor.GetWorld()->QueueLuaDestroy(handle); return 0;
+    if (!IsInGameThread()) throw std::runtime_error("actor access requires the game thread");
+    const auto found=Actors().find(handle.id);
+    if(found==Actors().end() || found->second.generation!=handle.generation) throw std::runtime_error("destroyed actor");
+    auto* world=found->second.active ? found->second.actor->GetWorld() : found->second.pendingWorld;
+    if(!world) throw std::runtime_error("destroyed actor"); world->QueueLuaDestroy(handle); return 0;
 }
 struct PropTarget { const FPropInfo* prop; void* object; };
 PropTarget Property(AActor& actor, const char* name) {
@@ -148,13 +150,17 @@ int ActorSet(lua_State* state) {
 int ActorIndex(lua_State* state) {
     const auto h = Check<FLuaActorHandle>(state, 1, ActorMeta); const std::string_view key(Key(state, 2));
     if (key == "IsValid") { lua_pushcfunction(state, Protected<ActorValid>); return 1; }
+    if (key == "Destroy") {
+        if (!IsInGameThread()) throw std::runtime_error("actor access requires the game thread");
+        const auto found=Actors().find(h.id); if(found==Actors().end() || found->second.generation!=h.generation || (!found->second.active && !found->second.pendingWorld)) throw std::runtime_error("destroyed actor");
+        lua_pushcfunction(state, Protected<ActorDestroy>); return 1;
+    }
     auto& actor = Resolve(h);
     if (key == "Name") { lua_pushlstring(state, actor.name.data(), actor.name.size()); return 1; }
     if (key == "Transform") { PushHandle(state, TransformHandle{h}, TransformMeta); return 1; }
     if (key == "GetComponent") { lua_pushcfunction(state, Protected<ActorComponent>); return 1; }
     if (key == "AddForce") { lua_pushcfunction(state, Protected<ActorAddForce>); return 1; }
     if (key == "SetVelocity") { lua_pushcfunction(state, Protected<ActorSetVelocity>); return 1; }
-    if (key == "Destroy") { lua_pushcfunction(state, Protected<ActorDestroy>); return 1; }
     if (key == "Get") { lua_pushcfunction(state, Protected<ActorGet>); return 1; }
     if (key == "Set") { lua_pushcfunction(state, Protected<ActorSet>); return 1; }
     lua_pushnil(state); return 1;
@@ -265,12 +271,17 @@ int PhysicsRaycast(lua_State* state) {
     const float length = glm::length(direction);
     if (!std::isfinite(length) || length < 1.e-6f || !std::isfinite(maxDistance) || maxDistance < 0 ||
         !std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) throw std::runtime_error("invalid ray");
+    AActor* ignored=nullptr;
+    if(!lua_isnoneornil(state,4)) {
+        if(!lua_istable(state,4)) throw std::runtime_error("ray options must be a table");
+        lua_getfield(state,4,"Ignore"); if(!lua_isnil(state,-1)) { ignored=&Resolve(Check<FLuaActorHandle>(state,-1,ActorMeta)); if(ignored->GetWorld()!=&world) throw std::runtime_error("ignored actor belongs to another world"); } lua_pop(state,1);
+    }
     direction /= length;
     float nearest = static_cast<float>(maxDistance); glm::vec3 normal{}; FLuaActorHandle result{};
     {
         const auto bodies = world.GetPhysics().GatherBodies(world.GetScene());
         for (const auto& body : bodies) {
-            if (!body.actor || !HasLuaActorHandle(*body.actor)) continue;
+            if (!body.actor || body.actor==ignored || !HasLuaActorHandle(*body.actor)) continue;
             float distance = 0.f; glm::vec3 hitNormal = -direction; bool hit = false;
             if (body.shape == static_cast<int>(EShape::Sphere)) {
                 const auto delta = origin - body.center; const float c = glm::dot(delta, delta) - body.extent.x * body.extent.x;
@@ -384,6 +395,7 @@ FLuaActorHandle ReserveLuaActor(AActor& actor) {
     try { ActorIds().emplace(&actor, handle); } catch (...) { Actors().erase(id); throw; }
     return handle;
 }
+void SetLuaReservedWorld(FLuaActorHandle h,UWorld& world) { auto found=Actors().find(h.id); if(found==Actors().end() || found->second.generation!=h.generation || found->second.active) throw std::runtime_error("invalid reserved actor"); found->second.pendingWorld=&world; }
 void UnregisterLuaActor(AActor& actor) noexcept {
     const auto found = ActorIds().find(&actor); if (found == ActorIds().end()) return;
     Actors().erase(found->second.id); ActorIds().erase(found);
