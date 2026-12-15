@@ -613,7 +613,7 @@ void EditorEngine::Undo()
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
     std::string snapshot; std::unique_ptr<UWorld> prev;
-    try { snapshot=FWorldSerializer::Save(*editorWorld_); prev.reset(FWorldSerializer::Load(undoStack_.back(), FRenderFeatures{}, true)); if(!prev) throw std::runtime_error("could not prepare undo world"); redoStack_.reserve(redoStack_.size()+1); redoRevisions_.reserve(redoRevisions_.size()+1); }
+    try { snapshot=FWorldSerializer::Save(*editorWorld_); prev.reset(FWorldSerializer::LoadForReload(undoStack_.back(), true)); if(!prev) throw std::runtime_error("could not prepare undo world"); redoStack_.reserve(redoStack_.size()+1); redoRevisions_.reserve(redoRevisions_.size()+1); }
     catch (const std::exception& e) { ReportSnapshotFailure("Undo",e.what()); return; }
     catch (...) { ReportSnapshotFailure("Undo","unknown error"); return; }
     try { SetEditorWorld(prev.release(), worldName_, true); }
@@ -633,7 +633,7 @@ void EditorEngine::Redo()
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
     std::string snapshot; std::unique_ptr<UWorld> next;
-    try { snapshot=FWorldSerializer::Save(*editorWorld_); next.reset(FWorldSerializer::Load(redoStack_.back(), FRenderFeatures{}, true)); if(!next) throw std::runtime_error("could not prepare redo world"); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1); }
+    try { snapshot=FWorldSerializer::Save(*editorWorld_); next.reset(FWorldSerializer::LoadForReload(redoStack_.back(), true)); if(!next) throw std::runtime_error("could not prepare redo world"); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1); }
     catch (const std::exception& e) { ReportSnapshotFailure("Redo",e.what()); return; }
     catch (...) { ReportSnapshotFailure("Redo","unknown error"); return; }
     try { SetEditorWorld(next.release(), worldName_, true); }
@@ -883,7 +883,7 @@ std::unique_ptr<UWorld> EditorEngine::CopyWorldViaText(const UWorld& src)
 UWorld* EditorEngine::CopyWorld(UWorld& src, bool resetPhysics, bool undoSnapshot)
 {
     (void)undoSnapshot;
-    auto dst = std::unique_ptr<UWorld>(FWorldSerializer::Load(FWorldSerializer::Save(src), FRenderFeatures{}, true));
+    auto dst = std::unique_ptr<UWorld>(FWorldSerializer::LoadForReload(FWorldSerializer::Save(src), true));
     dst->GetCamera() = src.GetCamera();
     const auto& originals = src.GetScene().Actors;
     const auto& copies = dst->GetScene().Actors;
@@ -2564,15 +2564,16 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
 {
     if(!landscapeDrag_) return;
     if(cancel && landscapeDragUndo_) {
-        landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,landscapeDragStartHeight_);
         auto entry=std::find(undoRevisions_.begin(),undoRevisions_.end(),landscapeDragUndoRevision_);
         bool laterActions=false;
+        std::vector<std::pair<size_t,std::string>> staged;
         if(entry!=undoRevisions_.end()) {
             const auto index=static_cast<size_t>(entry-undoRevisions_.begin());
             laterActions=index+1<undoStack_.size();
             // Later snapshots must describe the cancelled control point too.
-            for(size_t i=index+1;i<undoStack_.size();++i) {
-                std::unique_ptr<UWorld> snapshot(FWorldSerializer::Load(undoStack_[i]));
+            try { for(size_t i=index+1;i<undoStack_.size();++i) {
+                std::unique_ptr<UWorld> snapshot(FWorldSerializer::LoadForReload(undoStack_[i],true));
+                if(!snapshot) throw std::runtime_error("could not prepare landscape history");
                 auto& actors=snapshot->GetScene().Actors;
                 if(landscapeDragActorIndex_>=actors.size()) continue;
                 auto* actor=actors[landscapeDragActorIndex_];
@@ -2580,12 +2581,15 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
                 auto* saved=dynamic_cast<ULandscapeComponent*>(actor->Components()[landscapeDragComponentIndex_].get());
                 if(!saved || landscapeDragX_>=saved->NumX || landscapeDragZ_>=saved->NumZ) continue;
                 saved->Heights[landscapeDragZ_*saved->NumX+landscapeDragX_]=landscapeDragStartHeight_;
-                undoStack_[i]=FWorldSerializer::Save(*snapshot);
-            }
+                staged.emplace_back(i,FWorldSerializer::Save(*snapshot));
+            } } catch(const std::exception& e) { ReportSnapshotFailure("Cancel landscape",e.what()); return; }
+              catch(...) { ReportSnapshotFailure("Cancel landscape","unknown error"); return; }
+            landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,landscapeDragStartHeight_);
+            for(auto& item:staged) undoStack_[item.first]=std::move(item.second);
             if(laterActions) undoRevisions_[index+1]=undoRevisions_[index];
             else revision_=undoRevisions_[index];
             undoStack_.erase(undoStack_.begin()+index); undoRevisions_.erase(undoRevisions_.begin()+index);
-        }
+        } else landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,landscapeDragStartHeight_);
         if(laterActions) {
             landscapeDragRedo_.clear(); landscapeDragRedoRevisions_.clear();
         } else {

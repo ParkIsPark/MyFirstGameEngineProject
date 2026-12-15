@@ -598,14 +598,14 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     return ownedWorld.release();
 }
 
-UWorld* FWorldSerializer::LoadForReload(const std::string& text)
+UWorld* FWorldSerializer::LoadForReload(const std::string& text, bool deferLandscapeBuild)
 {
     struct StrictGuard {
         bool previous = g_strictReload;
         StrictGuard() { g_strictReload = true; }
         ~StrictGuard() { g_strictReload = previous; }
     } guard;
-    return Load(text);
+    return Load(text, FRenderFeatures{}, deferLandscapeBuild);
 }
 
 UWorld* FWorldSerializer::LoadWithoutModule(const std::string& text, FModuleHandle owner)
