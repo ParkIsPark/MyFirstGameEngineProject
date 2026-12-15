@@ -148,6 +148,8 @@ Play 클릭
   - 이전 DLL 재시작까지 실패하면 원래 월드와 위젯, 마지막 텍스트 스냅숏과 이전 DLL 이미지를 유지한다. 빈 월드로 조용히 대체하지 않는다.
 - **바꿀 수 없는 경우:** 엔진(Engine.dll) 코드를 바꿨으면 에디터를 다시 켜야 한다. Build 메뉴에서 안내한다.
 
+Reload failures appear in Build Log and the status bar, including deferred reloads. If rollback also fails, the game module is inactive; Play is blocked until the user rebuilds a changed game DLL. Identical failed DLL contents are not retried.
+
 ## 8. 하지 않는 것
 
 - Undo와 복사·붙여넣기에서 메시를 복원하려면 `meshRef` 또는 메시 디스크립터를 지정한다.

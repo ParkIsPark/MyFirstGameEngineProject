@@ -1378,6 +1378,7 @@ void EditorEngine::DrawBuildLog()
     if (ImGui::Begin(title, &showBuildLog_, ImGuiWindowFlags_NoFocusOnAppearing))
     {
         const char* status = buildMgr_.IsRunning() ? "Building..."
+                           : !moduleStatus_.empty() ? "Module reload failed"
                            : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "Succeeded" : "Failed")
                            : "Idle";
         const ImVec4 col = buildMgr_.IsRunning() ? ImVec4(0.88f, 0.78f, 0.25f, 1)
@@ -1422,6 +1423,7 @@ void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
         }
         ImGui::SameLine();
         ImGui::TextDisabled("| Build: %s", buildMgr_.IsRunning() ? "Running" : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "OK" : "FAIL") : "Idle");
+        if (!moduleStatus_.empty()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1.f,.35f,.25f,1.f), "%s", moduleStatus_.c_str()); }
         if (!cbStatus_.empty()) { ImGui::SameLine(); ImGui::TextUnformatted(cbStatus_.c_str()); }
         ImGui::SameLine(ImGui::GetWindowWidth() - 100);
         ImGui::TextDisabled("%.0f FPS", ImGui::GetIO().Framerate);
