@@ -273,6 +273,11 @@ std::string FWorldSerializer::Save(UWorld& world)
     }
     out += "\n";
 
+    std::unordered_map<AActor*,int> actorIndices;
+    std::unordered_map<std::string,size_t> actorNameCounts;
+    for(size_t i=0;i<sc.Actors.size();++i) if(auto* actor=sc.Actors[i]) {
+        actorIndices[actor]=static_cast<int>(i); ++actorNameCounts[actor->name];
+    }
     for (AActor* actor : sc.Actors)
     {
         if (!actor) continue;
@@ -292,12 +297,10 @@ std::string FWorldSerializer::Save(UWorld& world)
                     if (parentComponents[i].get() == actor->RootComponent->attachParent &&
                         actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
                         parentComponent = static_cast<int>(i);
-                size_t matches = 0;
-                for (size_t i = 0; i < sc.Actors.size(); ++i) {
-                    if (sc.Actors[i] && sc.Actors[i]->name == parentName) ++matches;
-                    if (sc.Actors[i] == parentActor) parentActorIndex = static_cast<int>(i);
-                }
-                if (!parentName.empty() && matches == 1) parentActorIndex = -1;
+                const auto position=actorIndices.find(parentActor);
+                if(position!=actorIndices.end()) parentActorIndex=position->second;
+                const auto count=actorNameCounts.find(parentName);
+                if (!parentName.empty() && count!=actorNameCounts.end() && count->second==1) parentActorIndex = -1;
             }
             a.Field("Parent", parentName);
             if (parentActorIndex >= 0) a.Field("ParentActorIndex", parentActorIndex);
@@ -582,11 +585,13 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         Warn("legacy RenderMode migrated to named render features");
     // Wire scene-graph parents by name (relative transforms were saved as-is, so
     // attaching reproduces the original world transforms).
+    std::unordered_map<std::string,AActor*> firstActorByName;
+    for(auto* actor:sc.Actors) if(actor) firstActorByName.emplace(actor->name,actor);
     for (auto& pp : pendingParents)
     {
         AActor* parent = nullptr;
         if (pp.ActorIndex >= 0 && static_cast<size_t>(pp.ActorIndex) < sc.Actors.size()) parent = sc.Actors[pp.ActorIndex];
-        if (!parent) for (AActor* a : sc.Actors) if (a && a->name == pp.Name) { parent = a; break; }
+        if (!parent) { const auto found=firstActorByName.find(pp.Name); if(found!=firstActorByName.end()) parent=found->second; }
         if (parent && parent != pp.Actor) {
             USceneComponent* attachment = parent->RootComponent;
             const auto& components = loadedComponents[parent];

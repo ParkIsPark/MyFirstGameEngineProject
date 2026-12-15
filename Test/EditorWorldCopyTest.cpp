@@ -96,6 +96,14 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            UWorld world; auto* root=new AActor(); root->name="Duplicate"; world.Spawn(root);
+            auto* duplicate=new AActor(); duplicate->name="Duplicate"; world.Spawn(duplicate);
+            for(int i=0;i<1200;++i) { auto* child=new AActor(); child->name="child"+std::to_string(i); world.Spawn(child); child->RootComponent->AttachTo(root->RootComponent); }
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(FWorldSerializer::Save(world)));
+            assert(copy && copy->GetScene().Actors.size()==1202);
+            for(size_t i=2;i<copy->GetScene().Actors.size();++i) assert(copy->GetScene().Actors[i]->RootComponent->attachParent==copy->GetScene().Actors[0]->RootComponent);
+        }
+        {
             EditorEngine editor; editor.editorWorld_=new UWorld(); const auto initial=FWorldSerializer::Save(*editor.editorWorld_);
             auto* actor=new AActor(); auto& script=actor->AddComponent<UScriptComponent>(); editor.editorWorld_->Spawn(actor);
             for(int i=0;i<256;++i) script.EditProperties()["key"+std::to_string(i)]=double(i);
