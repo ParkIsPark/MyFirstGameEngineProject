@@ -629,8 +629,9 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
         const fs::path folder = ResolveEditorContentFolder(root, destination);
         if (source.empty() || folder.empty() || !fs::is_regular_file(source)) throw std::runtime_error("Choose a safe file and destination folder.");
         fs::path leaf = source.filename();
-        for (int index = 1; fs::exists(folder / leaf); ++index)
-            leaf = source.stem().u8string() + "_" + std::to_string(index) + source.extension().u8string();
+        for (int index = 1; fs::exists(folder / leaf); ++index) {
+            leaf = source.stem(); leaf += "_" + std::to_string(index); leaf += source.extension().native();
+        }
         std::vector<fs::path> refs;
         auto addRef = [&](const fs::path& base, const std::string& text) {
             const fs::path ref = fs::u8path(text);
