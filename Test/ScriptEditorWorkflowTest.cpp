@@ -336,6 +336,13 @@ int main()
     Check(CopyEditorContentEntry(content, "CopySource/model.obj", "CopyDestination", copiedEntry, copyEntryError) &&
           fs::exists(content / "CopyDestination/model.mtl") && fs::exists(content / "CopyDestination/texture.png"),
           "copy OBJ carries material and texture sidecars");
+    Write(root / "External/model.obj", "mtllib model.mtl\nv 0 0 0\n");
+    Write(root / "External/model.mtl", "newmtl sample\nmap_Kd texture.png\n");
+    Write(root / "External/texture.png", "image");
+    fs::create_directories(content / "Imported");
+    Check(ImportEditorContentFile(content, root / "External/model.obj", "Imported", copiedEntry, copyEntryError) &&
+          fs::exists(content / "Imported/model.obj") && fs::exists(content / "Imported/model.mtl") &&
+          fs::exists(content / "Imported/texture.png"), "import external OBJ and sidecars into selected folder");
     const fs::path nestedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/NewNested");
     const fs::path dottedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/New.Version");
     Check(nestedWorldSave == content / "Worlds/NewNested.world" &&

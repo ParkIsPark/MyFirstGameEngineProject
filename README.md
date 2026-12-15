@@ -74,7 +74,7 @@ In the editor, **Play** builds the game project, reloads a changed game DLL, and
 
 Build **Game | Win32**, then run the generated `Package.bat`. Packaging freezes the linked engine and dependencies into the project and creates a separate `GamePackage-<id>/` delivery containing the Game executable, runtime DLLs, content, shaders and Game settings. It excludes the Editor executable, Engine.dll, game DLL and HotReload copies. Safe `.lua` assets beneath `Content/Scripts` are preserved; local Developer Settings is excluded. See [game module debugger symbols](docs/scripting/game-module-debugging.md) for PDB handling.
 
-Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Browser, Details, or OS drag/drop. Imports copy assets and supported sidecars into `Content`. Shared `.material` assets can be assigned to multiple objects; saving an imported MTL creates a `.material` file. Point/Environment lights and Sphere/Box colliders are Actor components.
+Import OBJ/MTL, FBX (Assimp), or engine `.mesh` assets through the Content Browser, Details, or OS drag/drop. Content Browser Import copies assets into the current folder without placing an Actor; Lua scripts go under `Content/Scripts`. Viewport drops and Add to Scene place meshes. Imports copy assets and supported sidecars into `Content`. Shared `.material` assets can be assigned to multiple objects; saving an imported MTL creates a `.material` file. Point/Environment lights and Sphere/Box colliders are Actor components.
 
 World saves now use **format 3** with named `[RenderFeatures]`. Legacy format 1 and 2 files migrate on load and re-save as format 3; old numeric renderer settings are migration input only. ScriptComponent order, enabled state and paths survive this migration.
 

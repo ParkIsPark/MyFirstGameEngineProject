@@ -7,12 +7,15 @@
 #include "FEditorWidgets.h"
 #include "FEditorAssetWorkflow.h"
 #include "FFileDialog.h"
+#include "../../Script/FScriptPath.h"
 #include "imgui.h"
 #include <algorithm>
 #include <cstdio>
+#include <cctype>
 #include <filesystem>
 #include <functional>
 #include <set>
+#include <stdexcept>
 #include <windows.h>
 #include <shellapi.h>
 #pragma comment(lib, "Shell32.lib")
@@ -296,7 +299,7 @@ void EditorEngine::DrawContentBrowser()
         if (ImGui::MenuItem("New World"))         newWorldClicked = true;
         if (ImGui::MenuItem("New Material"))      newMaterialClicked = true;
         if (ImGui::MenuItem("Lua Script")) newScriptClicked = true;
-        if (ImGui::MenuItem("Import OBJ/FBX...")) importClicked = true;
+        if (ImGui::MenuItem("Import Asset...")) importClicked = true;
         if (ImGui::MenuItem("Refresh"))           { cbRescan_ = true; }
         ImGui::EndPopup();
     }
@@ -320,7 +323,27 @@ void EditorEngine::DrawContentBrowser()
     if (importClicked)
     {
         std::string p = FFileDialog::OpenAsset();
-        if (!p.empty()) ImportAsset(p);
+        if (!p.empty()) {
+            try {
+                const fs::path source(p);
+                std::string ext = source.extension().string();
+                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const std::set<std::string> supported = {".obj", ".fbx", ".mesh", ".world", ".material", ".lua", ".hdr", ".png", ".jpg", ".jpeg"};
+                if (!supported.count(ext)) cbStatus_ = "Unsupported asset type.";
+                else {
+                    fs::path destination = fs::u8path(cbFolder_);
+                    if (ext == ".lua" && (destination.empty() || CompareStringOrdinal(destination.begin()->c_str(), -1, L"Scripts", -1, TRUE) != CSTR_EQUAL)) {
+                        destination = "Scripts";
+                        if (ResolveEditorContentFolder(contentDir_, destination).empty()) { fs::path made; if (!CreateEditorContentFolder(contentDir_, {}, destination, made, cbStatus_)) throw std::runtime_error(cbStatus_); }
+                    }
+                    if (ext == ".lua") NormalizeScriptProjectPath(fs::path("Content") / destination / source.filename());
+                    fs::path out;
+                    if (ImportEditorContentFile(contentDir_, source, destination, out, cbStatus_)) {
+                        cbSelected_ = out.generic_u8string(); cbRescan_ = true; NavigateContentFolder(destination.generic_u8string());
+                    }
+                }
+            } catch (const std::exception& e) { cbStatus_ = e.what(); }
+        }
     }
 
     if (!renFrom.empty()) {

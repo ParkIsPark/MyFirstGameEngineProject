@@ -620,14 +620,14 @@ fs::path ResolveEditorContentEntryForShell(const fs::path& root, const fs::path&
     return !path.empty() && fs::exists(path, ec) && !ec ? path : fs::path{};
 }
 
-bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
+bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
     const fs::path& destination, fs::path& out, std::string& error)
 {
     out.clear(); error.clear();
     try {
-        const fs::path source = ResolveEditorContentEntryForShell(root, entry);
+        const fs::path source = fs::absolute(sourceFile).lexically_normal();
         const fs::path folder = ResolveEditorContentFolder(root, destination);
-        if (source.empty() || folder.empty() || !fs::is_regular_file(source)) throw std::runtime_error("Choose a safe file and destination folder.");
+        if (source.empty() || HasAnyReparsePoint(source) || folder.empty() || HasAnyReparsePoint(folder) || !fs::is_regular_file(source)) throw std::runtime_error("Choose a safe file and destination folder.");
         fs::path leaf = source.filename();
         for (int index = 1; fs::exists(folder / leaf); ++index) {
             leaf = source.stem(); leaf += "_" + std::to_string(index); leaf += source.extension().native();
@@ -637,18 +637,19 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
             const fs::path ref = fs::u8path(text);
             if (!IsSafeRelative(ref)) throw std::runtime_error("OBJ sidecar path is unsafe.");
             const fs::path relative = (base / ref).lexically_normal();
-            if (ResolveEditorContentEntryForShell(root, relative).empty()) throw std::runtime_error("OBJ sidecar is missing or unsafe.");
+            const fs::path absolute = source.parent_path() / relative;
+            if (!IsSafeRelative(relative) || HasAnyReparsePoint(absolute) || !fs::is_regular_file(absolute)) throw std::runtime_error("OBJ sidecar is missing or unsafe.");
             if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
         };
-        if (Lower(source.extension().u8string()) == ".obj" && entry.parent_path() != destination) {
+        if (Lower(source.extension().u8string()) == ".obj" && source.parent_path() != folder) {
             std::ifstream obj(source); if (!obj) throw std::runtime_error("Could not read OBJ.");
             std::string line;
             while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value; in >> key;
-                if (key == "mtllib") while (in >> value) addRef(entry.parent_path(), value);
+                if (key == "mtllib") while (in >> value) addRef({}, value);
             }
             const auto materialRefs = refs;
             for (const auto& material : materialRefs) {
-                std::ifstream in(ResolveEditorContentEntryForShell(root, material));
+                std::ifstream in(source.parent_path() / material);
                 while (std::getline(in, line)) { std::istringstream fields(line); std::string key, value, last; fields >> key;
                     if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") continue;
                     while (fields >> value) last = value;
@@ -659,7 +660,7 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
         std::vector<fs::path> created;
         try {
             for (const auto& ref : refs) {
-                const fs::path relative = ref.lexically_relative(entry.parent_path());
+                const fs::path relative = ref;
                 if (!IsSafeRelative(relative)) throw std::runtime_error("OBJ sidecar is outside its folder.");
                 fs::path relFolder = destination;
                 for (const auto& part : relative.parent_path()) {
@@ -668,7 +669,7 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
                     relFolder = next;
                 }
                 const fs::path destFolder = ResolveEditorContentFolder(root, relFolder);
-                const fs::path from = ResolveEditorContentEntryForShell(root, ref), to = destFolder / relative.filename();
+                const fs::path from = source.parent_path() / ref, to = destFolder / relative.filename();
                 if (fs::exists(to)) {
                     if (ResolveEditorContentEntryForShell(root, relFolder / relative.filename()).empty()) throw std::runtime_error("Unsafe sidecar collision.");
                     std::ifstream a(from, std::ios::binary), b(to, std::ios::binary);
@@ -679,6 +680,14 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
         } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); throw; }
         out = destination / leaf; return true;
     } catch (const std::exception& e) { error = e.what(); return false; }
+}
+
+bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
+    const fs::path& destination, fs::path& out, std::string& error)
+{
+    const fs::path source = ResolveEditorContentEntryForShell(root, entry);
+    if (source.empty()) { error = "Invalid Content source."; out.clear(); return false; }
+    return ImportEditorContentFile(root, source, destination, out, error);
 }
 
 bool CreateEditorContentFolder(const fs::path& root, const fs::path& parent, const fs::path& leaf,

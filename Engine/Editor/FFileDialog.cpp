@@ -31,7 +31,7 @@ namespace FFileDialog
     std::string OpenAsset()
     {
         static const char kFilter[] =
-            "Assets (*.obj;*.fbx;*.world;*.hdr;*.png;*.jpg)\0*.obj;*.fbx;*.world;*.hdr;*.png;*.jpg;*.jpeg\0"
+            "Assets (*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg)\0*.obj;*.fbx;*.mesh;*.world;*.material;*.lua;*.hdr;*.png;*.jpg;*.jpeg\0"
             "All Files (*.*)\0*.*\0";
         return OpenWithFilter(kFilter, "Import Asset");
     }
