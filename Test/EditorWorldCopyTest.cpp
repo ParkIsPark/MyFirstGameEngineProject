@@ -23,6 +23,8 @@
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <cassert>
+#include <fstream>
+#include <iostream>
 #include <memory>
 #include <limits>
 #include <chrono>
@@ -202,7 +204,9 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
             editor.LoadWorld(path.string());
             assert(editor.worldName_ == fs::path(L"\ud55c\uae00").generic_u8string());
-            assert(editor.SaveWorld()); assert(fs::exists(path));
+            const bool saved = editor.SaveWorld();
+            if (!saved) std::cerr << "unicode save failed: " << editor.cbStatus_ << " hasPath=" << editor.hasWorldPath_ << " dialog=" << editor.worldPathDialog_ << '\n';
+            assert(saved); assert(fs::exists(path));
             fs::remove(path); fs::remove(dir);
         }
         {

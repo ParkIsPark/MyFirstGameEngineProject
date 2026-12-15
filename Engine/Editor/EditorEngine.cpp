@@ -480,7 +480,8 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
     if (folder.empty() || stem.filename().empty() || stem.filename() == "." || stem.filename() == "..") {
         cbStatus_ = "Invalid world path."; return false;
     }
-    const fs::path path = folder / (stem.filename().u8string() + ".world");
+    fs::path leaf = stem.filename(); leaf += ".world";
+    const fs::path path = folder / leaf;
     if (fs::exists(path) && ResolveEditorContentEntryForShell(contentDir_, stem.parent_path() / path.filename()).empty()) {
         cbStatus_ = "Cannot save to an unsafe world path."; return false;
     }
@@ -537,7 +538,8 @@ void EditorEngine::DrawWorldPathDialog()
             if (stem.empty()) throw std::runtime_error("Enter a world name.");
             if (ResolveEditorContentFolder(contentDir_, folder).empty()) throw std::runtime_error("Choose an existing Content folder.");
             const fs::path relative = folder / stem;
-            const fs::path target = ResolveEditorContentFolder(contentDir_, folder) / (stem.u8string() + ".world");
+            fs::path fileName = stem; fileName += ".world";
+            const fs::path target = ResolveEditorContentFolder(contentDir_, folder) / fileName;
             if (fs::exists(target) && ResolveEditorContentEntryForShell(contentDir_, folder / target.filename()).empty())
                 throw std::runtime_error("Cannot overwrite an unsafe world path.");
             if (fs::exists(target) && !worldPathOverwrite_) { worldPathOverwrite_ = true; worldPathError_ = "File exists. Confirm overwrite."; }
