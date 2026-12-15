@@ -120,6 +120,25 @@ function Test-SystemImport([string]$Name) {
     $system=if([Environment]::Is64BitOperatingSystem) { Join-Path $env:WINDIR 'SysWOW64' } else { Join-Path $env:WINDIR 'System32' }
     return Test-Path -LiteralPath (Join-Path $system $Name) -PathType Leaf
 }
+function Find-VCRedist([string]$Name) {
+    $vswhere=Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if(Test-Path -LiteralPath $vswhere -PathType Leaf) {
+        $installations=@(& $vswhere -all -products '*' -property installationPath)
+        foreach($installation in $installations) {
+            $root=Join-Path $installation 'VC/Redist/MSVC'
+            if(-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+            $versions=@(Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)+$' } | Sort-Object { [version]$_.Name } -Descending)
+            foreach($version in $versions) {
+                $x86=Join-Path $version.FullName 'x86'; if(-not (Test-Path -LiteralPath $x86 -PathType Container)) { continue }
+                foreach($crt in @(Get-ChildItem -LiteralPath $x86 -Directory -Filter 'Microsoft.VC*.CRT')) {
+                    $candidate=Join-Path $crt.FullName $Name
+                    if(Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+                }
+            }
+        }
+    }
+    throw "Required x86 Visual C++ redistributable $Name not found in project bin or an installed Visual Studio CRT; install the x86 redistributable build tools or supply a licensed app-local copy."
+}
 function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
     $pending=[Collections.Generic.Queue[string]]::new(); $pending.Enqueue($Game)
     $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -128,10 +147,16 @@ function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
         $image=$pending.Dequeue()
         foreach($name in @(Get-GameImports $image)) {
             $dll=Join-Path $Root "bin/$name"
-            $localRuntime=$name -match '^(msvcp|vcruntime)\d+(_\d+)?d?\.dll$' -and (Test-Path -LiteralPath $dll -PathType Leaf)
-            if(!$localRuntime -and (Test-SystemImport $name)) { continue }
+            $vcRuntime=$name -match '^(msvcp|vcruntime|concrt|vccorlib)[a-z0-9_]*\.dll$'
+            # UCRT and its API sets are a Windows prerequisite, not VC CRT DLLs.
+            if($name -match '^api-ms-win-crt-') { continue }
+            if($name -ieq 'ucrtbase.dll') { if(Test-SystemImport $name) { continue }; throw 'Windows UCRT prerequisite is unavailable.' }
+            if(!$vcRuntime -and (Test-SystemImport $name)) { continue }
             if(-not $seen.Add($name)) { continue }
-            if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Test-PathContainsReparsePoint $dll $Root)) { throw "Required Game runtime DLL missing or unsafe: $name" }
+            if(Test-Path -LiteralPath $dll -PathType Leaf) {
+                if(Test-PathContainsReparsePoint $dll $Root) { throw "Required Game runtime DLL unsafe: $name" }
+            } elseif($vcRuntime) { $dll=Find-VCRedist $name }
+            else { throw "Required Game runtime DLL missing or unsafe: $name" }
             $result.Add($dll); $pending.Enqueue($dll)
         }
     }

@@ -153,7 +153,7 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $junctionProject 'Shaders/Vulkan/manifest.json') '{"shaders":[{"name":"TestCube","stages":["vert"],"permutations":[{"id":0}]}]}'
     Write-Spv (Join-Path $junctionProject 'bin/Shaders/TestCube.p0.vert.spv') 'GAME'
     Write-ShaderDigest $junctionProject
-    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll','vcruntime140.dll')) { Write-GameFixture (Join-Path $junctionProject "bin/$runtime") -Imports @() }
+    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll')) { Write-GameFixture (Join-Path $junctionProject "bin/$runtime") -Imports @() }
     Write-Utf8 (Join-Path $junctionTarget 'Content/secret.txt') 'outside project'
     $junction = Join-Path $junctionProject 'Engine'
     & cmd.exe /d /c "mklink /J `"$junction`" `"$junctionTarget`"" | Out-Null
@@ -162,6 +162,7 @@ Script = Content/Scripts/Referenced.lua
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $junctionProject | Out-Null
         Assert-True ($LASTEXITCODE -eq 0) 'package with ancestor junction succeeds safely'
         $junctionDelivery = @(Get-ChildItem -LiteralPath $junctionProject -Directory -Filter 'GamePackage-*')[0].FullName
+        Assert-True ((Test-Path -LiteralPath (Join-Path $junctionDelivery 'bin/vcruntime140.dll')) -and -not (Test-Path -LiteralPath (Join-Path $junctionProject 'bin/vcruntime140.dll'))) 'missing local VC runtime is copied from the installed x86 redistributable'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $junctionDelivery 'Engine/Content/secret.txt'))) 'package excludes content reached through a source ancestor junction'
     } finally { [IO.Directory]::Delete($junction, $false) }
     $requiredDll=Join-Path $projectDir 'bin/assimp-vc143-mt.dll'
