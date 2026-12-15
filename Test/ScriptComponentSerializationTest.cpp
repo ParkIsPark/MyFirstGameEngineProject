@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,19 @@ namespace
 
 int main()
 {
+    {
+        UWorld world; auto* actor=new AActor(); auto& script=actor->AddComponent<UScriptComponent>();
+        for(int i=0;i<255;++i) script.EditProperties()["old"+std::to_string(i)]=double(i);
+        script.EditProperties()["renamed"] = 123.0; world.Spawn(actor);
+        const auto serialized=FWorldSerializer::Save(world);
+        std::unique_ptr<UWorld> restored(FWorldSerializer::Load(serialized));
+        auto* loaded=restored->GetScene().Actors.front()->FindComponent<UScriptComponent>();
+        const bool roundTrip=loaded && loaded->Properties().size()==256 && std::get<double>(loaded->Properties().at("renamed"))==123.0;
+        script.EditProperties()["one-more"] = 1.0;
+        bool rejected=false; try { FWorldSerializer::Save(world); }
+        catch(const std::runtime_error& e) { rejected=std::string(e.what()).find("256-entry limit")!=std::string::npos; }
+        Check("renamed overrides round trip at the limit and reject excess entries",roundTrip && rejected);
+    }
     {
         const auto path = std::filesystem::temp_directory_path() / "world-save-serialization-failure-test.world";
         { std::ofstream out(path, std::ios::binary); out << "previous world"; }

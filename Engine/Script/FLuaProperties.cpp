@@ -75,6 +75,7 @@ void ApplyLuaProperties(lua_State* s,int self,const FLuaProperties& defaults,con
     }
 }
 std::string EncodeLuaProperties(const FLuaProperties& values) {
+    if (values.size()>256) throw std::runtime_error("script properties exceed the 256-entry limit");
     std::string result="v1;";
     for(const auto& entry:values) {
         std::ostringstream out; out<<std::setprecision(17); char type='n';
