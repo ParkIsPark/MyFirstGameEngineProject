@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <mutex>
 #include <thread>
+#include <chrono>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -20,6 +21,10 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <oleauto.h>
+#include <objbase.h>
+#pragma comment(lib, "Ole32.lib")
+#pragma comment(lib, "OleAut32.lib")
 #pragma comment(lib, "Shell32.lib")
 #endif
 
@@ -28,6 +33,7 @@ namespace fs = std::filesystem;
 namespace {
 FEditorShellLauncher gShellLauncher;
 FEditorShellVerbLauncher gShellVerbLauncher;
+FVisualStudioOpenForTest gVisualStudioOpen;
 struct FVisualStudioDiscovery { std::mutex mutex; fs::path executable; bool complete = false; bool testOverride = false; };
 FVisualStudioDiscovery& VisualStudioDiscovery() { static auto* state = new FVisualStudioDiscovery; return *state; }
 bool LaunchEditorFile(const fs::path& target, const std::wstring& args, const wchar_t* verb = L"open") {
@@ -43,9 +49,83 @@ bool LaunchEditorFile(const fs::path& target, const std::wstring& args, const wc
     return false;
 #endif
 }
+#ifdef _WIN32
+// Late-bound automation keeps the engine independent of a particular VS type library.
+HRESULT Dispatch(IDispatch* object, const wchar_t* name, WORD flags, VARIANT* result, VARIANT* args = nullptr, UINT count = 0) {
+    DISPID id; LPOLESTR member = const_cast<LPOLESTR>(name);
+    HRESULT hr = object->GetIDsOfNames(IID_NULL, &member, 1, LOCALE_USER_DEFAULT, &id);
+    if (FAILED(hr)) return hr;
+    DISPPARAMS params{}; params.rgvarg = args; params.cArgs = count;
+    return object->Invoke(id, IID_NULL, LOCALE_USER_DEFAULT, flags, &params, result, nullptr, nullptr);
+}
+IDispatch* FindVisualStudioSolution(const fs::path& solution) {
+    IRunningObjectTable* rot = nullptr; IEnumMoniker* enumeration = nullptr; IBindCtx* ctx = nullptr;
+    if (FAILED(GetRunningObjectTable(0, &rot))) return nullptr;
+    if (FAILED(rot->EnumRunning(&enumeration)) || FAILED(CreateBindCtx(0, &ctx))) {
+        if (enumeration) enumeration->Release(); rot->Release(); return nullptr;
+    }
+    IDispatch* found = nullptr; IMoniker* moniker = nullptr;
+    while (!found && enumeration->Next(1, &moniker, nullptr) == S_OK) {
+        LPOLESTR name = nullptr;
+        if (SUCCEEDED(moniker->GetDisplayName(ctx, nullptr, &name)) && name && wcsstr(name, L"VisualStudio.DTE.17.0:")) {
+            IUnknown* unknown = nullptr; IDispatch* dte = nullptr;
+            if (SUCCEEDED(rot->GetObject(moniker, &unknown)) && unknown && SUCCEEDED(unknown->QueryInterface(IID_IDispatch, reinterpret_cast<void**>(&dte)))) {
+                VARIANT sol; VariantInit(&sol); VARIANT full; VariantInit(&full);
+                if (SUCCEEDED(Dispatch(dte, L"Solution", DISPATCH_PROPERTYGET, &sol)) && sol.vt == VT_DISPATCH && sol.pdispVal &&
+                    SUCCEEDED(Dispatch(sol.pdispVal, L"FullName", DISPATCH_PROPERTYGET, &full)) && full.vt == VT_BSTR && full.bstrVal &&
+                    _wcsicmp(fs::path(full.bstrVal).lexically_normal().c_str(), solution.lexically_normal().c_str()) == 0) {
+                    found = dte; dte = nullptr;
+                }
+                VariantClear(&full); VariantClear(&sol); if (dte) dte->Release();
+            }
+            if (unknown) unknown->Release();
+        }
+        if (name) CoTaskMemFree(name); moniker->Release(); moniker = nullptr;
+    }
+    ctx->Release(); enumeration->Release(); rot->Release(); return found;
+}
+bool OpenVisualStudioFiles(IDispatch* dte, const std::vector<fs::path>& files) {
+    VARIANT items; VariantInit(&items);
+    if (FAILED(Dispatch(dte, L"ItemOperations", DISPATCH_PROPERTYGET, &items)) || items.vt != VT_DISPATCH || !items.pdispVal) { VariantClear(&items); return false; }
+    bool ok = true;
+    for (const auto& file : files) {
+        VARIANT args[2]; VariantInit(&args[0]); VariantInit(&args[1]);
+        args[0].vt = VT_BSTR; args[0].bstrVal = SysAllocString(L"{00000000-0000-0000-0000-000000000000}");
+        args[1].vt = VT_BSTR; args[1].bstrVal = SysAllocString(file.c_str());
+        VARIANT window; VariantInit(&window);
+        if (FAILED(Dispatch(items.pdispVal, L"OpenFile", DISPATCH_METHOD, &window, args, 2))) ok = false;
+        else if (window.vt == VT_DISPATCH && window.pdispVal) { VARIANT ignored; VariantInit(&ignored); Dispatch(window.pdispVal, L"Activate", DISPATCH_METHOD, &ignored); VariantClear(&ignored); }
+        VariantClear(&window); VariantClear(&args[0]); VariantClear(&args[1]);
+    }
+    VariantClear(&items);
+    VARIANT mainWindow; VariantInit(&mainWindow);
+    if (SUCCEEDED(Dispatch(dte, L"MainWindow", DISPATCH_PROPERTYGET, &mainWindow)) && mainWindow.vt == VT_DISPATCH && mainWindow.pdispVal) {
+        VARIANT ignored; VariantInit(&ignored); Dispatch(mainWindow.pdispVal, L"Activate", DISPATCH_METHOD, &ignored); VariantClear(&ignored);
+    }
+    VariantClear(&mainWindow); return ok;
+}
+bool ScheduleVisualStudioOpen(const fs::path& exe, const fs::path& solution, const std::vector<fs::path>& files) {
+    if (gVisualStudioOpen) return gVisualStudioOpen(exe, solution, files);
+    try { std::thread([exe, solution, files] {
+        static std::mutex serial; std::lock_guard<std::mutex> lock(serial);
+        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(initialized)) { std::fprintf(stderr, "[Editor] Visual Studio COM initialization failed\n"); return; }
+        IDispatch* dte = FindVisualStudioSolution(solution);
+        if (!dte) {
+            if (!LaunchEditorFile(exe, L"\"" + solution.wstring() + L"\"")) {
+                std::fprintf(stderr, "[Editor] Could not launch Visual Studio\n"); CoUninitialize(); return;
+            }
+            for (int i=0; i<120 && !dte; ++i) { std::this_thread::sleep_for(std::chrono::milliseconds(500)); dte = FindVisualStudioSolution(solution); }
+        }
+        if (!dte || !OpenVisualStudioFiles(dte, files)) std::fprintf(stderr, "[Editor] Could not open source in Visual Studio\n");
+        if (dte) dte->Release(); CoUninitialize();
+    }).detach(); return true; } catch (...) { return false; }
+}
+#endif
 }
 void SetEditorShellLauncherForTest(FEditorShellLauncher launcher) { gShellLauncher = std::move(launcher); }
 void SetEditorShellVerbLauncherForTest(FEditorShellVerbLauncher launcher) { gShellVerbLauncher = std::move(launcher); }
+void SetVisualStudioOpenForTest(FVisualStudioOpenForTest open) { gVisualStudioOpen = std::move(open); }
 void SetVisualStudioDiscoveryForTest(const fs::path& executable, bool enabled) {
     auto& state=VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex);
     state.executable=executable; state.complete=enabled; state.testOverride=enabled;
@@ -124,12 +204,17 @@ bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& 
     { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); devenv = state.executable; }
     const bool missingSource=file && !file->empty() && !fs::is_regular_file(*file, ec);
     if (!devenv.empty()) {
-        if (!LaunchEditorFile(devenv, L"\"" + sln.wstring() + L"\"")) { status = "Could not launch Visual Studio."; return false; }
+        std::vector<fs::path> files;
         if (file && !file->empty() && !missingSource) {
-            if (!LaunchEditorFile(devenv, L"/Edit \"" + file->wstring() + L"\"")) { status = "Could not open source in Visual Studio."; return false; }
+            files.push_back(*file);
             fs::path header = *file; header.replace_extension(".h");
-            if (fs::is_regular_file(header, ec) && !LaunchEditorFile(devenv, L"/Edit \"" + header.wstring() + L"\"")) { status = "Could not open header in Visual Studio."; return false; }
+            if (fs::is_regular_file(header, ec)) files.push_back(header);
         }
+#ifdef _WIN32
+        if (!ScheduleVisualStudioOpen(devenv, fs::absolute(sln, ec), files)) { status = "Could not start Visual Studio integration."; return false; }
+#else
+        if (!LaunchEditorFile(devenv, L"\"" + sln.wstring() + L"\"")) { status = "Could not launch Visual Studio."; return false; }
+#endif
         status = missingSource ? "Source file not found; opened the solution." : ""; return true;
     }
     if (!OpenWithShell(sln, status)) return false;

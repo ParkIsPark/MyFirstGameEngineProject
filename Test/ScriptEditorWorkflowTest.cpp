@@ -161,22 +161,20 @@ int main()
         const fs::path fakeVisualStudio = root / "fake-devenv.exe";
         Write(fakeVisualStudio, "not an executable");
         SetVisualStudioDiscoveryForTest(fakeVisualStudio, true);
-        int solutionLaunches=0;
-        SetEditorShellLauncherForTest([&](const fs::path&, const std::wstring&) { ++solutionLaunches; return true; });
+        int solutionLaunches=0; std::vector<fs::path> requestedFiles; fs::path requestedSolution;
+        SetVisualStudioOpenForTest([&](const fs::path& exe, const fs::path& sln, const std::vector<fs::path>& files) {
+            ++solutionLaunches; requestedSolution=sln; requestedFiles=files; return exe == fakeVisualStudio;
+        });
         const fs::path missingSource=korean / "missing.cpp";
-        Check(OpenInVisualStudio(korean / "project.sln", &missingSource, status) && solutionLaunches==1 && status.find("Source file not found")!=std::string::npos,
+        Check(OpenInVisualStudio(korean / "project.sln", &missingSource, status) && solutionLaunches==1 && requestedFiles.empty() && status.find("Source file not found")!=std::string::npos,
               "Korean solution opens despite stale source path");
         Write(korean / "source with space.cpp", "source"); Write(korean / "source with space.h", "header");
-        std::vector<std::pair<fs::path,std::wstring>> opened;
-        SetEditorShellLauncherForTest([&](const fs::path& target, const std::wstring& args) { opened.emplace_back(target,args); return true; });
         const fs::path source=korean / "source with space.cpp";
         const bool openedProject=OpenInVisualStudio(korean / "project.sln", &source, status);
-        const bool argumentsValid = opened.size()==3 &&
-            opened[0].first == fakeVisualStudio && opened[0].second == L"\"" + (korean / "project.sln").wstring() + L"\"" &&
-            opened[1].second == L"/Edit \"" + source.wstring() + L"\"" &&
-            opened[2].second == L"/Edit \"" + (korean / "source with space.h").wstring() + L"\"";
-        Check(openedProject && argumentsValid, "solution and both source files use a project-opening launch");
-        SetEditorShellLauncherForTest({});
+        Check(openedProject && requestedSolution == fs::absolute(korean / "project.sln") &&
+              requestedFiles == std::vector<fs::path>{source, korean / "source with space.h"},
+              "solution automation receives both unquoted source paths containing spaces");
+        SetVisualStudioOpenForTest({});
         SetVisualStudioDiscoveryForTest({}, false);
 #endif
     }

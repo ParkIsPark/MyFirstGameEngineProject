@@ -15,6 +15,8 @@ using FEditorShellLauncher = std::function<bool(const std::filesystem::path&, co
 using FEditorShellVerbLauncher = std::function<bool(const std::filesystem::path&, const std::wstring&, const wchar_t*)>;
 void SetEditorShellLauncherForTest(FEditorShellLauncher launcher);
 void SetEditorShellVerbLauncherForTest(FEditorShellVerbLauncher launcher);
+using FVisualStudioOpenForTest = std::function<bool(const std::filesystem::path&, const std::filesystem::path&, const std::vector<std::filesystem::path>&)>;
+void SetVisualStudioOpenForTest(FVisualStudioOpenForTest open);
 void SetVisualStudioDiscoveryForTest(const std::filesystem::path& executable, bool enabled);
 bool StartVisualStudioDiscovery();
 bool OpenWithShell(const std::filesystem::path& path, std::string& status);
