@@ -393,8 +393,9 @@ int main()
     Check(ImportEditorContentFile(content, root / "External/space.obj", "ImportedSpaced", copiedEntry, copyEntryError) &&
           fs::exists(content / "ImportedSpaced/space model.mtl") && fs::exists(content / "ImportedSpaced/texture space.png") &&
           copyEntryError.find("skipped") != std::string::npos, "import reports missing and unsafe sidecars while copying names with spaces");
+    Write(content/"outside.mtl", "newmtl sample\nKd 1 0 0\n");
     { const auto path=(content/"ImportedSpaced/space.obj").string(); auto meshes=UObjImporter::LoadMulti(path.c_str());
-      Check(!meshes.empty() && meshes[0]->material.diffuseTexPath.find("texture space.png")!=std::string::npos, "imported spaced sidecars are parsed by OBJ loader");
+      Check(!meshes.empty() && meshes[0]->material.diffuseTexPath.find("texture space.png")!=std::string::npos && meshes[0]->material.baseColor.r<.5f, "OBJ loader accepts spaced sidecars and rejects outside materials");
       for (auto* mesh:meshes) delete mesh;
       UMesh* resolved=UMesh::Resolve(path);
       Check(resolved && resolved->material.diffuseTexPath.find("texture space.png")!=std::string::npos, "engine mesh resolution loads imported OBJ material sidecars");
