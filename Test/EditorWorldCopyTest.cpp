@@ -181,6 +181,11 @@ struct FEditorDeletionTestAccess {
             assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3 && editor.cbStatus_.find("load-only failure")!=std::string::npos);
             editor.clipboard_="WorldFormat = 3\n[Actor]\nType = FactoryFails\n"; editor.PasteClipboard();
             assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.cbStatus_.find("factory failed")!=std::string::npos);
+            const auto path=std::filesystem::temp_directory_path() / ("editor-load-failure-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".world");
+            std::ofstream(path) << FWorldSerializer::Save(source);
+            editor.LoadWorld(path);
+            assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.cbStatus_.find("load-only failure")!=std::string::npos);
+            std::filesystem::remove(path);
             FComponentFactory::UnregisterModule(&owner); FActorFactory::UnregisterModule(&owner);
         }
         {

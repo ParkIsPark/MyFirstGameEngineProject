@@ -728,7 +728,11 @@ UWorld* FWorldSerializer::LoadEditorFile(const std::filesystem::path& path, cons
     if (!f) throw std::runtime_error("cannot open world file");
     std::stringstream stream; stream << f.rdbuf();
     if (f.bad()) throw std::runtime_error("cannot read world file");
-    struct Guard { bool previous=g_strictRuntime; Guard() { g_strictRuntime=true; } ~Guard() { g_strictRuntime=previous; } } guard;
+    struct Guard {
+        bool runtime=g_strictRuntime, reload=g_strictReload;
+        Guard() { g_strictRuntime=true; g_strictReload=true; }
+        ~Guard() { g_strictRuntime=runtime; g_strictReload=reload; }
+    } guard;
     return Load(stream.str(),defaults);
 }
 
