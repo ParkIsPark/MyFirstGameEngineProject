@@ -1213,7 +1213,8 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     if (DrawEditorLuaScriptDialog("NewActorScript", contentDir_, std::filesystem::u8path(cbFolder_), false, createdScript, scriptValidation_)) {
         const std::string launchStatus = scriptValidation_;
         assign(createdScript);
-        if (scriptValidation_.empty()) scriptValidation_ = launchStatus;
+        if (!scriptValidation_.empty()) scriptValidation_ = "Assignment failed: " + scriptValidation_;
+        if (!launchStatus.empty()) scriptValidation_ += (scriptValidation_.empty() ? "" : "\n") + launchStatus;
         cbRescan_ = true;
         cbSelected_ = createdScript.lexically_relative(std::filesystem::absolute(std::filesystem::u8path(contentDir_))).generic_u8string();
     }

@@ -2484,7 +2484,7 @@ bool DrawEditorLuaScriptDialog(const char* popup, const std::filesystem::path& c
             if (CreateEditorLuaScript(contentRoot, target, name, subsystem, created, error)) {
                 if (openAfter && !EditScriptWithShell(created, error)) error = "Script created; opening failed: " + error;
                 done = true; ImGui::CloseCurrentPopup();
-            }
+            } else error = "Create failed: " + error;
         }
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) { error.clear(); ImGui::CloseCurrentPopup(); }
@@ -2657,7 +2657,8 @@ void EditorEngine::DrawProjectSettings()
                 const std::string launchStatus = scriptStatus;
                 cbRescan_ = true; cbSelected_ = createdScript.lexically_relative(fs::absolute(fs::u8path(contentDir_))).generic_u8string();
                 add(createdScript);
-                if (scriptStatus.empty()) scriptStatus = launchStatus;
+                if (!scriptStatus.empty() && scriptStatus != launchStatus) scriptStatus = "Adding subsystem failed: " + scriptStatus;
+                if (!launchStatus.empty() && scriptStatus != launchStatus) scriptStatus += (scriptStatus.empty() ? "" : "\n") + launchStatus;
             }
             ImGui::Button("Add script (choose / drop)", ImVec2(-1, 0));
             if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickSubsystemScript");
