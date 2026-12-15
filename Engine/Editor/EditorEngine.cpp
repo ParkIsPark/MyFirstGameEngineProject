@@ -204,6 +204,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
             }
         }
         editor.WidgetApp().ClearViewport();
+        editor.WidgetApp() = FWidgetApplication{};
         FreeLibrary(candidateGuard);
         std::swap(previousViewport, editor.WidgetApp());
         editor.AttachRenderScene(editor.editorWorld_);
@@ -221,6 +222,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     editor.RestoreSelection(selection);
     editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
     previousViewport.ClearViewport();
+    previousViewport = FWidgetApplication{};
     FreeLibrary(candidateGuard);
     if (previousImage) FreeLibrary(previousImage);
     if (!previousCopy.empty()) {
@@ -395,6 +397,7 @@ EditorEngine::~EditorEngine()
     DetachRenderScene();                     // before the active world is destroyed
     delete editorWorld_;
     WidgetApp().ClearViewport();
+    WidgetApp() = FWidgetApplication{};
     for (void* image : retainedReloadImages_) FreeLibrary(static_cast<HMODULE>(image));
     retainedReloadImages_.clear();
     if (auto* scripts = subsystems_.Get<UScriptSubsystem>()) scripts->SetLogSink({});
@@ -1046,16 +1049,20 @@ void EditorEngine::RunReloadTestHooks() {
             const auto owner = gameModule_->Owner();
             auto hud = std::make_shared<UButton>();
             WidgetApp().AddToViewport(hud);
+            int clockCalls = 0;
+            WidgetApp().SetTimeSourceForTest([&clockCalls] { ++clockCalls; return 0.0; });
             for (const auto& path : {testInvalidDll_, testMissingDll_, testThrowStartupDll_, testThrowRegistrationDll_}) {
                 gameModule_->builtDll_ = path;
                 const auto result = gameModule_->ReloadIfChanged(*this);
+                const auto previousCalls = clockCalls; WidgetApp().Tick();
                 const bool intact = result == FGameModuleHost::EReloadResult::LoadFailed && gameModule_->Owner() == owner &&
                     editorWorld_ == world && selected_ == static_cast<int>(actorIndex) && FWorldSerializer::Save(*editorWorld_) == text &&
-                    WidgetApp().HasRoots() && hud.use_count() >= 2 && !undoStack_.empty();
+                    WidgetApp().HasRoots() && hud.use_count() >= 2 && clockCalls > previousCalls && !undoStack_.empty();
                 std::printf("[GameModule] transaction %s %s\n", path.c_str(), intact ? "PASS" : "FAILED");
                 ok = ok && intact;
             }
             WidgetApp().RemoveFromViewport(hud.get());
+            WidgetApp().SetTimeSourceForTest({});
         }
         gameModule_->builtDll_ = original;
         observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
