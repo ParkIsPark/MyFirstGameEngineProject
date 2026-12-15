@@ -363,6 +363,17 @@ int main()
       assert(world.TakeLuaLevel()==fs::canonical(root / "Content/Next.world")); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/SaveReload.lua"); file << "return { BeginPlay=function() assert(Save.Get('score')==42.5 and Save.Get('name')=='line\\nvalue' and Save.Get('enabled')); Engine.Log('save reload') end }"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveReload.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save reload"); world.EndPlay(); }
+    { std::ofstream f(root / "Content/Scripts/SaveLimits.lua"); f << R"lua(
+      return { BeginPlay=function() Save.Clear(); Save.Set('integer',42); assert(math.type(Save.Get('integer'))=='integer')
+        local v=string.rep('x',4096); local failed=false
+        for i=1,100 do if not pcall(Save.Set,'slot'..i,v) then failed=true; break end end
+        assert(failed and Save.Get('integer')==42); Save.Delete('integer'); assert(Save.Get('integer')==nil); Save.Clear(); assert(Save.Get('slot1')==nil); Engine.Log('save limits passed')
+      end }
+    )lua"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveLimits.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save limits passed"); world.EndPlay(); }
+    { std::ofstream f(root / "Saved/LuaSave.dat",std::ios::binary); f << "LuaSave1\n676f6f64\ti\t7\nnot-a-valid-line\n626164\tn\tnot-a-number\n"; }
+    { std::ofstream f(root / "Content/Scripts/SaveCorrupt.lua"); f << "return { BeginPlay=function() assert(Save.Get('good')==7 and Save.Get('bad')==nil); Save.Set('new',true); assert(Save.Get('good')==7); Engine.Log('save recovery passed') end }"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveCorrupt.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save recovery passed"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/CameraOwner.lua"); file << "return { BeginPlay=function() Camera.SetLocation(Vec3(0,0,5)) end }"; }
     { UWorld world; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/CameraOwner.lua"); world.Spawn(actor);
       world.SetScriptSubsystem(&scripts); world.SetInput(FInputStateTestAccess::HoldW()); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye==glm::vec3(0,0,5));

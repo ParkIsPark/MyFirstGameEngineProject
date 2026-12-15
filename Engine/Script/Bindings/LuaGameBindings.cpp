@@ -14,6 +14,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 struct Context { std::uint64_t world; std::filesystem::path root; std::string scratch; };
@@ -39,18 +40,38 @@ std::filesystem::path SavePath(const Context& ctx,bool create) {
     if(std::filesystem::exists(dir)) { if(!Within(std::filesystem::canonical(dir),std::filesystem::canonical(ctx.root))) throw std::runtime_error("save directory escapes project"); }
     return dir/"LuaSave.dat";
 }
+constexpr std::uintmax_t SaveLimit=262144;
+void WarnCorrupt(const std::filesystem::path& path) {
+    static std::unordered_set<std::string> warned;
+    if(warned.insert(path.generic_u8string()).second) std::fprintf(stderr,"[Lua Save] ignored corrupt data in %s\n",path.generic_u8string().c_str());
+}
 Values Read(const Context& ctx) {
     Values result; const auto path=SavePath(ctx,false); std::error_code ec; if(!std::filesystem::exists(path,ec)) { if(ec) throw std::runtime_error("cannot inspect save file"); return result; }
     if(!Within(std::filesystem::canonical(path),std::filesystem::canonical(ctx.root/"Saved"))) throw std::runtime_error("save file escapes project");
-    if(std::filesystem::file_size(path)>262144) throw std::runtime_error("save file too large");
+    if(std::filesystem::file_size(path)>SaveLimit) throw std::runtime_error("save file too large");
     std::ifstream input(path,std::ios::binary); if(!input) throw std::runtime_error("cannot read save file"); std::string line;
-    if(!std::getline(input,line) || line!="LuaSave1") throw std::runtime_error("invalid save header");
-    while(std::getline(input,line)) { const auto a=line.find('\t'), b=a==std::string::npos?a:line.find('\t',a+1); if(a==std::string::npos || b!=a+2) throw std::runtime_error("invalid save data"); auto key=Unhex(line.substr(0,a)); char type=line[a+1]; if(key.empty()||key.size()>128 || (type!='s'&&type!='n'&&type!='b')) throw std::runtime_error("invalid save data"); result[key]={type,line.substr(b+1)}; if(result.size()>1024) throw std::runtime_error("too many save keys"); }
+    if(!std::getline(input,line)) { WarnCorrupt(path); return result; }
+    if(line!="LuaSave1") WarnCorrupt(path);
+    while(std::getline(input,line)) {
+        try {
+            const auto a=line.find('\t'), b=a==std::string::npos?a:line.find('\t',a+1);
+            if(a==std::string::npos || b!=a+2) throw std::runtime_error("invalid line");
+            auto key=Unhex(line.substr(0,a)); char type=line[a+1]; auto value=line.substr(b+1);
+            if(key.empty()||key.size()>128 || (type!='s'&&type!='n'&&type!='b'&&type!='i')) throw std::runtime_error("invalid line");
+            if(type=='s') { if(Unhex(value).size()>4096) throw std::runtime_error("invalid string"); }
+            else if(type=='b') { if(value!="0"&&value!="1") throw std::runtime_error("invalid bool"); }
+            else { size_t used=0; if(type=='i') std::stoll(value,&used); else { double v=std::stod(value,&used); if(!std::isfinite(v)) throw std::runtime_error("invalid number"); } if(used!=value.size()) throw std::runtime_error("invalid number"); }
+            if(result.size()>=1024 && result.find(key)==result.end()) throw std::runtime_error("too many keys");
+            result[std::move(key)]={type,std::move(value)};
+        } catch(const std::exception&) { WarnCorrupt(path); }
+    }
     if(input.bad()) throw std::runtime_error("cannot read save file"); return result;
 }
 void Write(const Context& ctx,const Values& values) {
+    std::ostringstream output; output << "LuaSave1\n"; for(const auto& item:values) output << Hex(item.first) << '\t' << item.second.type << '\t' << item.second.text << '\n';
+    const auto data=output.str(); if(data.size()>SaveLimit) throw std::runtime_error("save file exceeds 256 KB limit");
     const auto path=SavePath(ctx,true); static std::atomic<unsigned> next{1}; const auto temp=path.parent_path()/(L"LuaSave.tmp-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(next++));
-    { std::ofstream out(temp,std::ios::binary|std::ios::trunc); out << "LuaSave1\n"; for(const auto& item:values) out << Hex(item.first) << '\t' << item.second.type << '\t' << item.second.text << '\n'; out.close(); if(!out) { std::error_code ec; std::filesystem::remove(temp,ec); throw std::runtime_error("cannot write save file"); } }
+    { std::ofstream out(temp,std::ios::binary|std::ios::trunc); out.write(data.data(),static_cast<std::streamsize>(data.size())); out.close(); if(!out) { std::error_code ec; std::filesystem::remove(temp,ec); throw std::runtime_error("cannot write save file"); } }
     if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)) { std::error_code ec; std::filesystem::remove(temp,ec); throw std::runtime_error("cannot replace save file"); }
 }
 int SaveSet(lua_State* s) {
@@ -61,20 +82,23 @@ int SaveSet(lua_State* s) {
     auto values=Read(ctx); Value value;
     if(type==LUA_TSTRING) { value.type='s'; value.text=Hex(std::string(text,length)); }
     else if(type==LUA_TBOOLEAN) { value.type='b'; value.text=boolean?"1":"0"; }
+    else if(lua_isinteger(s,2)) { value.type='i'; value.text=std::to_string(lua_tointeger(s,2)); }
     else { value.type='n'; std::ostringstream out; out<<std::setprecision(17)<<number; value.text=out.str(); }
     values[std::string(key,keySize)]=std::move(value); if(values.size()>1024) throw std::runtime_error("too many save keys"); Write(ctx,values); return 0;
 }
 int SaveGet(lua_State* s) {
     auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key");
-    char type=0; double number=0; bool boolean=false;
-    { const auto values=Read(ctx); const auto found=values.find(std::string(key,size)); if(found!=values.end()) { type=found->second.type; if(type=='s') ctx.scratch=Unhex(found->second.text); else if(type=='b') { if(found->second.text!="0" && found->second.text!="1") throw std::runtime_error("invalid saved boolean"); boolean=found->second.text=="1"; } else { size_t used=0; number=std::stod(found->second.text,&used); if(used!=found->second.text.size() || !std::isfinite(number)) throw std::runtime_error("invalid saved number"); } } }
-    if(type=='s') lua_pushlstring(s,ctx.scratch.data(),ctx.scratch.size()); else if(type=='b') lua_pushboolean(s,boolean); else if(type=='n') lua_pushnumber(s,number); else lua_pushnil(s); return 1;
+    char type=0; double number=0; lua_Integer integer=0; bool boolean=false;
+    { const auto values=Read(ctx); const auto found=values.find(std::string(key,size)); if(found!=values.end()) { type=found->second.type; if(type=='s') ctx.scratch=Unhex(found->second.text); else if(type=='b') boolean=found->second.text=="1"; else if(type=='i') integer=static_cast<lua_Integer>(std::stoll(found->second.text)); else number=std::stod(found->second.text); } }
+    if(type=='s') lua_pushlstring(s,ctx.scratch.data(),ctx.scratch.size()); else if(type=='b') lua_pushboolean(s,boolean); else if(type=='i') lua_pushinteger(s,integer); else if(type=='n') lua_pushnumber(s,number); else lua_pushnil(s); return 1;
 }
+int SaveDelete(lua_State* s) { auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key"); auto values=Read(ctx); values.erase(std::string(key,size)); Write(ctx,values); return 0; }
+int SaveClear(lua_State* s) { auto& ctx=Get(s); Write(ctx,{}); return 0; }
 void Function(lua_State* s,std::uint64_t id,const char* name,lua_CFunction fn) { lua_pushinteger(s,static_cast<lua_Integer>(id)); lua_pushcclosure(s,fn,1); lua_setfield(s,-2,name); }
 }
 void PushLuaGameBindings(lua_State* s,std::uint64_t world,std::uint64_t id,const std::filesystem::path& root) {
     Contexts().emplace(id,Context{world,root,{}}); const int env=lua_absindex(s,-1);
     lua_newtable(s); Function(s,id,"LoadLevel",Protected<LoadLevel>); lua_setfield(s,env,"Game");
-    lua_newtable(s); Function(s,id,"Set",Protected<SaveSet>); Function(s,id,"Get",Protected<SaveGet>); lua_setfield(s,env,"Save");
+    lua_newtable(s); Function(s,id,"Set",Protected<SaveSet>); Function(s,id,"Get",Protected<SaveGet>); Function(s,id,"Delete",Protected<SaveDelete>); Function(s,id,"Clear",Protected<SaveClear>); lua_setfield(s,env,"Save");
 }
 void RemoveLuaGameBindings(std::uint64_t id) noexcept { Contexts().erase(id); }
