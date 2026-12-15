@@ -6,7 +6,7 @@
 struct FPointerEvent { glm::vec2 pos{}; int button = -1; };
 struct FKeyEvent { int key = 0; int mods = 0; };
 struct FInputSnapshot {
-    glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{};
+    glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false;
     glm::vec2 scroll{}; bool keyboardBlocked = false;
     std::vector<FKeyEvent> keyDowns, keyUps;
     std::vector<unsigned> chars; FInputState world;
@@ -15,7 +15,7 @@ struct FInputSnapshot {
 // Blocked keyboard releases clear held-key state; pointer releases still cancel a capture off-screen.
 inline void FilterWidgetInputSnapshot(FInputSnapshot& snapshot, bool keyboardAllowed, bool pointerAllowed, bool editorFocusMayChange = false) {
     if (!keyboardAllowed || editorFocusMayChange) { snapshot.keyboardBlocked = true; snapshot.keyDowns.clear(); snapshot.chars.clear(); }
-    if (!pointerAllowed) { snapshot.cursor = {-1.0e9f, -1.0e9f}; for (bool& edge : snapshot.pressed) edge = false; }
+    if (!pointerAllowed) { snapshot.cursor = {-1.0e9f, -1.0e9f}; snapshot.pointerCancelled = true; for (bool& edge : snapshot.pressed) edge = false; }
 }
 
 // Conservative one-frame grace for editor clicks outside the viewport and Tab focus navigation.

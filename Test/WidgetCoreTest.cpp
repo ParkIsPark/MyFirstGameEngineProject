@@ -100,6 +100,13 @@ static void TestU3() {
     in={}; in.cursor={350,105}; in.down[0]=true; app.RouteInput(in); assert(slider->value==1.f);
     in={}; in.cursor={350,105}; in.down[0]=true; app.RouteInput(in); assert(changes==2);
     in={}; in.cursor={350,105}; in.released[0]=true; app.RouteInput(in);
+    in={}; in.cursor={160,105}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    const float beforeCancel=slider->value; const int changesBeforeCancel=changes;
+    in={}; in.cursor={160,105}; in.released[0]=true; FilterWidgetInputSnapshot(in,true,false); app.RouteInput(in);
+    assert(slider->value==beforeCancel && changes==changesBeforeCancel);
+    in={}; in.cursor={160,105}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+    in={}; in.cursor={-1.0e9f,-1.0e9f}; in.released[0]=true; in.pointerCancelled=true; app.RouteInput(in);
+    assert(slider->value==beforeCancel && changes==changesBeforeCancel);
     in={}; in.cursor={120,140}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
     in={}; in.keyDowns={{GLFW_KEY_Q,0},{GLFW_KEY_W,0}}; FInputStateTestAccess::SetKey(in.world,GLFW_KEY_Q,true); FInputStateTestAccess::SetKey(in.world,GLFW_KEY_W,true);
     out=app.RouteInput(in); assert(out.keyDowns.empty() && !out.world.Key(GLFW_KEY_Q) && !out.world.Key(GLFW_KEY_W));
@@ -131,6 +138,9 @@ static void TestU3() {
 
 }
 int main() {
+#ifdef _WIN32
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+#endif
     TestRound2();
     TestU3();
     FWidgetApplication emptyApp; emptyApp.Tick(); assert(!emptyApp.NeedsInputRouting() && !emptyApp.TakeDrawList());
@@ -215,7 +225,7 @@ int main() {
     auto pressedWidget=std::make_shared<Probe>(); pressedWidget->handle=true; blockedPointer.AddToViewport(pressedWidget);
     in={}; in.cursor={10,10}; in.down[0]=in.pressed[0]=true; blockedPointer.RouteInput(in);
     in={}; in.cursor={10,10}; in.released[0]=true; FilterWidgetInputSnapshot(in,true,false); out=blockedPointer.RouteInput(in);
-    assert(pressedWidget->ups==1 && pressedWidget->clicks==0 && !out.released[0]);
+    assert(pressedWidget->ups==0 && pressedWidget->clicks==0 && !out.released[0]);
 
     // Empty panels pass hits through; a visible unhandled backdrop blocks lower widgets.
     FWidgetApplication layers; layers.SetViewportRect({0,0},{200,200});

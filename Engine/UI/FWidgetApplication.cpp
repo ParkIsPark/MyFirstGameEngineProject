@@ -212,7 +212,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
             break;
         }
     }
-    if (bubble(movePath,[&](UWidget* w){return w->OnMouseMove({pos,-1});})) out.world.ClearMouseDelta();
+    if (!raw.pointerCancelled && bubble(movePath,[&](UWidget* w){return w->OnMouseMove({pos,-1});})) out.world.ClearMouseDelta();
     for (int b=0; b<3; ++b) {
         if (raw.pressed[b]) {
             ClearCapture(b); consumed_[b]=false;
@@ -234,7 +234,8 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
             for (auto it=hit.rbegin();it!=hit.rend();++it) if (Contains(it->get()) && (*it)->IsFocusable()) { focus=it->get(); break; }
             SetFocus(focus);
         }
-        if (raw.released[b]) {
+        if (raw.pointerCancelled) ClearCapture(b);
+        if (raw.released[b] && !raw.pointerCancelled) {
             PruneCaptures();
             Path releasePath;
             if (auto captured=captured_[b].lock()) {

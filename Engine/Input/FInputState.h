@@ -13,6 +13,7 @@ struct ENGINE_API FInputState
     glm::vec2 MouseDelta() const { return mouseDelta_; }
     bool MouseButton(int button) const;
     glm::vec2 Cursor() const { return {static_cast<float>(mouseX_), static_cast<float>(mouseY_)}; }
+    bool HasMousePosition() const { return hasMouse_; }
     bool MousePressed(int b) const { return b>=0 && b<8 && mousePressed_[b]; }
     bool MouseReleased(int b) const { return b>=0 && b<8 && mouseReleased_[b]; }
     bool KeyReleased(int k) const { return k>=0 && k<349 && released_[k]; }
