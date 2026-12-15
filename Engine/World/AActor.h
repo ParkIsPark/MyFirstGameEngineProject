@@ -61,6 +61,7 @@ public:
     // Removes one owned non-spatial attachment. Scene components and the typed
     // mesh/physics aliases must continue through their specialized setters.
     bool RemoveNonSpatialComponent(UActorComponent* component);
+    bool RemoveEditableComponent(UActorComponent* component);
 
     std::string name;                         // unique within a world (serialization id)
     FActorTickFunction PrimaryActorTick;

@@ -188,6 +188,22 @@ bool AActor::RemoveNonSpatialComponent(UActorComponent* component)
     return true;
 }
 
+bool AActor::RemoveEditableComponent(UActorComponent* component)
+{
+    RequireComponentMutationAllowed();
+    if (!component || component->GetOwner() != this) return false;
+    const auto* light = dynamic_cast<ALight*>(this);
+    if (light && component == light->lightComp) return false;
+    if (component == mesh) { SetMesh(nullptr); return true; }
+    if (component == physics) { SetPhysics(nullptr); return true; }
+    if (component == RootComponent) return false;
+    if (auto* scene = dynamic_cast<USceneComponent*>(component)) {
+        if (!scene->children.empty()) return false;
+        RemoveOwnedComponent(scene); return true;
+    }
+    return RemoveNonSpatialComponent(component);
+}
+
 void AActor::SetMesh(UMeshComponent* m)
 {
     RequireComponentMutationAllowed();

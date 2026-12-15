@@ -164,6 +164,7 @@ private:
     bool RemoveScriptOverride(UScriptComponent& script, const std::string& name);
     void DrawAddComponentDetails(AActor& actor);
     bool AttachGameComponent(AActor& actor, const std::string& typeName);
+    bool RemoveEditorComponent(AActor& actor, UActorComponent* component);
     void SnapshotDetailsEditStart();
     void DrawViewport();
     void RenderViewport(FSceneRenderer& renderer);

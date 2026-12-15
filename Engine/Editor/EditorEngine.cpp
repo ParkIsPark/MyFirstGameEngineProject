@@ -1890,6 +1890,47 @@ void EditorEngine::SetActorParent(AActor* child, AActor* parent)
     rc.SetRelativeTransform(location, rotation, scale);
 }
 
+bool EditorEngine::RemoveEditorComponent(AActor& actor, UActorComponent* component)
+{
+    if (playing_ || !component || component->GetOwner() != &actor) return false;
+    FinalizeShapePreview();
+    const auto* light = dynamic_cast<ALight*>(&actor);
+    if ((light && component == light->lightComp) ||
+        (component == actor.RootComponent && component != actor.mesh && component != actor.physics)) {
+        cbStatus_ = "This component is required by the actor."; return false;
+    }
+    struct FChildTransform { USceneComponent* child; glm::vec3 location, rotation, scale; };
+    std::vector<FChildTransform> children;
+    auto* scene = dynamic_cast<USceneComponent*>(component);
+    USceneComponent* parent = scene ? scene->attachParent : nullptr;
+    if (scene && scene != actor.RootComponent) {
+        glm::mat4 parentInverse(1.f);
+        if (parent) {
+            if (std::abs(glm::determinant(parent->GetWorldMatrix())) < 1e-8f) { cbStatus_ = "Cannot reattach children under a zero-scale parent."; return false; }
+            parentInverse = glm::inverse(parent->GetWorldMatrix());
+        }
+        for (auto* child : scene->children) {
+            if (!child) continue;
+            const glm::mat4 local = parentInverse * child->GetWorldMatrix();
+            FChildTransform state{}; state.child = child;
+            ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(local), &state.location.x, &state.rotation.x, &state.scale.x);
+            USceneComponent candidate; candidate.relLocation=state.location; candidate.relRotation=state.rotation; candidate.relScale=state.scale;
+            const auto recomposed = candidate.GetRelativeMatrix();
+            for (int c=0;c<4;++c) for (int r=0;r<4;++r)
+                if (!std::isfinite(recomposed[c][r]) || std::abs(recomposed[c][r]-local[c][r]) > .001f*(1.f+std::abs(local[c][r]))) {
+                    cbStatus_ = "Cannot remove this component without shearing a child."; return false;
+                }
+            children.push_back(state);
+        }
+        if (parent) parent->children.reserve(parent->children.size() + children.size());
+    }
+    if (!TryPushUndo()) return false;
+    FlushRenderingCommands();
+    for (const auto& state : children) { state.child->AttachTo(parent); state.child->SetRelativeTransform(state.location, state.rotation, state.scale); }
+    if (!actor.RemoveEditableComponent(component)) { cbStatus_ = "Could not remove the component."; return false; }
+    detailComp_ = DetailActor; scriptValidation_.clear(); shapePreviewTarget_ = nullptr; return true;
+}
+
 void FEditorViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }
 void EditorEngine::Render()
 {

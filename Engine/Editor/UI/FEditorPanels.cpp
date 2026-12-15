@@ -606,13 +606,13 @@ void EditorEngine::DrawDetails()
     ImGui::BeginDisabled(playing_); DrawAddComponentDetails(*a); ImGui::EndDisabled();
     ImGui::BeginChild("##components",ImVec2(0,90),true);
     auto* light=dynamic_cast<ALight*>(a);
-    bool lightInRootChain=false;
-    if(light && light->lightComp) for(USceneComponent* node=light->lightComp; node && node->GetOwner()==a; node=node->attachParent)
-        if(node==a->RootComponent) { lightInRootChain=true; break; }
+    UActorComponent* removeComponent = nullptr;
+    std::unordered_set<USceneComponent*> drawnComponents;
     std::function<void(USceneComponent*)> drawComponent=[&](USceneComponent* component) {
-        if(!component || component->GetOwner()!=a) return;
+        if(!component || component->GetOwner()!=a || !drawnComponents.insert(component).second) return;
         const bool isLight=light && component==light->lightComp;
-        int kind=isLight?DetailLight:component==a->RootComponent?DetailActor:component==a->mesh?DetailMesh:component==a->physics?DetailCollision:DetailActor;
+        int ownedIndex=-1; for (size_t i=0;i<a->Components().size();++i) if (a->Components()[i].get()==component) { ownedIndex=static_cast<int>(i); break; }
+        int kind=isLight?DetailLight:component==a->mesh?DetailMesh:component==a->physics?DetailCollision:component==a->RootComponent?DetailActor:DetailScriptBase+ownedIndex;
         bool children=false; for(USceneComponent* child:component->children) if(child && child->GetOwner()==a) { children=true; break; }
         ImGui::PushID(component);
         ImGuiTreeNodeFlags flags=ImGuiTreeNodeFlags_OpenOnArrow|ImGuiTreeNodeFlags_SpanAvailWidth|ImGuiTreeNodeFlags_DefaultOpen;
@@ -622,18 +622,36 @@ void EditorEngine::DrawDetails()
         const std::string label=std::string(glyph)+" "+(component->name.empty()?std::string(component->TypeName()):component->name)+(component==a->RootComponent?" (Root)":"");
         const bool open=ImGui::TreeNodeEx(label.c_str(),flags);
         if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) detailComp_=kind;
+        if (!playing_ && ImGui::BeginPopupContextItem()) {
+            if (ImGui::MenuItem("Remove Component", nullptr, false, !isLight && (component!=a->RootComponent || component==a->mesh || component==a->physics))) removeComponent=component;
+            ImGui::EndPopup();
+        }
         if(open && children) { for(USceneComponent* child:component->children) drawComponent(child); ImGui::TreePop(); }
         ImGui::PopID();
     };
     drawComponent(a->RootComponent);
-    if(light && light->lightComp && !lightInRootChain && ImGui::Selectable(u8"   \ue1c2 Light",detailComp_==DetailLight)) detailComp_=DetailLight;
+    for (const auto& owned : a->Components()) if (auto* scene=dynamic_cast<USceneComponent*>(owned.get())) {
+        if (drawnComponents.count(scene)) continue;
+        auto* top=scene; while (top->attachParent && top->attachParent->GetOwner()==a) top=top->attachParent;
+        drawComponent(top);
+    }
     for(size_t i=0;i<a->Components().size();++i) {
-        auto* script=dynamic_cast<UScriptComponent*>(a->Components()[i].get()); if(!script) continue;
-        ImGui::PushID((int)i); const std::string label=std::string(u8"   \ue0c3 ")+(script->ScriptPath().empty()?"Unassigned":script->ScriptPath().filename().u8string());
+        auto* component=a->Components()[i].get(); if(dynamic_cast<USceneComponent*>(component)) continue;
+        auto* script=dynamic_cast<UScriptComponent*>(component);
+        ImGui::PushID((int)i); const std::string label=std::string(u8"   \ue0c3 ")+(script ? (script->ScriptPath().empty()?"Unassigned":script->ScriptPath().filename().u8string()) : std::string(component->TypeName()));
         if(ImGui::Selectable(label.c_str(),detailComp_==DetailScriptBase+(int)i)) { detailComp_=DetailScriptBase+(int)i; scriptValidation_.clear(); }
+        if (!playing_ && ImGui::BeginPopupContextItem()) { if (ImGui::MenuItem("Remove Component")) removeComponent=component; ImGui::EndPopup(); }
         ImGui::PopID();
     }
     ImGui::EndChild();
+    if (removeComponent) RemoveEditorComponent(*a, removeComponent);
+    UActorComponent* selectedComponent = detailComp_ == DetailMesh ? static_cast<UActorComponent*>(a->mesh) :
+        detailComp_ == DetailCollision ? static_cast<UActorComponent*>(a->physics) :
+        detailComp_ >= DetailScriptBase && static_cast<size_t>(detailComp_-DetailScriptBase) < a->Components().size()
+            ? a->Components()[detailComp_-DetailScriptBase].get() : nullptr;
+    ImGui::BeginDisabled(playing_ || !selectedComponent);
+    if (ImGui::SmallButton("Remove Selected Component")) RemoveEditorComponent(*a, selectedComponent);
+    ImGui::EndDisabled();
     ImGui::SetNextItemWidth(-1);
     if(ImGui::InputTextWithHint("##propertySearch",u8"\ue151 Search properties...",gDetailsFilter.InputBuf,IM_ARRAYSIZE(gDetailsFilter.InputBuf))) gDetailsFilter.Build();
     gFilteringDetails=true;
@@ -1313,9 +1331,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     }
     if (MatchesDetail("Remove Component") && ImGui::Button("Remove Component"))
     {
-        PushUndo();
-        if (actor.RemoveNonSpatialComponent(&script))
-        { detailComp_ = DetailActor; scriptValidation_.clear(); }
+        RemoveEditorComponent(actor, &script);
     }
 }
 

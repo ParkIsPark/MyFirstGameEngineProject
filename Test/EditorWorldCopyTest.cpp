@@ -146,6 +146,25 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             EditorEngine editor; editor.editorWorld_ = new UWorld();
+            auto* actor = new AActor(); actor->name = "Components";
+            auto& pivot = actor->AddComponent<USceneComponent>(); pivot.name = "Pivot"; pivot.AttachTo(actor->RootComponent); pivot.SetRelativeLocation({2,0,0});
+            auto& child = actor->AddComponent<USceneComponent>(); child.name = "Child"; child.AttachTo(&pivot); child.SetRelativeLocation({3,0,0});
+            editor.editorWorld_->Spawn(actor);
+            const auto before = child.GetWorldLocation();
+            assert(editor.RemoveEditorComponent(*actor, &pivot));
+            assert(child.attachParent == actor->RootComponent && glm::length(child.GetWorldLocation()-before) < .001f);
+            assert(editor.undoStack_.size() == 1);
+            editor.Undo(); assert(editor.editorWorld_->GetScene().Actors[0]->Components().size() == 3);
+        }
+        {
+            EditorEngine editor; editor.editorWorld_ = new UWorld();
+            auto* actor = new AActor(); actor->name = "Collider"; actor->SetPhysics(new UBoxComponent());
+            editor.editorWorld_->Spawn(actor); assert(actor->RootComponent == actor->physics);
+            assert(editor.RemoveEditorComponent(*actor, actor->physics));
+            assert(!actor->physics && actor->RootComponent && actor->RootComponent->name == "DefaultSceneRoot");
+        }
+        {
+            EditorEngine editor; editor.editorWorld_ = new UWorld();
             editor.hasWorldPath_ = false;
             assert(!editor.SaveWorld() && editor.worldPathDialog_);
             editor.worldPathDialog_ = false;
