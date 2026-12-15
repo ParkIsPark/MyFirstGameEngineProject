@@ -531,11 +531,14 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor; editor.editorWorld_=new UWorld(); auto* existing=new AActor(); existing->name="existing"; editor.editorWorld_->Spawn(existing); editor.AttachRenderScene(editor.editorWorld_);
             auto* scene=editor.editorWorld_->GetRenderScene(); FlushRenderingCommands(); const auto initialProxies=scene->Proxies.size();
             editor.undoStack_={FWorldSerializer::Save(*editor.editorWorld_)}; editor.undoRevisions_={1}; editor.redoStack_=editor.undoStack_; editor.redoRevisions_={2}; editor.revision_=3;
+            { UWorld source; source.Spawn(new AProxyThrowActor()); editor.clipboard_=FWorldSerializer::Save(source); }
             FProxyThrowComponent::fail=true;
             assert(!editor.AddActor("ProxyThrowActor","failed",true)); FlushRenderingCommands();
             assert(AProxyThrowActor::live==0 && editor.editorWorld_->GetScene().Actors.size()==1 && scene->Proxies.size()==initialProxies);
             const auto count=existing->Components().size(); assert(!editor.AttachGameComponent(*existing,"ProxyThrowComponent")); FlushRenderingCommands();
             assert(existing->Components().size()==count && scene->Proxies.size()==initialProxies && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3);
+            editor.PasteClipboard(); FlushRenderingCommands();
+            assert(AProxyThrowActor::live==0 && editor.editorWorld_->GetScene().Actors.size()==1 && scene->Proxies.size()==initialProxies && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3);
             FProxyThrowComponent::fail=false; FComponentFactory::UnregisterModule(&owner); FActorFactory::UnregisterModule(&owner);
         }
         {
