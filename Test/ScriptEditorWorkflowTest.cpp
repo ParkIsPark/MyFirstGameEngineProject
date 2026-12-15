@@ -132,6 +132,15 @@ int main()
 
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        const fs::path content = root / "StartupProject" / "Content";
+        Write(content / "Maps/Start.world", "world");
+        std::string error;
+        Check(ValidateEditorStartupWorld(content, "Maps/Start", error), "existing startup world accepted");
+        Check(!ValidateEditorStartupWorld(content, "Maps/Start.world", error), "startup world extension rejected");
+        Check(!ValidateEditorStartupWorld(content, "Maps/Missing", error), "missing startup world rejected");
+        Check(!ValidateEditorStartupWorld(content, "../Outside", error), "outside startup world rejected");
+    }
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {
         const fs::path content = root / "CreateProject" / "Content";

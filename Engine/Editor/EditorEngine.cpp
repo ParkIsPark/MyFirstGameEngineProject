@@ -463,7 +463,7 @@ EditorEngine::~EditorEngine()
 // ---------------------------------------------------------------------------
 bool EditorEngine::SaveWorld()
 {
-    if (worldName_ == "Untitled") { BeginWorldPathDialog(false); return false; }
+    if (!hasWorldPath_) { BeginWorldPathDialog(false); return false; }
     return WriteWorldTo(std::filesystem::u8path(worldName_));
 }
 
@@ -485,6 +485,7 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
         return false;
     }
     worldName_ = stem.generic_u8string();
+    hasWorldPath_ = true;
     savedRevision_ = revision_;
     scriptGestureId_=0; scriptGestureScript_=nullptr;
     content_.clear();          // refresh so the new .world shows in the browser
@@ -511,7 +512,7 @@ void EditorEngine::DrawWorldPathDialog()
     if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
     bool save = ImGui::Button(worldPathOverwrite_ ? "Confirm overwrite" : "Save");
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) { savePendingAction_ = false; worldPathOverwrite_ = false; ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Cancel")) { savePendingAction_ = false; projectUseCurrentAfterSave_ = false; worldPathOverwrite_ = false; ImGui::CloseCurrentPopup(); }
     if (save) {
         try {
             const fs::path folder = fs::u8path(worldPathFolder_), leaf = fs::u8path(worldPathLeaf_);
@@ -533,7 +534,7 @@ void EditorEngine::DrawWorldPathDialog()
                 if (worldPathNew_) {
                     auto world = std::make_unique<UWorld>();
                     if (FWorldSerializer::SaveToFile(*world, target.string().c_str())) {
-                        SetEditorWorld(world.release(), relative.generic_u8string()); ClearHistory();
+                        SetEditorWorld(world.release(), relative.generic_u8string()); hasWorldPath_ = true; ClearHistory();
                         revision_ = nextRevision_++; savedRevision_ = revision_; ScanContent(); ok = true;
                     }
                 } else ok = WriteWorldTo(relative);
@@ -773,6 +774,7 @@ void EditorEngine::NewWorld()
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
     UWorld* world = new UWorld();
     SetEditorWorld(world, "Untitled");
+    hasWorldPath_ = false;
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;
 }
@@ -785,6 +787,7 @@ void EditorEngine::LoadWorld(const std::string& path)
         if (!w) throw std::runtime_error("cannot open world");
         const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_string();
         SetEditorWorld(w.release(), worldName);
+        hasWorldPath_ = true;
     } catch(const std::exception& e) { ReportSnapshotFailure("Open world",e.what()); return; }
       catch(...) { ReportSnapshotFailure("Open world","unknown error"); return; }
 
@@ -2442,6 +2445,7 @@ void EditorEngine::DrawProjectSettings()
     static char buf[128];
     static FRenderFeatures projectFeatures;
     static bool saveFailed = false;
+    static std::string worldError;
     static std::vector<std::string> scriptPaths;
     static std::string scriptStatus;
     ImGui::SetNextWindowSize(ImVec2(560, 480), ImGuiCond_FirstUseEver);
@@ -2450,6 +2454,7 @@ void EditorEngine::DrawProjectSettings()
         if (ImGui::IsWindowAppearing())
         {
             saveFailed = false;
+            worldError.clear();
             scriptPaths = UScriptWorldSubsystem::LoadSettings();
             scriptStatus.clear();
             FIniFile ini; std::string def;
@@ -2460,6 +2465,9 @@ void EditorEngine::DrawProjectSettings()
         bool subsystemTabOpen = false;
         if (ImGui::BeginTabBar("ProjectSettingsTabs")) {
         if (ImGui::BeginTabItem("General")) {
+        if (projectUseCurrentAfterSave_ && hasWorldPath_) {
+            std::snprintf(buf, sizeof(buf), "%s", worldName_.c_str()); projectUseCurrentAfterSave_ = false;
+        }
         ImGui::TextDisabled("DefaultWorld: loaded on editor startup (and by a packaged game).");
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##defworld", buf, sizeof(buf));
@@ -2472,7 +2480,12 @@ void EditorEngine::DrawProjectSettings()
                   if (ImGui::Selectable(stem.c_str())) std::snprintf(buf, sizeof(buf), "%s", stem.c_str()); }
             ImGui::EndCombo();
         }
-        if (ImGui::SmallButton("Use Current World")) std::snprintf(buf, sizeof(buf), "%s", worldName_.c_str());
+        if (ImGui::SmallButton("Use Current World")) {
+            if (hasWorldPath_) std::snprintf(buf, sizeof(buf), "%s", worldName_.c_str());
+            else { projectUseCurrentAfterSave_ = true; BeginWorldPathDialog(false); }
+        }
+        ValidateEditorStartupWorld(contentDir_, buf, worldError);
+        if (!worldError.empty()) ImGui::TextWrapped("%s", worldError.c_str());
         ImGui::Separator();
         bool hardwareRaster = true;
         ImGui::BeginDisabled(); ImGui::Checkbox("Hardware Raster (required)", &hardwareRaster); ImGui::EndDisabled();
@@ -2492,7 +2505,7 @@ void EditorEngine::DrawProjectSettings()
         ImGui::Separator();
         if (ImGui::Button("Save"))
         {
-            saveFailed = !FProjectDescriptor::SaveProjectSettings(
+            saveFailed = !worldError.empty() || !FProjectDescriptor::SaveProjectSettings(
                 "Setting/DefaultEngine.ini", buf, projectFeatures);
             if (!saveFailed)
             {
@@ -2504,10 +2517,10 @@ void EditorEngine::DrawProjectSettings()
                 proj_.startupWorld = buf;
                 std::printf("[Editor] DefaultWorld = %s\n", buf);
             }
-            else std::fprintf(stderr, "[Editor] Could not save Setting/DefaultEngine.ini\n");
+            else if (worldError.empty()) std::fprintf(stderr, "[Editor] Could not save Setting/DefaultEngine.ini\n");
         }
         ImGui::SameLine(); ImGui::TextDisabled("-> Setting/DefaultEngine.ini");
-        if (saveFailed) ImGui::TextWrapped("Could not save project settings. Check the file and folder permissions.");
+        if (saveFailed && worldError.empty()) ImGui::TextWrapped("Could not save project settings. Check the file and folder permissions.");
         ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("Subsystems")) {

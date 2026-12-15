@@ -89,6 +89,7 @@ private:
     void DrawWorldPathDialog();
     bool WriteWorldTo(const std::filesystem::path& stem);
     bool worldPathDialog_ = false, worldPathNew_ = false, worldPathOverwrite_ = false, savePendingAction_ = false;
+    bool hasWorldPath_ = false, projectUseCurrentAfterSave_ = false;
     char worldPathFolder_[512] = {}, worldPathLeaf_[256] = {};
     EWorldRequest pendingWorldRequest_ = EWorldRequest::None;
     std::string pendingWorldPath_;

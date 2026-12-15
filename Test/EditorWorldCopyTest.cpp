@@ -197,7 +197,7 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor();
             auto& script=actor->AddComponent<UScriptComponent>(); script.EditProperties()["Speed"]=1.0; editor.editorWorld_->Spawn(actor);
             const auto dir=std::filesystem::temp_directory_path()/("goldfish-r5-save-gesture-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::filesystem::create_directories(dir);
-            editor.contentDir_=dir.string(); editor.worldName_="Gesture";
+            editor.contentDir_=dir.string(); editor.worldName_="Gesture"; editor.hasWorldPath_=true;
             assert(editor.SetScriptOverride(script,"Speed",2.0,123)); editor.SaveWorld(); assert(editor.savedRevision_==editor.revision_);
             assert(editor.SetScriptOverride(script,"Speed",3.0,123)); assert(editor.savedRevision_!=editor.revision_);
             editor.Undo(); auto* restored=editor.editorWorld_->GetScene().Actors[0]->FindComponent<UScriptComponent>();

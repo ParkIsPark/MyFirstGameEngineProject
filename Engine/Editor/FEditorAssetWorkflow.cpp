@@ -729,3 +729,18 @@ fs::path PrepareEditorWorldSavePath(const fs::path& contentRoot, const fs::path&
     fs::create_directories(result.parent_path(), ec);
     return result;
 }
+
+bool ValidateEditorStartupWorld(const fs::path& contentRoot, const std::string& stem, std::string& error)
+{
+    error.clear();
+    if (stem.empty()) return true;
+    try {
+        fs::path name = fs::u8path(stem);
+        if (Lower(name.extension().u8string()) == ".world") { error = "Enter the world name without .world."; return false; }
+        name += ".world";
+        const fs::path file = ResolveEditorContentEntryForShell(contentRoot, name);
+        std::error_code ec;
+        if (file.empty() || !fs::is_regular_file(file, ec) || ec) { error = "Choose an existing world under Content."; return false; }
+        return true;
+    } catch (const std::exception& e) { error = e.what(); return false; }
+}

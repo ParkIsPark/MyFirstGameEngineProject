@@ -82,6 +82,8 @@ std::filesystem::path EditorWorldNameFromPath(
     const std::filesystem::path& contentRoot, const std::filesystem::path& worldPath);
 std::filesystem::path PrepareEditorWorldSavePath(
     const std::filesystem::path& contentRoot, const std::filesystem::path& contentRelativeStem);
+bool ValidateEditorStartupWorld(const std::filesystem::path& contentRoot,
+    const std::string& stem, std::string& error);
 UScriptComponent* ScriptComponentAt(AActor& actor, size_t componentIndex) noexcept;
 
 // Accepts an existing in-project Lua asset or copies an external Lua file into
