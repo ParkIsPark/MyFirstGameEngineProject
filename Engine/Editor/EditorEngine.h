@@ -24,6 +24,11 @@
 inline std::string MakePlayWindowArguments(const std::string& world, bool vulkan, bool demoHUD) {
     return "--game \"" + world + "\" --rhi=" + (vulkan ? "vulkan" : "gl") + (demoHUD ? " --demo-hud" : "");
 }
+inline std::filesystem::path MakePlaySnapshotPath(const std::filesystem::path& contentRoot,
+    unsigned long process, unsigned long long serial) {
+    return std::filesystem::absolute(contentRoot).parent_path() / "Saved" / "PlaySessions" /
+        ("session-" + std::to_string(process) + "-" + std::to_string(serial) + ".world");
+}
 
 struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; std::filesystem::path solutionPath; };
 struct FEditorSelectionMemo { std::vector<std::string> selectedNames, hiddenNames; std::vector<int> hiddenIndices; std::string detailsTarget; int selectedIndex = -1, detailsIndex = -1; bool detailsLocked = false; };

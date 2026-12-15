@@ -7,6 +7,10 @@
 int main() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("play-target-test-a-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto snapshot = MakePlaySnapshotPath(root / "Content", 123, 456);
+    assert(snapshot == fs::absolute(root) / "Saved/PlaySessions/session-123-456.world");
+    assert(snapshot != MakePlaySnapshotPath(root / "Content", 123, 457));
+    assert(MakePlayWindowArguments(snapshot.string(), true, false).find(snapshot.string()) != std::string::npos);
     fs::create_directories(root / "bin");
     std::ofstream(root / "Foo.sln") << "test";
     auto target = EditorEngine::ResolvePlayTarget(root / "bin/Foo-Editor.exe");

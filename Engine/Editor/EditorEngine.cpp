@@ -1194,9 +1194,36 @@ void EditorEngine::LaunchGameProcess()
     FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
-    fs::create_directories(contentDir_, ec);
-    const std::string tmp = contentDir_ + "/__pie.world";
+    const fs::path folder = fs::absolute(fs::u8path(contentDir_)).parent_path() / "Saved" / "PlaySessions";
+    fs::create_directories(folder, ec);
+    if (ec) { cbStatus_ = "Could not create PlaySessions directory: " + ec.message(); return; }
+    for (const auto& path : { folder.parent_path(), folder }) {
+        const DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            cbStatus_ = "Cannot use a reparse-point PlaySessions directory."; return;
+        }
+    }
+    const auto staleBefore = fs::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+    for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = it->path().filename().u8string();
+        if (name.rfind("session-", 0) != 0 || it->path().extension() != ".world") continue;
+        std::error_code itemError;
+        if (it->is_regular_file(itemError) && !itemError && it->last_write_time(itemError) < staleBefore && !itemError)
+            fs::remove(it->path(), itemError);
+    }
+    static unsigned long long serial = 0;
+    fs::path snapshot;
+    for (int attempts = 0; attempts < 100; ++attempts) {
+        const auto stamp = static_cast<unsigned long long>(std::chrono::system_clock::now().time_since_epoch().count());
+        snapshot = MakePlaySnapshotPath(contentDir_, GetCurrentProcessId(), stamp + serial++);
+        HANDLE file = CreateFileW(snapshot.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); break; }
+        snapshot.clear();
+    }
+    if (snapshot.empty()) { cbStatus_ = "Could not create a unique Play session snapshot."; return; }
+    const std::string tmp = snapshot.string();
     if (!FWorldSerializer::SaveToFile(*editorWorld_, tmp.c_str())) {
+        fs::remove(snapshot, ec);
         std::printf("[Editor] Play (Window) cancelled: failed to save world snapshot\n"); return;
     }
     const std::string exe = FProcess::ExecutablePath();
