@@ -1251,7 +1251,9 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                 }
                 else if (auto* value=std::get_if<glm::vec3>(&next)) changed=ImGui::DragFloat3(entry.first.c_str(),&value->x,.1f);
                 else if (auto* value=std::get_if<glm::vec4>(&next)) changed=ImGui::ColorEdit4(entry.first.c_str(),&value->x);
-                if(changed) SetScriptOverride(script,entry.first,std::move(next));
+                const auto gesture=ImGui::GetItemID();
+                if(changed) SetScriptOverride(script,entry.first,std::move(next),gesture);
+                if(!ImGui::IsItemActive() && scriptGestureId_==gesture) { scriptGestureId_=0; scriptGestureScript_=nullptr; }
                 ImGui::PopID();
             }
             std::string remove;
@@ -1271,12 +1273,14 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     }
 }
 
-bool EditorEngine::SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value)
+bool EditorEngine::SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value, std::uint32_t gesture)
 {
     auto candidate=script.Properties(); candidate[name]=std::move(value);
     try { (void)EncodeLuaProperties(candidate); }
     catch(const std::exception& e) { scriptValidation_=e.what(); return false; }
-    if (!TryPushUndo()) return false;
+    const bool captured=gesture && scriptGestureId_==gesture && scriptGestureScript_==&script && scriptGestureRevision_==revision_;
+    if (!captured && !TryPushUndo()) return false;
+    if(gesture) { scriptGestureId_=gesture; scriptGestureScript_=&script; scriptGestureRevision_=revision_; }
     script.EditProperties()=std::move(candidate); scriptValidation_.clear(); return true;
 }
 bool EditorEngine::RemoveScriptOverride(UScriptComponent& script, const std::string& name)

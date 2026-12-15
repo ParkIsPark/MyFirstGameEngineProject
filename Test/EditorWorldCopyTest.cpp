@@ -21,6 +21,7 @@
 #include <GLFW/glfw3.h>
 #include <cassert>
 #include <memory>
+#include <limits>
 
 class ATestSpinner : public AActor {
 public:
@@ -113,6 +114,18 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            const auto empty=FWorldSerializer::Save(*editor.editorWorld_); auto* actor=new AActor();
+            auto& script=actor->AddComponent<UScriptComponent>(); script.EditProperties()["Speed"]=1.0; editor.editorWorld_->Spawn(actor);
+            editor.undoStack_.push_back(empty); editor.undoRevisions_.push_back(1); editor.revision_=2; editor.nextRevision_=3;
+            for(int i=0;i<100;++i) assert(editor.SetScriptOverride(script,"Speed",double(i+2),123));
+            assert(!editor.SetScriptOverride(script,"Speed",std::numeric_limits<double>::infinity(),123));
+            assert(editor.undoStack_.size()==2 && std::get<double>(script.Properties().at("Speed"))==101.0);
+            editor.Undo(); auto* restored=editor.editorWorld_->GetScene().Actors[0]->FindComponent<UScriptComponent>();
+            assert(restored && std::get<double>(restored->Properties().at("Speed"))==1.0 && editor.undoStack_.size()==1);
+            editor.Undo(); assert(editor.editorWorld_->GetScene().Actors.empty());
+        }
         {
             UWorld world; auto* first=new AActor(); first->name="Duplicate"; world.Spawn(first);
             auto* second=new AActor(); second->name="Duplicate"; world.Spawn(second);

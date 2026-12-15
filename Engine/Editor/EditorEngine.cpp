@@ -510,6 +510,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
+    scriptGestureId_=0; scriptGestureScript_=nullptr;
     if (playing_) OnStop();                  // leave PIE before swapping worlds
     // Viewport roots may retain actors from the editor world. Release them
     // while that world is still alive before installing the replacement.

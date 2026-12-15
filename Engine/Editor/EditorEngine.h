@@ -137,7 +137,7 @@ private:
     void DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& volume);
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
-    bool SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value);
+    bool SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value, std::uint32_t gesture = 0);
     bool RemoveScriptOverride(UScriptComponent& script, const std::string& name);
     void DrawAddComponentDetails(AActor& actor);
     bool AttachGameComponent(AActor& actor, const std::string& typeName);
@@ -337,6 +337,7 @@ private:
     bool cbRescan_ = false, cbRenameFocus_ = false, contentBrowserVisible_ = false;
     char cbBuf_[512] = {};                   // rename / import-path text buffer
     std::string scriptValidation_;           // most recent Script Details validation
+    std::uint32_t scriptGestureId_ = 0; UScriptComponent* scriptGestureScript_ = nullptr; std::uint64_t scriptGestureRevision_ = 0;
     UMeshComponent* activeMaterialUndoTarget_ = nullptr; // stable key during one ImGui drag
     bool materialUndoCaptured_ = false;
 
