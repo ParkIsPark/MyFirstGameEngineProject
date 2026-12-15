@@ -98,6 +98,7 @@ namespace
         lua_setglobal(state, "dofile");
         lua_pushnil(state);
         lua_setglobal(state, "loadfile");
+        InstallLuaCoroutineGuard(state);
         return 0;
     }
 }

@@ -11,6 +11,7 @@
 
 struct lua_State;
 class UScriptSubsystem;
+void InstallLuaCoroutineGuard(lua_State* state);
 
 // Owns registry references on the subsystem VM. Shutdown invalidates outstanding
 // handles before closing Lua; subsequent lifecycle calls fail safely.
@@ -35,6 +36,7 @@ public:
 
 private:
     friend class UScriptSubsystem;
+void InstallLuaCoroutineGuard(lua_State* state);
     FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
         std::shared_ptr<const FLuaScriptAsset> asset, std::string diagnosticOwner,
         std::function<void(std::string_view)> errorSink, bool worldSubsystem,

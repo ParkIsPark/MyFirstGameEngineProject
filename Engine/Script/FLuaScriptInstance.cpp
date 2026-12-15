@@ -18,6 +18,17 @@ namespace
     std::unordered_map<std::uint64_t, FLuaScriptInstance*>& Schedulers() { static std::unordered_map<std::uint64_t, FLuaScriptInstance*> map; return map; }
     struct FRunning { FLuaScriptInstance* owner; bool canWait; };
     thread_local std::vector<lua_State*> runningStack;
+    std::unordered_map<lua_State*,std::uint64_t>& ManagedThreads() { static std::unordered_map<lua_State*,std::uint64_t> value; return value; }
+    int GuardCoroutineOperation(lua_State* state) {
+        auto* thread=lua_tothread(state,1);
+        if(thread && ManagedThreads().count(thread)) { lua_pushboolean(state,0); lua_pushliteral(state,"engine-managed coroutine cannot be resumed or closed manually"); return 2; }
+        const int n=lua_gettop(state); lua_pushvalue(state,lua_upvalueindex(1)); lua_insert(state,1); lua_call(state,n,LUA_MULTRET); return lua_gettop(state);
+    }
+    void ReleaseThread(lua_State* registry,int reference) noexcept {
+        lua_rawgeti(registry,LUA_REGISTRYINDEX,reference); auto* thread=lua_tothread(registry,-1); lua_pop(registry,1);
+        if(thread) { lua_closethread(thread,registry); ManagedThreads().erase(thread); }
+        luaL_unref(registry,LUA_REGISTRYINDEX,reference);
+    }
     std::unordered_map<lua_State*, FRunning>& RunningCoroutines() { static std::unordered_map<lua_State*, FRunning> map; return map; }
     int Traceback(lua_State* state)
     {
@@ -63,6 +74,12 @@ namespace
             lua_pop(state, 1);
         }
     }
+}
+
+void InstallLuaCoroutineGuard(lua_State* state) {
+    lua_getglobal(state,"coroutine");
+    for(const char* name : {"resume","close"}) { lua_getfield(state,-1,name); lua_pushcclosure(state,GuardCoroutineOperation,1); lua_setfield(state,-2,name); }
+    lua_pop(state,1);
 }
 
 FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state,
@@ -252,7 +269,7 @@ void FLuaScriptInstance::Release() noexcept
     if (state_)
     {
         CancelCoroutines();
-        for (int reference : idleThreads_) luaL_unref(owner_->registryState_, LUA_REGISTRYINDEX, reference);
+        for (int reference : idleThreads_) ReleaseThread(owner_->registryState_, reference);
         idleThreads_.clear();
         if (eventOwner_) owner_->events_.RemoveOwner(eventOwner_);
         eventOwner_ = 0;
@@ -329,10 +346,12 @@ bool FLuaScriptInstance::StartCoroutine(int callback, const char* phase, bool ha
     if (status != LUA_OK) {
         const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : "cannot create coroutine";
         Report(phase, detail); lua_settop(state_, top);
-        if (call.reference != LUA_NOREF) luaL_unref(owner_->registryState_, LUA_REGISTRYINDEX, call.reference);
+        if (call.reference != LUA_NOREF) ReleaseThread(owner_->registryState_, call.reference);
         return false;
     }
     lua_settop(state_, top);
+    lua_rawgeti(owner_->registryState_,LUA_REGISTRYINDEX,call.reference); auto* managed=lua_tothread(owner_->registryState_,-1); lua_pop(owner_->registryState_,1);
+    try { ManagedThreads()[managed]=schedulerId_; } catch (...) { ReleaseThread(owner_->registryState_,call.reference); Report(phase,"cannot register coroutine"); return false; }
     return ResumeCoroutine(call.reference, call.args, phase);
 }
 bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* phase) noexcept
@@ -344,10 +363,10 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     if (!thread) { luaL_unref(registry, LUA_REGISTRYINDEX, reference); Report(phase, "coroutine is unavailable"); return false; }
     const bool canWait=std::strcmp(phase,"EndPlay")!=0 && std::strcmp(phase,"Deinitialize")!=0;
     try { RunningCoroutines().emplace(thread, FRunning{this,canWait}); }
-    catch (...) { luaL_unref(registry, LUA_REGISTRYINDEX, reference); Report(phase, "cannot schedule coroutine"); return false; }
+    catch (...) { ReleaseThread(registry,reference); Report(phase, "cannot schedule coroutine"); return false; }
     lua_State* from=state_;
     if(!runningStack.empty()) { const auto it=RunningCoroutines().find(runningStack.back()); if(it!=RunningCoroutines().end() && it->second.owner->state_==state_) from=runningStack.back(); }
-    try { runningStack.push_back(thread); } catch (...) { RunningCoroutines().erase(thread); luaL_unref(registry,LUA_REGISTRYINDEX,reference); Report(phase,"cannot schedule coroutine"); return false; }
+    try { runningStack.push_back(thread); } catch (...) { RunningCoroutines().erase(thread); ReleaseThread(registry,reference); Report(phase,"cannot schedule coroutine"); return false; }
     int results = 0; const int status = lua_resume(thread, from, args, &results);
     runningStack.pop_back(); RunningCoroutines().erase(thread);
     if (status == LUA_YIELD) {
@@ -370,7 +389,7 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     if (status == LUA_OK && idleThreads_.empty() && lua_resetthread(thread)==LUA_OK) {
         try { idleThreads_.push_back(reference); return true; } catch (...) {}
     }
-    luaL_unref(registry, LUA_REGISTRYINDEX, reference);
+    ReleaseThread(registry,reference);
     return status == LUA_OK;
 }
 void FLuaScriptInstance::TickCoroutines(float delta) noexcept
@@ -382,13 +401,13 @@ void FLuaScriptInstance::TickCoroutines(float delta) noexcept
         if (task.remaining <= 0) ResumeCoroutine(task.reference, 0, task.phase.c_str());
         else {
             try { coroutines_.push_back(std::move(task)); }
-            catch (...) { luaL_unref(owner_->registryState_, LUA_REGISTRYINDEX, task.reference); Report("Timer", "cannot schedule coroutine"); }
+            catch (...) { ReleaseThread(owner_->registryState_,task.reference); Report("Timer", "cannot schedule coroutine"); }
         }
     }
 }
 void FLuaScriptInstance::CancelCoroutines() noexcept
 {
-    if (owner_ && owner_->registryState_) for (auto& task : coroutines_) luaL_unref(owner_->registryState_, LUA_REGISTRYINDEX, task.reference);
+    if (owner_ && owner_->registryState_) for (auto& task : coroutines_) ReleaseThread(owner_->registryState_, task.reference);
     coroutines_.clear();
 }
 int FLuaScriptInstance::Wait(lua_State* state)
@@ -411,10 +430,11 @@ int FLuaScriptInstance::TimerAfter(lua_State* state)
     const int reference = luaL_ref(state, LUA_REGISTRYINDEX);
     if (!lua_checkstack(thread, 1)) { luaL_unref(state, LUA_REGISTRYINDEX, reference); return luaL_error(state, "cannot grow coroutine stack"); }
     lua_pushvalue(state, 2); lua_xmove(state, thread, 1);
+    try { ManagedThreads()[thread]=id; } catch (...) { luaL_unref(state,LUA_REGISTRYINDEX,reference); return luaL_error(state,"cannot register timer"); }
     bool queued = true;
     try { found->second->coroutines_.push_back({reference, static_cast<float>(seconds), "Timer.After"}); }
     catch (...) { queued = false; }
-    if (!queued) { luaL_unref(state, LUA_REGISTRYINDEX, reference); return luaL_error(state, "cannot schedule timer"); }
+    if (!queued) { ReleaseThread(state, reference); return luaL_error(state, "cannot schedule timer"); }
     return 0;
 }
 

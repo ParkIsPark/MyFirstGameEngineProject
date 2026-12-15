@@ -262,6 +262,9 @@ int main()
       world.Spawn(a); world.SetScriptSubsystem(&scripts); world.BeginPlay();
       const auto start = logs.size(); world.Tick(.05f); world.EndPlay(); world.BeginPlay();
       world.Tick(.05f); assert(logs.size() == start); world.EndPlay(); }
+    { std::ofstream f(root / "Content/Scripts/ManagedProducer.lua"); f << "return { Tick=function(self) if not self.sent then self.sent=true; Events.Emit('managed-thread',coroutine.running()); Wait(100) end end }"; }
+    { std::ofstream f(root / "Content/Scripts/ManagedConsumer.lua"); f << "local held; return { BeginPlay=function() Events.On('managed-thread',function(t) held=t end) end, Tick=function() if held then local ok=coroutine.resume(held); assert(not ok); Engine.Log('managed resume rejected') end end }"; }
+    { UWorld world; auto* a=new AActor(); auto* b=new AActor(); a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ManagedProducer.lua"); b->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ManagedConsumer.lua"); world.Spawn(a); world.Spawn(b); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.01f); assert(world.Destroy(a)); world.Tick(.01f); assert(logs.size()==start+2 && logs[start]=="managed resume rejected" && logs.back()=="managed resume rejected"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/Raycast.lua"); file << R"lua(
       return { BeginPlay = function(self)
         assert(Physics.Raycast(Vec3(0,0,0), Vec3(2,0,0), 10).Actor.Name=='source')
