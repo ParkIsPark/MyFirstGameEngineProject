@@ -6,6 +6,8 @@ Status: **Implementation and verification in progress** (2026-12-15). The stage 
 
 ## Current stage map
 
+EditorGrid ruling (2026-12-15): retain the existing separate EditorGrid pass before `AddPostProcessingPasses` in both renderer branches, preserving established images (plans 10 and 9). The grid writes HDR scene color, so subsequent post effects still process it. This supersedes the earlier proposed pass ownership recorded below; it does not change code.
+
 - Plans 1-10: basic shapes, loop/components, RHI/Vulkan, render graph, tessellation, landscapes, post-processing and lighting are implemented. General splines and graph buffer/view APIs remain future work.
 - [Plan 11: PBR](../../plans/2026-12-13-engine-batch2-plan11-pbr.md): materials and lighting implemented; visual checks and limits remain in the audit.
 - [Plan 12: Game UI](../../plans/2026-12-14-engine-plan12-game-ui.md): runtime widgets implemented; authoring and asset serialization remain future work.
