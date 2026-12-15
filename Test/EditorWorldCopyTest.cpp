@@ -219,21 +219,27 @@ struct FEditorDeletionTestAccess {
             std::ofstream("Content/model.obj") << "original";
             std::ofstream(root/"External/model.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
             EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_="Content";
-            editor.ImportAsset(root/"External/model.obj");
+            const auto drop=[&](const fs::path& path) { const auto utf8=path.u8string(); const char* text=utf8.c_str(); editor.HandleFileDrop(1,&text); };
+            drop(root/"External/model.obj");
             std::ifstream original("Content/model.obj"); std::string originalText; std::getline(original,originalText); original.close();
             assert(originalText=="original" && fs::exists("Content/model_1.obj") && editor.editorWorld_->GetScene().Actors.size()==1);
-            editor.ImportAsset(root/"PROJECT/CONTENT/model_1.obj");
+            drop(root/"PROJECT/CONTENT/model_1.obj");
             assert(editor.editorWorld_->GetScene().Actors.size()==2 && !fs::exists("Content/model_1_1.obj") && fs::path(editor.editorWorld_->GetScene().Actors.back()->mesh->meshRef)==fs::path("Content/model_1.obj"));
             const auto legacyCopy=editor.CopyToContent((root/"External/model.obj").string());
             assert(!legacyCopy.empty() && fs::exists("Content/model_2.obj"));
             std::ofstream("Content/shared.mtl") << "existing";
             std::ofstream(root/"External/shared.mtl") << "different";
             std::ofstream(root/"External/conflict.obj") << "mtllib shared.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-            editor.ImportAsset(root/"External/conflict.obj");
+            drop(root/"External/conflict.obj");
             assert(!fs::exists("Content/conflict.obj") && editor.editorWorld_->GetScene().Actors.size()==2 && !editor.cbStatus_.empty());
             std::ifstream sidecar("Content/shared.mtl"); std::string sidecarText; std::getline(sidecar,sidecarText); sidecar.close(); assert(sidecarText=="existing");
+            const auto unicodeFolder=root/fs::path(L"\uc678\ubd80"); fs::create_directories(unicodeFolder);
+            std::ofstream(unicodeFolder/"unicode.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+            drop(unicodeFolder/"unicode.obj");
+            assert(fs::exists("Content/unicode.obj") && editor.editorWorld_->GetScene().Actors.size()==3);
             fs::current_path(previous);
-            fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/model_2.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
+            fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/model_2.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content/unicode.obj"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
+            fs::remove(unicodeFolder/"unicode.obj"); fs::remove(unicodeFolder);
             fs::remove(root/"External/model.obj"); fs::remove(root/"External/conflict.obj"); fs::remove(root/"External/shared.mtl"); fs::remove(root/"External"); fs::remove(root);
         }
         {

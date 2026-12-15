@@ -1902,7 +1902,16 @@ void EditorEngine::dropTrampoline(GLFWwindow* win, int count, const char** paths
 {
     auto* self = static_cast<EditorEngine*>(glfwGetWindowUserPointer(win));
     if (!self) return;
-    for (int i = 0; i < count; ++i) self->ImportAsset(std::filesystem::u8path(paths[i]));
+    self->HandleFileDrop(count,paths);
+}
+
+void EditorEngine::HandleFileDrop(int count, const char** paths)
+{
+    if (!paths) return;
+    for (int i=0;i<count;++i) if (paths[i]) {
+        try { ImportAsset(std::filesystem::u8path(paths[i])); }
+        catch (const std::exception& e) { cbStatus_=std::string("Could not read dropped path: ")+e.what(); }
+    }
 }
 
 void EditorEngine::ScanContent()

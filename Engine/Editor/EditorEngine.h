@@ -241,6 +241,7 @@ private:
 
     // OS file drag-drop -> ImportAsset (routes through the window user-pointer).
     static void dropTrampoline(struct GLFWwindow* win, int count, const char** paths);
+    void HandleFileDrop(int count, const char** paths);
 
     FUIApplication uiFrame_;
     bool imguiReady_   = false;
