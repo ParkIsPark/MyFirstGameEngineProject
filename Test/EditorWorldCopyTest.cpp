@@ -148,6 +148,20 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             namespace fs = std::filesystem;
+            const fs::path project = fs::temp_directory_path() / ("editor-recent-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(project / "Content");
+            std::ofstream(project / "Content/First.world") << "first";
+            std::ofstream(project / "Content/Second.world") << "second";
+            EditorEngine editor; editor.contentDir_=(project / "Content").string();
+            editor.RememberRecentWorld("First"); editor.RememberRecentWorld("Second"); editor.RememberRecentWorld("First");
+            assert((editor.recentWorlds_==std::vector<std::string>{"First","Second"}));
+            fs::remove(project / "Content/Second.world"); editor.LoadRecentWorlds();
+            assert((editor.recentWorlds_==std::vector<std::string>{"First"}));
+            fs::remove(project / "Content/First.world"); fs::remove(project / "Content");
+            fs::remove(project / "Config/EditorRecentWorlds.txt"); fs::remove(project / "Config"); fs::remove(project);
+        }
+        {
+            namespace fs = std::filesystem;
             const fs::path previous = fs::current_path();
             const fs::path project = fs::temp_directory_path() / ("editor-settings-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(project / "Content/Scripts"); fs::create_directories(project / "Content/Worlds");

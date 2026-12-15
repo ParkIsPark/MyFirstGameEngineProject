@@ -181,6 +181,12 @@ private:
     void DrawBuildLog();                  // background-build output panel
     void DrawOutputLog();
     void DrawKeyboardShortcuts();
+    void LoadRecentWorlds();
+    void SaveRecentWorlds();
+    void RememberRecentWorld(const std::string& name);
+    void DrawWorldPicker();
+    std::vector<std::string> recentWorlds_;
+    bool worldPickerRequested_ = false;
     bool showOutputLog_ = false;
     bool showOutliner_ = true, showDetails_ = true, showContentBrowser_ = true, showViewport_ = true;
     bool showKeyboardShortcuts_ = false, showViewportStats_ = true;

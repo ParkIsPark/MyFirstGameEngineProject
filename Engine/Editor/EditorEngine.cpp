@@ -498,6 +498,7 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
     scriptGestureId_=0; scriptGestureScript_=nullptr;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
+    RememberRecentWorld(worldName_);
     std::printf("[Editor] Saved %s\n", path.string().c_str());
     return true;
 }
@@ -805,6 +806,7 @@ bool EditorEngine::NewWorld(std::unique_ptr<UWorld> world, const std::string& na
     hasWorldPath_ = true;
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;
+    RememberRecentWorld(worldName_);
     return true;
 }
 
@@ -823,6 +825,7 @@ void EditorEngine::LoadWorld(const std::string& path)
 
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;                          // a freshly opened world starts clean
+    if (hasWorldPath_) RememberRecentWorld(worldName_);
     std::printf("[Editor] Loaded %s (%d actors)\n", path.c_str(),
                 (int)editorWorld_->GetScene().Actors.size());
 }
@@ -1353,6 +1356,7 @@ void EditorEngine::OnStartup()
         developerSettings_.Save();
     editorWorld_ = new UWorld();
     ScanContent();
+    LoadRecentWorlds();
 
     // Boot into the configured DefaultWorld (Project Settings) if it exists,
     // otherwise keep the newly created world empty.
@@ -1415,6 +1419,69 @@ void EditorEngine::SaveSnapSettings()
     out << "[Snap]\nTranslation=" << translationSnap_ << "\nRotation=" << rotationSnap_ << "\nScale=" << scaleSnap_
         << "\nTranslationStep=" << translationSnapStep_ << "\nRotationStep=" << rotationSnapStep_ << "\nScaleStep=" << scaleSnapStep_ << '\n';
     if (!out) cbStatus_="Could not save snap settings.";
+}
+
+void EditorEngine::SaveRecentWorlds()
+{
+    namespace fs = std::filesystem;
+    const fs::path content=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+    if (_wcsicmp(content.filename().c_str(),L"Content") != 0) return;
+    fs::path project=content.parent_path(); if (_wcsicmp(project.filename().c_str(),L"bin")==0) project=project.parent_path();
+    const fs::path folder=project / "Config";
+    std::error_code ec; fs::create_directories(folder,ec);
+    if (ec) { cbStatus_="Could not save recent worlds."; return; }
+    std::ofstream out(folder / "EditorRecentWorlds.txt",std::ios::binary | std::ios::trunc);
+    if (!out) { cbStatus_="Could not save recent worlds."; return; }
+    for (const auto& world : recentWorlds_) out << world << '\n';
+    if (!out) cbStatus_="Could not save recent worlds.";
+}
+
+void EditorEngine::LoadRecentWorlds()
+{
+    namespace fs = std::filesystem;
+    recentWorlds_.clear();
+    const fs::path content=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+    if (_wcsicmp(content.filename().c_str(),L"Content") != 0) return;
+    fs::path project=content.parent_path(); if (_wcsicmp(project.filename().c_str(),L"bin")==0) project=project.parent_path();
+    std::ifstream input(project / "Config/EditorRecentWorlds.txt",std::ios::binary);
+    std::string line; bool removed=false;
+    while (std::getline(input,line)) {
+        if (!line.empty() && line.back()=='\r') line.pop_back();
+        std::string error;
+        if (line.empty() || line.find_first_of("\r\n")!=std::string::npos || !ValidateEditorStartupWorld(contentDir_,line,error) ||
+            std::find(recentWorlds_.begin(),recentWorlds_.end(),line)!=recentWorlds_.end() || recentWorlds_.size()>=10) { removed=true; continue; }
+        recentWorlds_.push_back(line);
+    }
+    if (removed) SaveRecentWorlds();
+}
+
+void EditorEngine::RememberRecentWorld(const std::string& name)
+{
+    std::string error; if (name.empty() || name.find_first_of("\r\n")!=std::string::npos || !ValidateEditorStartupWorld(contentDir_,name,error)) return;
+    recentWorlds_.erase(std::remove(recentWorlds_.begin(),recentWorlds_.end(),name),recentWorlds_.end());
+    recentWorlds_.insert(recentWorlds_.begin(),name); if (recentWorlds_.size()>10) recentWorlds_.resize(10);
+    SaveRecentWorlds();
+}
+
+void EditorEngine::DrawWorldPicker()
+{
+    static ImGuiTextFilter filter;
+    if (worldPickerRequested_) { filter.Clear(); ImGui::OpenPopup("Open World"); worldPickerRequested_=false; }
+    if (!ImGui::BeginPopupModal("Open World",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+    filter.Draw("Search",300.f);
+    ImGui::BeginChild("##worlds",ImVec2(400,250),true);
+    std::string chosen;
+    for (const auto& asset : content_) if (asset.category=="World") {
+        const auto name=asset.relativePath.generic_u8string(); if (!filter.PassFilter(name.c_str())) continue;
+        if (ImGui::Selectable(name.c_str(),false,asset.codePageSupported?0:ImGuiSelectableFlags_Disabled)) {
+            const auto full=ResolveEditorContentPath(contentDir_,asset).generic_u8string();
+            if (!EditorLegacyPathFromUtf8(full,chosen)) cbStatus_="World path is unsupported by the current code page.";
+        }
+    }
+    ImGui::EndChild();
+    if (!chosen.empty()) { RequestWorldAction(EWorldRequest::Open,chosen); ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void EditorEngine::RunReloadTestHooks() {
@@ -2182,6 +2249,7 @@ void EditorEngine::DrawUI()
     FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
     DrawUnsavedWorldPrompt();
     DrawWorldPathDialog();
+    DrawWorldPicker();
 
     // Route destructive commands only to the panel that owns keyboard focus.
     {
@@ -2208,6 +2276,7 @@ void EditorEngine::DrawUI()
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) Undo();
             if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
             if (ImGui::IsKeyPressed(ImGuiKey_S, false)) { if (io.KeyShift) BeginWorldPathDialog(false); else SaveWorld(); }
+            if (ImGui::IsKeyPressed(ImGuiKey_O, false) && CanReplaceWorld()) worldPickerRequested_=true;
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected();
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_X, false)) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();

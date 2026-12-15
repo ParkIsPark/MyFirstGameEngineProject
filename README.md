@@ -24,6 +24,8 @@ The editor provides an Outliner, Details, Content Browser and viewport. Click to
 
 New World prompts for a name and a folder under Content. Ctrl+Shift+S opens Save World As; the first save of an untitled world also asks for a path. Existing files require overwrite confirmation. The editor asks whether to save unsaved changes before replacing a world or quitting.
 
+Ctrl+O opens a searchable world picker. File → Recent Worlds lists recently opened or saved project worlds and removes missing entries.
+
 In the Outliner or viewport, F focuses the selected Actor, W/E/R select move/rotate/scale, and Ctrl+D duplicates it. F2 renames the selected Outliner Actor or Content Browser entry. Editing shortcuts follow the focused panel.
 
 Alt+P starts Play in Editor; Escape or Shift+F5 stops it. Pause toggles pause, and F10 advances one frame while paused. The toolbar shows Playing or Paused and offers a Step button.

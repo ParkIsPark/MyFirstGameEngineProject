@@ -177,6 +177,22 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) RequestWorldAction(EWorldRequest::New);
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
         if (ImGui::MenuItem("Save World As...", "Ctrl+Shift+S")) BeginWorldPathDialog(false);
+        if (ImGui::MenuItem("Find World...", "Ctrl+O", false, CanReplaceWorld())) worldPickerRequested_=true;
+        std::string recentChoice;
+        if (ImGui::BeginMenu("Recent Worlds", CanReplaceWorld())) {
+            const auto count=recentWorlds_.size();
+            recentWorlds_.erase(std::remove_if(recentWorlds_.begin(),recentWorlds_.end(),[&](const std::string& name) { std::string error; return !ValidateEditorStartupWorld(contentDir_,name,error); }),recentWorlds_.end());
+            if (recentWorlds_.size()!=count) SaveRecentWorlds();
+            for (const auto& name : recentWorlds_) {
+                if (ImGui::MenuItem(name.c_str())) {
+                    const auto file=std::filesystem::absolute(std::filesystem::u8path(contentDir_)) / std::filesystem::u8path(name + ".world");
+                    EditorLegacyPathFromUtf8(file.generic_u8string(),recentChoice);
+                }
+            }
+            if (recentWorlds_.empty()) ImGui::TextDisabled("(no recent worlds)");
+            ImGui::EndMenu();
+        }
+        if (!recentChoice.empty()) RequestWorldAction(EWorldRequest::Open,recentChoice);
         if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
         {
             bool any = false;
@@ -1552,7 +1568,7 @@ void EditorEngine::DrawKeyboardShortcuts()
 {
     ImGui::SetNextWindowSize(ImVec2(500,400),ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Keyboard Shortcuts",&showKeyboardShortcuts_)) {
-        ImGui::TextUnformatted("World: Ctrl+S Save, Ctrl+Shift+S Save As");
+        ImGui::TextUnformatted("World: Ctrl+O Open, Ctrl+S Save, Ctrl+Shift+S Save As");
         ImGui::TextUnformatted("Edit: Ctrl+Z/Y Undo/Redo; Ctrl+X/C/V Cut/Copy/Paste");
         ImGui::TextUnformatted("Selection: Delete, Ctrl+D Duplicate, F2 Rename, F Focus");
         ImGui::TextUnformatted("Gizmo: W Move, E Rotate, R Scale");
