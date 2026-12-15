@@ -184,6 +184,36 @@ void FWidgetApplication::Tick() {
 }
 FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     if (!NeedsInputRouting()) return raw;
+    if (!raw.edges.empty()) {
+        // Replay transitions in poll order so a press and release in one poll
+        // reach the widget that was under the pointer for each transition.
+        FInputSnapshot out=raw; out.edges.clear(); out.keyDowns.clear(); out.keyUps.clear();
+        auto events=raw.edges;
+        auto hasKey=[&](int code,bool pressed) { return std::any_of(events.begin(),events.end(),[&](const FInputEdge& e){ return !e.mouse && e.code==code && e.pressed==pressed; }); };
+        for(const auto& e:raw.keyDowns) if(!hasKey(e.key,true)) events.push_back({false,e.key,true,e.mods,raw.cursor});
+        for(const auto& e:raw.keyUps) if(!hasKey(e.key,false)) events.push_back({false,e.key,false,e.mods,raw.cursor});
+        auto hasButton=[&](int code,bool pressed) { return std::any_of(events.begin(),events.end(),[&](const FInputEdge& e){ return e.mouse && e.code==code && e.pressed==pressed; }); };
+        for(int b=0;b<3;++b) { if(raw.pressed[b] && !hasButton(b,true)) events.push_back({true,b,true,0,raw.cursor}); if(raw.released[b] && !hasButton(b,false)) events.push_back({true,b,false,0,raw.cursor}); }
+        bool held[3]={raw.down[0],raw.down[1],raw.down[2]};
+        for(auto it=events.rbegin();it!=events.rend();++it) if(it->mouse && it->code>=0 && it->code<3) held[it->code]=!it->pressed;
+        for(const auto& edge:events) {
+            if(edge.mouse && (edge.code<0 || edge.code>=3)) { out.edges.push_back(edge); continue; }
+            if(edge.mouse && raw.pointerCancelled && edge.pressed) continue;
+            FInputSnapshot step=raw; step.edges.clear(); step.keyDowns.clear(); step.keyUps.clear(); step.chars.clear(); step.world=out.world;
+            for(int b=0;b<3;++b) { step.down[b]=held[b]; step.pressed[b]=step.released[b]=false; }
+            if(!raw.pointerCancelled) step.cursor=edge.cursor;
+            if(edge.mouse) { held[edge.code]=edge.pressed; step.down[edge.code]=edge.pressed; (edge.pressed?step.pressed:step.released)[edge.code]=true; }
+            else (edge.pressed?step.keyDowns:step.keyUps).push_back({edge.code,edge.mods});
+            auto routed=RouteInput(step); out.world=std::move(routed.world);
+            const bool kept=edge.mouse ? (edge.pressed?routed.pressed[edge.code]:routed.released[edge.code]) : !(edge.pressed?routed.keyDowns:routed.keyUps).empty();
+            if(kept) { out.edges.push_back(edge); if(!edge.mouse) (edge.pressed?out.keyDowns:out.keyUps).push_back({edge.code,edge.mods}); }
+            else if(edge.mouse) { if(edge.pressed) out.pressed[edge.code]=false; else out.released[edge.code]=false; }
+        }
+        FInputSnapshot tail=raw; tail.edges.clear(); tail.keyDowns.clear(); tail.keyUps.clear(); tail.world=out.world;
+        for(int b=0;b<3;++b) { tail.pressed[b]=false; tail.released[b]=false; }
+        auto routed=RouteInput(tail); out.world=std::move(routed.world); out.chars=std::move(routed.chars);
+        return out;
+    }
     UWidget* const focusedAtFrameStart=FocusedWidget();
     const bool textFocusedAtFrameStart=dynamic_cast<UEditableText*>(focusedAtFrameStart)!=nullptr;
     if (!roots_.empty()) Layout();

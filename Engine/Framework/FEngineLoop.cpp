@@ -97,6 +97,7 @@ void FEngineLoop::Tick()
     }
     if ((engine_->role_ == Engine::Role::Game || engine_->TickWorld()) && engine_->WidgetApp().NeedsInputRouting()) {
         FInputSnapshot snapshot; snapshot.world=input_; snapshot.cursor=input_.Cursor();
+        snapshot.edges=input_.Edges();
         snapshot.pointerCancelled=!input_.HasMousePosition();
         snapshot.scroll=input_.Scroll(); snapshot.chars=input_.Characters();
         for(int i=0;i<3;++i) { snapshot.down[i]=input_.MouseButton(i); snapshot.pressed[i]=input_.MousePressed(i); snapshot.released[i]=input_.MouseReleased(i); }

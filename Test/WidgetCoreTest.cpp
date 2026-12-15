@@ -24,6 +24,7 @@
 #include <iostream>
 struct FInputStateTestAccess {
     static void SetKey(FInputState& state, int key, bool held) { state.keys_[key]=held; }
+    static void SetEdges(FInputState& state, std::vector<FInputEdge> edges) { state.edges_=std::move(edges); state.ApplyEdges(); }
 };
 struct Probe : UCanvasPanel {
     std::function<void()> onTick, onDown, onEnter; std::vector<int>* order=nullptr; int id=0;
@@ -47,6 +48,12 @@ struct ReleaseOnly : Probe {
     bool OnMouseDown(const FPointerEvent&) override { ++downs; return false; }
     bool OnMouseUp(const FPointerEvent&) override { ++ups; return true; }
 };
+struct KeyOrderProbe : Probe {
+    std::vector<int> events;
+    KeyOrderProbe() { focusable=true; }
+    bool OnKeyDown(const FKeyEvent& event) override { events.push_back(event.key); return true; }
+    bool OnKeyUp(const FKeyEvent& event) override { events.push_back(-event.key); return true; }
+};
 struct CaptureProbe : Probe {
     bool OnMouseDown(const FPointerEvent&) override { ++downs; return true; }
     bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
@@ -69,6 +76,23 @@ struct BlurClose : Probe {
     void OnFocusChanged(bool focused) override { if(!focused) { ++blurs; app->RemoveFromViewport(root); } }
 };
 static void TestRound2() {
+    {
+        FInputState world; std::vector<FInputEdge> edges={{true,0,true,0,{10,10}},{false,GLFW_KEY_A,true,0,{10,10}},
+            {true,0,false,0,{10,10}},{false,GLFW_KEY_A,false,0,{10,10}}};
+        FInputStateTestAccess::SetEdges(world,edges);
+        assert(!world.MouseButton(0) && world.MousePressed(0) && world.MouseReleased(0) && world.KeyPressed(GLFW_KEY_A) && world.KeyReleased(GLFW_KEY_A));
+        FWidgetApplication empty; FInputSnapshot untouched; untouched.world=world; untouched.edges=edges;
+        auto game=empty.RouteInput(untouched); assert(game.world.Edges().size()==4 && game.world.MousePressed(0) && game.world.MouseReleased(0));
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,100}); auto panel=std::make_shared<UCanvasPanel>();
+        auto button=std::make_shared<UButton>(); FCanvasSlot s; s.offsets={0,0,50,50}; panel->AddChild(button,s); app.AddToViewport(panel);
+        int clicks=0; button->OnClicked=[&]{++clicks;}; FInputSnapshot input; input.cursor={150,10}; input.edges=edges; input.world=world;
+        input.pressed[0]=input.released[0]=true; input.keyDowns={{GLFW_KEY_A,0}}; input.keyUps={{GLFW_KEY_A,0}};
+        auto routed=app.RouteInput(input); assert(clicks==1 && !routed.world.MousePressed(0) && !routed.world.MouseReleased(0));
+        FWidgetApplication keys; keys.SetViewportRect({0,0},{100,100}); auto probe=std::make_shared<KeyOrderProbe>(); keys.AddToViewport(probe); keys.SetFocus(probe.get());
+        FInputSnapshot keyInput; keyInput.edges={{false,GLFW_KEY_A,true,0,{}},{false,GLFW_KEY_A,false,0,{}},{false,GLFW_KEY_B,true,0,{}},{false,GLFW_KEY_B,false,0,{}}};
+        FInputStateTestAccess::SetEdges(keyInput.world,keyInput.edges); keys.RouteInput(keyInput);
+        assert((probe->events==std::vector<int>{GLFW_KEY_A,-GLFW_KEY_A,GLFW_KEY_B,-GLFW_KEY_B}));
+    }
     FWidgetApplication app; app.SetViewportRect({0,0},{300,400});
     auto panel=std::make_shared<UCanvasPanel>(); auto button=std::make_shared<UButton>(); auto edit=std::make_shared<UEditableText>();
     FCanvasSlot slot; slot.offsets={0,0,100,30}; panel->AddChild(button,slot); slot.offsets={0,40,100,30}; panel->AddChild(edit,slot); app.AddToViewport(panel);

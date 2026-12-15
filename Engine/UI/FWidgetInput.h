@@ -9,6 +9,7 @@ struct FInputSnapshot {
     glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false;
     glm::vec2 scroll{}; bool keyboardBlocked = false;
     std::vector<FKeyEvent> keyDowns, keyUps;
+    std::vector<FInputEdge> edges;
     std::vector<unsigned> chars; FInputState world;
 };
 
