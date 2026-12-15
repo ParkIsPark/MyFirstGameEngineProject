@@ -1596,7 +1596,7 @@ void EditorEngine::DrawKeyboardShortcuts()
         ImGui::TextUnformatted("Edit: Ctrl+Z/Y Undo/Redo; Ctrl+X/C/V Cut/Copy/Paste");
         ImGui::TextUnformatted("Selection: Delete, Ctrl+D Duplicate, F2 Rename, F Focus");
         ImGui::TextUnformatted("Gizmo: W Move, E Rotate, R Scale");
-        ImGui::TextUnformatted("Play: Alt+P Play; Escape or Shift+F5 Stop");
+        ImGui::TextUnformatted("Play: Alt+P Play; Shift+F5 Stop (Escape outside game viewport)");
         ImGui::TextUnformatted("Pause: Pause key; F10 Step one frame");
         ImGui::Separator();
         ImGui::TextWrapped("Editing shortcuts follow the focused panel and are suspended while typing or using a dialog.");

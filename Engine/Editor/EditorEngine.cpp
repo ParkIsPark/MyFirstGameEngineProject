@@ -2316,7 +2316,7 @@ void EditorEngine::DrawUI()
         const bool canPlayShortcut = !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (canPlayShortcut && io.KeyAlt && !playing_ && ImGui::IsKeyPressed(ImGuiKey_P, false)) OnPlay();
         if (canPlayShortcut && playing_ && pieWorld_) {
-            if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))) OnStop();
+            if ((!viewportFocused_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))) OnStop();
             else if (ImGui::IsKeyPressed(ImGuiKey_Pause, false)) pieWorld_->SetPaused(!pieWorld_->IsPaused());
             else if (pieWorld_->IsPaused() && ImGui::IsKeyPressed(ImGuiKey_F10, false)) pieWorld_->RequestSingleStep();
         }
