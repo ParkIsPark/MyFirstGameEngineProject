@@ -1,5 +1,6 @@
 #include "FConsoleManager.h"
 #include <cstdlib>
+#include <cstdio>
 #include <sstream>
 #include <iomanip>
 #include <limits>
@@ -80,6 +81,14 @@ void FConsoleManager::CallAllConsoleVariableSinks() {
     const auto count = sinks_.size();
     for (size_t i = 0; i < count; ++i) {
         auto callback = sinks_[i].callback;
-        if (callback) (*callback)();
+        if (!callback) continue;
+        try { (*callback)(); }
+        catch (const std::exception& error) {
+            std::fprintf(stderr,"[Console] Disabling failed sink: %s\n",error.what());
+            if (sinks_[i].callback==callback) sinks_[i].callback.reset();
+        } catch (...) {
+            std::fprintf(stderr,"[Console] Disabling failed sink: unknown exception\n");
+            if (sinks_[i].callback==callback) sinks_[i].callback.reset();
+        }
     }
 }

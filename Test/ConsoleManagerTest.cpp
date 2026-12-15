@@ -4,6 +4,7 @@
 #include "FIniFile.h"
 #include <cassert>
 #include <sstream>
+#include <stdexcept>
 
 int main() {
     auto& manager = FConsoleManager::Get();
@@ -34,6 +35,13 @@ int main() {
     variable->Set("5");
     manager.CallAllConsoleVariableSinks();
     assert(observed == 2);
+    int failed=0, healthy=0;
+    const auto bad=manager.RegisterConsoleVariableSink([&] { ++failed; throw std::runtime_error("sink failure"); });
+    const auto good=manager.RegisterConsoleVariableSink([&] { ++healthy; });
+    variable->Set("6"); manager.CallAllConsoleVariableSinks();
+    variable->Set("7"); manager.CallAllConsoleVariableSinks();
+    assert(failed==1 && healthy==2);
+    manager.UnregisterSink(bad); manager.UnregisterSink(good);
 
     FRenderQualityCVars::Register("Editor");
     FIniFile ini;
