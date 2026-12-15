@@ -302,6 +302,8 @@ std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::RefreshScriptAsset(cons
 }
 
 std::uint64_t UScriptSubsystem::RequireEpoch(std::uint64_t world) const noexcept { return require_ ? require_->Epoch(world) : 0; }
+bool UScriptSubsystem::ProbeScriptRevision(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept { return cache_ && cache_->Probe(path,revision); }
+std::uint64_t UScriptSubsystem::ProbeInspectionModules() noexcept { try { return require_ ? require_->ProbeInspectionWorld() : 0; } catch (...) { return RequireEpoch(0); } }
 std::uint64_t UScriptSubsystem::RefreshRequireWorld(std::uint64_t world) noexcept {
     try { return require_ ? require_->RefreshWorld(world) : 0; }
     catch (const std::exception& e) { try { logSink_(std::string("Lua module reload: ")+e.what()); } catch (...) {} return RequireEpoch(world); }
@@ -353,6 +355,7 @@ bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLua
         }
     } restore{state_,hook,mask,count,stringIndex,finalizerTable,top,gcRunning,allocator,allocatorData,cache_.get(),sourceLimit};
     lua_setallocf(state_,LimitedInspectionAlloc,&budget); lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
+    if (cache_) cache_->Clear(); // All compilation, including require, now occurs under the inspection limits.
     auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0,{},true);
     if(!instance) return false;
     defaults=instance->DefaultProperties(); return true;

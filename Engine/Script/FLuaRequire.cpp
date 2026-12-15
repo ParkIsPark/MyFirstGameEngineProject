@@ -168,6 +168,7 @@ struct FLuaRequire::Impl {
     std::map<std::pair<std::uint64_t,std::uint64_t>,Owner> owners;
     std::map<std::uint64_t,std::uint64_t> epochs;
     std::map<std::uint64_t,WatchMap> watches;
+    std::map<std::filesystem::path, std::pair<bool, FLuaSourceRevision>> inspectionProbes;
     void Cleanup(Owner& owner) noexcept {
         auto& s=*owner.session; Sessions().erase(owner.id); OwnerSessions().erase(s.owner);
         for(auto& module:s.modules) if(!module.second.loading) luaL_unref(registry,LUA_REGISTRYINDEX,module.second.reference);
@@ -175,7 +176,7 @@ struct FLuaRequire::Impl {
     }
     void Erase(decltype(owners)::iterator it) noexcept { Cleanup(it->second); owners.erase(it); }
 };
-FLuaRequire::FLuaRequire(lua_State*,lua_State* registry,FLuaScriptCache& cache):impl_(new Impl{registry,cache,{},{},{}}) {}
+FLuaRequire::FLuaRequire(lua_State*,lua_State* registry,FLuaScriptCache& cache):impl_(new Impl{registry,cache,{},{},{},{}}) {}
 FLuaRequire::~FLuaRequire() { while(!impl_->owners.empty()) impl_->Erase(impl_->owners.begin()); }
 void FLuaRequire::Install(lua_State* L,int environment,std::uint64_t world,std::uint64_t owner) {
     const auto key=std::make_pair(world,owner); auto it=impl_->owners.find(key);
@@ -196,6 +197,18 @@ void FLuaRequire::ClearWorld(std::uint64_t world) noexcept {
     impl_->epochs.erase(world); impl_->watches.erase(world);
 }
 std::uint64_t FLuaRequire::Epoch(std::uint64_t world) const noexcept { auto i=impl_->epochs.find(world); return i==impl_->epochs.end()?0:i->second; }
+std::uint64_t FLuaRequire::ProbeInspectionWorld() {
+    bool changed=false;
+    for (const auto& watch:impl_->watches[0]) {
+        FLuaSourceRevision revision{}; const bool valid=impl_->cache.Probe(watch.first,revision);
+        auto initial=watch.second ? std::make_pair(true,watch.second->revision) : std::make_pair(valid,revision);
+        auto inserted=impl_->inspectionProbes.emplace(watch.first,initial);
+        auto& previous=inserted.first->second;
+        if(previous.first!=valid || (valid && previous.second!=revision)) { previous={valid,revision}; changed=true; }
+    }
+    if(changed) ++impl_->epochs[0];
+    return Epoch(0);
+}
 std::uint64_t FLuaRequire::RefreshWorld(std::uint64_t world) {
     bool changed=false;
     std::map<std::filesystem::path,std::vector<Entry*>> paths;

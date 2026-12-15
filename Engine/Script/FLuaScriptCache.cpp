@@ -262,6 +262,17 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::FindCached(const std::filesystem::path& path) const { auto it=assets_.find(path.lexically_normal()); return it==assets_.end()?nullptr:it->second; }
 
 void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); }
+bool FLuaScriptCache::Probe(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept
+{
+    try {
+        const auto requested=path.generic_string();
+        if(path.empty() || path.has_root_path() || requested.find(':')!=std::string::npos || requested.find('\0')!=std::string::npos) return false;
+        for(const auto& part:path) if(part=="..") return false;
+        const auto normalized=path.lexically_normal();
+        if(!IsWithin(normalized,std::filesystem::path("Content/Scripts"))) return false;
+        revision=ProbeRevision(projectRoot_/normalized); return true;
+    } catch (...) { return false; }
+}
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::filesystem::path& path)
 {
     ++refreshCount_;

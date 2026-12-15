@@ -43,6 +43,8 @@ public:
     std::uint64_t ScriptRefreshCount() const noexcept { return cache_ ? cache_->RefreshCount() : 0; }
     void ClearScriptCache();
     std::shared_ptr<const FLuaScriptAsset> RefreshScriptAsset(const std::filesystem::path& path);
+    bool ProbeScriptRevision(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept;
+    std::uint64_t ProbeInspectionModules() noexcept;
     void ClearRequireWorld(std::uint64_t world) noexcept;
     std::uint64_t RefreshRequireWorld(std::uint64_t world) noexcept;
     std::uint64_t RequireEpoch(std::uint64_t world) const noexcept;

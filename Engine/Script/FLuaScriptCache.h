@@ -18,6 +18,7 @@ public:
     size_t SetSourceLimit(size_t limit) noexcept { const auto old=sourceLimit_; sourceLimit_=limit; return old; }
     void Clear();
     std::shared_ptr<const FLuaScriptAsset> Refresh(const std::filesystem::path& path);
+    bool Probe(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept;
 
 private:
     std::uint64_t refreshCount_ = 0;

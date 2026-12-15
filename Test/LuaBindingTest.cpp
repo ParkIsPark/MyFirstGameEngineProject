@@ -544,6 +544,21 @@ int main(int argc, char** argv)
       std::ofstream(root / "Content/Scripts/InspectionModule.lua") << "return {Speed=12345}";
       assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts));
       assert(std::get<double>(first.PropertyDefaults().at("Speed"))==12345 && std::get<double>(second.PropertyDefaults().at("Speed"))==12345); }
+    {
+      const auto huge=[&](const fs::path& path) { std::ofstream f(path,std::ios::binary); std::string block(8192,' '); for(int i=0;i<513;++i) f.write(block.data(),block.size()); f << "return {}"; };
+      huge(root / "Content/Scripts/InspectionHugeMain.lua");
+      UScriptComponent main; main.SetScriptPath("Content/Scripts/InspectionHugeMain.lua");
+      const auto before=logs.size(); assert(!main.RefreshEditorProperties(scripts));
+      assert(logs.size()>before && logs.back().find("inspection limit")!=std::string::npos);
+      const auto after=logs.size(); assert(!main.RefreshEditorProperties(scripts) && logs.size()==after);
+      std::ofstream(root / "Content/Scripts/InspectionBoundedModule.lua") << "return {Value=17}";
+      std::ofstream(root / "Content/Scripts/InspectionBoundedConsumer.lua") << "local m=require('InspectionBoundedModule'); return {Properties={Value=m.Value}}";
+      UScriptComponent consumer; consumer.SetScriptPath("Content/Scripts/InspectionBoundedConsumer.lua");
+      assert(consumer.RefreshEditorProperties(scripts) && std::get<double>(consumer.PropertyDefaults().at("Value"))==17);
+      huge(root / "Content/Scripts/InspectionBoundedModule.lua");
+      const auto beforeModule=logs.size(); assert(consumer.RefreshEditorProperties(scripts));
+      assert(logs.size()>beforeModule && std::get<double>(consumer.PropertyDefaults().at("Value"))==17);
+    }
     { std::ofstream(root / "Content/Scripts/InspectRetry.lua") << "error('inspection fails once')";
       UScriptComponent component; component.SetScriptPath("Content/Scripts/InspectRetry.lua"); const auto start=logs.size();
       assert(!component.RefreshEditorProperties(scripts)); const auto afterFailure=logs.size(); assert(afterFailure==start+1);

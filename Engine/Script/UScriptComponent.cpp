@@ -127,24 +127,24 @@ void RegisterScriptComponentType()
 void UScriptComponent::SetScriptPath(std::filesystem::path projectRelativePath)
 {
     const std::filesystem::path normalized = NormalizeScriptProjectPath(projectRelativePath);
-    if (normalized != scriptPath_) { properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedHash_=0; }
+    if (normalized != scriptPath_) { properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedRevision_={}; }
     scriptPath_ = normalized;
 }
 
 void UScriptComponent::ClearScriptPath() noexcept
 {
     scriptPath_.clear();
-    properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedHash_=0;
+    properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; attemptedRevision_={};
 }
 
 bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
 {
     if(scriptPath_.empty()) { propertiesAttempted_=true; return propertiesValid_=true; }
-    const auto asset=subsystem.RefreshScriptAsset(scriptPath_);
-    if(!asset) return propertiesAttempted_ && propertiesValid_;
-    const auto epoch=subsystem.RefreshRequireWorld(0);
-    if(propertiesAttempted_ && attemptedHash_==asset->contentHash && attemptedInspectionEpoch_==epoch) return propertiesValid_;
-    propertiesAttempted_=true; attemptedHash_=asset->contentHash; attemptedInspectionEpoch_=epoch; FLuaProperties defaults;
+    FLuaSourceRevision revision{};
+    if(!subsystem.ProbeScriptRevision(scriptPath_,revision)) return propertiesAttempted_ && propertiesValid_;
+    const auto epoch=subsystem.ProbeInspectionModules();
+    if(propertiesAttempted_ && attemptedRevision_==revision && attemptedInspectionEpoch_==epoch) return propertiesValid_;
+    propertiesAttempted_=true; attemptedRevision_=revision; attemptedInspectionEpoch_=epoch; FLuaProperties defaults;
     try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return propertiesValid_; } catch (...) { return propertiesValid_; }
     propertyDefaults_=std::move(defaults); return propertiesValid_=true;
 }
@@ -170,5 +170,5 @@ void UScriptComponent::Serialize(FArchive& ar)
         try { SetScriptPath(serialized); }
         catch (...) { SetEnabled(priorEnabled); throw; }
     }
-    std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false; attemptedHash_=0;
+    std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false; attemptedRevision_={};
 }
