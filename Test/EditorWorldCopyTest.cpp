@@ -154,6 +154,18 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            editor.camEye_={3.f,4.f,5.f}; editor.camYaw_=22.f; editor.camPitch_=-10.f;
+            editor.viewportProjection_=1; editor.orthoCenter_={100.f,200.f,300.f};
+            ACamera view=editor.PrepareViewportCamera(*editor.editorWorld_,800,600);
+            assert(view.orthographic && view.eye!=editor.camEye_);
+            assert(!editor.editorWorld_->GetCamera().orthographic && editor.editorWorld_->GetCamera().eye==editor.camEye_);
+            std::unique_ptr<UWorld> saved(FWorldSerializer::Load(FWorldSerializer::Save(*editor.editorWorld_)));
+            std::unique_ptr<UWorld> pie(editor.CopyWorld(*editor.editorWorld_,true));
+            assert(saved && pie && saved->GetCamera().eye==editor.camEye_ && pie->GetCamera().eye==editor.camEye_);
+            assert(!saved->GetCamera().orthographic && !pie->GetCamera().orthographic);
+        }
+        {
             namespace fs = std::filesystem;
             const fs::path previous=fs::current_path();
             const fs::path project=fs::temp_directory_path() / ("editor-new-material-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

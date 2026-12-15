@@ -171,6 +171,7 @@ private:
     void SnapshotDetailsEditStart();
     void DrawViewport();
     void RenderViewport(FSceneRenderer& renderer);
+    ACamera PrepareViewportCamera(UWorld& world, int width, int height);
     void DrawContentBrowser();
     void NavigateContentFolder(const std::string& folder);
     void DuplicateContentAsset(const std::string& relative);

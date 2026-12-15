@@ -3356,6 +3356,32 @@ bool EditorEngine::BakeLandscape(ULandscapeComponent& landscape, std::string& sa
     savedPath=path.string(); content_.clear(); ScanContent(); return true;
 }
 
+ACamera EditorEngine::PrepareViewportCamera(UWorld& world, int w, int h)
+{
+    ACamera cam = world.GetCamera();
+    if (!playing_) {
+        cam.eye = camEye_;
+        cam.SetOrientation(camYaw_, camPitch_);
+        cam.orthographic = false;
+        cam.SetFOV(60.0f, float(w) / float(h));
+        world.GetCamera() = cam;
+        if (viewportProjection_ != 0) {
+            cam.orthographic=true;
+            cam.orthoHeight=orthoHeight_;
+            if (viewportProjection_==1) { cam.u={1,0,0}; cam.v={0,0,-1}; cam.w={0,1,0}; }
+            else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
+            else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
+            cam.eye=orthoCenter_+cam.w*400.f;
+            cam.SetFOV(60.0f, float(w) / float(h));
+        }
+    } else {
+        cam.orthographic=false;
+        cam.SetFOV(60.0f, float(w) / float(h));
+        world.GetCamera()=cam;
+    }
+    return cam;
+}
+
 void EditorEngine::RenderViewport(FSceneRenderer& renderer)
 {
     if (developerOverride_.ActiveOverride()!=ELegacyRendererOverride::None && viewportPick_) {
@@ -3369,23 +3395,7 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     const int w = viewportWidth_, h = viewportHeight_;
     // Apply the editor fly-camera to the active world's camera for this render.
     UWorld& world = ActiveWorld();
-    ACamera cam = world.GetCamera();
-    if (!playing_)
-    {
-        cam.eye = camEye_;
-        cam.SetOrientation(camYaw_, camPitch_);
-        cam.orthographic = viewportProjection_ != 0;
-        if (cam.orthographic) {
-            cam.orthoHeight=orthoHeight_;
-            if (viewportProjection_==1) { cam.u={1,0,0}; cam.v={0,0,-1}; cam.w={0,1,0}; }
-            else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
-            else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
-            cam.eye=orthoCenter_+cam.w*400.f;
-        }
-    }
-    else cam.orthographic=false;
-    cam.SetFOV(60.0f, (float)w / (float)h);
-    world.GetCamera() = cam;
+    ACamera cam = PrepareViewportCamera(world, w, h);
 
     if (viewportTarget_.Kind() != ERenderTargetKind::TextureViewport ||
         !viewportTarget_.Resize(w, h, ContextGeneration()))
