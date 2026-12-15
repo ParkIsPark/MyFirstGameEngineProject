@@ -13,8 +13,10 @@ static bool Read(const char* path, std::vector<uint32_t>& words) {
     return static_cast<bool>(in.read(reinterpret_cast<char*>(words.data()), size));
 }
 int main(int argc, char** argv) {
-    if (argc < 2) { std::cerr << "usage: RemapVulkanBindings stage.spv [...]\n"; return 2; }
-    for (int i = 1; i < argc; ++i) {
+    const bool verify=argc>1 && std::string(argv[1])=="--verify";
+    const int firstArgument=verify?2:1;
+    if (argc <= firstArgument) { std::cerr << "usage: RemapVulkanBindings [--verify] stage.spv [...]\n"; return 2; }
+    for (int i = firstArgument; i < argc; ++i) {
         std::vector<uint32_t> words; SpvReflectShaderModule module{};
         if (!Read(argv[i], words) || spvReflectCreateShaderModule(words.size()*4, words.data(), &module) != SPV_REFLECT_RESULT_SUCCESS) {
             std::cerr << "cannot reflect " << argv[i] << '\n'; return 1;
@@ -31,6 +33,13 @@ int main(int argc, char** argv) {
         case SPV_REFLECT_SHADER_STAGE_TESSELLATION_EVALUATION_BIT: set = 3; stride = 2; first = 1; break;
         case SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT: set = 3; break;
         default: std::cerr << "unsupported shader stage\n"; spvReflectDestroyShaderModule(&module); return 1;
+        }
+        if(verify) {
+            bool ok=true;
+            for(uint32_t j=0;j<module.descriptor_binding_count;++j) if(module.descriptor_bindings[j].set!=set) ok=false;
+            spvReflectDestroyShaderModule(&module);
+            if(!ok) { std::cerr << "invalid shader descriptor set: " << argv[i] << '\n'; return 1; }
+            continue;
         }
         bool ok = true;
         for (uint32_t j = 0; j < module.descriptor_binding_count; ++j) {

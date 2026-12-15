@@ -33,6 +33,7 @@ if ($rebuildTool) {
     & cmd.exe /d /c $command
     if ($LASTEXITCODE -ne 0) { throw 'Vulkan binding remapper build failed' }
 }
+$allOutputs = [Collections.Generic.List[string]]::new()
 foreach ($shader in $manifest.shaders) {
     foreach ($permutation in $shader.permutations) {
         $stages = @(if ($shader.stages) { $shader.stages } else { 'vert'; 'frag' })
@@ -44,6 +45,7 @@ foreach ($shader in $manifest.shaders) {
             "$root/Shaders/Vulkan/$sourceName.$_.glsl"
         })
         $outputs = @($stages | ForEach-Object { "$OutputDirectory/$($shader.name).p$($permutation.id).$_.spv" })
+        foreach($output in $outputs) { $allOutputs.Add($output) }
         $rebuild = $rebuildTool
         foreach ($output in $outputs) {
             if (-not (Test-Path -LiteralPath $output)) { $rebuild = $true; continue }
@@ -62,3 +64,8 @@ foreach ($shader in $manifest.shaders) {
         for ($i = 0; $i -lt $stages.Count; ++$i) { Copy-Item -LiteralPath $temporary[$i] -Destination $outputs[$i] -Force }
     }
 }
+& $tool --verify @allOutputs
+if($LASTEXITCODE -ne 0) { throw 'Vulkan shader reflection validation failed' }
+$digests=@($allOutputs | ForEach-Object { [ordered]@{ name=[IO.Path]::GetFileName($_); sha256=(Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash } })
+$json=ConvertTo-Json -InputObject $digests -Depth 4
+[IO.File]::WriteAllText((Join-Path $OutputDirectory 'shader-digests.json'),$json,[Text.UTF8Encoding]::new($false))

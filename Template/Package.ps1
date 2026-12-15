@@ -142,6 +142,10 @@ function Assert-GameShaders([string]$Root) {
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or (Test-PathContainsReparsePoint $manifest $Root)) { throw 'Vulkan shader manifest missing or unsafe.' }
     $data=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if (-not $data.shaders) { throw 'Vulkan shader manifest is empty.' }
+    $digestFile=Join-Path $Root 'bin/Shaders/shader-digests.json'
+    if(-not (Test-Path -LiteralPath $digestFile -PathType Leaf) -or (Test-PathContainsReparsePoint $digestFile $Root)) { throw 'Vulkan shader build digests missing or unsafe.' }
+    $digests=Get-Content -LiteralPath $digestFile -Raw | ConvertFrom-Json
+    $byName=@{}; foreach($digest in $digests) { if($byName.ContainsKey($digest.name)) { throw 'Duplicate Vulkan shader digest.' }; $byName[$digest.name]=$digest.sha256 }
     foreach($shader in $data.shaders) {
         if($shader.name -eq 'EditorGrid') { continue }
         if($shader.name -notmatch '^[A-Za-z0-9_]+$' -or -not $shader.permutations) { throw 'Invalid Vulkan shader manifest.' }
@@ -151,7 +155,7 @@ function Assert-GameShaders([string]$Root) {
             $name="$($shader.name).p$($permutation.id).$stage.spv"; $file=Join-Path $Root "bin/Shaders/$name"
             if(-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-PathContainsReparsePoint $file $Root)) { throw "Required Vulkan shader missing or unsafe: $name" }
             $bytes=[IO.File]::ReadAllBytes($file)
-            if($bytes.Length -lt 4 -or $bytes.Length%4 -ne 0 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203) { throw "Invalid Vulkan shader: $name" }
+            if($bytes.Length -lt 20 -or $bytes.Length%4 -ne 0 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203 -or !$byName.ContainsKey($name) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $byName[$name]) { throw "Invalid Vulkan shader or build digest: $name" }
         } }
     }
 }
