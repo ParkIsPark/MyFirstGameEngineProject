@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$ScratchParent,
-    [string]$EvidencePrefix = (Join-Path $env:TEMP ('m5-reload-' + [Guid]::NewGuid().ToString('N')))
+    [string]$EvidencePrefix = (Join-Path $env:TEMP ('m5-reload-' + [Guid]::NewGuid().ToString('N'))),
+    [switch]$VariantsOnly
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,21 +33,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Project generation failed' }
     Push-Location -LiteralPath $scratch; $pushed = $true
     $env:_CL_ = '/FS'
+    $sourcePath = (Resolve-Path -LiteralPath 'Source/SampleRotator.cpp').Path
+    Copy-Item -LiteralPath (Join-Path $root 'Test/M5ReloadStressFixtures/VariantA.cpp') -Destination $sourcePath -Force
     Invoke-Logged $msbuild @("$project.sln",'/m:1','/nr:false','/p:Configuration=Editor','/p:Platform=Win32','/v:minimal') "$EvidencePrefix-build.log"
     $editor = Join-Path $scratch "bin/$project-Editor.exe"
-    Invoke-Logged $editor @('--auto-place-sample','--save=Content/Sample.world') "$EvidencePrefix-place.log"
+    if (-not $VariantsOnly) { Invoke-Logged $editor @('--auto-place-sample','--save=Content/Sample.world') "$EvidencePrefix-place.log" }
     Copy-Item -LiteralPath "bin/$project.dll" -Destination 'VariantA.dll'
-    $sourcePath = (Resolve-Path -LiteralPath 'Source/SampleRotator.cpp').Path
-    $source = [IO.File]::ReadAllText($sourcePath)
-    $variant = $source.Replace('Axis * (Speed * dt)', 'glm::vec3(Axis.y, Axis.x, Axis.z) * (Speed * dt)')
-    if ($source -ceq $variant) { throw 'Sample variant edit failed' }
-    [IO.File]::WriteAllText($sourcePath, $variant)
+    Copy-Item -LiteralPath (Join-Path $root 'Test/M5ReloadStressFixtures/VariantB.cpp') -Destination $sourcePath -Force
+    (Get-Item -LiteralPath $sourcePath).LastWriteTimeUtc = [DateTime]::UtcNow
     Invoke-Logged $msbuild @("$project.vcxproj",'/m:1','/nr:false','/p:Configuration=Editor','/p:Platform=Win32',
         '/p:BuildProjectReferences=false',"/p:SolutionDir=$scratch\",'/v:minimal') "$EvidencePrefix-variant-build.log"
     Copy-Item -LiteralPath "bin/$project.dll" -Destination 'VariantB.dll'
     $a = (Get-FileHash -LiteralPath 'VariantA.dll').Hash; $b = (Get-FileHash -LiteralPath 'VariantB.dll').Hash
     if ($a -eq $b) { throw 'Game DLL variants are identical' }
     Write-Host "DLL SHA256 A=$a B=$b"
+    if ($VariantsOnly) { Write-Host 'Variant builds PASS'; return }
     $layers = Join-Path $root 'Tools/VulkanLayers32/bin'
     $env:VK_LAYER_PATH = $layers; $env:VK_ADD_LAYER_PATH = $layers
     Invoke-Logged $editor @('--rhi=vulkan','--auto-world=Content/Sample.world','--auto-stress-a=VariantA.dll',
