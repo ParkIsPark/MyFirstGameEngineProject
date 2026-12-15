@@ -101,7 +101,7 @@ private:
     // Save a material to a native .material (a .mtl source is written as <stem>.material,
     // never overwritten). Refreshes the browser; returns the path actually written.
     std::string SaveMaterialAsset(const std::string& path, const Material& m);
-    void LoadWorld(const std::string& path);   // replace editor world from a .world
+    void LoadWorld(const std::filesystem::path& path);   // replace editor world from a .world
     void SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo = false, std::unique_ptr<FStagedRenderScene> staged = {});  // swap + rebind UI state
     void FinalizeShapePreview();
 

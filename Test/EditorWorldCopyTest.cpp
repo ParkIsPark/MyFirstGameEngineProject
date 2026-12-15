@@ -30,6 +30,9 @@
 #include <memory>
 #include <limits>
 #include <chrono>
+#ifdef NDEBUG
+#error EditorWorldCopyTest requires assertions enabled
+#endif
 
 class ATestSpinner : public AActor {
 public:
@@ -290,9 +293,9 @@ struct FEditorDeletionTestAccess {
             const fs::path dir = fs::temp_directory_path() / ("editor-unicode-world-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(dir);
             const fs::path path = dir / fs::path(L"\ud55c\uae00.world");
-            UWorld initial; assert(FWorldSerializer::SaveToFile(initial, path.string().c_str()));
+            UWorld initial; assert(FWorldSerializer::SaveToFile(initial, path));
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
-            editor.LoadWorld(path.string());
+            editor.LoadWorld(path);
             assert(editor.worldName_ == fs::path(L"\ud55c\uae00").generic_u8string());
             const bool saved = editor.SaveWorld();
             if (!saved) std::cerr << "unicode save failed: " << editor.cbStatus_ << " hasPath=" << editor.hasWorldPath_ << " dialog=" << editor.worldPathDialog_ << '\n';

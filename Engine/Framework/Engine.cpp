@@ -563,11 +563,12 @@ void Engine::BootWorld(const std::string& projectRoot)
     if (role_ == Role::Game && !world_ && !proj_.startupWorld.empty())
     {
         namespace fs = std::filesystem;
-        const std::string wp =
-            (fs::path(projectRoot) / "Content" / (proj_.startupWorld + ".world")).string();
-        world_ = FWorldSerializer::LoadFromFile(wp.c_str(), proj_.defaultRenderFeatures);
-        std::cout << "[Engine] startup world '" << wp << "' "
-                  << (world_ ? "loaded" : "not found") << "\n";
+        try {
+            const fs::path wp = fs::path(projectRoot) / "Content" / fs::u8path(proj_.startupWorld + ".world");
+            world_ = FWorldSerializer::LoadFromFile(wp, proj_.defaultRenderFeatures);
+            std::cout << "[Engine] startup world '" << wp.generic_u8string() << "' "
+                      << (world_ ? "loaded" : "not found") << "\n";
+        } catch (const std::exception& e) { std::cerr << "[Engine] invalid startup world: " << e.what() << '\n'; }
     }
     auto* scripts = subsystems_.Get<UScriptSubsystem>();
     scripts->SetProjectRoot(projectRoot);

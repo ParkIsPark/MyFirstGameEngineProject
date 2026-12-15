@@ -25,6 +25,9 @@
 #include <sstream>
 #include <cmath>
 #include <stdexcept>
+#ifdef NDEBUG
+#error ScriptEditorBootTest requires assertions enabled
+#endif
 
 template<class T> struct BootAdapter : T {
     using T::BootWorld;
@@ -298,6 +301,17 @@ int main() {
         std::ostringstream output; auto* prior = std::cout.rdbuf(output.rdbuf());
         game.BootWorld(root.string()); std::cout.rdbuf(prior);
         check(game.StartupWorld() && output.str().find("boot begin") != std::string::npos, "same boot path starts standalone world relative to supplied project root");
+        if (game.StartupWorld()) game.StartupWorld()->EndPlay();
+    }
+    {
+        const fs::path file=root / "Content" / fs::path(L"\ud55c\uae00.world");
+        UWorld authored; auto* marker=new AActor(); marker->name="Unicode startup"; authored.Spawn(marker);
+        const bool wrote=FWorldSerializer::SaveToFile(authored,file);
+        check(wrote,"write Unicode startup world using native path");
+        BootAdapter<Engine> game; game.StartupName(u8"\ud55c\uae00"); game.BootWorld(root.string());
+        check(game.StartupWorld() && !game.StartupWorld()->GetScene().Actors.empty() &&
+              game.StartupWorld()->GetScene().Actors[0]->name=="Unicode startup",
+              "Game loads UTF-8 startup world name");
         if (game.StartupWorld()) game.StartupWorld()->EndPlay();
     }
     fs::remove_all(root);

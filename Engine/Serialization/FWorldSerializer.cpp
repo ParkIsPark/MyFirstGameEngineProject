@@ -348,9 +348,14 @@ std::string FWorldSerializer::Save(UWorld& world)
 
 bool FWorldSerializer::SaveToFile(UWorld& world, const char* path)
 {
+    try { return SaveToFile(world, std::filesystem::path(path)); }
+    catch (...) { return false; }
+}
+
+bool FWorldSerializer::SaveToFile(UWorld& world, const std::filesystem::path& destination)
+{
     try {
         const auto text = Save(world);
-        const std::filesystem::path destination(path);
         static std::atomic<unsigned> sequence{0};
         const auto temp = destination.parent_path() / (destination.filename().wstring() + L".tmp-" +
             std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence));
@@ -704,6 +709,12 @@ void FWorldSerializer::SetAttachmentVisitCounterForTest(std::size_t* counter) { 
 void FWorldSerializer::SetComponentMatchVisitCounterForTest(std::size_t* counter) { g_componentMatchVisits=counter; }
 
 UWorld* FWorldSerializer::LoadFromFile(const char* path, const FRenderFeatures& defaults)
+{
+    try { return LoadFromFile(std::filesystem::path(path), defaults); }
+    catch (...) { return nullptr; }
+}
+
+UWorld* FWorldSerializer::LoadFromFile(const std::filesystem::path& path, const FRenderFeatures& defaults)
 {
     std::ifstream f(path);
     if (!f) return nullptr;

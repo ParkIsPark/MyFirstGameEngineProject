@@ -487,7 +487,7 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
     if (fs::exists(path) && ResolveEditorContentEntryForShell(contentDir_, stem.parent_path() / path.filename()).empty()) {
         cbStatus_ = "Cannot save to an unsafe world path."; return false;
     }
-    if (!FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) {
+    if (!FWorldSerializer::SaveToFile(*editorWorld_, path)) {
         std::fprintf(stderr, "[Editor] Failed to save %s\n", path.string().c_str());
         cbStatus_ = "Could not save the world.";
         return false;
@@ -550,7 +550,7 @@ void EditorEngine::DrawWorldPathDialog()
                 bool ok = false;
                 if (worldPathNew_) {
                     auto world = std::make_unique<UWorld>();
-                    if (FWorldSerializer::SaveToFile(*world, target.string().c_str())) {
+                    if (FWorldSerializer::SaveToFile(*world, target)) {
                         ok = NewWorld(std::move(world), relative.generic_u8string());
                         if (ok) ScanContent();
                     }
@@ -811,11 +811,11 @@ bool EditorEngine::NewWorld(std::unique_ptr<UWorld> world, const std::string& na
     return true;
 }
 
-void EditorEngine::LoadWorld(const std::string& path)
+void EditorEngine::LoadWorld(const std::filesystem::path& path)
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
     try {
-        std::unique_ptr<UWorld> w(FWorldSerializer::LoadFromFile(path.c_str(), proj_.defaultRenderFeatures));
+        std::unique_ptr<UWorld> w(FWorldSerializer::LoadFromFile(path, proj_.defaultRenderFeatures));
         if (!w) throw std::runtime_error("cannot open world");
         const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_u8string();
         SetEditorWorld(w.release(), worldName);
@@ -827,7 +827,7 @@ void EditorEngine::LoadWorld(const std::string& path)
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;                          // a freshly opened world starts clean
     if (hasWorldPath_) RememberRecentWorld(worldName_);
-    std::printf("[Editor] Loaded %s (%d actors)\n", path.c_str(),
+    std::printf("[Editor] Loaded %s (%d actors)\n", path.generic_u8string().c_str(),
                 (int)editorWorld_->GetScene().Actors.size());
 }
 
@@ -1363,8 +1363,11 @@ void EditorEngine::OnStartup()
     // otherwise keep the newly created world empty.
     std::string def;
     { FIniFile ini; if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", ""); }
-    const std::string defPath = def.empty() ? std::string() : contentDir_ + "/" + def + ".world";
-    if (!def.empty() && std::filesystem::exists(defPath)) LoadWorld(defPath);
+    if (!def.empty()) {
+        try { const auto defPath=std::filesystem::u8path(contentDir_) / std::filesystem::u8path(def + ".world");
+            std::error_code ec; if (std::filesystem::is_regular_file(defPath,ec) && !ec) LoadWorld(defPath);
+        } catch (const std::exception& e) { cbStatus_=std::string("Invalid startup world: ")+e.what(); }
+    }
     editorWorld_->InitializeSubsystems(EWorldKind::Editor);
     AttachRenderScene(editorWorld_);         // no-op when LoadWorld already attached it
 
@@ -2839,7 +2842,7 @@ void EditorEngine::DrawProjectSettings()
             for (const FEditorContentAsset& e : content_)
                 if (e.category == "World")
                 { fs::path world = e.relativePath; world.replace_extension();
-                  const std::string stem = world.generic_string();
+                  const std::string stem = world.generic_u8string();
                   if (ImGui::Selectable(stem.c_str())) std::snprintf(buf, sizeof(buf), "%s", stem.c_str()); }
             ImGui::EndCombo();
         }
