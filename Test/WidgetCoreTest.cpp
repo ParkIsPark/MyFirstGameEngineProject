@@ -308,6 +308,17 @@ int main() {
     auto* siblingRaw=sibling.get(); bool didMutate=false;
     first->onTick=[&]{ if (!didMutate) { didMutate=true; parent->RemoveChild(siblingRaw); sibling.reset(); mutations.AddToViewport(added,1); } };
     mutations.Tick(); assert(siblingTicks==0 && addedTicks==0); mutations.Tick(); assert(addedTicks==1);
+    {
+        FWidgetApplication wide; wide.SetViewportRect({0,0},{200,200});
+        auto root=std::make_shared<UCanvasPanel>(); std::vector<std::shared_ptr<Probe>> children;
+        for(int i=0;i<1000;++i) { auto child=std::make_shared<Probe>(); root->AddChild(child,full); children.push_back(child); }
+        wide.AddToViewport(root);
+        children.front()->onTick=[&]{ children.back()->visibility=EVisibility::Hidden; };
+        int lastTicks=0; children.back()->onTick=[&]{ ++lastTicks; };
+        wide.Tick(); assert(lastTicks==0 && children.front()->paints==1 && children.back()->paints==0);
+        children.front()->onTick={}; children.back()->visibility=EVisibility::Visible;
+        wide.Tick(); assert(lastTicks==1 && children.back()->paints==1);
+    }
     FWidgetApplication removeOnRoute; removeOnRoute.SetViewportRect({0,0},{200,200});
     auto disappearingRoot=std::make_shared<UCanvasPanel>(); auto disappearingChild=std::make_shared<Probe>();
     disappearingRoot->AddChild(disappearingChild,full); removeOnRoute.AddToViewport(disappearingRoot);

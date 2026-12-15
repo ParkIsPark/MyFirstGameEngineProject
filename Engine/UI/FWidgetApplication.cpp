@@ -6,6 +6,7 @@
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <unordered_map>
 
 namespace {
 using Path = std::vector<std::shared_ptr<UWidget>>;
@@ -18,9 +19,11 @@ Node Snapshot(const std::shared_ptr<UWidget>& widget) {
     auto children = panel->Children();
     if (auto* canvas = dynamic_cast<UCanvasPanel*>(widget.get())) {
         const auto order = canvas->OrderedChildren();
+        std::unordered_map<UWidget*, std::shared_ptr<UWidget>> indexed;
+        for (const auto& child : children) indexed.emplace(child.get(), child);
         for (auto* item : order) {
-            auto it = std::find_if(children.begin(), children.end(), [item](const auto& child) { return child.get() == item; });
-            if (it != children.end()) node.children.push_back(Snapshot(*it));
+            auto it = indexed.find(item);
+            if (it != indexed.end()) node.children.push_back(Snapshot(it->second));
         }
     } else {
         for (const auto& child : children) node.children.push_back(Snapshot(child));
@@ -28,13 +31,12 @@ Node Snapshot(const std::shared_ptr<UWidget>& widget) {
     return node;
 }
 bool Visible(const UWidget* w) { return w->visibility == EVisibility::Visible || w->visibility == EVisibility::HitTestInvisible; }
-bool ContainsNode(const UWidget* widget, const UWidget* target) {
-    if (!Visible(widget)) return false;
-    if (widget == target) return true;
-    if (auto* user=dynamic_cast<const UUserWidget*>(widget)) if (user->Root() && ContainsNode(user->Root().get(),target)) return true;
-    if (auto* panel = dynamic_cast<const UPanelWidget*>(widget))
-        for (const auto& child : panel->Children()) if (ContainsNode(child.get(), target)) return true;
-    return false;
+void CollectVisible(UWidget* widget, std::unordered_set<UWidget*>& out) {
+    if (!Visible(widget)) return;
+    out.insert(widget);
+    if (auto* user=dynamic_cast<UUserWidget*>(widget)) if (user->Root()) CollectVisible(user->Root().get(),out);
+    if (auto* panel = dynamic_cast<UPanelWidget*>(widget))
+        for (const auto& child : panel->Children()) CollectVisible(child.get(),out);
 }
 bool InRect(const UWidget* w, glm::vec2 pos) {
     const auto g = w->Geometry();
@@ -72,6 +74,7 @@ void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
         std::any_of(roots_.begin(), roots_.end(), [&](const Root& r) { return r.widget == root; })) return;
     if (auto* user=dynamic_cast<UUserWidget*>(root.get())) user->EnsureConstructed();
     roots_.push_back({std::move(root),z});
+    InvalidateWidgetTree();
     std::stable_sort(roots_.begin(), roots_.end(), [](const Root& a, const Root& b) { return a.z < b.z; });
     Layout();
 }
@@ -80,6 +83,7 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     if (it == roots_.end()) return;
     auto removed = it->widget;
     roots_.erase(it);
+    InvalidateWidgetTree();
     if (auto focused = focused_.lock()) {
         for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
     }
@@ -101,8 +105,13 @@ void FWidgetApplication::ClearViewport() {
 }
 bool FWidgetApplication::Contains(UWidget* w) const {
     if (!w) return false;
-    for (const auto& root : roots_) if (ContainsNode(root.widget.get(), w)) return true;
-    return false;
+    const auto version=WidgetTreeVersion();
+    if (visibleVersion_ != version) {
+        visibleWidgets_.clear();
+        for (const auto& root : roots_) CollectVisible(root.widget.get(),visibleWidgets_);
+        visibleVersion_=version;
+    }
+    return visibleWidgets_.count(w)!=0;
 }
 UWidget* FWidgetApplication::FocusedWidget() const {
     const auto focused=focused_.lock();

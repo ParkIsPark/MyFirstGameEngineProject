@@ -2,6 +2,7 @@
 #include "EngineAPI.h"
 #include "UWidget.h"
 #include <functional>
+#include <unordered_set>
 class ENGINE_API FWidgetApplication {
 public:
     void SetViewportRect(glm::vec2 origin, glm::vec2 size);
@@ -28,5 +29,7 @@ private:
     bool consumedKeys_[349]{}; bool hasConsumedKeys_ = false;
     std::function<double()> clock_; double lastTime_ = 0; bool hasTime_ = false;
     std::shared_ptr<const FWidgetDrawList> drawList_;
+    mutable std::unordered_set<UWidget*> visibleWidgets_;
+    mutable std::uint64_t visibleVersion_ = 0;
     void Layout(); void ClearCapture(int button); void PruneCaptures(); bool Contains(UWidget*) const;
 };
