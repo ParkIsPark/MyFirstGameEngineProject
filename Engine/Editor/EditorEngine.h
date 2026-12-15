@@ -343,6 +343,8 @@ private:
     std::string contentDir_ = "Content";    // dir ScanContent actually read from
     int  cbFilter_ = 0;                     // 0=All, then category tabs in DrawContentBrowser
     std::string cbFolder_, cbSelected_, cbRenamePath_, cbStatus_, cbPendingDelete_, cbWatchDir_;
+    std::string cbClipboard_;
+    bool cbClipboardCut_ = false;
     std::vector<std::string> cbBack_, cbForward_;
     void* cbWatch_ = nullptr;
     double cbDirtyAt_ = -1;

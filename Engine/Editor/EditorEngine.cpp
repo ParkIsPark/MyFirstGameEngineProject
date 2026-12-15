@@ -1861,19 +1861,53 @@ void EditorEngine::DrawUI()
     DrawUnsavedWorldPrompt();
     DrawWorldPathDialog();
 
-    // Keyboard shortcuts (editor only; ignore while typing in a text field).
+    // Route destructive commands only to the panel that owns keyboard focus.
     {
         ImGuiIO& io = ImGui::GetIO();
-        if (!playing_ && io.KeyCtrl && !io.WantTextInput)
+        ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
+        auto inPanel = [&](const char* name) {
+            ImGuiWindow* panel = ImGui::FindWindowByName(name);
+            return focused && panel && (focused == panel || ImGui::IsWindowChildOf(focused, panel, false, false));
+        };
+        const bool contentFocus = inPanel(u8"\ue0d7 Content Browser###ContentBrowser");
+        const bool sceneFocus = inPanel(u8"\ue106 World Outliner###WorldOutliner") || inPanel("Viewport") || inPanel("##MaximizedViewport");
+        const bool shortcuts = !playing_ && !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        if (shortcuts && io.KeyCtrl)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) Undo();
             if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
             if (ImGui::IsKeyPressed(ImGuiKey_S, false)) { if (io.KeyShift) BeginWorldPathDialog(false); else SaveWorld(); }
-            if (ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected();
-            if (ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();
+            if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected();
+            if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_X, false)) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
+            if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();
+            if (contentFocus && (ImGui::IsKeyPressed(ImGuiKey_C, false) || ImGui::IsKeyPressed(ImGuiKey_X, false))) {
+                cbClipboard_ = cbSelected_; cbClipboardCut_ = ImGui::IsKeyPressed(ImGuiKey_X, false);
+            }
+            if (contentFocus && ImGui::IsKeyPressed(ImGuiKey_V, false) && !cbClipboard_.empty()) {
+                namespace fs = std::filesystem;
+                try {
+                    const fs::path source = ResolveEditorContentEntryForShell(contentDir_, fs::u8path(cbClipboard_));
+                    const fs::path folder = ResolveEditorContentFolder(contentDir_, fs::u8path(cbFolder_));
+                    if (source.empty() || folder.empty()) cbStatus_ = "Invalid source or destination.";
+                    else if (cbClipboardCut_) {
+                        fs::path moved;
+                        if (MoveEditorContentEntry(contentDir_, fs::u8path(cbClipboard_), fs::u8path(cbFolder_), moved, cbStatus_)) {
+                            cbSelected_ = moved.generic_u8string(); cbClipboard_.clear(); cbRescan_ = true;
+                        }
+                    } else if (!fs::is_regular_file(source)) cbStatus_ = "Only files can be copied.";
+                    else {
+                        std::error_code ec;
+                        if (!fs::copy_file(source, folder / source.filename(), fs::copy_options::none, ec))
+                            cbStatus_ = "Could not copy asset: " + ec.message();
+                        else { cbSelected_ = (fs::u8path(cbFolder_) / source.filename()).generic_u8string(); cbRescan_ = true; }
+                    }
+                } catch (const std::exception& e) { cbStatus_ = e.what(); }
+            }
         }
-        if (!playing_ && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
-            DeleteSelected();
+        if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
+            if (contentFocus && !cbSelected_.empty()) cbPendingDelete_ = cbSelected_;
+            else if (sceneFocus) DeleteSelected();
+        }
     }
 
     ImGuiViewport* vp = ImGui::GetMainViewport();
