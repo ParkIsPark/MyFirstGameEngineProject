@@ -21,17 +21,12 @@ std::string TrimObjReference(std::string text) {
     return text;
 }
 bool ObjReferenceExists(const std::filesystem::path& base, const std::string& text) {
-    try { std::error_code ec; return std::filesystem::is_regular_file(base/std::filesystem::u8path(text),ec) && !ec; }
+    try { std::error_code ec; if (std::filesystem::is_regular_file(base/std::filesystem::u8path(text),ec) && !ec) return true; }
+    catch (...) {}
+    try { std::error_code ec; return std::filesystem::is_regular_file(base/std::filesystem::path(text),ec) && !ec; }
     catch (...) { return false; }
 }
-bool SafeObjReference(const std::string& text) {
-    try {
-        const auto path=std::filesystem::u8path(text);
-        if (path.empty() || path.is_absolute() || path.has_root_name() || path.has_root_directory()) return false;
-        for (const auto& part:path) if (part=="..") return false;
-        return true;
-    } catch (...) { return false; }
-}
+
 }
 
 std::vector<std::string> ParseObjMaterialReferences(const std::filesystem::path& base, const std::string& text)
@@ -144,7 +139,7 @@ namespace
             else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }
             else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; ks = c; }
             else if (tag == "Ns") { float s = 0.0f; iss >> s; ns = s; }
-            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(std::filesystem::path(path).parent_path(),name); if (SafeObjReference(name)) out[cur].diffuseTexPath = dirOf(path) + name; }
+            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(std::filesystem::path(path).parent_path(),name); if (!name.empty()) out[cur].diffuseTexPath = std::filesystem::path(name).is_absolute() ? name : dirOf(path) + name; }
         }
         finish();
     }
@@ -325,7 +320,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         if      (tag == "v")  { glm::vec3 p(0.0f); iss >> p.x >> p.y >> p.z; positions.push_back(p); }
         else if (tag == "vt") { glm::vec2 t(0.0f); iss >> t.x >> t.y;        uvs.push_back(t); }
         else if (tag == "vn") { glm::vec3 n(0.0f); iss >> n.x >> n.y >> n.z; normals.push_back(n); }
-        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(std::filesystem::path(path).parent_path(),names)) if (SafeObjReference(mtl)) LoadMtl(baseDir + mtl, matMap); }
+        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(std::filesystem::path(path).parent_path(),names)) LoadMtl(std::filesystem::path(mtl).is_absolute() ? mtl : baseDir + mtl, matMap); }
         else if (tag == "usemtl") { iss >> curMat; }
         else if (tag == "f")
         {

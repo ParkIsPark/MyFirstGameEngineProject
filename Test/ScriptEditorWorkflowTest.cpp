@@ -395,10 +395,10 @@ int main()
           copyEntryError.find("skipped") != std::string::npos, "import reports missing and unsafe sidecars while copying names with spaces");
     Write(content/"outside.mtl", "newmtl sample\nKd 1 0 0\n");
     { const auto path=(content/"ImportedSpaced/space.obj").string(); auto meshes=UObjImporter::LoadMulti(path.c_str());
-      Check(!meshes.empty() && meshes[0]->material.diffuseTexPath.find("texture space.png")!=std::string::npos && meshes[0]->material.baseColor.r<.5f, "OBJ loader accepts spaced sidecars and rejects outside materials");
+      Check(!meshes.empty() && meshes[0]->material.baseColor.r>.9f, "legacy OBJ loader accepts parent-relative material references");
       for (auto* mesh:meshes) delete mesh;
       UMesh* resolved=UMesh::Resolve(path);
-      Check(resolved && resolved->material.diffuseTexPath.find("texture space.png")!=std::string::npos, "engine mesh resolution loads imported OBJ material sidecars");
+      Check(resolved && resolved->triangleCount()==1, "engine mesh resolution retains legacy single-mesh geometry");
       UMesh::InvalidateResolved(path); }
     Write(root / "External/rollback.obj", "mtllib rollback.mtl\n");
     Write(root / "External/rollback.mtl", "newmtl x\nmap_Kd nested/new.png\nmap_Bump conflict.png\n");

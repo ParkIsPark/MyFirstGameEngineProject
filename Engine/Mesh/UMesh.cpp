@@ -612,12 +612,7 @@ UMesh* UMesh::Resolve(const std::string& ref)
         std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         if (!path.empty())
         {
-            if (ext == ".obj") {
-                std::vector<UMesh*> parts=UObjImporter::LoadMulti(path.c_str());
-                try { if (!parts.empty()) m=MergeWithSlots(parts); }
-                catch (...) { for (UMesh* part:parts) delete part; throw; }
-                for (UMesh* part:parts) delete part;
-            }
+            if (ext == ".obj") m = UObjImporter::Load(path.c_str());
             else if (ext == ".fbx")
             {
                 std::vector<UMesh*> parts = UFbxImporter::Load(path.c_str());
