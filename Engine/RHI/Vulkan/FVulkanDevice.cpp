@@ -1,3 +1,4 @@
+#include "FVulkanRetirementTestAccess.h"
 #include "FVulkanDevice.h"
 #include "FVulkanShader.h"
 #include "FVulkanTexture.h"
@@ -1167,14 +1168,15 @@ std::uint64_t FVulkanDevice::CurrentFrameRetireSerial() const {
     return state_->bufferOwner->submittedSerial + (state_->begun ? 1u : 0u);
 }
 std::uint64_t FVulkanDevice::CompletedFrameSerial() const { return state_->completedSerial; }
-VkBuffer FVulkanDevice::BufferHandleForTesting(const FRHIBuffer& buffer) const {
+VkBuffer FVulkanRetirementTestAccess::Handle(const FVulkanDevice&, const FRHIBuffer& buffer) {
     auto* vk = dynamic_cast<const FVulkanBuffer*>(&buffer);
     return vk ? vk->Handle() : VK_NULL_HANDLE;
 }
-bool FVulkanDevice::BufferPendingRetirementForTesting(VkBuffer buffer) const {
-    const auto& retired = state_->bufferOwner->retired;
+bool FVulkanRetirementTestAccess::Pending(const FVulkanDevice& device, VkBuffer buffer) {
+    const auto& retired = device.state_->bufferOwner->retired;
     return std::any_of(retired.begin(), retired.end(), [buffer](const auto& item) { return item.handles.buffer == buffer; });
 }
+void FVulkanRetirementTestAccess::Collect(FVulkanDevice& device) { device.CollectRetiredBuffers(); }
 void FVulkanDevice::CollectRetiredBuffers() {
     auto& s = *state_;
     auto& retired = s.bufferOwner->retired;

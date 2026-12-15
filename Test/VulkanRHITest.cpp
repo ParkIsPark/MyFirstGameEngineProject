@@ -1,4 +1,5 @@
 #include "FVulkanDevice.h"
+#include "FVulkanRetirementTestAccess.h"
 #include "FRHIDevice.h"
 #include "RHIResources.h"
 #include "VulkanInclude.h"
@@ -45,11 +46,7 @@
 #include <iostream>
 #include <chrono>
 
-struct FVulkanRetirementTestAccess {
-    static VkBuffer Handle(const FVulkanDevice& d, const FRHIBuffer& b) { return d.BufferHandleForTesting(b); }
-    static bool Pending(const FVulkanDevice& d, VkBuffer b) { return d.BufferPendingRetirementForTesting(b); }
-    static void Collect(FVulkanDevice& d) { d.CollectRetiredBuffers(); }
-};
+
 
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
 static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std::uint8_t>& bytes, std::string& error) {

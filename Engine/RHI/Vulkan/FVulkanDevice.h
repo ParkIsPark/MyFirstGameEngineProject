@@ -77,10 +77,6 @@ public:
     std::uint64_t RetiredTextureReleaseCount() const;
 private:
     friend struct FVulkanRetirementTestAccess;
-    // Render-thread diagnostics: inspect and collect native retirements without
-    // advancing the completed fence serial.
-    VkBuffer BufferHandleForTesting(const FRHIBuffer& buffer) const;
-    bool BufferPendingRetirementForTesting(VkBuffer buffer) const;
     void CollectRetiredBuffers();
     void UpdateCompletedSerial(bool queueIdle = false);
     friend class FVulkanCommandList;
