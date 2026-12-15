@@ -92,6 +92,15 @@ New-Item -ItemType Directory -Path $dest | Out-Null
 foreach ($sub in @('Setting', 'Content', 'bin')) {
     New-Item -ItemType Directory -Path (Join-Path $dest $sub) | Out-Null
 }
+WriteText (Join-Path $dest '.gitignore') @'
+Config/EditorSnap.ini
+Config/EditorRecentWorlds.txt
+Config/DeveloperSettings.ini
+bin/
+Intermediate/
+*HotReload*
+Saved/
+'@
 
 # runtime DLLs
 $binSrc = Join-Path $EngineRoot 'bin'
