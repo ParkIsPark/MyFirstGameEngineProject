@@ -114,6 +114,24 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            UWorld world; auto* first=new AActor(); first->name="Duplicate"; world.Spawn(first);
+            auto* second=new AActor(); second->name="Duplicate"; world.Spawn(second);
+            auto* child=new AActor(); child->name="Child"; world.Spawn(child); child->RootComponent->AttachTo(second->RootComponent);
+            auto& actors=world.GetScene().Actors; actors.insert(actors.begin()+1,nullptr);
+            auto text=FWorldSerializer::Save(world); actors.erase(actors.begin()+1);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text));
+            assert(copy->GetScene().Actors.size()==3 && copy->GetScene().Actors[2]->RootComponent->attachParent==copy->GetScene().Actors[1]->RootComponent);
+        }
+        {
+            constexpr int count=700; UWorld world; AActor* parent=nullptr;
+            for(int i=0;i<count;++i) { auto* actor=new AActor(); actor->name="Chain"+std::to_string(i); world.Spawn(actor);
+                actor->RootComponent->relLocation={1,0,0}; if(parent) { actor->RootComponent->attachParent=parent->RootComponent; parent->RootComponent->children.push_back(actor->RootComponent); } parent=actor; }
+            const auto text=FWorldSerializer::Save(world); USceneComponent::s_recomputeCount=0;
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text));
+            assert(copy && copy->GetScene().Actors.size()==count && USceneComponent::s_recomputeCount<20*count);
+            assert(copy->GetScene().Actors.back()->RootComponent->GetWorldLocation().x==float(count));
+        }
+        {
             ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={400,300}; io.DeltaTime=1.f/60.f;
             unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
             io.MousePos={80,80};

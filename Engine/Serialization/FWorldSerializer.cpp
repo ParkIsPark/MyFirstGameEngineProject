@@ -275,8 +275,12 @@ std::string FWorldSerializer::Save(UWorld& world)
 
     std::unordered_map<AActor*,int> actorIndices;
     std::unordered_map<std::string,size_t> actorNameCounts;
+    std::unordered_map<const UActorComponent*,int> componentIndices;
+    int emittedActorIndex=0;
     for(size_t i=0;i<sc.Actors.size();++i) if(auto* actor=sc.Actors[i]) {
-        actorIndices[actor]=static_cast<int>(i); ++actorNameCounts[actor->name];
+        actorIndices[actor]=emittedActorIndex++; ++actorNameCounts[actor->name];
+        const auto& components=actor->Components();
+        for(size_t j=0;j<components.size();++j) if(components[j]) componentIndices.emplace(components[j].get(),static_cast<int>(j));
     }
     for (AActor* actor : sc.Actors)
     {
@@ -292,11 +296,8 @@ std::string FWorldSerializer::Save(UWorld& world)
             if (actor->RootComponent->attachParent && actor->RootComponent->attachParent->GetOwner()) {
                 auto* parentActor = actor->RootComponent->attachParent->GetOwner();
                 parentName = parentActor->name;
-                const auto& parentComponents = parentActor->Components();
-                for (size_t i = 0; i < parentComponents.size(); ++i)
-                    if (parentComponents[i].get() == actor->RootComponent->attachParent &&
-                        actor->RootComponent->attachParent != actor->RootComponent->attachParent->GetOwner()->RootComponent)
-                        parentComponent = static_cast<int>(i);
+                const auto parentPosition=componentIndices.find(actor->RootComponent->attachParent);
+                if(parentPosition!=componentIndices.end() && actor->RootComponent->attachParent!=parentActor->RootComponent) parentComponent=parentPosition->second;
                 const auto position=actorIndices.find(parentActor);
                 if(position!=actorIndices.end()) parentActorIndex=position->second;
                 const auto count=actorNameCounts.find(parentName);
@@ -326,8 +327,8 @@ std::string FWorldSerializer::Save(UWorld& world)
             }
             int parentIndex = -1;
             if (auto* scene = dynamic_cast<USceneComponent*>(c)) {
-                for (size_t i = 0; i < components.size(); ++i)
-                    if (components[i].get() == scene->attachParent) { parentIndex = static_cast<int>(i); break; }
+                const auto found=componentIndices.find(scene->attachParent);
+                if(found!=componentIndices.end() && scene->attachParent->GetOwner()==actor) parentIndex=found->second;
             }
             auto* placeholder = dynamic_cast<FUnknownSceneComponent*>(c);
             if (!placeholder || placeholder->HasOriginal("Root") || root) a.Field("Root", root);
@@ -575,10 +576,11 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         flush(sections[i].first, sections[i].second);
     }
 
+    std::unordered_map<USceneComponent*,USceneComponent*> attachments;
     for (const auto& entry : pendingComponents) {
         auto& components = loadedComponents[entry.Actor];
         if (entry.Index >= 0 && static_cast<size_t>(entry.Index) < components.size())
-            if (auto* parent = dynamic_cast<USceneComponent*>(components[entry.Index])) entry.Component->AttachTo(parent);
+            if (auto* parent = dynamic_cast<USceneComponent*>(components[entry.Index])) attachments[entry.Component]=parent;
     }
 
     if (migratedLegacy)
@@ -597,11 +599,33 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             const auto& components = loadedComponents[parent];
             if (pp.ComponentIndex >= 0 && static_cast<size_t>(pp.ComponentIndex) < components.size())
                 if (auto* scene = dynamic_cast<USceneComponent*>(components[pp.ComponentIndex])) attachment = scene;
-            pp.Actor->RootComponent->AttachTo(attachment);
+            attachments[pp.Actor->RootComponent]=attachment;
         }
     }
 
-    for (AActor* a : sc.Actors) if (a) a->RootComponent->UpdateComponentToWorld();
+    // Validate the complete proposed graph once, then install links without
+    // repeatedly walking and recomputing every ancestor for long chains.
+    std::unordered_map<USceneComponent*,int> state;
+    std::unordered_map<USceneComponent*,bool> valid;
+    for (const auto& pair : attachments) {
+        std::vector<USceneComponent*> path; auto* node=pair.first;
+        while(node && state[node]==0) {
+            state[node]=1; path.push_back(node);
+            auto proposed=attachments.find(node); node=proposed==attachments.end()?node->attachParent:proposed->second;
+        }
+        const bool ok=!node || (state[node]==2 && valid[node]);
+        for(auto* item:path) { state[item]=2; valid[item]=ok; }
+    }
+    for(const auto& pair:attachments) if(valid[pair.first] && pair.first->attachParent!=pair.second) {
+        auto* child=pair.first;
+        if(child->attachParent) { auto& siblings=child->attachParent->children; siblings.erase(std::remove(siblings.begin(),siblings.end(),child),siblings.end()); }
+        child->attachParent=nullptr;
+    }
+    for(const auto& pair:attachments) if(valid[pair.first] && pair.first->attachParent!=pair.second) {
+        pair.first->attachParent=pair.second; if(pair.second) pair.second->children.push_back(pair.first);
+    }
+    for (AActor* a : sc.Actors) if (a) for(const auto& component:a->Components())
+        if(auto* scene=dynamic_cast<USceneComponent*>(component.get())) if(!scene->attachParent) scene->UpdateComponentToWorld();
     return ownedWorld.release();
 }
 
