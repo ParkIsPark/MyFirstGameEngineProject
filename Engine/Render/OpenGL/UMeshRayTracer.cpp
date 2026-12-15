@@ -6,6 +6,7 @@
 #include <iostream>
 #include <vector>
 #include <algorithm>
+#include <unordered_set>
 
 #include "UMeshRayTracer.h"
 #include "UMesh.h"
@@ -450,6 +451,12 @@ void UMeshRayTracer::uploadBufferTex(unsigned int& tbo, unsigned int& tex, unsig
 UMeshRayTracer::MeshKey UMeshRayTracer::Key(const UMesh& mesh) {
     return {mesh.AssetId(), mesh.GeometryRevision()};
 }
+void UMeshRayTracer::PruneBlas(const std::vector<MeshKey>& keys, std::size_t* visits) {
+    struct Hash { size_t operator()(const MeshKey& key) const { return std::hash<std::uint64_t>{}(key.first) ^ (std::hash<std::uint64_t>{}(key.second)<<1); } };
+    std::unordered_set<MeshKey,Hash> used; used.reserve(keys.size());
+    for(const auto& key:keys) { if(visits) ++*visits; used.insert(key); }
+    for(auto it=blas_.begin();it!=blas_.end();) { if(visits) ++*visits; if(!used.count(it->first)) it=blas_.erase(it); else ++it; }
+}
 
 // Cache each mesh identity and geometry revision independently of its address.
 const UMeshRayTracer::MeshBlas& UMeshRayTracer::ensureBlas(const UMesh& mesh)
@@ -565,10 +572,7 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
         // ---- Concatenate every unique mesh's cached BLAS, recording offsets. ----
         std::vector<glm::vec4> nodeAll, triAll;
         std::vector<float>     idxAll;
-        for (auto it = blas_.begin(); it != blas_.end();) {
-            const bool used = std::any_of(meshes.begin(), meshes.end(), [&](const UMesh* mesh) { return mesh && Key(*mesh) == it->first; });
-            if (!used) it = blas_.erase(it); else ++it;
-        }
+        PruneBlas(meshKeys);
         meshOff_.clear();
         for (size_t i = 0; i < meshes.size(); ++i)
         {

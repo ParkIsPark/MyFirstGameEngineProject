@@ -15,6 +15,7 @@
 #include "FRenderPipelinePlan.h"
 #include "IRayTracingBackend.h"
 #include "FShaderType.h"
+#include "UMeshRayTracer.h"
 #include "Shaders/SharedLightingShaderSource.h"
 #include <algorithm>
 #include <cstdlib>
@@ -22,6 +23,17 @@
 #include <iostream>
 #include <memory>
 #include <sstream>
+
+struct FMeshRayTracerTestAccess {
+    static void CheckManyMeshes() {
+        UMeshRayTracer tracer; constexpr size_t count=2000;
+        std::vector<UMeshRayTracer::MeshKey> active; active.reserve(count);
+        for(size_t i=1;i<=count;++i) { tracer.blas_.emplace(UMeshRayTracer::MeshKey{i,1},UMeshRayTracer::MeshBlas{}); if(i%2==0) active.emplace_back(i,1); }
+        std::size_t visits=0; tracer.PruneBlas(active,&visits);
+        if(tracer.blas_.size()!=count/2 || visits>count+active.size()) std::abort();
+        for(const auto& key:active) if(!tracer.blas_.count(key)) std::abort();
+    }
+};
 
 static void Require(bool value, const char* message)
 {
@@ -308,6 +320,7 @@ public:
 
 int main()
 {
+    FMeshRayTracerTestAccess::CheckManyMeshes();
     CheckFinalRendererSourceInvariants();
     for (int count : {1, 100, 1000})
     {

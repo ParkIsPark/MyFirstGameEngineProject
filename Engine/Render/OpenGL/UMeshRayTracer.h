@@ -98,6 +98,8 @@ private:
     };
     struct MeshOff { int nodeOff = 0, triOff = 0, idxOff = 0; };  // bases into the concat buffers
     using MeshKey = std::pair<std::uint64_t, std::uint64_t>;
+    void PruneBlas(const std::vector<MeshKey>& keys, std::size_t* visits = nullptr);
+    friend struct FMeshRayTracerTestAccess;
     static MeshKey Key(const UMesh& mesh);
     const MeshBlas& ensureBlas(const UMesh& mesh);                // build/cache one mesh's BLAS
 
