@@ -406,8 +406,25 @@ int main()
       Check(!meshes.empty() && meshes[0]->material.baseColor.r>.9f, "legacy OBJ loader accepts parent-relative material references");
       for (auto* mesh:meshes) delete mesh;
       UMesh* resolved=UMesh::Resolve(path);
-      Check(resolved && resolved->triangleCount()==1, "engine mesh resolution retains legacy single-mesh geometry");
+      Check(resolved && resolved->triangleCount()==1 && !resolved->materials.empty() && resolved->materials[0].baseColor.r>.9f, "engine mesh resolution retains imported material slots");
       UMesh::InvalidateResolved(path); }
+    {
+        const fs::path folder=root/"LegacyObj";
+        const fs::path cpMtl=folder/fs::path(L"\ud55c\uae00.mtl"), cpTexture=folder/fs::path(L"\ud55c\uae00.ppm");
+        const fs::path absoluteTexture=root/fs::path(L"\uc808\ub300 texture.ppm");
+        const std::string ppm=std::string("P6\n1 1\n255\n")+std::string("\x42\x84\xC6",3);
+        Write(absoluteTexture,ppm); Write(cpTexture,ppm);
+        Write(cpMtl,"newmtl absolute\nKd 0.2 0.3 0.4\nmap_Kd \""+absoluteTexture.u8string()+"\"\nnewmtl korean\nKd 0.7 0.6 0.5\nmap_Kd "+cpTexture.filename().string()+"\n");
+        const fs::path obj=folder/"legacy.obj";
+        Write(obj,"mtllib \""+cpMtl.string()+"\"\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl absolute\nf 1 2 3\nusemtl korean\nf 1 3 2\n");
+        UWorld original; auto* actor=new AActor(); auto* component=new UMeshComponent(); component->meshRef=obj.string(); actor->SetMesh(component); original.Spawn(actor);
+        const fs::path worldPath=folder/"legacy.world"; Write(worldPath,FWorldSerializer::Save(original));
+        std::unique_ptr<UWorld> loaded(FWorldSerializer::LoadEditorFile(worldPath));
+        UMesh* mesh=loaded && !loaded->GetScene().Actors.empty() && loaded->GetScene().Actors[0]->mesh ? static_cast<UMesh*>(loaded->GetScene().Actors[0]->mesh->mesh) : nullptr;
+        Check(mesh && mesh->materials.size()==2 && fs::path(mesh->materials[0].diffuseTexPath)==absoluteTexture && !mesh->materials[0].texData.empty(), "existing world resolves absolute UTF-8 texture and material slot");
+        Check(mesh && mesh->materials.size()==2 && fs::path(mesh->materials[1].diffuseTexPath)==cpTexture && !mesh->materials[1].texData.empty(), "existing world resolves CP949 material and texture references");
+        UMesh::InvalidateResolved(obj.string());
+    }
     Write(root / "External/rollback.obj", "mtllib rollback.mtl\n");
     Write(root / "External/rollback.mtl", "newmtl x\nmap_Kd nested/new.png\nmap_Bump conflict.png\n");
     Write(root / "External/nested/new.png", "new"); Write(root / "External/conflict.png", "source");

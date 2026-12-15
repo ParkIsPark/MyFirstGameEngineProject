@@ -20,11 +20,22 @@ std::string TrimObjReference(std::string text) {
     if (text.size()>=2 && text.front()=='"' && text.back()=='"') text=text.substr(1,text.size()-2);
     return text;
 }
+std::filesystem::path ResolveObjReference(const std::filesystem::path& base, const std::string& text) {
+    namespace fs = std::filesystem;
+    fs::path utf8;
+    try {
+        utf8 = base / fs::u8path(text);
+        std::error_code ec; if (fs::is_regular_file(utf8,ec) && !ec) return utf8;
+    } catch (...) {}
+    try {
+        const fs::path legacy = base / fs::path(text);
+        std::error_code ec; if (fs::is_regular_file(legacy,ec) && !ec) return legacy;
+        if (utf8.empty()) return legacy;
+    } catch (...) {}
+    return utf8;
+}
 bool ObjReferenceExists(const std::filesystem::path& base, const std::string& text) {
-    try { std::error_code ec; if (std::filesystem::is_regular_file(base/std::filesystem::u8path(text),ec) && !ec) return true; }
-    catch (...) {}
-    try { std::error_code ec; return std::filesystem::is_regular_file(base/std::filesystem::path(text),ec) && !ec; }
-    catch (...) { return false; }
+    std::error_code ec; return std::filesystem::is_regular_file(ResolveObjReference(base,text),ec) && !ec;
 }
 
 }
@@ -110,16 +121,10 @@ namespace
         }
     };
 
-    std::string dirOf(const std::string& p)
-    {
-        const size_t s = p.find_last_of("/\\");
-        return (s == std::string::npos) ? std::string() : p.substr(0, s + 1);
-    }
-
     // Parse a .mtl: each `newmtl` opens a block; Ka/Kd/Ks/Ns fill the Material.
     // map_Kd (texture) is recorded only as a path is not loaded here (GL upload
     // is a later concern). Missing file -> leaves `out` unchanged.
-    void LoadMtl(const std::string& path, std::unordered_map<std::string, Material>& out)
+    void LoadMtl(const std::filesystem::path& path, std::unordered_map<std::string, Material>& out)
     {
         std::ifstream f(path);
         if (!f.is_open()) return;
@@ -139,7 +144,7 @@ namespace
             else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }
             else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; ks = c; }
             else if (tag == "Ns") { float s = 0.0f; iss >> s; ns = s; }
-            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(std::filesystem::path(path).parent_path(),name); if (!name.empty()) out[cur].diffuseTexPath = std::filesystem::path(name).is_absolute() ? name : dirOf(path) + name; }
+            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(path.parent_path(),name); if (!name.empty()) out[cur].diffuseTexPath = ResolveObjReference(path.parent_path(),name).string(); }
         }
         finish();
     }
@@ -290,7 +295,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
     std::vector<glm::vec2> uvs;
     std::vector<glm::vec3> normals;
     std::unordered_map<std::string, Material> matMap;
-    const std::string baseDir = dirOf(path);
+    const std::filesystem::path baseDir = std::filesystem::path(path).parent_path();
 
     struct Group
     {
@@ -320,7 +325,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         if      (tag == "v")  { glm::vec3 p(0.0f); iss >> p.x >> p.y >> p.z; positions.push_back(p); }
         else if (tag == "vt") { glm::vec2 t(0.0f); iss >> t.x >> t.y;        uvs.push_back(t); }
         else if (tag == "vn") { glm::vec3 n(0.0f); iss >> n.x >> n.y >> n.z; normals.push_back(n); }
-        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(std::filesystem::path(path).parent_path(),names)) LoadMtl(std::filesystem::path(mtl).is_absolute() ? mtl : baseDir + mtl, matMap); }
+        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(baseDir,names)) LoadMtl(ResolveObjReference(baseDir,mtl), matMap); }
         else if (tag == "usemtl") { iss >> curMat; }
         else if (tag == "f")
         {
