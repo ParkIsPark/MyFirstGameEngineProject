@@ -161,6 +161,8 @@ struct FEditorDeletionTestAccess {
             auto* visible=&actor->AddComponent<UMeshComponent>(); visible->mesh=mesh.get(); visible->SetRelativeLocation({0,0,-4}); editor.editorWorld_->Spawn(actor);
             auto* nearActor=new AActor(); auto* nearMesh=&nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->SetRelativeLocation({0,0,-.05f}); nearMesh->SetRelativeScale(glm::vec3(.01f)); editor.editorWorld_->Spawn(nearActor);
             ACamera camera; camera.SetFOV(60.f,1.f); UMeshComponent* hit=nullptr;
+            auto* farActor=new AActor(); auto* farMesh=&farActor->AddComponent<UMeshComponent>(); farMesh->mesh=mesh.get(); farMesh->SetRelativeLocation({0,0,-2000}); editor.editorWorld_->Spawn(farActor);
+            visible->SetVisible(false); assert(!editor.PickActorAt(camera,50,50,101,101,false,&hit) && !hit); visible->SetVisible(true);
             assert(editor.PickActorAt(camera,50,50,101,101,false,&hit) && hit==visible);
             editor.ApplyMaterialToComponent(*hit,"Content/chosen.material");
             assert(visible->materialRef=="Content/chosen.material" && hidden->materialRef.empty());
