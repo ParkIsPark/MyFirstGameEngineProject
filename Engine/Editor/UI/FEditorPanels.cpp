@@ -7,6 +7,10 @@
 #include "FEditorPanels.h"
 #include "FReflectedDetails.h"
 #include "FEditorWidgets.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include "../../Render/RenderingThread.h"
 #include "../DeveloperSettingsPanel.h"
 #include "../TickableEditorObject.h"
@@ -73,6 +77,7 @@
 #include <functional>
 #include <set>
 #include <unordered_set>
+#include <unordered_map>
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 namespace { int gEditorViewportShading = 2; }
 int EditorViewportShading() { return gEditorViewportShading; }
@@ -741,7 +746,7 @@ void EditorEngine::DrawDetails()
     if (auto* volume = dynamic_cast<APostProcessVolume*>(a)) {
         if (ImGui::CollapsingHeader("Post Process Volume", ImGuiTreeNodeFlags_DefaultOpen)) {
             glm::vec3 extents = volume->HalfExtents;
-            bool changed = ImGui::DragFloat3("Box Half Extents", &extents.x, .1f, .01f, 10000.f);
+            bool changed = EDITOR_LOCKED_VALUES("Box Half Extents", &extents.x, 3, .1f, .01f, 10000.f);
             if (ImGui::IsItemActivated()) PushUndo();
             if (changed) volume->HalfExtents = glm::max(extents, glm::vec3(.01f));
             DrawPostProcessVolumeDetails(*volume);
@@ -781,13 +786,13 @@ void EditorEngine::DrawDetails()
 void EditorEngine::DrawActorTransformDetails(AActor& actor)
 {
     glm::vec3 loc=actor.RootComponent->relLocation;
-    if(MatchesDetail("Location Position")) { const bool changed=EditorWidgets::Vec3Row("Location",&loc.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorLocation(loc);
+    if(MatchesDetail("Location Position")) { const bool changed=EDITOR_LOCKED_VALUES("Location",&loc.x,3,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorLocation(loc);
         ImGui::BeginDisabled(glm::all(glm::equal(loc, glm::vec3(0)))); if (ImGui::SmallButton("Reset Location") && TryPushUndo()) actor.SetActorLocation(glm::vec3(0)); ImGui::EndDisabled(); }
     glm::vec3 rot=actor.GetActorRotation();
-    if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorRotation(rot);
+    if(MatchesDetail("Rotation")) { const bool changed=EDITOR_LOCKED_VALUES("Rotation",&rot.x,3,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorRotation(rot);
         ImGui::BeginDisabled(glm::all(glm::equal(rot, glm::vec3(0)))); if (ImGui::SmallButton("Reset Rotation") && TryPushUndo()) actor.SetActorRotation(glm::vec3(0)); ImGui::EndDisabled(); }
     glm::vec3 scl=actor.GetActorScale();
-    if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorScale(scl);
+    if(MatchesDetail("Scale")) { const bool changed=EDITOR_LOCKED_VALUES("Scale",&scl.x,3,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorScale(scl);
         ImGui::BeginDisabled(glm::all(glm::equal(scl, glm::vec3(1)))); if (ImGui::SmallButton("Reset Scale") && TryPushUndo()) actor.SetActorScale(glm::vec3(1)); ImGui::EndDisabled(); }
 }
 
@@ -822,7 +827,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     }
     ImGui::BeginDisabled(!edited.rayTracedGlass);
     if (MatchesDetail("Refraction")) track(ImGui::DragFloat("Refraction", &edited.refraction, 0.01f, 1.0f, 2.42f, "%.2f"));
-    if (MatchesDetail("Transmittance Color")) track(ImGui::ColorEdit3("Transmittance Color", &edited.transmittanceColor.x));
+    if (MatchesDetail("Transmittance Color")) track(EDITOR_LOCKED_VALUES("Transmittance Color", &edited.transmittanceColor.x, 3, .01f, 0.f, 1.f, true));
     if (MatchesDetail("Transmittance Distance")) track(ImGui::DragFloat("Transmittance Distance", &edited.transmittanceDistance,
                            0.05f, 0.0001f, 10000.0f, "%.3f"));
     if (MatchesDetail("Cast Ray Traced Shadows")) track(ImGui::Checkbox("Cast Ray Traced Shadows", &edited.castRayTracedShadows));
@@ -839,13 +844,13 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
                 "Ray-traced translucency unavailable: using safe opaque/local fallback.");
     }
 
-    if (MatchesDetail("Base Color")) track(ImGui::ColorEdit3("Base Color", &edited.baseColor.x));
+    if (MatchesDetail("Base Color")) track(EDITOR_LOCKED_VALUES("Base Color", &edited.baseColor.x, 3, .01f, 0.f, 1.f, true));
     if (MatchesDetail("Metallic")) track(ImGui::SliderFloat("Metallic", &edited.metallic, 0.0f, 1.0f));
     if (MatchesDetail("Specular")) track(ImGui::SliderFloat("Specular", &edited.specular, 0.0f, 1.0f));
     if (MatchesDetail("Roughness")) track(ImGui::SliderFloat("Roughness", &edited.roughness, 0.0f, 1.0f));
     if (MatchesDetail("AO")) track(ImGui::SliderFloat("AO", &edited.ao, 0.0f, 1.0f));
     if (MatchesDetail("Micro Occlusion")) track(ImGui::SliderFloat("Micro Occlusion", &edited.microOcclusion, 0.0f, 1.0f));
-    if (MatchesDetail("Emissive")) track(ImGui::ColorEdit3("Emissive", &edited.emissive.x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR));
+    if (MatchesDetail("Emissive")) track(EDITOR_LOCKED_VALUES("Emissive", &edited.emissive.x, 3, .01f, 0.f, 0.f, true));
 
     if (MatchesDetail("Texture Diffuse")) {
     const std::string tex = edited.diffuseTexPath.empty() ? "(none)" : edited.diffuseTexPath;
@@ -1022,8 +1027,8 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
                 if(MatchesDetail("Segments H")) track(ImGui::SliderInt("Segments H", &sh, 2, 128));
                 if(MatchesDetail("Mesh Radius")) track(ImGui::DragFloat("Mesh Radius", &r, 0.02f, 0.05f, 100.0f));
             }
-            else if (kind == "Cube" && MatchesDetail("Half extents")) track(ImGui::DragFloat3("Half extents", &cube.x, 0.02f, 0.05f, 100.0f));
-            else if (kind == "Plane" && MatchesDetail("Mesh size")) track(ImGui::DragFloat2("Mesh size", &plane.x, 0.02f, 0.05f, 100.0f));
+            else if (kind == "Cube" && MatchesDetail("Half extents")) track(EDITOR_LOCKED_VALUES("Half extents", &cube.x, 3, 0.02f, 0.05f, 100.0f));
+            else if (kind == "Plane" && MatchesDetail("Mesh size")) track(EDITOR_LOCKED_VALUES("Mesh size", &plane.x, 2, 0.02f, 0.05f, 100.0f));
 
             if (changed)
             {
@@ -1056,11 +1061,11 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Changes only this actor's placement.");
     }
     glm::vec3 mloc=mc.relLocation;
-    if(MatchesDetail("Position Location")) { const bool changed=EditorWidgets::Vec3Row("Position",&mloc.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeLocation(mloc); }
+    if(MatchesDetail("Position Location")) { const bool changed=EDITOR_LOCKED_VALUES("Position",&mloc.x,3,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeLocation(mloc); }
     glm::vec3 mrot=mc.relRotation;
-    if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&mrot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeRotation(mrot); }
+    if(MatchesDetail("Rotation")) { const bool changed=EDITOR_LOCKED_VALUES("Rotation",&mrot.x,3,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeRotation(mrot); }
     glm::vec3 mscl=mc.relScale;
-    if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&mscl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeScale(mscl); }
+    if(MatchesDetail("Scale")) { const bool changed=EDITOR_LOCKED_VALUES("Scale",&mscl.x,3,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) mc.SetRelativeScale(mscl); }
 
     if(!dynamic_cast<ULandscapeComponent*>(&mc) && MatchesDetail("Mesh Asset")) {
     ImGui::Button(mc.mesh ? "Replace Mesh  (drop asset / click)"
@@ -1133,7 +1138,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         // Per-instance texture repeat (this object only, not the shared material).
         if(MatchesDetail("Texture Tiling")) {
         glm::vec2 tiling = mc.uvTiling;
-        const bool tilingChanged=ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f);
+        const bool tilingChanged=EDITOR_LOCKED_VALUES("Texture Tiling", &tiling.x, 2, 0.05f, 0.01f, 256.0f);
         SnapshotDetailsEditStart();
         if (tilingChanged)
         { mc.uvTiling = tiling; mc.MarkRenderStateDirty(); }
@@ -1160,13 +1165,13 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
 void EditorEngine::DrawCollisionDetails(UShapeComponent& phys)
 {
     glm::vec3 off=phys.relLocation;
-    if(MatchesDetail("Position Location")) { const bool changed=EditorWidgets::Vec3Row("Position",&off.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeLocation(off); }
+    if(MatchesDetail("Position Location")) { const bool changed=EDITOR_LOCKED_VALUES("Position",&off.x,3,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeLocation(off); }
     glm::vec3 rot=phys.relRotation;
-    if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeRotation(rot); }
+    if(MatchesDetail("Rotation")) { const bool changed=EDITOR_LOCKED_VALUES("Rotation",&rot.x,3,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeRotation(rot); }
     glm::vec3 scale=phys.relScale;
-    if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scale.x,.05f,.01f,1000.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeScale(scale); }
+    if(MatchesDetail("Scale")) { const bool changed=EDITOR_LOCKED_VALUES("Scale",&scale.x,3,.05f,.01f,1000.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeScale(scale); }
     if(phys.GetShape()==EShape::Sphere && MatchesDetail("Radius")) { auto* sphere=static_cast<USphereComponent*>(&phys); float next=sphere->radius; bool changed=ImGui::DragFloat("Radius (size)",&next,.05f,.01f,1000.f); SnapshotDetailsEditStart(); if(changed) sphere->radius=next; }
-    else if(phys.GetShape()==EShape::Box && MatchesDetail("Half Extents")) { auto* box=static_cast<UBoxComponent*>(&phys); auto next=box->halfExtents; bool changed=ImGui::DragFloat3("Half Extents (size)",&next.x,.05f,.01f,1000.f); SnapshotDetailsEditStart(); if(changed) box->halfExtents=next; }
+    else if(phys.GetShape()==EShape::Box && MatchesDetail("Half Extents")) { auto* box=static_cast<UBoxComponent*>(&phys); auto next=box->halfExtents; bool changed=EDITOR_LOCKED_VALUES("Half Extents (size)",&next.x,3,.05f,.01f,1000.f); SnapshotDetailsEditStart(); if(changed) box->halfExtents=next; }
     bool simulate=phys.bSimulate;
     if(MatchesDetail("Simulate Physics")) { if(ImGui::Checkbox("Simulate Physics",&simulate)) { PushUndo(); phys.bSimulate=simulate; } }
     ImGui::BeginDisabled(!phys.bSimulate);
@@ -1186,8 +1191,8 @@ void EditorEngine::DrawLightDetails(ALight& light)
         else if (dynamic_cast<UDirectionalLightComponent*>(lc)) ImGui::SeparatorText("Directional Light");
         else ImGui::SeparatorText("Point Light");
     }
-    if(MatchesDetail("Light Color")) { auto next=lc->LightColor; bool changed=ImGui::ColorEdit3("Light Color", &next.x); SnapshotDetailsEditStart(); if(changed) lc->LightColor=next; }
-    if(MatchesDetail("Intensity")) { auto next=lc->LightIntensity; bool changed=ImGui::DragFloat3("Intensity", &next.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); if (changed) { lc->LightIntensity=next; lc->MarkRenderDynamicDataDirty(); } }
+    if(MatchesDetail("Light Color")) { auto next=lc->LightColor; bool changed=EDITOR_LOCKED_VALUES("Light Color", &next.x, 3, .01f, 0.f, 1.f, true); SnapshotDetailsEditStart(); if(changed) lc->LightColor=next; }
+    if(MatchesDetail("Intensity")) { auto next=lc->LightIntensity; bool changed=EDITOR_LOCKED_VALUES("Intensity", &next.x, 3, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); if (changed) { lc->LightIntensity=next; lc->MarkRenderDynamicDataDirty(); } }
 
     if (auto* point = dynamic_cast<PointLightComponent*>(lc)) {
         if (MatchesDetail("Attenuation Radius")) {
@@ -1253,8 +1258,8 @@ void EditorEngine::DrawLightDetails(ALight& light)
         ImGui::Separator();
 
         }
-        if(MatchesDetail("Sky Horizon")) { auto next=el->horizonColor; bool changed=ImGui::ColorEdit3("Sky Horizon", &next.x); SnapshotDetailsEditStart(); if(changed) el->horizonColor=next; }
-        if(MatchesDetail("Sky Zenith")) { auto next=el->zenithColor; bool changed=ImGui::ColorEdit3("Sky Zenith", &next.x); SnapshotDetailsEditStart(); if(changed) el->zenithColor=next; }
+        if(MatchesDetail("Sky Horizon")) { auto next=el->horizonColor; bool changed=EDITOR_LOCKED_VALUES("Sky Horizon", &next.x, 3, .01f, 0.f, 1.f, true); SnapshotDetailsEditStart(); if(changed) el->horizonColor=next; }
+        if(MatchesDetail("Sky Zenith")) { auto next=el->zenithColor; bool changed=EDITOR_LOCKED_VALUES("Sky Zenith", &next.x, 3, .01f, 0.f, 1.f, true); SnapshotDetailsEditStart(); if(changed) el->zenithColor=next; }
         if(MatchesDetail("Sky Exponent")) { float next=el->skyExp; bool changed=ImGui::DragFloat("Sky Exponent", &next, .02f, .05f, 8.f); SnapshotDetailsEditStart(); if(changed) el->skyExp=next; }
         if(!gDetailsFilter.IsActive()) ImGui::TextDisabled("Drives hemisphere GI + sky (all render modes)");
     }
@@ -1370,11 +1375,12 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                     char buffer[4097]={}; const auto length=(std::min)(value->size(),sizeof(buffer)-1); std::memcpy(buffer,value->data(),length);
                     if (ImGui::InputText(entry.first.c_str(),buffer,sizeof(buffer))) { *value=buffer; changed=true; }
                 }
-                else if (auto* value=std::get_if<glm::vec3>(&next)) changed=ImGui::DragFloat3(entry.first.c_str(),&value->x,.1f);
-                else if (auto* value=std::get_if<glm::vec4>(&next)) changed=ImGui::ColorEdit4(entry.first.c_str(),&value->x);
-                const auto gesture=ImGui::GetItemID();
+                else if (auto* value=std::get_if<glm::vec3>(&next)) changed=EditorWidgets::DragFloatNLocked(script.ScriptPath().generic_u8string().c_str(),entry.first.c_str(),&value->x,3,.1f);
+                else if (auto* value=std::get_if<glm::vec4>(&next)) changed=EditorWidgets::DragFloatNLocked(script.ScriptPath().generic_u8string().c_str(),entry.first.c_str(),&value->x,4,.01f,0.f,1.f,true);
+                const bool scaleVector=std::holds_alternative<glm::vec3>(next) || std::holds_alternative<glm::vec4>(next);
+                const auto gesture=scaleVector ? EditorWidgets::Vec3GestureId() : ImGui::GetItemID();
                 if(changed) SetScriptOverride(script,entry.first,std::move(next),gesture);
-                if(!ImGui::IsItemActive() && scriptGestureId_==gesture) { scriptGestureId_=0; scriptGestureScript_=nullptr; }
+                if(!(scaleVector ? EditorWidgets::Vec3Active() : ImGui::IsItemActive()) && scriptGestureId_==gesture && scriptGestureScript_==&script) { scriptGestureId_=0; scriptGestureScript_=nullptr; }
                 if (matching) { ImGui::SameLine(); if (ImGui::SmallButton("Reset")) RemoveScriptOverride(script, entry.first); }
                 ImGui::PopID();
             }
@@ -1601,6 +1607,7 @@ void EditorEngine::DrawKeyboardShortcuts()
         ImGui::TextUnformatted("Edit: Ctrl+Z/Y Undo/Redo; Ctrl+X/C/V Cut/Copy/Paste");
         ImGui::TextUnformatted("Selection: Delete, Ctrl+D Duplicate, F2 Rename, F Focus");
         ImGui::TextUnformatted("Gizmo: W Move, E Rotate, R Scale");
+        ImGui::TextUnformatted("Details vector fields: L/U locks or unlocks proportions.");
         ImGui::TextUnformatted("Play: Alt+P Play; Shift+F5 Stop (Escape outside game viewport)");
         ImGui::TextUnformatted("Pause: Pause key; F10 Step one frame");
         ImGui::Separator();
@@ -1696,24 +1703,63 @@ bool Segmented(const char* id, const char* const* labels, int count, int* curren
     }
     ImGui::PopID(); return changed;
 }
-namespace { bool vec3Activated = false; }
+namespace { bool vec3Activated = false, vec3Deactivated = false, vec3Active = false; ImGuiID vec3GestureId = 0; }
 bool Vec3Activated() { return vec3Activated; }
-bool Vec3Row(const char* label, float* xyz, float speed, float min, float max)
+bool Vec3Deactivated() { return vec3Deactivated; }
+ImGuiID Vec3GestureId() { return vec3GestureId; }
+bool Vec3Active() { return vec3Active; }
+bool DragFloatNLocked(const char* scope, const char* label, float* values, int count, float speed, float min, float max, bool color)
 {
-    vec3Activated=false; bool changed=false; ImGui::PushID(label);
-    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(label); ImGui::SameLine(78.0f);
-    const float width=std::max(18.0f,(ImGui::GetContentRegionAvail().x-8.0f)/3.0f);
-    const ImU32 colors[]={IM_COL32(217,73,61,255),IM_COL32(91,180,80,255),IM_COL32(61,123,224,255)};
-    for(int axis=0;axis<3;++axis) {
-        if(axis) ImGui::SameLine(0,4); ImGui::PushID(axis); ImGui::SetNextItemWidth(width);
-        changed |= ImGui::DragFloat("##value", &xyz[axis], speed, min, max, "%.2f");
-        vec3Activated |= ImGui::IsItemActivated();
-        const ImVec2 a=ImGui::GetItemRectMin(), b=ImGui::GetItemRectMax();
-        ImGui::GetWindowDrawList()->AddRectFilled(a,ImVec2(a.x+3,b.y),colors[axis],3.0f);
+    vec3Activated=false; vec3Deactivated=false; vec3Active=false; vec3GestureId=0;
+    const std::string identity=std::string(scope)+"/"+label;
+    std::uint64_t hash=1469598103934665603ull; for (unsigned char c:identity) { hash^=c; hash*=1099511628211ull; }
+    char key[24]; std::snprintf(key,sizeof(key),"%016llx",static_cast<unsigned long long>(hash));
+    static std::unordered_map<std::string,bool> locks;
+    const auto path=(std::filesystem::absolute("Config/EditorSnap.ini")).wstring();
+    const std::string cacheKey=std::filesystem::path(path).u8string()+"/"+key;
+    auto found=locks.find(cacheKey);
+    if (found==locks.end()) { FIniFile ini; ini.LoadFromFile("Config/EditorSnap.ini"); found=locks.emplace(cacheKey,ini.GetBool("VectorLocks",key,false)).first; }
+    bool& locked=found->second; bool changed=false;
+    ImGui::PushID(label); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(label); ImGui::SameLine(120.f);
+    const float width=std::max(18.f,(ImGui::GetContentRegionAvail().x-(color ? 72.f : 44.f)-4.f*(count-1))/count);
+    ImGuiLastItemData selected{}; bool haveSelected=false;
+    for (int axis=0;axis<count;++axis) {
+        if (axis) ImGui::SameLine(0,4); ImGui::PushID(axis); ImGui::SetNextItemWidth(width);
+        const float previous=values[axis]; const bool part=ImGui::DragFloat("##value",&values[axis],speed,min,max,"%.3f");
+        if (part && locked) ApplyProportionalValues(values,count,axis,previous,values[axis]);
+        changed|=part; const bool active=ImGui::IsItemActive(), activated=ImGui::IsItemActivated(), deactivated=ImGui::IsItemDeactivatedAfterEdit();
+        vec3Active|=active; vec3Activated|=activated; vec3Deactivated|=deactivated;
+        if (active || activated || deactivated || part) { selected=ImGui::GetCurrentContext()->LastItemData; haveSelected=true; vec3GestureId=ImGui::GetItemID(); }
         ImGui::PopID();
     }
-    ImGui::PopID(); return changed;
+    if (!haveSelected) selected=ImGui::GetCurrentContext()->LastItemData;
+    if (color) {
+        ImGui::SameLine(0,4);
+        const ImVec4 preview(values[0],values[1],values[2],count==4 ? values[3] : 1.f);
+        if (ImGui::ColorButton("##color",preview,ImGuiColorEditFlags_NoTooltip,ImVec2(20,20))) ImGui::OpenPopup("##picker");
+        if (ImGui::BeginPopup("##picker")) {
+            float picked[4]={values[0],values[1],values[2],count==4 ? values[3] : 1.f};
+            const bool part=ImGui::ColorPicker4("##pickerValue",picked,ImGuiColorEditFlags_NoInputs | (count==3 ? ImGuiColorEditFlags_NoAlpha : 0) | (max==0.f ? ImGuiColorEditFlags_HDR | ImGuiColorEditFlags_Float : 0));
+            const bool active=ImGui::IsItemActive(), activated=ImGui::IsItemActivated(), deactivated=ImGui::IsItemDeactivatedAfterEdit();
+            vec3Active|=active; vec3Activated|=activated; vec3Deactivated|=deactivated;
+            if (active || activated || deactivated || part) { selected=ImGui::GetCurrentContext()->LastItemData; haveSelected=true; vec3GestureId=ImGui::GetItemID(); }
+            if (part) {
+                if (locked) { for (int axis=0;axis<count;++axis) if (picked[axis]!=values[axis]) { ApplyProportionalValues(values,count,axis,values[axis],picked[axis]); break; } }
+                else for (int axis=0;axis<count;++axis) values[axis]=picked[axis];
+                changed=true;
+            }
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::SameLine(0,4); if (locked) ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.24f,.55f,1,1));
+    const bool toggled=ImGui::SmallButton(locked ? "L" : "U"); if (locked) ImGui::PopStyleColor();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock proportions");
+    if (toggled) { locked=!locked; std::error_code ec; std::filesystem::create_directories("Config",ec);
+        if (!ec) { const std::wstring wideKey(key,key+std::strlen(key)); WritePrivateProfileStringW(L"VectorLocks",wideKey.c_str(),locked?L"1":L"0",path.c_str()); } }
+    ImGui::PopID(); ImGui::GetCurrentContext()->LastItemData=selected;
+    return changed;
 }
+
 bool FilterChip(const char* label, ImU32 color, bool* on)
 {
     ImGui::PushID(label); ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,11.0f);

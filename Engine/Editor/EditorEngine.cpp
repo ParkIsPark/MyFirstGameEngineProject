@@ -1485,11 +1485,13 @@ void EditorEngine::SaveSnapSettings()
 {
     std::error_code ec; std::filesystem::create_directories("Config",ec);
     if (ec) { cbStatus_="Could not save snap settings."; return; }
-    std::ofstream out("Config/EditorSnap.ini",std::ios::trunc);
-    if (!out) { cbStatus_="Could not save snap settings."; return; }
-    out << "[Snap]\nTranslation=" << translationSnap_ << "\nRotation=" << rotationSnap_ << "\nScale=" << scaleSnap_
-        << "\nTranslationStep=" << translationSnapStep_ << "\nRotationStep=" << rotationSnapStep_ << "\nScaleStep=" << scaleSnapStep_ << '\n';
-    if (!out) cbStatus_="Could not save snap settings.";
+    const std::wstring path=std::filesystem::absolute("Config/EditorSnap.ini").wstring();
+    const auto write=[&](const wchar_t* key, const std::wstring& value) { return WritePrivateProfileStringW(L"Snap",key,value.c_str(),path.c_str()) != FALSE; };
+    if (!write(L"Translation",translationSnap_ ? L"1" : L"0") || !write(L"Rotation",rotationSnap_ ? L"1" : L"0") ||
+        !write(L"Scale",scaleSnap_ ? L"1" : L"0") || !write(L"TranslationStep",std::to_wstring(translationSnapStep_)) ||
+        !write(L"RotationStep",std::to_wstring(rotationSnapStep_)) || !write(L"ScaleStep",std::to_wstring(scaleSnapStep_)))
+        cbStatus_="Could not save snap settings.";
+
 }
 
 void EditorEngine::SaveRecentWorlds()

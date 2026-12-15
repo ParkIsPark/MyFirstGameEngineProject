@@ -11,6 +11,7 @@
 #include "FIniFile.h"
 #include "ULandscapeComponent.h"
 #include "UI/FEditorPanels.h"
+#include "UI/FEditorWidgets.h"
 #include "../Engine/UI/FWidgetApplication.h"
 #include "../Engine/UI/UWidget.h"
 #include "../Engine/UI/UButton.h"
@@ -154,6 +155,12 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        { float value[3]={2.f,4.f,-6.f}; EditorWidgets::ApplyProportionalScale(value,1,4.f,10.f);
+          assert(value[0]==5.f && value[1]==10.f && value[2]==-15.f);
+          float zero[3]={2.f,0.f,-3.f}; EditorWidgets::ApplyProportionalScale(zero,1,0.f,7.f);
+          assert(zero[0]==7.f && zero[1]==7.f && zero[2]==7.f);
+          float pair[2]={2.f,4.f}; EditorWidgets::ApplyProportionalValues(pair,2,0,2.f,6.f); assert(pair[0]==6.f && pair[1]==12.f);
+          float four[4]={1.f,2.f,3.f,4.f}; EditorWidgets::ApplyProportionalValues(four,4,3,4.f,8.f); assert(four[0]==2.f && four[1]==4.f && four[2]==6.f && four[3]==8.f); }
         {
             auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
             { float t,u,v; int tri; URay ray(glm::vec3(0,0,1),glm::vec3(0,0,-1));
