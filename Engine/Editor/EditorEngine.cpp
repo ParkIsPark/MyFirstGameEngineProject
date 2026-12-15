@@ -3809,6 +3809,11 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
     ray.origin=cam.orthographic ? cam.eye+sx*cam.u+sy*cam.v : cam.eye;
     ray.direction=cam.orthographic ? -cam.w : glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
 
+    const float depthRate = glm::dot(ray.direction, -cam.w);
+    if (depthRate <= 0.f) { if (!preserveOnMiss) SetSelection(-1); else CancelPendingPick(); return false; }
+    const float originDepth = glm::dot(ray.origin - cam.eye, -cam.w);
+    const float minT = std::max(0.f, (cam.d - originDepth) / depthRate);
+    const float maxT = ((cam.orthographic ? cam.farDistance : 1000.f) - originDepth) / depthRate;
     auto& actors = ActiveWorld().GetScene().Actors;
     float best = 1e30f; int bestIdx = -1; UMeshComponent* bestMesh=nullptr;
     FRenderCamera view; view.eye=cam.eye; view.right=cam.u; view.up=cam.v; view.backward=cam.w;
@@ -3825,7 +3830,7 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
             if (!IsRenderMeshWithinDistance(view, snapshot) || !IsRenderMeshVisible(view,snapshot)) continue;
         }
         float t, u, v; int tri;
-        if (mc->intersect(ray, t, tri, u, v) && t < best) {
+        if (mc->mesh->intersectInRange(ray, mc->GetWorldMatrix(), minT, maxT, t, tri, u, v) && t < best) {
             const float depth=glm::dot((ray.origin+t*ray.direction)-cam.eye,-cam.w);
             if (depth>=cam.d && depth<=(cam.orthographic ? cam.farDistance : 1000.f)) { best = t; bestIdx = i; bestMesh=mc; }
         }

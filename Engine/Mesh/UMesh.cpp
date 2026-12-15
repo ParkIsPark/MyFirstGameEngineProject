@@ -473,18 +473,24 @@ static bool rayTriangle(const glm::vec3& ro, const glm::vec3& rd,
 bool UMesh::intersect(const URay& ray, const glm::mat4& worldMat,
                       float& outT, int& outTri, float& outU, float& outV) const
 {
+    return intersectInRange(ray, worldMat, 0.f, std::numeric_limits<float>::max(), outT, outTri, outU, outV);
+}
+
+bool UMesh::intersectInRange(const URay& ray, const glm::mat4& worldMat, float minT, float maxT,
+                             float& outT, int& outTri, float& outU, float& outV) const
+{
     const glm::mat4 inv = glm::inverse(worldMat);
     const glm::vec3 ro  = glm::vec3(inv * glm::vec4(ray.origin,    1.0f));
     const glm::vec3 rd  = glm::vec3(inv * glm::vec4(ray.direction, 0.0f));
 
     // Accelerated path: traverse the BVH (mesh-local space) when built.
-    if (bvh && !bvh->empty())
+    if (minT <= 0.f && maxT == std::numeric_limits<float>::max() && bvh && !bvh->empty())
     {
         const URay localRay(ro, rd);
         return bvh->Intersect(localRay, *this, outT, outTri, outU, outV);
     }
 
-    float closest = std::numeric_limits<float>::max();
+    float closest = maxT;
     bool  hit     = false;
 
     const int nTri = triangleCount();
@@ -495,7 +501,7 @@ bool UMesh::intersect(const URay& ray, const glm::mat4& worldMat,
         const glm::vec3& v2 = vertices[indices[3 * tri + 2]].position;
 
         float t, u, v;
-        if (rayTriangle(ro, rd, v0, v1, v2, t, u, v) && t < closest)
+        if (rayTriangle(ro, rd, v0, v1, v2, t, u, v) && t >= minT && t <= closest)
         {
             closest = t;
             outTri  = tri;

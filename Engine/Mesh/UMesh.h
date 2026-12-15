@@ -102,6 +102,8 @@ public:
     // barycentric (u, v) of that triangle.
     bool intersect(const URay& ray, const glm::mat4& worldMat,
                    float& outT, int& outTri, float& outU, float& outV) const;
+    bool intersectInRange(const URay& ray, const glm::mat4& worldMat, float minT, float maxT,
+                          float& outT, int& outTri, float& outU, float& outV) const;
 
     // Interpolated attributes at a (triangle, barycentric) location.
     glm::vec3 getNormalAt(int triId, float u, float v) const;

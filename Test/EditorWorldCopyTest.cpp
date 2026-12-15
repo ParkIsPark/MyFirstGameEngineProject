@@ -156,6 +156,9 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            { float t,u,v; int tri; URay ray(glm::vec3(0,0,1),glm::vec3(0,0,-1));
+              assert(mesh->intersectInRange(ray,glm::mat4(1.f),.75f,2.f,t,tri,u,v) && t>1.4f && t<1.6f);
+              assert(!mesh->intersectInRange(ray,glm::mat4(1.f),.75f,1.25f,t,tri,u,v)); }
             EditorEngine editor; editor.editorWorld_=new UWorld();
             auto* actor=new AActor(); auto* hidden=&actor->AddComponent<UMeshComponent>(); hidden->mesh=mesh.get(); hidden->SetRelativeLocation({0,0,-2}); hidden->SetVisible(false);
             auto* visible=&actor->AddComponent<UMeshComponent>(); visible->mesh=mesh.get(); visible->SetRelativeLocation({0,0,-4}); editor.editorWorld_->Spawn(actor);
