@@ -143,6 +143,57 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_ = new UWorld();
+            editor.hasWorldPath_ = false;
+            assert(!editor.SaveWorld() && editor.worldPathDialog_);
+            editor.worldPathDialog_ = false;
+            editor.revision_ = 7; editor.savedRevision_ = 7;
+            editor.RequestWorldAction(EditorEngine::EWorldRequest::New);
+            assert(editor.pendingWorldRequest_ == EditorEngine::EWorldRequest::None && editor.worldPathDialog_);
+            editor.worldPathDialog_ = false; editor.revision_ = 8;
+            editor.RequestWorldAction(EditorEngine::EWorldRequest::New);
+            assert(editor.pendingWorldRequest_ == EditorEngine::EWorldRequest::New && !editor.worldPathDialog_);
+        }
+        {
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("editor-save-world-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(dir);
+            EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
+            assert(!editor.WriteWorldTo("Missing/World"));
+            std::ofstream(dir / "Existing.world") << "old";
+            assert(editor.WriteWorldTo("Existing"));
+            std::ifstream saved(dir / "Existing.world"); std::string content((std::istreambuf_iterator<char>(saved)), {});
+            assert(content != "old" && editor.worldName_ == "Existing" && editor.hasWorldPath_);
+            saved.close(); fs::remove(dir / "Existing.world"); fs::remove(dir);
+        }
+        {
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("editor-external-world-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(dir / "Content");
+            UWorld external; assert(FWorldSerializer::SaveToFile(external, (dir / "Same.world").string().c_str()));
+            std::ofstream(dir / "Content/Same.world") << "existing";
+            EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (dir / "Content").string();
+            editor.LoadWorld((dir / "Same.world").string());
+            assert(!editor.hasWorldPath_ && !editor.SaveWorld() && editor.worldPathDialog_);
+            std::ifstream existing(dir / "Content/Same.world"); std::string body((std::istreambuf_iterator<char>(existing)), {});
+            assert(body == "existing"); existing.close();
+            fs::remove(dir / "Content/Same.world"); fs::remove(dir / "Content"); fs::remove(dir / "Same.world"); fs::remove(dir);
+        }
+        {
+            EditorEngine editor; editor.editorWorld_ = new UWorld();
+            auto* parent = new AActor(); parent->name = "Parent";
+            auto* child = new AActor(); child->name = "Child";
+            editor.editorWorld_->Spawn(parent); editor.editorWorld_->Spawn(child);
+            child->RootComponent->AttachTo(parent->RootComponent);
+            editor.actorNames_ = {"Parent", "Child"}; editor.selected_ = 1;
+            editor.clipboard_ = "unchanged";
+            editor.DuplicateSelected();
+            auto& actors = editor.editorWorld_->GetScene().Actors;
+            assert(actors.size() == 3 && actors.back()->name == "Child_1" && actors.back()->RootComponent->attachParent == parent->RootComponent);
+            assert(editor.selected_ == 2 && editor.undoStack_.size() == 1 && editor.clipboard_ == "unchanged");
+            editor.Undo(); assert(editor.editorWorld_->GetScene().Actors.size() == 2);
+        }
+        {
             namespace fs = std::filesystem;
             const fs::path dir = fs::temp_directory_path() / ("editor-unicode-world-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(dir);
