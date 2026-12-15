@@ -463,8 +463,10 @@ EditorEngine::~EditorEngine()
 // ---------------------------------------------------------------------------
 bool EditorEngine::SaveWorld()
 {
-    if (!hasWorldPath_) { BeginWorldPathDialog(false); return false; }
-    return WriteWorldTo(std::filesystem::u8path(worldName_));
+    try {
+        if (!hasWorldPath_) { BeginWorldPathDialog(false); return false; }
+        return WriteWorldTo(std::filesystem::u8path(worldName_));
+    } catch (const std::exception& e) { cbStatus_ = std::string("Could not save world: ") + e.what(); return false; }
 }
 
 bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
@@ -496,10 +498,13 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
 
 void EditorEngine::BeginWorldPathDialog(bool creating)
 {
-    worldPathNew_ = creating; worldPathDialog_ = true; worldPathOverwrite_ = false;
-    std::snprintf(worldPathFolder_, sizeof(worldPathFolder_), "%s", cbFolder_.c_str());
-    std::snprintf(worldPathLeaf_, sizeof(worldPathLeaf_), "%s", creating ? "NewWorld" :
-        std::filesystem::u8path(worldName_).filename().u8string().c_str());
+    try {
+        worldPathNew_ = creating; worldPathOverwrite_ = false;
+        std::snprintf(worldPathFolder_, sizeof(worldPathFolder_), "%s", cbFolder_.c_str());
+        std::snprintf(worldPathLeaf_, sizeof(worldPathLeaf_), "%s", creating ? "NewWorld" :
+            std::filesystem::u8path(worldName_).filename().u8string().c_str());
+        worldPathDialog_ = true;
+    } catch (const std::exception& e) { worldPathDialog_ = false; cbStatus_ = std::string("Could not choose world path: ") + e.what(); }
 }
 
 void EditorEngine::DrawWorldPathDialog()
@@ -785,7 +790,7 @@ void EditorEngine::LoadWorld(const std::string& path)
     try {
         std::unique_ptr<UWorld> w(FWorldSerializer::LoadFromFile(path.c_str(), proj_.defaultRenderFeatures));
         if (!w) throw std::runtime_error("cannot open world");
-        const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_string();
+        const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_u8string();
         SetEditorWorld(w.release(), worldName);
         hasWorldPath_ = true;
     } catch(const std::exception& e) { ReportSnapshotFailure("Open world",e.what()); return; }

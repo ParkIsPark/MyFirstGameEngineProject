@@ -143,6 +143,18 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("editor-unicode-world-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(dir);
+            const fs::path path = dir / fs::path(L"\ud55c\uae00.world");
+            UWorld initial; assert(FWorldSerializer::SaveToFile(initial, path.string().c_str()));
+            EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
+            editor.LoadWorld(path.string());
+            assert(editor.worldName_ == fs::path(L"\ud55c\uae00").generic_u8string());
+            assert(editor.SaveWorld()); assert(fs::exists(path));
+            fs::remove(path); fs::remove(dir);
+        }
+        {
             EditorEngine editor; editor.editorWorld_ = new UWorld();
             auto* parent = new AActor(); parent->name = "parent";
             parent->SetActorLocation({3, 2, -1}); parent->SetActorRotation({0, 30, 0}); parent->SetActorScale({2, 2, 2});
