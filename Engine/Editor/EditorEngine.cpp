@@ -989,6 +989,19 @@ void EditorEngine::DeleteActorAt(int index)
     if (selected_ >= (int)actors.size()) SetSelection((int)actors.size() - 1);
 }
 
+static std::filesystem::path ExistingContentRelative(const std::filesystem::path& root, const std::filesystem::path& source)
+{
+    namespace fs=std::filesystem;
+    const fs::path absoluteRoot=fs::absolute(root).lexically_normal(), absoluteSource=fs::absolute(source).lexically_normal();
+    auto r=absoluteRoot.begin(), s=absoluteSource.begin();
+    for (; r!=absoluteRoot.end(); ++r,++s)
+        if (s==absoluteSource.end() || _wcsicmp(r->c_str(),s->c_str())!=0) return {};
+    fs::path relative; for (; s!=absoluteSource.end(); ++s) relative/=*s;
+    const auto safe=ResolveEditorContentEntryForShell(absoluteRoot,relative);
+    std::error_code ec;
+    return !safe.empty() && fs::equivalent(safe,absoluteSource,ec) && !ec ? relative : fs::path{};
+}
+
 void EditorEngine::ImportAsset(const std::filesystem::path& path)
 {
     if (playing_) return;
@@ -1004,9 +1017,9 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
     // Copy the source into Content/ so the project still resolves it next launch,
     // then load from (and reference) the in-Content copy.
     const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
-    const fs::path relative=assetPath.lexically_relative(root);
+    const fs::path relative=ExistingContentRelative(root,assetPath);
     fs::path identity;
-    if (!relative.empty() && ResolveEditorContentEntryForShell(root,relative)==assetPath) identity=fs::u8path(contentDir_)/relative;
+    if (!relative.empty()) identity=fs::u8path(contentDir_)/relative;
     else {
         fs::path imported;
         if (!ImportEditorContentFile(root,assetPath,{},imported,cbStatus_)) return;
@@ -1927,67 +1940,23 @@ void EditorEngine::ScanContent()
     }
 }
 
-// Copy an imported file into Content/ (best-effort, never throws). OBJ sidecars
-// (.mtl + the textures it references) are copied too so the mesh keeps its
-// material on reload. Returns the in-Content path; falls back to the original.
+// Import external assets through the same collision-safe transaction used by the browser.
 std::string EditorEngine::CopyToContent(const std::string& src)
 {
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    if (src.empty()) return src;
-    fs::path sp(src);
-    if (!fs::exists(sp, ec) || !fs::is_regular_file(sp, ec)) return src;   // descriptor/missing
-
-    const fs::path destDir = fs::path(contentDir_);
-    bool copied = false;
-    std::string copyError;
-    const fs::path localAsset = CopyEditorAssetToContent(sp, destDir, copied, copyError);
-    if (localAsset.empty()) return src;
-    // Existing nested Content assets retain their complete identity. In
-    // particular, do not flatten Content/Textures/Foo.png onto Content/Foo.png.
-    if (!copied) return localAsset.generic_string();
-
-    auto copyOne = [&](const fs::path& from) -> bool {
-        if (from.empty()) return false;
-        std::error_code e;
-        if (!fs::exists(from, e)) return false;
-        fs::copy_file(from, destDir / from.filename(), fs::copy_options::overwrite_existing, e);
-        return !e;
-    };
-
-    std::string ext = sp.extension().string();
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    if (ext == ".obj")
-    {
-        const fs::path srcDir = sp.parent_path();
-        std::ifstream of(sp);
-        std::string line;
-        while (std::getline(of, line))             // find mtllib references
-        {
-            std::istringstream ls(line); std::string tok; ls >> tok;
-            if (tok != "mtllib") continue;
-            std::string mtlName;
-            while (ls >> mtlName)                   // a line may list several
-            {
-                const fs::path mtl = srcDir / mtlName;
-                if (!copyOne(mtl)) continue;
-                std::ifstream mf(mtl);              // copy textures the .mtl maps
-                std::string mline;
-                while (std::getline(mf, mline))
-                {
-                    std::istringstream ms(mline); std::string mt; ms >> mt;
-                    if (mt.rfind("map_", 0) != 0 && mt != "bump" && mt != "disp") continue;
-                    std::string texName; std::getline(ms, texName);
-                    // last whitespace token = the file (skip option flags like -bm)
-                    size_t sp2 = texName.find_last_of(" \t");
-                    if (sp2 != std::string::npos) texName = texName.substr(sp2 + 1);
-                    size_t a = texName.find_first_not_of(" \t\r\n");
-                    if (a != std::string::npos) copyOne(srcDir / texName.substr(a));
-                }
-            }
+    namespace fs=std::filesystem;
+    try {
+        if (src.empty()) return src;
+        const fs::path source=fs::absolute(fs::path(src)).lexically_normal();
+        std::error_code ec; if (!fs::is_regular_file(source,ec) || ec) return src;
+        const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+        fs::path relative=ExistingContentRelative(root,source);
+        if (relative.empty() && !ImportEditorContentFile(root,source,{},relative,cbStatus_)) return src;
+        std::string result;
+        if (!EditorLegacyPathFromUtf8((fs::u8path(contentDir_)/relative).generic_u8string(),result)) {
+            cbStatus_="Imported path is unsupported by the renderer code page."; return src;
         }
-    }
-    return localAsset.generic_string();
+        return result;
+    } catch (const std::exception& error) { cbStatus_=std::string("Could not import asset: ")+error.what(); return src; }
 }
 
 std::vector<std::string> EditorEngine::FindContentReferences(const std::filesystem::path& path)

@@ -604,8 +604,12 @@ fs::path CopyEditorAssetToContent(
             : FEnginePaths::RelativeOrAbsolute(source, fs::current_path());
     }
 
-    const fs::path destination = root / source.filename();
-    fs::copy_file(source, destination, fs::copy_options::overwrite_existing, ec);
+    fs::path leaf=source.filename();
+    for (int index=1; fs::exists(root/leaf,ec) && !ec; ++index) {
+        leaf=source.stem(); leaf += "_"+std::to_string(index); leaf += source.extension().native();
+    }
+    const fs::path destination = root / leaf;
+    if (!ec) fs::copy_file(source, destination, fs::copy_options::none, ec);
     if (ec)
     {
         error = "Could not copy the asset into Content: " + ec.message();
@@ -614,7 +618,7 @@ fs::path CopyEditorAssetToContent(
     copied = true;
     if (!meshFile) return destination;
     const fs::path meshRef = contentRoot.is_relative()
-        ? (contentRoot / source.filename()).lexically_normal()
+        ? (contentRoot / leaf).lexically_normal()
         : FEnginePaths::RelativeOrAbsolute(destination, fs::current_path());
     std::string legacyMeshRef;
     if (EditorLegacyPathFromUtf8(meshRef.generic_u8string(), legacyMeshRef))
@@ -691,7 +695,7 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 }
             }
         }
-        std::vector<fs::path> created;
+        std::vector<fs::path> created, createdFolders;
         try {
             for (const auto& ref : refs) {
                 const fs::path relative = ref;
@@ -699,7 +703,7 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 fs::path relFolder = destination;
                 for (const auto& part : relative.parent_path()) {
                     const fs::path next = relFolder / part;
-                    if (ResolveEditorContentFolder(root, next).empty()) { fs::path made; if (!CreateEditorContentFolder(root, relFolder, part, made, error)) throw std::runtime_error(error); }
+                    if (ResolveEditorContentFolder(root, next).empty()) { fs::path made; if (!CreateEditorContentFolder(root, relFolder, part, made, error)) throw std::runtime_error(error); createdFolders.push_back(root/made); }
                     relFolder = next;
                 }
                 const fs::path destFolder = ResolveEditorContentFolder(root, relFolder);
@@ -711,7 +715,7 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
             }
             fs::copy_file(source, folder / leaf, fs::copy_options::none);
-        } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); throw; }
+        } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); for (auto it=createdFolders.rbegin();it!=createdFolders.rend();++it) fs::remove(*it,ec); throw; }
         out = destination / leaf;
         if (!skipped.empty()) { error="Imported with missing or unsafe sidecars skipped:"; for (const auto& ref : skipped) error += " " + ref; }
         return true;

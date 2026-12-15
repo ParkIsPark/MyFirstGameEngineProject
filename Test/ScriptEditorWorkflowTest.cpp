@@ -396,6 +396,12 @@ int main()
     { const auto path=(content/"ImportedSpaced/space.obj").string(); auto meshes=UObjImporter::LoadMulti(path.c_str());
       Check(!meshes.empty() && meshes[0]->material.diffuseTexPath.find("texture space.png")!=std::string::npos, "imported spaced sidecars are parsed by OBJ loader");
       for (auto* mesh:meshes) delete mesh; }
+    Write(root / "External/rollback.obj", "mtllib rollback.mtl\n");
+    Write(root / "External/rollback.mtl", "newmtl x\nmap_Kd nested/new.png\nmap_Bump conflict.png\n");
+    Write(root / "External/nested/new.png", "new"); Write(root / "External/conflict.png", "source");
+    fs::create_directories(content/"Rollback"); Write(content/"Rollback/conflict.png", "existing");
+    Check(!ImportEditorContentFile(content,root/"External/rollback.obj","Rollback",copiedEntry,copyEntryError) &&
+          !fs::exists(content/"Rollback/nested") && !fs::exists(content/"Rollback/rollback.mtl"), "failed sidecar transaction removes its new folders and files");
     fs::create_directories(content / "Collision"); Write(content / "Collision/texture.png", "different");
     Check(!ImportEditorContentFile(content, root / "External/model.obj", "Collision", copiedEntry, copyEntryError) &&
           !fs::exists(content / "Collision/model.obj") && Read(content / "Collision/texture.png")=="different",
