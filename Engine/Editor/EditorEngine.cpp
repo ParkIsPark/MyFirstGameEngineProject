@@ -464,8 +464,11 @@ EditorEngine::~EditorEngine()
 bool EditorEngine::SaveWorld()
 {
     try {
-        if (!hasWorldPath_) { BeginWorldPathDialog(false); return false; }
-        return WriteWorldTo(std::filesystem::u8path(worldName_));
+        const auto stem = std::filesystem::u8path(worldName_);
+        if (!hasWorldPath_ || ResolveEditorContentFolder(contentDir_, stem.parent_path()).empty()) {
+            BeginWorldPathDialog(false); return false;
+        }
+        return WriteWorldTo(stem);
     } catch (const std::exception& e) { cbStatus_ = std::string("Could not save world: ") + e.what(); return false; }
 }
 
