@@ -2084,6 +2084,20 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
             }
         }
         std::string world=worldName_+".world"; const bool worldChanged=hasWorldPath_ && RemapEditorContentReference(contentDir_,from,to,world);
+        const auto historyRefers=[&](const std::vector<std::string>& history) {
+            for (const auto& snapshot : history) {
+                std::istringstream input(snapshot); std::string line;
+                while (std::getline(input,line)) {
+                    const auto equals=line.find('='); if (equals==std::string::npos) continue;
+                    const auto first=line.find_first_not_of(" \t\r",equals+1); if (first==std::string::npos) continue;
+                    const auto last=line.find_last_not_of(" \t\r");
+                    std::string value=line.substr(first,last-first+1);
+                    if (RemapEditorContentReference(contentDir_,from,to,value)) return true;
+                }
+            }
+            return false;
+        };
+        const bool historyChanged=historyRefers(undoStack_) || historyRefers(redoStack_);
         FIniFile ini; ini.LoadFromFile("Setting/DefaultEngine.ini");
         oldStartup=ini.GetString("Startup","DefaultWorld","");
         std::string newStartup=oldStartup.empty()?std::string():oldStartup+".world";
@@ -2125,7 +2139,7 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
         if (recentChanged) SaveRecentWorlds();
         if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
         if (subsystemsChanged) refreshMovedScriptSettings_=true;
-        if (worldChanged || !scripts.empty() || !meshes.empty()) ClearHistory();
+        if (worldChanged || !scripts.empty() || !meshes.empty() || historyChanged) ClearHistory();
         if (!scripts.empty() || !meshes.empty()) revision_=nextRevision_++;
         const fs::path current=fs::u8path(cbFolder_), rest=current.lexically_relative(from);
         if (current==from) cbFolder_=to.generic_u8string();

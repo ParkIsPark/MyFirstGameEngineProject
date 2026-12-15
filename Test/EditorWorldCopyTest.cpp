@@ -155,6 +155,20 @@ struct FEditorDeletionTestAccess {
     static void Run() {
         {
             namespace fs=std::filesystem;
+            const auto previous=fs::current_path();
+            const auto root=fs::temp_directory_path() / ("editor-history-move-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(root/"Content"); fs::current_path(root);
+            EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_="Content";
+            std::ofstream("Content/Undo.mesh") << "mesh";
+            editor.undoStack_.push_back("[Component]\nMesh = Content/Undo.mesh\n"); editor.undoRevisions_.push_back(1);
+            assert(editor.ApplyContentMove("Undo.mesh","UndoMoved.mesh") && editor.undoStack_.empty());
+            std::ofstream("Content/Redo.material") << "material";
+            editor.redoStack_.push_back("[Component]\nMaterial = Content/Redo.material\n"); editor.redoRevisions_.push_back(1);
+            assert(editor.ApplyContentMove("Redo.material","RedoMoved.material") && editor.redoStack_.empty());
+            fs::current_path(previous); fs::remove(root/"Content/UndoMoved.mesh"); fs::remove(root/"Content/RedoMoved.material"); fs::remove(root/"Content"); fs::remove(root);
+        }
+        {
+            namespace fs=std::filesystem;
             const auto path=fs::temp_directory_path() / ("editor-malformed-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".world");
             std::ofstream(path) << "WorldFormat = 3\n[Actor\nType = Actor\n";
             EditorEngine editor; editor.editorWorld_=new UWorld();
