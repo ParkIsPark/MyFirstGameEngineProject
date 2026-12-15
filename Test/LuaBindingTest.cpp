@@ -466,6 +466,15 @@ int main()
       loaded->SetScriptSubsystem(&scripts); loaded->BeginPlay(); assert(logs.size()==start+1 && logs.back()=="properties applied"); loaded->EndPlay(); }
     { std::ofstream f(root / "Content/Scripts/InspectOnly.lua"); f << "assert(World==nil and UI==nil and Save==nil and Audio==nil and Events==nil and Camera==nil and Timer==nil and Wait==nil); return {Properties={Count=3}}"; }
     { FLuaProperties defaults; assert(scripts.InspectProperties("Content/Scripts/InspectOnly.lua",defaults) && std::get<std::int64_t>(defaults.at("Count"))==3); }
+    { const std::vector<std::pair<const char*,const char*>> attacks={
+        {"InspectPcall.lua","while true do pcall(function() while true do end end) end"},
+        {"InspectCoroutine.lua","while true do coroutine.resume(coroutine.create(function() while true do end end)) end"},
+        {"InspectRequire.lua","while true do pcall(require,'Loop') end"},
+        {"InspectFinalizer.lua","setmetatable({}, {__gc=function() while true do end end}); return {}"},
+        {"InspectPattern.lua","return { Properties={x=('a'):rep(40):match(('a?'):rep(40)..('a'):rep(40))} }"},
+        {"InspectMemory.lua","local s='x'; for i=1,30 do s=s..s end; return {}"} };
+      for(const auto& attack:attacks) { std::ofstream(root / "Content/Scripts" / attack.first) << attack.second; FLuaProperties defaults; auto started=std::chrono::steady_clock::now(); assert(!scripts.InspectProperties(std::filesystem::path("Content/Scripts")/attack.first,defaults)); assert(std::chrono::steady_clock::now()-started<std::chrono::seconds(3)); }
+      if(luaL_dostring(state,"assert(('hello'):sub(1,2)=='he')")!=LUA_OK) { std::cerr<<lua_tostring(state,-1)<<'\n'; return 1; } }
     { std::ofstream file(root / "Content/Scripts/InfiniteProperties.lua"); file << "while true do end"; }
     { FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InfiniteProperties.lua",defaults)); }
     fs::create_directories(root / "Content/Scripts/Folder");

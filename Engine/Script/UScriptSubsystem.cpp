@@ -11,7 +11,22 @@
 
 namespace
 {
-    void PropertyInspectionLimit(lua_State* state, lua_Debug*) { luaL_error(state,"property inspection instruction limit exceeded"); }
+    void PropertyInspectionLimit(lua_State* state, lua_Debug*) { lua_sethook(state,PropertyInspectionLimit,LUA_MASKCOUNT,1); luaL_error(state,"property inspection instruction limit exceeded"); }
+    struct InspectionAllocator { lua_Alloc original; void* userdata; size_t remaining=16u*1024u*1024u; };
+    void* LimitedInspectionAlloc(void* opaque,void* pointer,size_t oldSize,size_t newSize) {
+        auto& budget=*static_cast<InspectionAllocator*>(opaque); const size_t originalOldSize=oldSize; if(!pointer) oldSize=0;
+        const size_t increase=newSize>oldSize?newSize-oldSize:0;
+        if(increase>budget.remaining) return nullptr;
+        void* result=budget.original(budget.userdata,pointer,originalOldSize,newSize);
+        if(result && increase) budget.remaining-=increase;
+        return result;
+    }
+    int DisableInspectionStringMethods(lua_State* state) {
+        lua_pushliteral(state,""); if(!lua_getmetatable(state,-1)) return luaL_error(state,"string metatable unavailable");
+        lua_getfield(state,-1,"__index"); const int reference=luaL_ref(state,LUA_REGISTRYINDEX);
+        lua_pushnil(state); lua_setfield(state,-2,"__index"); lua_pushinteger(state,reference); return 1;
+    }
+    int CollectInspectionGarbage(lua_State* state) { lua_gc(state,LUA_GCCOLLECT); return 0; }
     int CreateRegistryThread(lua_State* state)
     {
         lua_State* registry = lua_newthread(state);
@@ -293,9 +308,23 @@ void UScriptSubsystem::ClearScriptCache()
 bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults)
 {
     if (!state_ || !instances_.empty()) return false;
+    const int top=lua_gettop(state_); if(!lua_checkstack(state_,8)) return false;
+    lua_pushcfunction(state_,DisableInspectionStringMethods);
+    if(lua_pcall(state_,0,1,0)!=LUA_OK) { lua_settop(state_,top); return false; }
+    const int stringIndex=static_cast<int>(lua_tointeger(state_,-1)); lua_settop(state_,top);
     const auto hook=lua_gethook(state_); const int mask=lua_gethookmask(state_), count=lua_gethookcount(state_);
-    struct HookRestore { lua_State* state; lua_Hook hook; int mask,count; ~HookRestore() { lua_sethook(state,hook,mask,count); } } restore{state_,hook,mask,count};
-    lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
+    void* allocatorData=nullptr; const auto allocator=lua_getallocf(state_,&allocatorData);
+    InspectionAllocator budget{allocator,allocatorData};
+    struct Restore {
+        lua_State* state; lua_Hook hook; int mask,count,stringIndex,top; lua_Alloc allocator; void* allocatorData;
+        ~Restore() {
+            lua_pushcfunction(state,CollectInspectionGarbage); if(lua_pcall(state,0,0,0)!=LUA_OK) lua_pop(state,1);
+            lua_sethook(state,hook,mask,count); lua_setallocf(state,allocator,allocatorData);
+            lua_pushliteral(state,""); if(lua_getmetatable(state,-1)) { lua_rawgeti(state,LUA_REGISTRYINDEX,stringIndex); lua_setfield(state,-2,"__index"); lua_pop(state,1); }
+            lua_settop(state,top); luaL_unref(state,LUA_REGISTRYINDEX,stringIndex);
+        }
+    } restore{state_,hook,mask,count,stringIndex,top,allocator,allocatorData};
+    lua_setallocf(state_,LimitedInspectionAlloc,&budget); lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
     auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0,{},true);
     if(!instance) return false;
     defaults=instance->DefaultProperties(); return true;

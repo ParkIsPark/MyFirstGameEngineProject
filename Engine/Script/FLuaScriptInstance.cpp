@@ -46,7 +46,7 @@ namespace
     // values; Lua allocation errors may longjmp, never bypass C++ destructors.
     bool InspectionTable(const char* key) {
         if(!key) return false;
-        for(const char* allowed : {"math","string","table","coroutine","utf8","Vec3","Quat","Color","Log","Engine"}) if(std::strcmp(key,allowed)==0) return true;
+        for(const char* allowed : {"math","string","table","utf8","Vec3","Quat","Color","Log","Engine"}) if(std::strcmp(key,allowed)==0) return true;
         return false;
     }
     void CloneTable(lua_State* state, int source, int copies)
@@ -146,6 +146,9 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         {
             lua_pushvalue(state, -2);
             CloneTable(state, -2, copies);
+            if(instance->inspection_ && key && !std::strcmp(key,"string")) {
+                for(const char* unsafe : {"match","find","gsub","gmatch"}) { lua_pushnil(state); lua_setfield(state,-2,unsafe); }
+            }
             if(key && (!std::strcmp(key,"Vec3") || !std::strcmp(key,"Color")) && lua_getmetatable(state,-3)) lua_setmetatable(state,-2);
             lua_rawset(state, environment);
         }
@@ -158,7 +161,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_newtable(state);
     if(instance->inspection_) {
         lua_newtable(state);
-        for(const char* key : {"assert","error","ipairs","next","pairs","pcall","select","tonumber","tostring","type","xpcall","rawequal","rawget","rawlen","rawset","getmetatable","setmetatable","_VERSION","Vec3","Quat","Color"}) {
+        for(const char* key : {"assert","error","ipairs","next","pairs","select","tonumber","tostring","type","rawequal","rawget","rawlen","rawset","getmetatable","_VERSION","Vec3","Quat","Color"}) {
             lua_getfield(state,2,key); lua_setfield(state,-2,key);
         }
     } else lua_pushvalue(state, 2);
