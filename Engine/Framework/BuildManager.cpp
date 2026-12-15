@@ -33,12 +33,17 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
     { std::lock_guard<std::mutex> lk(mtx_); log_.clear(); }
     done_ = false; success_ = false; running_ = true;
 
+    worker_ = std::thread([this, solution, config, target, iniPath, projectOnly] {
+    try {
     // MSBuild path from the engine-internal ini (fallback: rely on PATH).
     FIniFile ini;
-    std::string msb = "msbuild";
+    std::string msb;
+    if (ini.LoadFromFile(iniPath.c_str())) msb = ini.GetString("Build", "MSBuildPath", "");
+    const bool configured = !msb.empty();
+    if (!configured) msb = "msbuild";
     char installerRoot[32768] = {};
     size_t installerLength = 0;
-    if (getenv_s(&installerLength, installerRoot, sizeof(installerRoot), "ProgramFiles(x86)") == 0 && installerLength) {
+    if (!configured && getenv_s(&installerLength, installerRoot, sizeof(installerRoot), "ProgramFiles(x86)") == 0 && installerLength) {
         const auto vswhere = std::filesystem::path(installerRoot) / "Microsoft Visual Studio/Installer/vswhere.exe";
         std::error_code ec;
         if (std::filesystem::is_regular_file(vswhere, ec)) {
@@ -55,7 +60,7 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
         }
     }
     for (const char* envName : {"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"}) {
-        if (msb != "msbuild") break;
+        if (configured || msb != "msbuild") break;
         char root[32768] = {};
         size_t length = 0;
         if (getenv_s(&length, root, sizeof(root), envName) != 0 || length == 0) continue;
@@ -66,8 +71,6 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
         }
         if (msb != "msbuild") break;
     }
-    if (ini.LoadFromFile(iniPath.c_str()))
-        msb = ini.GetString("Build", "MSBuildPath", msb);
 
     std::string cmd = "\"" + msb + "\" \"" + solution + "\"";
     if (!target.empty()) cmd += " /t:" + target;
@@ -77,7 +80,12 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
     }
     cmd += " /p:Configuration=" + config + " /p:Platform=Win32 /m:1 /nr:false /v:minimal /nologo 2>&1";
 
-    worker_ = std::thread([this, cmd] { run(cmd); });
+    run(cmd);
+    } catch (const std::exception& e) {
+        Append(std::string("[BuildManager] failed to start build: ") + e.what());
+        success_ = false; done_ = true; running_ = false;
+    }
+    });
 }
 
 void BuildManager::run(std::string cmd)
