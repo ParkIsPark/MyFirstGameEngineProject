@@ -502,7 +502,10 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                 if (root && scene) {
                     auto* oldRoot = curActor->RootComponent;
                     const bool preserve = matchedSubobjects.count(oldRoot) != 0;
+                    glm::vec3 oldLoc, oldRot, oldScale;
+                    if (preserve) { oldLoc = oldRoot->relLocation; oldRot = oldRoot->relRotation; oldScale = oldRoot->relScale; }
                     curActor->SetRootComponent(scene, preserve);
+                    if (preserve && oldRoot != scene) oldRoot->SetRelativeTransform(oldLoc, oldRot, oldScale);
                     if (!preserve && oldRoot != scene) {
                         bool retained = false;
                         for (const auto& component : curActor->Components()) if (component.get() == oldRoot) retained = true;
