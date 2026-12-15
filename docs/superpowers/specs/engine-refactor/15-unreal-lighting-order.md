@@ -3,6 +3,7 @@
 상태: **구현 완료(2026-12-12, `refactor/batch2` L1 94d840e·265611a, L2 7543f56, L3 48d025d·d707a51)**. 아래 "구현에서 정한 것" 절이 실제 구조다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 "계획 10" 줄. 세부는 계획 9와 같은 원칙으로 **언리얼 코드를 읽고 따른다**(문서에 없는 세부, 문서와 언리얼이 다르면 언리얼).
 
 Current EditorGrid ruling (2026-12-15): keep the separate grid pass before `AddPostProcessingPasses`, as implemented in both renderer branches and specified by plans 10 and 9 for image stability. It writes HDR scene color, which subsequent post effects process. The earlier EditorPrimitive ownership text below is historical.
+The pass reads scene depth and blends into `SceneColorHDR`; exposure, tonemapping and enabled filters operate on the combined result.
 
 출처: 고컴그 C13·C14 공부 중 사용자(2026-12-12): "언리얼도 우리처럼 RasterLighting → (RayEffects) → Composite 해서 지연 렌더링하니? 그게 아니면 우리도 RenderLights → (반사·스카이·반투명·포그 …) → AddPostProcessingPasses(그 안에 포스트 프로세스..)로 간소화해놓는게 나을 것 같은데".
 
