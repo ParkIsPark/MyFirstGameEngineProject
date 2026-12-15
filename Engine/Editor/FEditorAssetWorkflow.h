@@ -20,6 +20,7 @@ void SetVisualStudioOpenForTest(FVisualStudioOpenForTest open);
 void SetVisualStudioDiscoveryForTest(const std::filesystem::path& executable, bool enabled);
 bool StartVisualStudioDiscovery();
 bool OpenWithShell(const std::filesystem::path& path, std::string& status);
+std::filesystem::path ResolveEditorEngineRoot(const std::filesystem::path& projectRoot);
 bool EditScriptWithShell(const std::filesystem::path& path, std::string& status);
 bool OpenInVisualStudio(const std::filesystem::path& sln, const std::filesystem::path* file, std::string& status);
 

@@ -717,6 +717,21 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
     return ImportEditorContentFile(root, source, destination, out, error);
 }
 
+fs::path ResolveEditorEngineRoot(const fs::path& projectRoot)
+{
+    const fs::path root=fs::absolute(projectRoot).lexically_normal();
+    std::ifstream input(root / "EngineRoot.props",std::ios::binary);
+    if (!input) return root;
+    const std::string xml((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+    const std::string open="<EngineRootDir>", close="</EngineRootDir>";
+    const auto start=xml.find(open), end=xml.find(close,start==std::string::npos?0:start+open.size());
+    if (start==std::string::npos || end==std::string::npos) return root;
+    const auto value=xml.substr(start+open.size(),end-start-open.size());
+    if (value.empty() || value=="$(SolutionDir)") return root;
+    const fs::path linked=fs::u8path(value);
+    return (linked.is_absolute() ? linked : root/linked).lexically_normal();
+}
+
 bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
     bool component, fs::path& header, std::string& error)
 {
@@ -758,16 +773,9 @@ bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
         const std::string cppType=(component?"U":"A")+name, parent=component?"UActorComponent":"AActor";
         for (EClassKind kind : {EClassKind::Actor, EClassKind::Component, EClassKind::WorldSubsystem})
             if (FindClassInfo(name,kind)) throw std::runtime_error("A reflected class already uses this name.");
-        fs::path engineRoot=root;
+        fs::path engineRoot=ResolveEditorEngineRoot(root);
         const fs::path props=root / "EngineRoot.props";
-        if (fs::is_regular_file(props)) {
-            const auto xml=read(props); const std::string open="<EngineRootDir>", close="</EngineRootDir>";
-            const auto start=xml.find(open), end=xml.find(close,start==std::string::npos?0:start+open.size());
-            if (start!=std::string::npos && end!=std::string::npos) {
-                const auto value=xml.substr(start+open.size(),end-start-open.size());
-                if (value!="$(SolutionDir)") engineRoot=fs::u8path(value);
-            }
-        } else if (fs::is_directory(fs::current_path()/"Engine")) engineRoot=fs::current_path();
+        if (!fs::is_regular_file(props) && fs::is_directory(fs::current_path()/"Engine")) engineRoot=fs::current_path();
         const std::regex declaration("\\b(?:class|struct)\\s+(?:(?:ENGINE_API|ENGINE_DLL)\\s+)?"+cppType+"\\b");
         const auto checkHeaders=[&](const fs::path& dir) {
             if (!fs::is_directory(dir)) return;

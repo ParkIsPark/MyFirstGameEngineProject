@@ -291,8 +291,8 @@ void EditorEngine::DrawMenuBar()
     bool openAbout = false;
     if (ImGui::BeginMenu("Help")) {
         if (ImGui::MenuItem("Keyboard Shortcuts")) showKeyboardShortcuts_=true;
-        if (ImGui::MenuItem("Lua Scripting Documentation")) OpenWithShell("docs/scripting/lua-actor-scripting.md",cbStatus_);
-        if (ImGui::MenuItem("Game Module Documentation")) OpenWithShell("docs/scripting/game-module-debugging.md",cbStatus_);
+        if (ImGui::MenuItem("Lua Scripting Documentation")) OpenWithShell(ResolveEditorEngineRoot(FProcess::ExecutablePathWide().parent_path().parent_path())/"docs/scripting/lua-actor-scripting.md",cbStatus_);
+        if (ImGui::MenuItem("Game Module Documentation")) OpenWithShell(ResolveEditorEngineRoot(FProcess::ExecutablePathWide().parent_path().parent_path())/"docs/scripting/game-module-debugging.md",cbStatus_);
         ImGui::Separator();
         openAbout = ImGui::MenuItem("About");
         ImGui::EndMenu();

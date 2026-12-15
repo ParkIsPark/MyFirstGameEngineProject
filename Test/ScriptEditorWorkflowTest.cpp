@@ -140,6 +140,9 @@ int main()
     {
         const fs::path project=root / "CppProject";
         Write(project / "Source/GameModule.cpp", "#include \"FModuleRegistrar.h\"\nclass Module { void Startup(FModuleRegistrar& registrar) override { } };\n");
+        Write(project / "EngineRoot.props", "<EngineRootDir>../LinkedEngine</EngineRootDir>");
+        Check(ResolveEditorEngineRoot(project)==(root/"LinkedEngine").lexically_normal(), "resolve documentation against linked engine root");
+        fs::remove(project / "EngineRoot.props");
         fs::path header; std::string error;
         Check(!CreateEditorCppClass(project,"World",true,header,error) && !fs::exists(project / "Source/World.h"), "reject engine UWorld collision before creating files");
         Check(!CreateEditorCppClass(project,"ActorComponent",true,header,error) && !fs::exists(project / "Source/ActorComponent.h"), "reject component parent collision before creating files");
