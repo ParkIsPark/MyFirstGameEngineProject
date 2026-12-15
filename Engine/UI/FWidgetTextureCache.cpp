@@ -3,6 +3,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cwctype>
+#include <climits>
 // Isolate top-first widget decoding from the global flip flag used by HDR skies.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
@@ -56,4 +57,13 @@ bool FWidgetTextureCache::Bind(FWidgetDrawList& list, uint32_t id) const {
     if (it == images_.end()) return false;
     list.textures.emplace(id, it->second);
     return true;
+}
+uint32_t FWidgetTextureCache::AcquireBytes(const std::vector<uint8_t>& bytes) {
+    if(bytes.empty() || bytes.size()>static_cast<size_t>(INT_MAX)) return 0;
+    int w=0,h=0;
+    std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> rgba(stbi_load_from_memory(bytes.data(),static_cast<int>(bytes.size()),&w,&h,nullptr,STBI_rgb_alpha),stbi_image_free);
+    if(!rgba) return 0;
+    auto data=std::make_shared<FWidgetTextureData>(w,h,false);
+    data->pixels.assign(rgba.get(),rgba.get()+size_t(w)*h*4);
+    images_.emplace(data->id,data); return data->id;
 }

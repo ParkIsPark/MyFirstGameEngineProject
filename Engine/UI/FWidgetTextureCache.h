@@ -28,6 +28,7 @@ struct ENGINE_API FWidgetTextureData {
 class ENGINE_API FWidgetTextureCache {
 public:
     uint32_t Acquire(const std::string& contentPath);
+    uint32_t AcquireBytes(const std::vector<uint8_t>& bytes);
     bool Bind(FWidgetDrawList& list, uint32_t id) const;
 private:
     std::unordered_map<std::string, uint32_t> ids_;

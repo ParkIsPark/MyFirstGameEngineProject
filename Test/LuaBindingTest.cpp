@@ -14,6 +14,7 @@
 #include "FArchive.h"
 #include "UAudioSubsystem.h"
 #include "FWidgetApplication.h"
+#include "UImage.h"
 #include "Engine.h"
 #include "FWorldSerializer.h"
 #include "FModuleRegistrar.h"
@@ -382,6 +383,22 @@ int main(int argc, char** argv)
       assert(rejected && audio.HasDevice()==hadDevice); if(hadDevice) { audio.Play("Audio/short.wav",1.f,1); assert(audio.HasDevice()); }
       FAudioSubsystemTestAccess::FailVoice(audio,static_cast<long>(0x88960004u)); assert(!audio.HasDevice()); audio.Play("Audio/short.wav",1.f,1); assert(!audio.HasDevice()); audio.Shutdown(); }
     { std::ofstream image(root / "Content/ui.ppm",std::ios::binary); image << "P6\n1 1\n255\n"; image.put(0); image.put(0); image.put(0); }
+    {
+      const auto project=root/"ImageProject", outside=root/"ImageOutside"; fs::create_directory(project); fs::create_directory(outside);
+      std::ofstream(outside/"ui.ppm",std::ios::binary) << "P6\n1 1\n255\nabc";
+      assert(CreateLevelJunction(outside,project/"Content")); bool rejected=false;
+      try { UImage image; image.SetContainedSource(fs::canonical(project),"ui.ppm"); } catch(const std::exception&) { rejected=true; }
+      assert(rejected && RemoveDirectoryW((project/"Content").c_str()));
+    }
+    {
+      { std::ofstream image(root/"Content/stable.ppm",std::ios::binary); image << "P6\n1 1\n255\n"; image.put(17); image.put(34); image.put(51); }
+      std::ofstream(root/"Content/Scripts/StableImage.lua") << "return {BeginPlay=function() UI.AddImage('stable.ppm',{width=20,height=20}) end}";
+      FWidgetApplication app; app.SetViewportRect({0,0},{100,100}); UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/StableImage.lua"); world.Spawn(actor); world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      { std::ofstream image(root/"Content/stable.ppm",std::ios::binary|std::ios::trunc); image << "P6\n1 1\n255\n"; image.put(90); image.put(91); image.put(92); }
+      app.Tick(); const auto draw=app.TakeDrawList(); assert(draw && !draw->textures.empty());
+      bool found=false; for(const auto& entry:draw->textures) if(entry.second->pixels.size()==4 && entry.second->pixels[0]==17 && entry.second->pixels[1]==34 && entry.second->pixels[2]==51) found=true;
+      assert(found); world.EndPlay();
+    }
     { std::ofstream file(root / "Content/Scripts/UI.lua"); file << R"lua(
       return { BeginPlay=function(self)
         local label=UI.AddText('old',{x=0,y=100,width=100,height=20}); label:SetText('counter 1'); HoldUI(label)
