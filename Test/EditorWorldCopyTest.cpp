@@ -38,6 +38,14 @@ public:
     AConstructedMesh() { builtin = new UMeshComponent(); SetMesh(builtin); }
     const char* TypeName() const override { return "ConstructedMesh"; }
 };
+class AWideAttachment : public AActor {
+public:
+    AWideAttachment() {
+        auto* pivot=CreateDefaultSubobject<USceneComponent>("Pivot"); pivot->AttachTo(RootComponent);
+        for(int i=0;i<600;++i) { auto* child=CreateDefaultSubobject<USceneComponent>("Child"+std::to_string(i)); child->AttachTo(RootComponent); }
+    }
+    const char* TypeName() const override { return "WideAttachment"; }
+};
 class AMixedSubobjects : public AActor {
 public:
     UMeshComponent* builtin;
@@ -117,6 +125,19 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            int owner=0; FActorFactory::Register("WideAttachment",[]()->AActor* { return new AWideAttachment; },&owner);
+            UWorld world; auto* actor=new AWideAttachment(); world.Spawn(actor);
+            auto* pivot=dynamic_cast<USceneComponent*>(actor->Components()[1].get());
+            actor->RootComponent->children.clear(); actor->RootComponent->children.push_back(pivot);
+            for(size_t i=2;i<actor->Components().size();++i) { auto* child=dynamic_cast<USceneComponent*>(actor->Components()[i].get()); child->attachParent=pivot; pivot->children.push_back(child); }
+            const auto text=FWorldSerializer::Save(world); std::size_t visits=0; FWorldSerializer::SetAttachmentVisitCounterForTest(&visits);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text)); FWorldSerializer::SetAttachmentVisitCounterForTest(nullptr);
+            auto* restored=copy->GetScene().Actors[0]; auto* loadedPivot=dynamic_cast<USceneComponent*>(restored->Components()[1].get());
+            assert(visits<=650 && loadedPivot->children.size()==600);
+            for(auto* child:loadedPivot->children) assert(child->attachParent==loadedPivot);
+            copy.reset(); FActorFactory::UnregisterModule(&owner);
+        }
         {
             EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor();
             auto& script=actor->AddComponent<UScriptComponent>(); script.EditProperties()["Speed"]=1.0; editor.editorWorld_->Spawn(actor);

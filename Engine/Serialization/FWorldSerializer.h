@@ -35,4 +35,5 @@ namespace FWorldSerializer
     ENGINE_API UWorld*     LoadContainedFile(const std::filesystem::path& path, const std::filesystem::path& root, const FRenderFeatures& defaults = FRenderFeatures{});
     // Empty restores the default stderr diagnostic behavior.
     ENGINE_API void        SetWarningSink(FWarningSink sink);
+    ENGINE_API void        SetAttachmentVisitCounterForTest(std::size_t* counter);
 }

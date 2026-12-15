@@ -41,6 +41,7 @@ namespace
     FWorldSerializer::FWarningSink g_warningSink;
     thread_local bool g_strictReload = false;
     thread_local bool g_strictRuntime = false;
+    thread_local std::size_t* g_attachmentVisits = nullptr;
     thread_local const std::unordered_set<std::string>* g_excludedActors = nullptr;
     thread_local const std::unordered_set<std::string>* g_excludedComponents = nullptr;
 
@@ -643,10 +644,13 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         const bool ok=!node || (state[node]==2 && valid[node]);
         for(auto* item:path) { state[item]=2; valid[item]=ok; }
     }
-    for(const auto& pair:attachments) if(valid[pair.first] && pair.first->attachParent!=pair.second) {
-        auto* child=pair.first;
-        if(child->attachParent) { auto& siblings=child->attachParent->children; siblings.erase(std::remove(siblings.begin(),siblings.end(),child),siblings.end()); }
-        child->attachParent=nullptr;
+    std::unordered_map<USceneComponent*,std::unordered_set<USceneComponent*>> detached;
+    for(const auto& pair:attachments) if(valid[pair.first] && pair.first->attachParent!=pair.second && pair.first->attachParent)
+        detached[pair.first->attachParent].insert(pair.first);
+    for(auto& group:detached) {
+        auto& siblings=group.first->children;
+        siblings.erase(std::remove_if(siblings.begin(),siblings.end(),[&](USceneComponent* child) { if(g_attachmentVisits) ++*g_attachmentVisits; return group.second.count(child)!=0; }),siblings.end());
+        for(auto* child:group.second) child->attachParent=nullptr;
     }
     for(const auto& pair:attachments) if(valid[pair.first] && pair.first->attachParent!=pair.second) {
         pair.first->attachParent=pair.second; if(pair.second) pair.second->children.push_back(pair.first);
@@ -687,6 +691,7 @@ void FWorldSerializer::SetWarningSink(FWarningSink sink)
 {
     g_warningSink = std::move(sink);
 }
+void FWorldSerializer::SetAttachmentVisitCounterForTest(std::size_t* counter) { g_attachmentVisits=counter; }
 
 UWorld* FWorldSerializer::LoadFromFile(const char* path, const FRenderFeatures& defaults)
 {
