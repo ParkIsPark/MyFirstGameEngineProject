@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <cwctype>
 
 namespace {
 struct Context { std::uint64_t world; std::filesystem::path root; std::string scratch; };
@@ -41,6 +42,23 @@ std::filesystem::path SavePath(const Context& ctx,bool create) {
     return dir/"LuaSave.dat";
 }
 constexpr std::uintmax_t SaveLimit=262144;
+struct SaveMutationLock {
+    HANDLE mutex=nullptr; bool acquired=false;
+    explicit SaveMutationLock(const Context& ctx) {
+        std::error_code ec;
+        auto path=std::filesystem::weakly_canonical(SavePath(ctx,true),ec).wstring();
+        if(ec) throw std::runtime_error("cannot resolve save lock path");
+        std::uint64_t hash=14695981039346656037ull;
+        for(wchar_t c:path) { hash^=static_cast<std::uint64_t>(std::towlower(c)); hash*=1099511628211ull; }
+        const auto name=L"Global\\GameEngineLuaSave-"+std::to_wstring(hash);
+        mutex=CreateMutexW(nullptr,FALSE,name.c_str());
+        if(!mutex) throw std::runtime_error("cannot create save mutex");
+        const auto result=WaitForSingleObject(mutex,INFINITE);
+        acquired=result==WAIT_OBJECT_0 || result==WAIT_ABANDONED;
+        if(!acquired) { CloseHandle(mutex); mutex=nullptr; throw std::runtime_error("cannot acquire save mutex"); }
+    }
+    ~SaveMutationLock() { if(acquired) ReleaseMutex(mutex); if(mutex) CloseHandle(mutex); }
+};
 void WarnCorrupt(const std::filesystem::path& path) {
     static std::unordered_set<std::string> warned;
     if(warned.insert(path.generic_u8string()).second) std::fprintf(stderr,"[Lua Save] ignored corrupt data in %s\n",path.generic_u8string().c_str());
@@ -79,7 +97,7 @@ int SaveSet(lua_State* s) {
     const int type=lua_type(s,2); if(type!=LUA_TSTRING && type!=LUA_TNUMBER && type!=LUA_TBOOLEAN) throw std::invalid_argument("save value must be string, number, or boolean");
     size_t length=0; const char* text=type==LUA_TSTRING?lua_tolstring(s,2,&length):nullptr; const double number=type==LUA_TNUMBER?lua_tonumber(s,2):0; const bool boolean=type==LUA_TBOOLEAN && lua_toboolean(s,2);
     if(length>4096 || (type==LUA_TNUMBER && !std::isfinite(number))) throw std::invalid_argument("invalid save value");
-    auto values=Read(ctx); Value value;
+    SaveMutationLock lock(ctx); auto values=Read(ctx); Value value;
     if(type==LUA_TSTRING) { value.type='s'; value.text=Hex(std::string(text,length)); }
     else if(type==LUA_TBOOLEAN) { value.type='b'; value.text=boolean?"1":"0"; }
     else if(lua_isinteger(s,2)) { value.type='i'; value.text=std::to_string(lua_tointeger(s,2)); }
@@ -92,8 +110,8 @@ int SaveGet(lua_State* s) {
     { const auto values=Read(ctx); const auto found=values.find(std::string(key,size)); if(found!=values.end()) { type=found->second.type; if(type=='s') ctx.scratch=Unhex(found->second.text); else if(type=='b') boolean=found->second.text=="1"; else if(type=='i') integer=static_cast<lua_Integer>(std::stoll(found->second.text)); else number=std::stod(found->second.text); } }
     if(type=='s') lua_pushlstring(s,ctx.scratch.data(),ctx.scratch.size()); else if(type=='b') lua_pushboolean(s,boolean); else if(type=='i') lua_pushinteger(s,integer); else if(type=='n') lua_pushnumber(s,number); else lua_pushnil(s); return 1;
 }
-int SaveDelete(lua_State* s) { auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key"); auto values=Read(ctx); values.erase(std::string(key,size)); Write(ctx,values); return 0; }
-int SaveClear(lua_State* s) { auto& ctx=Get(s); Write(ctx,{}); return 0; }
+int SaveDelete(lua_State* s) { auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key"); SaveMutationLock lock(ctx); auto values=Read(ctx); values.erase(std::string(key,size)); Write(ctx,values); return 0; }
+int SaveClear(lua_State* s) { auto& ctx=Get(s); SaveMutationLock lock(ctx); Write(ctx,{}); return 0; }
 void Function(lua_State* s,std::uint64_t id,const char* name,lua_CFunction fn) { lua_pushinteger(s,static_cast<lua_Integer>(id)); lua_pushcclosure(s,fn,1); lua_setfield(s,-2,name); }
 }
 void PushLuaGameBindings(lua_State* s,std::uint64_t world,std::uint64_t id,const std::filesystem::path& root) {

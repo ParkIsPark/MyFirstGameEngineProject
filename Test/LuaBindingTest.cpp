@@ -57,9 +57,18 @@ REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
  PROP(Axis, PF_Saved | PF_Script) PROP(Tint, PF_Saved | PF_Script) PROP(Label, PF_Saved | PF_Script)
 REFLECT_END()
 
-int main()
+int main(int argc, char** argv)
 {
     namespace fs = std::filesystem;
+    if (argc == 4 && std::string(argv[1]) == "save-worker") {
+        std::vector<std::string> logs;
+        UScriptSubsystem worker([&](std::string_view s) { logs.emplace_back(s); });
+        worker.SetProjectRoot(fs::path(argv[2])); worker.Init();
+        UWorld world; auto* actor=new AActor();
+        actor->AddComponent<UScriptComponent>().SetScriptPath(std::string("Content/Scripts/Worker") + argv[3] + ".lua");
+        world.Spawn(actor); world.SetScriptSubsystem(&worker); world.BeginPlay(); world.EndPlay();
+        return logs.size()==1 && logs[0]=="worker done" ? 0 : 1;
+    }
     const auto root = fs::temp_directory_path() / ("lua-core-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(root / "Content/Scripts");
     const char* checks = R"lua(
@@ -413,6 +422,23 @@ int main()
     { std::ofstream f(root / "Saved/LuaSave.dat",std::ios::binary); f << "LuaSave1\n676f6f64\ti\t7\nnot-a-valid-line\n626164\tn\tnot-a-number\n"; }
     { std::ofstream f(root / "Content/Scripts/SaveCorrupt.lua"); f << "return { BeginPlay=function() assert(Save.Get('good')==7 and Save.Get('bad')==nil); Save.Set('new',true); assert(Save.Get('good')==7); Engine.Log('save recovery passed') end }"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveCorrupt.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save recovery passed"); world.EndPlay(); }
+    {
+        for (int i=0;i<2;++i) {
+            std::ofstream f(root / ("Content/Scripts/Worker"+std::to_string(i)+".lua"));
+            f << "return { BeginPlay=function() for n=1,50 do Save.Set('worker" << i << "-'..n,n) end Engine.Log('worker done') end }";
+        }
+        wchar_t exe[MAX_PATH]; assert(GetModuleFileNameW(nullptr,exe,MAX_PATH));
+        PROCESS_INFORMATION children[2]{};
+        for (int i=0;i<2;++i) {
+            std::wstring command=L"\""+std::wstring(exe)+L"\" save-worker \""+root.wstring()+L"\" "+std::to_wstring(i);
+            STARTUPINFOW startup{}; startup.cb=sizeof(startup);
+            assert(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&children[i]));
+        }
+        for(auto& child:children) { assert(WaitForSingleObject(child.hProcess,60000)==WAIT_OBJECT_0); DWORD code=1; assert(GetExitCodeProcess(child.hProcess,&code) && code==0); CloseHandle(child.hThread); CloseHandle(child.hProcess); }
+        std::ifstream saved(root / "Saved/LuaSave.dat"); std::string line; int count=0;
+        while(std::getline(saved,line)) if(line.find("776f726b6572")==0) ++count;
+        assert(count==100);
+    }
     { std::ofstream file(root / "Content/Scripts/CameraOwner.lua"); file << "return { BeginPlay=function() Camera.SetLocation(Vec3(0,0,5)) end }"; }
     { UWorld world; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/CameraOwner.lua"); world.Spawn(actor);
       world.SetScriptSubsystem(&scripts); world.SetInput(FInputStateTestAccess::HoldW()); world.BeginPlay(); world.Tick(.1f); assert(world.GetCamera().eye==glm::vec3(0,0,5));
