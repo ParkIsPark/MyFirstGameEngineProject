@@ -530,8 +530,10 @@ void EditorEngine::DrawWorldPathDialog()
                 worldPathLeaf_[std::strlen(worldPathLeaf_)-1] == '.' || worldPathLeaf_[std::strlen(worldPathLeaf_)-1] == ' ')
                 throw std::runtime_error("Enter a valid single world name.");
             fs::path stem = leaf;
-            if (stem.extension() == ".world") stem.replace_extension();
-            else if (!stem.extension().empty()) throw std::runtime_error("World names must end in .world.");
+            std::string extension = stem.extension().u8string();
+            for (char& c : extension) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (extension == ".world") stem.replace_extension();
+            if (stem.empty()) throw std::runtime_error("Enter a world name.");
             if (ResolveEditorContentFolder(contentDir_, folder).empty()) throw std::runtime_error("Choose an existing Content folder.");
             const fs::path relative = folder / stem;
             const fs::path target = ResolveEditorContentFolder(contentDir_, folder) / (stem.u8string() + ".world");
