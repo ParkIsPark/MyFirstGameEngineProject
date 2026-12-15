@@ -85,6 +85,7 @@ struct FEditorDeletionTestAccess {
         auto* volume = new APostProcessVolume(); volume->name = "Volume";
         volume->HalfExtents = {2.f, 3.f, 4.f}; volume->Priority = 7.f; volume->BlendRadius = 5.f;
         volume->Settings.bOverride_Saturation = true; volume->Settings.Saturation = .25f;
+        volume->Settings.SetExposureBiasEV(4.f); volume->Settings.bOverride_ExposureBiasEV = false;
         volume->Settings.bOverride_Filters = true;
         volume->Settings.Filters.push_back({EPostProcessFilter::Grayscale, EPostProcessLocation::AfterTonemap, .7f, 0.f});
         editor.editorWorld_->Spawn(volume);
@@ -100,14 +101,26 @@ struct FEditorDeletionTestAccess {
               pv->HalfExtents == glm::vec3(2.f, 3.f, 4.f) && pv->Priority == 7.f && pv->BlendRadius == 5.f &&
               pc && pc->Settings.Contrast == 1.5f && pc->attachParent == pie->GetScene().Actors[1]->physics,
               "PIE copy preserves volume and component settings and attachment");
+        const bool pieDormant = pv && !pv->Settings.bOverride_ExposureBiasEV && pv->Settings.GetExposureBiasEV() == 4.f;
+        if (pv) { pv->bUnbound = true; pv->Settings.bOverride_ExposureBiasEV = true; }
+        check(pieDormant && pie->ResolvePostProcessSettings({}, 0.f).GetExposureBiasEV() == 4.f,
+              "PIE clone retains dormant exposure and applies it after re-enable");
         editor.PushUndo(); volume->Settings.Saturation = 0.f;
+        volume->Settings.SetExposureBiasEV(9.f); volume->Settings.bOverride_ExposureBiasEV = false;
         editor.Undo();
         pv = dynamic_cast<APostProcessVolume*>(editor.editorWorld_->GetScene().Actors[0]);
         check(pv && pv->Settings.Saturation == .25f && pv->Settings.Filters.size() == 1,
               "Undo restores volume settings and filters");
+        const bool undoDormant = pv && !pv->Settings.bOverride_ExposureBiasEV && pv->Settings.GetExposureBiasEV() == 4.f;
+        if (pv) { pv->bUnbound = true; pv->Settings.bOverride_ExposureBiasEV = true; }
+        check(undoDormant && editor.editorWorld_->ResolvePostProcessSettings({}, 0.f).GetExposureBiasEV() == 4.f,
+              "Undo retains dormant exposure and applies it after re-enable");
+        if (pv) { pv->bUnbound = false; pv->Settings.bOverride_ExposureBiasEV = false; }
         editor.Redo();
         pv = dynamic_cast<APostProcessVolume*>(editor.editorWorld_->GetScene().Actors[0]);
         check(pv && pv->Settings.Saturation == 0.f, "Redo restores volume edit");
+        check(pv && !pv->Settings.bOverride_ExposureBiasEV && pv->Settings.GetExposureBiasEV() == 9.f,
+              "Redo retains edited dormant exposure");
     }
     template<class Check> static void CheckVolumeTieOrder(Check check) {
         EditorEngine editor; editor.editorWorld_ = new UWorld;
