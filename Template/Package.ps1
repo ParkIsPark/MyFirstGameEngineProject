@@ -54,15 +54,16 @@ function Get-ProjectScriptManifest([string]$Root) {
     return $manifest
 }
 
-function Copy-SafePackageTree([string]$Source, [string]$Destination, [bool]$ExcludeEditorShaders = $false) {
+function Copy-SafePackageTree([string]$Source, [string]$Destination, [string]$Boundary, [bool]$ExcludeEditorShaders = $false) {
     if (-not (Test-Path -LiteralPath $Source -PathType Container)) { return }
+    if (Test-PathContainsReparsePoint $Source $Boundary) { return }
     $root = Get-Item -LiteralPath $Source -Force
     if (($root.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return }
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     foreach ($entry in Get-ChildItem -LiteralPath $Source -Force) {
         if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $entry.Name -eq '__pie.world' -or ($ExcludeEditorShaders -and $entry.Name -like 'EditorGrid.*.spv')) { continue }
         $dest = Join-Path $Destination $entry.Name
-        if ($entry.PSIsContainer) { Copy-SafePackageTree $entry.FullName $dest $ExcludeEditorShaders }
+        if ($entry.PSIsContainer) { Copy-SafePackageTree $entry.FullName $dest $Boundary $ExcludeEditorShaders }
         else { Copy-Item -LiteralPath $entry.FullName -Destination $dest }
     }
 }
@@ -83,10 +84,10 @@ function Publish-GamePackage([string]$Root) {
         $dll = Join-Path $Root "bin/$name"
         if ((Test-Path -LiteralPath $dll -PathType Leaf) -and -not (Test-PathContainsReparsePoint $dll $Root)) { Copy-Item -LiteralPath $dll -Destination $bin }
     }
-    Copy-SafePackageTree (Join-Path $Root 'bin/Shaders') (Join-Path $bin 'Shaders') $true
-    Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content')
-    Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content')
-    Copy-SafePackageTree (Join-Path $Root 'Setting') (Join-Path $output 'Setting')
+    Copy-SafePackageTree (Join-Path $Root 'bin/Shaders') (Join-Path $bin 'Shaders') $Root $true
+    Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content') $Root
+    Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content') $Root
+    Copy-SafePackageTree (Join-Path $Root 'Setting') (Join-Path $output 'Setting') $Root
     $gameSettings = Join-Path $Root 'Config/GameSettings.ini'
     if ((Test-Path -LiteralPath $gameSettings -PathType Leaf) -and -not (Test-PathContainsReparsePoint $gameSettings $Root)) {
         New-Item -ItemType Directory -Path (Join-Path $output 'Config') -Force | Out-Null

@@ -111,6 +111,21 @@ Script = Content/Scripts/Referenced.lua
     $deliveries = @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*')
     Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
     $delivery = $deliveries[0].FullName
+    $junctionProject = Join-Path $tempRoot 'Ancestor Junction Project'
+    $junctionTarget = Join-Path $tempRoot 'External Engine'
+    Write-Utf8 (Join-Path $junctionProject 'EngineRoot.props') '<Project><PropertyGroup><EngineRootDir>$(SolutionDir)</EngineRootDir></PropertyGroup></Project>'
+    Write-Utf8 (Join-Path $junctionProject 'Fixture.proj') 'ProjectName = Fixture'
+    Write-Utf8 (Join-Path $junctionProject 'bin/Fixture-Game.exe') 'game'
+    Write-Utf8 (Join-Path $junctionTarget 'Content/secret.txt') 'outside project'
+    $junction = Join-Path $junctionProject 'Engine'
+    & cmd.exe /d /c "mklink /J `"$junction`" `"$junctionTarget`"" | Out-Null
+    Assert-True ($LASTEXITCODE -eq 0) 'created source ancestor junction'
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $junctionProject | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0) 'package with ancestor junction succeeds safely'
+        $junctionDelivery = @(Get-ChildItem -LiteralPath $junctionProject -Directory -Filter 'GamePackage-*')[0].FullName
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $junctionDelivery 'Engine/Content/secret.txt'))) 'package excludes content reached through a source ancestor junction'
+    } finally { [IO.Directory]::Delete($junction, $false) }
     foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
         Assert-True ((Get-Content -LiteralPath (Join-Path $delivery "Content/Engine/Fonts/$font") -Raw) -ceq "marker $font") "Game package includes $font"
     }
