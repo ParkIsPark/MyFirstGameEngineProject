@@ -240,7 +240,9 @@ struct FEditorDeletionTestAccess {
             std::ofstream(project / "Config/GameSettings.ini") << "[ScriptSubsystems]\nScripts=Scripts/Old.lua\n";
             fs::current_path(project);
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (project / "Content").string();
+            editor.undoStack_.push_back("preserved"); editor.undoRevisions_.push_back(0);
             assert(editor.ApplyContentMove("Scripts/Old.lua", "Scripts/New.lua"));
+            assert(editor.undoStack_.size()==1 && editor.undoStack_.back()=="preserved");
             assert(UScriptWorldSubsystem::LoadSettings() == std::vector<std::string>{"Scripts/New.lua"});
             editor.recentWorlds_={"Worlds/Old"};
             const bool renamedWorld=editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world");

@@ -2113,7 +2113,7 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
         if (recentChanged) SaveRecentWorlds();
         if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
         if (subsystemsChanged) refreshMovedScriptSettings_=true;
-        ClearHistory();
+        if (worldChanged || !scripts.empty() || !meshes.empty()) ClearHistory();
         if (!scripts.empty() || !meshes.empty()) revision_=nextRevision_++;
         const fs::path current=fs::u8path(cbFolder_), rest=current.lexically_relative(from);
         if (current==from) cbFolder_=to.generic_u8string();
