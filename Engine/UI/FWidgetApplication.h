@@ -18,6 +18,7 @@ public:
     UWidget* FocusedWidget() const;
     void SetFocus(UWidget* widget);
     void SetTimeSourceForTest(std::function<double()> source) { clock_ = std::move(source); hasTime_ = false; }
+    void SetContainsVisitCounterForTest(std::size_t* counter) { containsVisits_ = counter; }
 private:
     struct Root { std::shared_ptr<UWidget> widget; int z; };
     std::vector<Root> roots_; glm::vec2 origin_{}, size_{};
@@ -29,7 +30,7 @@ private:
     bool consumedKeys_[349]{}; bool hasConsumedKeys_ = false;
     std::function<double()> clock_; double lastTime_ = 0; bool hasTime_ = false;
     std::shared_ptr<const FWidgetDrawList> drawList_;
-    mutable std::unordered_set<UWidget*> visibleWidgets_;
-    mutable std::uint64_t visibleVersion_ = 0;
+    std::unordered_set<UWidget*> rootWidgets_;
+    std::size_t* containsVisits_ = nullptr;
     void Layout(); void ClearCapture(int button); void PruneCaptures(); bool Contains(UWidget*) const;
 };

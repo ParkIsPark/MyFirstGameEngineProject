@@ -8,14 +8,11 @@
 #include <vector>
 struct FWidgetGeometry { glm::vec2 pos{}, size{}; };
 enum class EVisibility { Visible, Hidden, Collapsed, HitTestInvisible };
-ENGINE_API std::uint64_t WidgetTreeVersion();
-ENGINE_API void InvalidateWidgetTree();
 // Preserve property-style visibility assignment while recording capture cancellation.
 class FWidgetVisibility {
 public:
     operator EVisibility() const { return value_; }
     FWidgetVisibility& operator=(EVisibility value) {
-        if (value != value_) InvalidateWidgetTree();
         if (value != value_ && (value == EVisibility::Hidden || value == EVisibility::Collapsed)) ++hiddenVersion_;
         value_=value; return *this;
     }

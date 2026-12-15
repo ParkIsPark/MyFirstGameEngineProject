@@ -318,6 +318,13 @@ int main() {
         wide.Tick(); assert(lastTicks==0 && children.front()->paints==1 && children.back()->paints==0);
         children.front()->onTick={}; children.back()->visibility=EVisibility::Visible;
         wide.Tick(); assert(lastTicks==1 && children.back()->paints==1);
+        for(size_t i=0;i<children.size();++i) children[i]->onTick=[&,i] {
+            auto& next=children[(i+1)%children.size()];
+            next->visibility=EVisibility::Hidden; next->visibility=EVisibility::Visible;
+            next->visibility=EVisibility::HitTestInvisible;
+        };
+        std::size_t visits=0; wide.SetContainsVisitCounterForTest(&visits);
+        wide.Tick(); assert(visits<10000); wide.SetContainsVisitCounterForTest(nullptr);
     }
     FWidgetApplication removeOnRoute; removeOnRoute.SetViewportRect({0,0},{200,200});
     auto disappearingRoot=std::make_shared<UCanvasPanel>(); auto disappearingChild=std::make_shared<Probe>();

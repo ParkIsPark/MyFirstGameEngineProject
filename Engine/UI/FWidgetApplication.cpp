@@ -31,13 +31,6 @@ Node Snapshot(const std::shared_ptr<UWidget>& widget) {
     return node;
 }
 bool Visible(const UWidget* w) { return w->visibility == EVisibility::Visible || w->visibility == EVisibility::HitTestInvisible; }
-void CollectVisible(UWidget* widget, std::unordered_set<UWidget*>& out) {
-    if (!Visible(widget)) return;
-    out.insert(widget);
-    if (auto* user=dynamic_cast<UUserWidget*>(widget)) if (user->Root()) CollectVisible(user->Root().get(),out);
-    if (auto* panel = dynamic_cast<UPanelWidget*>(widget))
-        for (const auto& child : panel->Children()) CollectVisible(child.get(),out);
-}
 bool InRect(const UWidget* w, glm::vec2 pos) {
     const auto g = w->Geometry();
     return pos.x >= g.pos.x && pos.y >= g.pos.y && pos.x < g.pos.x + g.size.x && pos.y < g.pos.y + g.size.y;
@@ -74,7 +67,7 @@ void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
         std::any_of(roots_.begin(), roots_.end(), [&](const Root& r) { return r.widget == root; })) return;
     if (auto* user=dynamic_cast<UUserWidget*>(root.get())) user->EnsureConstructed();
     roots_.push_back({std::move(root),z});
-    InvalidateWidgetTree();
+    rootWidgets_.insert(roots_.back().widget.get());
     std::stable_sort(roots_.begin(), roots_.end(), [](const Root& a, const Root& b) { return a.z < b.z; });
     Layout();
 }
@@ -83,7 +76,7 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     if (it == roots_.end()) return;
     auto removed = it->widget;
     roots_.erase(it);
-    InvalidateWidgetTree();
+    rootWidgets_.erase(root);
     if (auto focused = focused_.lock()) {
         for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
     }
@@ -105,13 +98,12 @@ void FWidgetApplication::ClearViewport() {
 }
 bool FWidgetApplication::Contains(UWidget* w) const {
     if (!w) return false;
-    const auto version=WidgetTreeVersion();
-    if (visibleVersion_ != version) {
-        visibleWidgets_.clear();
-        for (const auto& root : roots_) CollectVisible(root.widget.get(),visibleWidgets_);
-        visibleVersion_=version;
+    for (auto* current=w; current; current=current->Parent()) {
+        if (containsVisits_) ++*containsVisits_;
+        if (!Visible(current)) return false;
+        if (rootWidgets_.count(current)) return true;
     }
-    return visibleWidgets_.count(w)!=0;
+    return false;
 }
 UWidget* FWidgetApplication::FocusedWidget() const {
     const auto focused=focused_.lock();
