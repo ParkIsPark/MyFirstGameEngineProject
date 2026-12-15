@@ -33,6 +33,7 @@ struct FRenderCamera
     float bottom = -1.0f;
     float top = 1.0f;
     float nearDistance = 1.0f;
+    float farDistance = 1000.0f;
     float fovDegrees = 60.0f;
     bool orthographic = false;
 };

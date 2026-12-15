@@ -100,7 +100,7 @@ std::uint64_t BuildRenderHistorySignature(
     }
     hash.Float(scene.camera.left); hash.Float(scene.camera.rightPlane);
     hash.Float(scene.camera.bottom); hash.Float(scene.camera.top);
-    hash.Float(scene.camera.nearDistance); hash.Float(scene.camera.fovDegrees);
+    hash.Float(scene.camera.nearDistance); hash.Float(scene.camera.farDistance); hash.Float(scene.camera.fovDegrees);
     hash.Scalar(scene.camera.orthographic);
     hash.Scalar(scene.shadingModel);
     hash.Scalar(scene.meshes.size());

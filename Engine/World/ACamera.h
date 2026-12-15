@@ -19,6 +19,7 @@ public:
     float fov   = 60.0f;       // vertical FOV in degrees
     bool orthographic = false;
     float orthoHeight = 20.0f;
+    float farDistance = 1000.0f;
 
     ACamera();
 

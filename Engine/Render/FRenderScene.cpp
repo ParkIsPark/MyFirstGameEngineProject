@@ -175,7 +175,7 @@ FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int r
         }
     }
     if (minDepth > maxDepth) minDepth = maxDepth = 0.f;
-    const float farZ = std::min(CameraFarDistance, std::exp2(std::ceil(0.5f * std::log2(radiusSquared))));
+    const float farZ = std::min(camera.orthographic ? camera.farDistance : CameraFarDistance, std::exp2(std::ceil(0.5f * std::log2(radiusSquared))));
 
     // Bound the entire truncated frustum with a camera-local sphere. Compute
     // its diameter before transforming the center so orientation cannot
@@ -213,7 +213,7 @@ glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clip
     if (camera.orthographic) {
         glm::mat4 inverseGLCorrection(1.f);
         inverseGLCorrection[0][0]=-1.f; inverseGLCorrection[1][1]=-1.f; inverseGLCorrection[3][3]=-1.f;
-        const auto projection=glm::ortho(camera.left,camera.rightPlane,camera.bottom,camera.top,nearDistance,CameraFarDistance);
+        const auto projection=glm::ortho(camera.left,camera.rightPlane,camera.bottom,camera.top,nearDistance,std::max(camera.farDistance,nearDistance+1.f));
         return clipSpaceCorrection * inverseGLCorrection * projection * FTransform::MakeView(viewCamera);
     }
     return clipSpaceCorrection * FTransform::MakeProjFCG(camera.left, camera.rightPlane,
@@ -404,6 +404,7 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
     result.camera.bottom = camera.b;
     result.camera.top = camera.t;
     result.camera.nearDistance = camera.d;
+    result.camera.farDistance = camera.farDistance;
     result.camera.fovDegrees = camera.fov;
     result.camera.orthographic = camera.orthographic;
 

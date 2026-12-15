@@ -32,7 +32,7 @@ void main()
     vec3 origin = ortho ? uEye + x * uCameraRight + y * uCameraUp : uEye;
     vec3 ray = ortho ? -uCameraBackward : normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
 
-    float maxDistance = ortho ? 1000.0 : 90.0;
+    float maxDistance = ortho ? max(1000.0, abs(origin.y) * 2.0 + 1.0) : 90.0;
     float rayY = (ray.y < 0.0 ? -1.0 : 1.0) * max(abs(ray.y), 0.0001);
     float distanceToGrid = -origin.y / rayY;
     vec3 hit = origin + clamp(distanceToGrid, 0.0, maxDistance) * ray;

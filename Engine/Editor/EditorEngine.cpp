@@ -2209,7 +2209,7 @@ bool EditorEngine::RemoveEditorComponent(AActor& actor, UActorComponent* compone
 static glm::mat4 EditorCameraProjection(const ACamera& camera)
 {
     return camera.orthographic
-        ? glm::ortho(camera.l,camera.r,camera.b,camera.t,camera.d,1000.f)
+        ? glm::ortho(camera.l,camera.r,camera.b,camera.t,camera.d,camera.farDistance)
         : glm::frustum(camera.l,camera.r,camera.b,camera.t,camera.d,3000.f);
 }
 
@@ -3374,7 +3374,23 @@ ACamera EditorEngine::PrepareViewportCamera(UWorld& world, int w, int h)
             if (viewportProjection_==1) { cam.u={1,0,0}; cam.v={0,0,-1}; cam.w={0,1,0}; }
             else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
             else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
-            cam.eye=orthoCenter_+cam.w*400.f;
+            float minDepth=0.f, maxDepth=0.f;
+            for (const auto* actor : world.GetScene().Actors) if (actor) {
+                for (const auto& component : actor->Components()) if (const auto* mesh=dynamic_cast<const UMeshComponent*>(component.get())) {
+                    glm::vec3 lo,hi; mesh->GetWorldBounds(lo,hi);
+                    for (int i=0;i<8;++i) {
+                        const glm::vec3 p(i&1?hi.x:lo.x,i&2?hi.y:lo.y,i&4?hi.z:lo.z);
+                        const float depth=glm::dot(p-orthoCenter_,cam.w);
+                        if (std::isfinite(depth)) { minDepth=std::min(minDepth,depth); maxDepth=std::max(maxDepth,depth); }
+                    }
+                }
+                const float depth=glm::dot(actor->GetActorLocation()-orthoCenter_,cam.w);
+                if (std::isfinite(depth)) { minDepth=std::min(minDepth,depth); maxDepth=std::max(maxDepth,depth); }
+            }
+            const float margin=std::max(10.f,orthoHeight_);
+            const float eyeDistance=maxDepth+margin;
+            cam.eye=orthoCenter_+cam.w*eyeDistance;
+            cam.farDistance=std::max(eyeDistance-minDepth+margin,cam.d+1.f);
             cam.SetFOV(60.0f, float(w) / float(h));
         }
     } else {

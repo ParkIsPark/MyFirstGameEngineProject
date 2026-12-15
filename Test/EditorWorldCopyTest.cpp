@@ -181,6 +181,11 @@ struct FEditorDeletionTestAccess {
             std::unique_ptr<UWorld> pie(editor.CopyWorld(*editor.editorWorld_,true));
             assert(saved && pie && saved->GetCamera().eye==editor.camEye_ && pie->GetCamera().eye==editor.camEye_);
             assert(!saved->GetCamera().orthographic && !pie->GetCamera().orthographic);
+            auto* high=new AActor(); high->SetActorLocation({0,4000,0}); editor.editorWorld_->Spawn(high);
+            auto* low=new AActor(); low->SetActorLocation({0,-4000,0}); editor.editorWorld_->Spawn(low);
+            editor.orthoCenter_={0,0,0};
+            view=editor.PrepareViewportCamera(*editor.editorWorld_,800,600);
+            assert(view.eye.y>4000.f && view.eye.y-view.farDistance < -4000.f);
         }
         {
             namespace fs = std::filesystem;

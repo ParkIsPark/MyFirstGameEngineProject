@@ -36,7 +36,7 @@ namespace
         xf.view     = FTransform::MakeView(cam);
         if (cam.orthographic) {
             glm::mat4 toFCG(1.f); toFCG[0][0]=-1.f; toFCG[1][1]=-1.f; toFCG[3][3]=-1.f;
-            xf.proj=toFCG*glm::ortho(cam.l,cam.r,cam.b,cam.t,cam.d,1000.f);
+            xf.proj=toFCG*glm::ortho(cam.l,cam.r,cam.b,cam.t,cam.d,cam.farDistance);
         } else xf.proj=FTransform::MakeProjFCG(cam.l, cam.r, cam.b, cam.t, -cam.d, -1000.0f);
         xf.viewport = FTransform::MakeViewport(nx, ny);
         return xf;
@@ -55,6 +55,7 @@ namespace
         camera.t = source.top;
         camera.d = source.nearDistance;
         camera.fov = source.fovDegrees;
+        camera.farDistance = source.farDistance;
         camera.orthographic = source.orthographic;
         return camera;
     }
