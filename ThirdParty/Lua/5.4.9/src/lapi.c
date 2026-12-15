@@ -1153,6 +1153,12 @@ LUA_API int lua_gc (lua_State *L, int what, ...) {
       luaC_fullgc(L, 0);
       break;
     }
+    case LUA_GCINSPECT: {
+      /* Emergency collection deliberately skips finalizers: Lua disables
+         instruction hooks while running __gc, so inspection must defer them. */
+      luaC_fullgc(L, 1);
+      break;
+    }
     case LUA_GCCOUNT: {
       /* GC values are expressed in Kbytes: #bytes/2^10 */
       res = cast_int(gettotalbytes(g) >> 10);

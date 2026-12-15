@@ -5,9 +5,12 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <sstream>
+#include <type_traits>
 
 // Official sol2 3.3.0 single-header release identifies itself as 3.2.3.
 static_assert(SOL_VERSION == 300203, "Re-check sol2 storage finalizer for this version");
+static_assert(std::is_trivially_destructible_v<glm::vec3> && std::is_trivially_destructible_v<glm::quat> && std::is_trivially_destructible_v<glm::vec4>,
+    "Inspection suppresses finalizers only for trivially destructible core values");
 
 namespace {
 struct FTimeView { std::weak_ptr<FLuaCoreState> state; };
@@ -84,6 +87,29 @@ template<class T> void ProtectMetatable(lua_State* state, const T& value) {
     }
     lua_pop(state, 1);
 }
+}
+
+namespace {
+template<class T> void DisableInspectionFinalizer(lua_State* state,int saved,const T& value,int index) {
+    sol::stack::push(state,value); if(!lua_getmetatable(state,-1)) return;
+    lua_pushvalue(state,-1); lua_rawseti(state,saved,index*2-1);
+    lua_getfield(state,-1,"__gc"); lua_rawseti(state,saved,index*2);
+    lua_pushnil(state); lua_setfield(state,-2,"__gc"); lua_pop(state,2);
+}
+}
+void DisableInspectionCoreFinalizers(lua_State* state,int savedTable) {
+    const int saved=lua_absindex(state,savedTable);
+    DisableInspectionFinalizer(state,saved,glm::vec3(0.f),1);
+    DisableInspectionFinalizer(state,saved,glm::quat(1.f,0.f,0.f,0.f),2);
+    DisableInspectionFinalizer(state,saved,glm::vec4(0.f),3);
+}
+void RestoreInspectionCoreFinalizers(lua_State* state,int savedTable) {
+    const int saved=lua_absindex(state,savedTable);
+    for(int i=1;i<=3;++i) {
+        lua_rawgeti(state,saved,i*2-1); lua_rawgeti(state,saved,i*2);
+        if(lua_istable(state,-2) && !lua_isnil(state,-1)) lua_setfield(state,-2,"__gc"); else lua_pop(state,1);
+        lua_pop(state,1);
+    }
 }
 
 void InstallLuaCoreBindings(lua_State* state, UScriptSubsystem& scripts)

@@ -104,7 +104,7 @@ namespace
     }
 
     std::string ReadValidatedSource(const std::filesystem::path& root,
-        const std::filesystem::path& relative)
+        const std::filesystem::path& relative, size_t maxBytes)
     {
 #ifdef _WIN32
         // Allow renames, but keep reading this exact file object afterward.
@@ -155,15 +155,18 @@ namespace
             }
 #endif
             if (!count) return bytes;
+            if(static_cast<size_t>(count)>maxBytes-bytes.size()) throw std::runtime_error("script source exceeds inspection limit");
             bytes.append(buffer.data(), static_cast<size_t>(count));
         }
     }
 
+    struct BytecodeTarget { std::vector<std::byte>* bytes; size_t limit; };
     int WriteBytecode(lua_State*, const void* data, size_t size, void* target) noexcept
     {
         try
         {
-            auto& bytes = *static_cast<std::vector<std::byte>*>(target);
+            auto& output=*static_cast<BytecodeTarget*>(target); auto& bytes=*output.bytes;
+            if(size>output.limit-bytes.size()) return 1;
             const auto* start = static_cast<const std::byte*>(data);
             if (size) bytes.insert(bytes.end(), start, start + size);
             return 0;
@@ -196,7 +199,7 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
         const auto cached = assets_.find(normalized);
         if (cached != assets_.end()) return cached->second;
 
-        const std::string source = ReadValidatedSource(projectRoot_, normalized);
+        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_);
 
         auto asset = std::make_shared<FLuaScriptAsset>();
         asset->projectRelativePath = normalized;
@@ -215,7 +218,8 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
             const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
             throw std::runtime_error(std::string("compile: ") + (detail ? detail : "non-string Lua error"));
         }
-        if (lua_dump(state_, WriteBytecode, &asset->compiledChunk, 0) != 0)
+        BytecodeTarget output{&asset->compiledChunk,sourceLimit_};
+        if (lua_dump(state_, WriteBytecode, &output, 0) != 0)
             throw std::runtime_error("compile: cannot allocate compiled bytecode");
         assets_.emplace(normalized, asset);
         return asset;

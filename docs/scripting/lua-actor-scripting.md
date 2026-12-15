@@ -2,7 +2,7 @@
 
 ## Scope and ownership
 
-The engine embeds the official Lua 5.4.9 sources under `ThirdParty/Lua/5.4.9`. Those sources are upstream Lua, not project-authored code; provenance, SHA-256, license, and local build notes live in `ThirdParty/Lua/README.md`. The authored integration is the code under `Engine/Script` plus its Actor/World lifecycle, serializer, editor, generator, packaging, and tests.
+The engine embeds the official Lua 5.4.9 sources under `ThirdParty/Lua/5.4.9`. Those sources are upstream Lua with the narrow inspection-GC patch described in the provenance file, not project-authored code; provenance, SHA-256, license, and local build notes live in `ThirdParty/Lua/README.md`. The authored integration is the code under `Engine/Script` plus its Actor/World lifecycle, serializer, editor, generator, packaging, and tests.
 
 There is exactly one engine-owned `lua_State` VM. `Engine` registers one `UScriptSubsystem` with `USubsystemManager`; `InitAll()` creates the VM before any gameplay `BeginPlay`, and `ShutdownAll()` closes it after every world and component has received `EndPlay`. A private Lua thread shares that VM and is used only as scratch stack for allocation-independent registry cleanup; it is not a second VM and is never exposed to scripts.
 
@@ -66,7 +66,7 @@ return {
 
 ## Execution modes and lifecycle
 
-Lua executes in Editor Play-in-Editor and standalone Game only. Assigning, saving, or ticking the editor world never runs gameplay callbacks. Details inspection executes the script top level and required modules with a sticky instruction limit and a 16 MiB Lua allocation budget. Only restricted safe libraries and core types are available; World, UI, Save, Audio, Events, Camera, Engine, Log, Wait, Timer, pcall, xpcall, coroutine, setmetatable, and pattern matching functions are unavailable during inspection. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or top-level error leaves the old running instance in place. A failed BeginPlay stops that instance; editing the script again retries it during PIE. Game builds do not poll for hot reload.
+Lua executes in Editor Play-in-Editor and standalone Game only. Assigning, saving, or ticking the editor world never runs gameplay callbacks. Details inspection executes the script top level and required modules with a sticky instruction limit and a 16 MiB Lua allocation budget and a 4 MiB source/bytecode limit. Only restricted safe libraries and core types are available; World, UI, Save, Audio, Events, Camera, Engine, Log, Wait, Timer, pcall, xpcall, coroutine, setmetatable, and pattern matching functions are unavailable during inspection. Automatic GC is suspended during inspection and a non-finalizing collection runs before the previous GC state is restored, because Lua normally disables hooks inside finalizers. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or top-level error leaves the old running instance in place. A failed BeginPlay stops that instance; editing the script again retries it during PIE. Game builds do not poll for hot reload.
 
 Editor PIE call stack:
 

@@ -92,7 +92,7 @@ int RequireImpl(lua_State* L, char* error, size_t errorSize) noexcept {
         auto found=Sessions().find(id); if(found==Sessions().end()) throw std::runtime_error("require session ended");
         auto& session=*found->second;
         if(lua_type(L,1)!=LUA_TSTRING) throw std::runtime_error("require expects a module name");
-        size_t size=0; const char* input=lua_tolstring(L,1,&size); std::string name(input,size), path="Content/Scripts/";
+        size_t size=0; const char* input=lua_tolstring(L,1,&size); if(size>1024) throw std::runtime_error("module name is too long"); std::string name(input,size), path="Content/Scripts/";
         bool component=false;
         for(unsigned char c:name) {
             if(c=='.') { if(!component) throw std::runtime_error("invalid module name"); path+='/'; component=false; }

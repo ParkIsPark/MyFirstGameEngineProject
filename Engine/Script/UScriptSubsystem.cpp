@@ -26,7 +26,13 @@ namespace
         lua_getfield(state,-1,"__index"); const int reference=luaL_ref(state,LUA_REGISTRYINDEX);
         lua_pushnil(state); lua_setfield(state,-2,"__index"); lua_pushinteger(state,reference); return 1;
     }
-    int CollectInspectionGarbage(lua_State* state) { lua_gc(state,LUA_GCCOLLECT); return 0; }
+    int CollectInspectionGarbage(lua_State* state) { lua_gc(state,LUA_GCINSPECT); return 0; }
+    int CreateInspectionFinalizerTable(lua_State* state) { lua_newtable(state); const int ref=luaL_ref(state,LUA_REGISTRYINDEX); lua_pushinteger(state,ref); return 1; }
+    int DisableInspectionFinalizers(lua_State* state) {
+        char error[512]={}; try { DisableInspectionCoreFinalizers(state,1); } catch(const std::exception& e) { std::snprintf(error,sizeof(error),"%s",e.what()); } catch(...) { std::snprintf(error,sizeof(error),"cannot prepare inspection"); }
+        if(error[0]) return luaL_error(state,"%s",error); return 0;
+    }
+    int RestoreInspectionFinalizers(lua_State* state) { RestoreInspectionCoreFinalizers(state,1); return 0; }
     int CreateRegistryThread(lua_State* state)
     {
         lua_State* registry = lua_newthread(state);
@@ -308,22 +314,37 @@ void UScriptSubsystem::ClearScriptCache()
 bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLuaProperties& defaults)
 {
     if (!state_ || !instances_.empty()) return false;
-    const int top=lua_gettop(state_); if(!lua_checkstack(state_,8)) return false;
+    const int gcRunning=lua_gc(state_,LUA_GCISRUNNING); lua_gc(state_,LUA_GCSTOP);
+    const int top=lua_gettop(state_); if(!lua_checkstack(state_,8)) { if(gcRunning) lua_gc(state_,LUA_GCRESTART); return false; }
+    lua_pushcfunction(state_,CreateInspectionFinalizerTable);
+    if(lua_pcall(state_,0,1,0)!=LUA_OK) { lua_settop(state_,top); if(gcRunning) lua_gc(state_,LUA_GCRESTART); return false; }
+    const int finalizerTable=static_cast<int>(lua_tointeger(state_,-1)); lua_settop(state_,top);
+    lua_pushcfunction(state_,DisableInspectionFinalizers); lua_rawgeti(state_,LUA_REGISTRYINDEX,finalizerTable);
+    if(lua_pcall(state_,1,0,0)!=LUA_OK) {
+        lua_settop(state_,top); lua_pushcfunction(state_,RestoreInspectionFinalizers); lua_rawgeti(state_,LUA_REGISTRYINDEX,finalizerTable); lua_pcall(state_,1,0,0);
+        lua_settop(state_,top); luaL_unref(state_,LUA_REGISTRYINDEX,finalizerTable); if(gcRunning) lua_gc(state_,LUA_GCRESTART); return false;
+    }
     lua_pushcfunction(state_,DisableInspectionStringMethods);
-    if(lua_pcall(state_,0,1,0)!=LUA_OK) { lua_settop(state_,top); return false; }
+    if(lua_pcall(state_,0,1,0)!=LUA_OK) {
+        lua_settop(state_,top); lua_pushcfunction(state_,RestoreInspectionFinalizers); lua_rawgeti(state_,LUA_REGISTRYINDEX,finalizerTable); lua_pcall(state_,1,0,0);
+        lua_settop(state_,top); luaL_unref(state_,LUA_REGISTRYINDEX,finalizerTable); if(gcRunning) lua_gc(state_,LUA_GCRESTART); return false;
+    }
     const int stringIndex=static_cast<int>(lua_tointeger(state_,-1)); lua_settop(state_,top);
     const auto hook=lua_gethook(state_); const int mask=lua_gethookmask(state_), count=lua_gethookcount(state_);
     void* allocatorData=nullptr; const auto allocator=lua_getallocf(state_,&allocatorData);
     InspectionAllocator budget{allocator,allocatorData};
+    const size_t sourceLimit=cache_?cache_->SetSourceLimit(4u*1024u*1024u):0;
     struct Restore {
-        lua_State* state; lua_Hook hook; int mask,count,stringIndex,top; lua_Alloc allocator; void* allocatorData;
+        lua_State* state; lua_Hook hook; int mask,count,stringIndex,finalizerTable,top,gcRunning; lua_Alloc allocator; void* allocatorData; FLuaScriptCache* cache; size_t sourceLimit;
         ~Restore() {
             lua_pushcfunction(state,CollectInspectionGarbage); if(lua_pcall(state,0,0,0)!=LUA_OK) lua_pop(state,1);
-            lua_sethook(state,hook,mask,count); lua_setallocf(state,allocator,allocatorData);
+            lua_sethook(state,hook,mask,count); lua_setallocf(state,allocator,allocatorData); if(cache) cache->SetSourceLimit(sourceLimit);
             lua_pushliteral(state,""); if(lua_getmetatable(state,-1)) { lua_rawgeti(state,LUA_REGISTRYINDEX,stringIndex); lua_setfield(state,-2,"__index"); lua_pop(state,1); }
             lua_settop(state,top); luaL_unref(state,LUA_REGISTRYINDEX,stringIndex);
+            lua_pushcfunction(state,RestoreInspectionFinalizers); lua_rawgeti(state,LUA_REGISTRYINDEX,finalizerTable); if(lua_pcall(state,1,0,0)!=LUA_OK) lua_pop(state,1);
+            luaL_unref(state,LUA_REGISTRYINDEX,finalizerTable); if(gcRunning) lua_gc(state,LUA_GCRESTART);
         }
-    } restore{state_,hook,mask,count,stringIndex,top,allocator,allocatorData};
+    } restore{state_,hook,mask,count,stringIndex,finalizerTable,top,gcRunning,allocator,allocatorData,cache_.get(),sourceLimit};
     lua_setallocf(state_,LimitedInspectionAlloc,&budget); lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
     auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0,{},true);
     if(!instance) return false;

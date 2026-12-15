@@ -496,6 +496,15 @@ int main()
         {"InspectMemory.lua","local s='x'; for i=1,30 do s=s..s end; return {}"} };
       for(const auto& attack:attacks) { std::ofstream(root / "Content/Scripts" / attack.first) << attack.second; FLuaProperties defaults; auto started=std::chrono::steady_clock::now(); assert(!scripts.InspectProperties(std::filesystem::path("Content/Scripts")/attack.first,defaults)); assert(std::chrono::steady_clock::now()-started<std::chrono::seconds(3)); }
       if(luaL_dostring(state,"assert(('hello'):sub(1,2)=='he')")!=LUA_OK) { std::cerr<<lua_tostring(state,-1)<<'\n'; return 1; } }
+    { std::ofstream f(root / "Content/Scripts/InspectHugeSource.lua",std::ios::binary); const std::string chunk(8192,' '); for(int i=0;i<513;++i) f.write(chunk.data(),chunk.size()); f << "return {}"; }
+    { FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InspectHugeSource.lua",defaults)); }
+    { lua_gc(state,LUA_GCSTOP); if(luaL_dostring(state,"finalizer_blocked=true; local x=setmetatable({}, {__gc=function() if finalizer_blocked then while true do end end end}); x=nil")!=LUA_OK) { std::cerr<<lua_tostring(state,-1)<<'\n'; return 1; }
+      FLuaProperties defaults; const auto started=std::chrono::steady_clock::now(); assert(scripts.InspectProperties("Content/Scripts/InspectOnly.lua",defaults)); assert(std::chrono::steady_clock::now()-started<std::chrono::seconds(3));
+      if(luaL_dostring(state,"finalizer_blocked=false")!=LUA_OK) return 1; lua_gc(state,LUA_GCRESTART); lua_gc(state,LUA_GCCOLLECT); }
+    { std::ofstream(root / "Content/Scripts/InspectVectors.lua") << "for i=1,500000 do local v=Vec3(i,0,0) end";
+      lua_gc(state,LUA_GCCOLLECT); FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InspectVectors.lua",defaults)); const auto baseline=lua_gc(state,LUA_GCCOUNT);
+      for(int i=0;i<5;++i) assert(!scripts.InspectProperties("Content/Scripts/InspectVectors.lua",defaults));
+      const auto after=lua_gc(state,LUA_GCCOUNT); if(after>baseline+2048) { std::cerr<<"inspection vector memory grew "<<after-baseline<<" KB\n"; return 1; } }
     { std::ofstream file(root / "Content/Scripts/InfiniteProperties.lua"); file << "while true do end"; }
     { FLuaProperties defaults; assert(!scripts.InspectProperties("Content/Scripts/InfiniteProperties.lua",defaults)); }
     fs::create_directories(root / "Content/Scripts/Folder");
