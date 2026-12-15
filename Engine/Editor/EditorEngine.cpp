@@ -2250,6 +2250,7 @@ void EditorEngine::DrawUI()
     DrawUnsavedWorldPrompt();
     DrawWorldPathDialog();
     DrawWorldPicker();
+    DrawNewCppClassDialog();
 
     // Route destructive commands only to the panel that owns keyboard focus.
     {

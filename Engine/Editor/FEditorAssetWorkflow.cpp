@@ -17,6 +17,7 @@
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
+#include <set>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -688,6 +689,88 @@ bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
     const fs::path source = ResolveEditorContentEntryForShell(root, entry);
     if (source.empty()) { error = "Invalid Content source."; out.clear(); return false; }
     return ImportEditorContentFile(root, source, destination, out, error);
+}
+
+bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
+    bool component, fs::path& header, std::string& error)
+{
+    header.clear(); error.clear();
+    fs::path sourceFile, registration, moduleFile; bool headerCreated=false, sourceCreated=false, registrationChanged=false, registrationExisted=false;
+    std::string oldRegistration, newRegistration;
+    auto read=[](const fs::path& file) { std::ifstream in(file,std::ios::binary); if (!in) throw std::runtime_error("Could not read " + file.filename().u8string()); return std::string(std::istreambuf_iterator<char>(in),std::istreambuf_iterator<char>()); };
+    auto exclusive=[](const fs::path& file, const std::string& text) {
+#ifdef _WIN32
+        HANDLE h=CreateFileW(file.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if (h==INVALID_HANDLE_VALUE) return false;
+        DWORD written=0; const bool ok=WriteFile(h,text.data(),static_cast<DWORD>(text.size()),&written,nullptr) && written==text.size(); CloseHandle(h);
+        if (!ok) { std::error_code ec; fs::remove(file,ec); } return ok;
+#else
+        FILE* f=std::fopen(file.string().c_str(),"wx"); if (!f) return false;
+        const bool wrote=std::fwrite(text.data(),1,text.size(),f)==text.size(); const bool ok=std::fclose(f)==0 && wrote;
+        if (!ok) { std::error_code ec; fs::remove(file,ec); } return ok;
+#endif
+    };
+    auto replace=[&](const fs::path& file,const std::string& text) {
+        fs::path temp;
+        for (unsigned i=0;i<1000;++i) { temp=file; temp += ".editor-tmp-" + std::to_string(i); if (exclusive(temp,text)) break; temp.clear(); }
+        if (temp.empty()) throw std::runtime_error("Could not create a temporary registration file.");
+#ifdef _WIN32
+        const bool ok=MoveFileExW(temp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+#else
+        std::error_code ec; fs::rename(temp,file,ec); const bool ok=!ec;
+#endif
+        if (!ok) { std::error_code ec; fs::remove(temp,ec); throw std::runtime_error("Could not update generated registration."); }
+    };
+    try {
+        static const std::set<std::string> keywords={"alignas","alignof","and","asm","auto","bool","break","case","catch","char","class","const","constexpr","continue","default","delete","do","double","else","enum","explicit","export","extern","false","float","for","friend","goto","if","inline","int","long","namespace","new","nullptr","operator","private","protected","public","register","return","short","signed","sizeof","static","struct","switch","template","this","throw","true","try","typedef","typename","union","unsigned","using","virtual","void","volatile","while"};
+        const auto asciiLetter=[](unsigned char c){return (c>='A' && c<='Z') || (c>='a' && c<='z');};
+        if (name.empty() || name.size()>60 || !asciiLetter(static_cast<unsigned char>(name[0])) ||
+            !std::all_of(name.begin(),name.end(),[&](unsigned char c){return asciiLetter(c) || (c>='0' && c<='9') || c=='_';}) || keywords.count(name))
+            throw std::invalid_argument("Use a unique C++ identifier (letters, digits and underscore).");
+        const fs::path root=fs::absolute(projectRoot).lexically_normal(), sourceDir=root / "Source";
+        if (HasAnyReparsePoint(root) || HasAnyReparsePoint(sourceDir) || !fs::is_directory(sourceDir)) throw std::runtime_error("Project Source folder is unavailable or unsafe.");
+        moduleFile=sourceDir / "GameModule.cpp"; registration=sourceDir / "GeneratedRegistration.cpp";
+        if (HasAnyReparsePoint(moduleFile) || HasAnyReparsePoint(registration)) throw std::runtime_error("Generated registration crosses a reparse point.");
+        std::string module=read(moduleFile), updatedModule=module;
+        const std::string call="RegisterGeneratedClasses(registrar);";
+        if (module.find(call)==std::string::npos) {
+            const std::string anchor="void Startup(FModuleRegistrar& registrar) override {";
+            const auto pos=updatedModule.find(anchor); if (pos==std::string::npos) throw std::runtime_error("GameModule.cpp has no supported Startup hook.");
+            updatedModule.insert(pos+anchor.size(),"\n        " + call);
+            updatedModule="class FModuleRegistrar;\nvoid RegisterGeneratedClasses(FModuleRegistrar&);\n" + updatedModule;
+        }
+        registrationExisted=fs::exists(registration);
+        oldRegistration=registrationExisted ? read(registration) : "#include \"FModuleRegistrar.h\"\n// GENERATED_CLASS_DECLARATIONS\nvoid RegisterGeneratedClasses(FModuleRegistrar& registrar) {\n    // GENERATED_CLASS_CALLS\n}\n";
+        newRegistration=oldRegistration;
+        const std::string declarations="// GENERATED_CLASS_DECLARATIONS", calls="// GENERATED_CLASS_CALLS";
+        const auto decl=newRegistration.find(declarations), where=newRegistration.find(calls);
+        if (decl==std::string::npos || where==std::string::npos || newRegistration.find("RegisterGenerated" + name + "(")!=std::string::npos)
+            throw std::runtime_error("Generated registration is invalid or the class already exists.");
+        newRegistration.insert(where, "RegisterGenerated" + name + "(registrar);\n    ");
+        newRegistration.insert(decl, "void RegisterGenerated" + name + "(FModuleRegistrar&);\n");
+        header=sourceDir / (name + ".h"); sourceFile=sourceDir / (name + ".cpp");
+        const std::string cppType=(component?"U":"A")+name, parent=component?"UActorComponent":"AActor";
+        const std::string typeMethod=component ? "std::string_view TypeName() const override" : "const char* TypeName() const override";
+        const std::string h="#pragma once\n#include \""+parent+".h\"\n#include \"Reflection/FClassInfo.h\"\nclass "+cppType+" : public "+parent+" {\npublic:\n    "+typeMethod+" { return \""+name+"\"; }\n    static FClassInfo* StaticClassInfo();\n};\n";
+        const std::string c="#include \""+name+".h\"\n#include \"Reflection/ReflectMacros.h\"\n#include \"FModuleRegistrar.h\"\nREFLECT_BEGIN("+cppType+", "+parent+", \""+name+"\")\nREFLECT_END()\nvoid RegisterGenerated"+name+"(FModuleRegistrar& registrar) {\n    registrar."+(component?"RegisterComponent":"RegisterActor")+"<"+cppType+">(\""+name+"\");\n    registrar.RegisterClassInfo("+cppType+"::StaticClassInfo());\n}\n";
+        if (!exclusive(header,h)) throw std::runtime_error("Class header already exists or cannot be created."); headerCreated=true;
+        if (!exclusive(sourceFile,c)) throw std::runtime_error("Class source already exists or cannot be created."); sourceCreated=true;
+        if (registrationExisted && read(registration)!=oldRegistration) throw std::runtime_error("Registration changed while creating the class.");
+        if (registrationExisted) replace(registration,newRegistration);
+        else if (!exclusive(registration,newRegistration)) throw std::runtime_error("Could not create generated registration.");
+        registrationChanged=true;
+        if (updatedModule!=module) {
+            if (read(moduleFile)!=module) throw std::runtime_error("GameModule.cpp changed while creating the class.");
+            replace(moduleFile,updatedModule);
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error=e.what(); std::error_code ec;
+        if (registrationChanged) try { if (read(registration)==newRegistration) { if (registrationExisted) replace(registration,oldRegistration); else fs::remove(registration,ec); } else error += " Registration changed; restore it manually."; } catch (...) { error += " Registration rollback failed."; }
+        if (sourceCreated) fs::remove(sourceFile,ec);
+        if (headerCreated) fs::remove(header,ec);
+        header.clear(); return false;
+    }
 }
 
 bool CreateEditorContentFolder(const fs::path& root, const fs::path& parent, const fs::path& leaf,

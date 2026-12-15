@@ -68,6 +68,8 @@ bool CopyEditorContentEntry(const std::filesystem::path& root, const std::filesy
     const std::filesystem::path& destination, std::filesystem::path& out, std::string& error);
 bool ImportEditorContentFile(const std::filesystem::path& root, const std::filesystem::path& source,
     const std::filesystem::path& destination, std::filesystem::path& out, std::string& error);
+bool CreateEditorCppClass(const std::filesystem::path& projectRoot, const std::string& name,
+    bool component, std::filesystem::path& header, std::string& error);
 std::filesystem::path ResolveEditorContentEntryForShell(const std::filesystem::path& root, const std::filesystem::path& entry);
 bool RenameEditorContentAsset(
     const std::filesystem::path& contentRoot,

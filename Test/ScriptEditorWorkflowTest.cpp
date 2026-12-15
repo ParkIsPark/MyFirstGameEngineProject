@@ -132,6 +132,27 @@ int main()
 
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+    if (const char* project=std::getenv("EDITOR_CPP_CLASS_TEST_PROJECT")) {
+        fs::path header; std::string error;
+        Check(CreateEditorCppClass(fs::path(project),"GeneratedActor",false,header,error), "generate Actor in build fixture");
+        Check(CreateEditorCppClass(fs::path(project),"GeneratedComponent",true,header,error), "generate Component in build fixture");
+    }
+    {
+        const fs::path project=root / "CppProject";
+        Write(project / "Source/GameModule.cpp", "#include \"FModuleRegistrar.h\"\nclass Module { void Startup(FModuleRegistrar& registrar) override { } };\n");
+        fs::path header; std::string error;
+        Check(CreateEditorCppClass(project,"Mover",false,header,error) && fs::exists(header) &&
+              Read(project / "Source/GeneratedRegistration.cpp").find("RegisterGeneratedMover(registrar)")!=std::string::npos &&
+              Read(project / "Source/GameModule.cpp").find("RegisterGeneratedClasses(registrar)")!=std::string::npos,
+              "generate Actor and install its registration hook");
+        const auto original=Read(header);
+        Check(!CreateEditorCppClass(project,"Mover",false,header,error) && Read(project / "Source/Mover.h")==original,
+              "class generation never overwrites existing source");
+        Check(CreateEditorCppClass(project,"Health",true,header,error) &&
+              Read(project / "Source/Health.cpp").find("RegisterComponent<UHealth>")!=std::string::npos,
+              "generate Component registration");
+        Check(!CreateEditorCppClass(project,"../Escape",false,header,error), "class generation rejects path traversal");
+    }
     {
         const fs::path content = root / "StartupProject" / "Content";
         Write(content / "Maps/Start.world", "world");

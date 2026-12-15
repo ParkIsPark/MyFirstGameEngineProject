@@ -185,6 +185,8 @@ private:
     void SaveRecentWorlds();
     void RememberRecentWorld(const std::string& name);
     void DrawWorldPicker();
+    void DrawNewCppClassDialog();
+    bool newCppClassRequested_ = false;
     std::vector<std::string> recentWorlds_;
     bool worldPickerRequested_ = false;
     bool showOutputLog_ = false;

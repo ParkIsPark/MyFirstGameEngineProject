@@ -175,6 +175,8 @@ void EditorEngine::DrawMenuBar()
         const auto& codeTarget = menuPlayTarget_;
         const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
         if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) RequestWorldAction(EWorldRequest::New);
+        if (ImGui::MenuItem("New C++ Class...", nullptr, false, codeTarget.buildFirst && !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) newCppClassRequested_=true;
+        if (!codeTarget.buildFirst) ImGui::TextDisabled("C++ class creation requires a generated project solution.");
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
         if (ImGui::MenuItem("Save World As...", "Ctrl+Shift+S")) BeginWorldPathDialog(false);
         if (ImGui::MenuItem("Find World...", "Ctrl+O", false, CanReplaceWorld())) worldPickerRequested_=true;
@@ -1578,6 +1580,34 @@ void EditorEngine::DrawKeyboardShortcuts()
         ImGui::TextWrapped("Editing shortcuts follow the focused panel and are suspended while typing or using a dialog.");
     }
     ImGui::End();
+}
+
+void EditorEngine::DrawNewCppClassDialog()
+{
+    static char name[128]="NewClass"; static int kind=0; static std::string error;
+    if (newCppClassRequested_) { error.clear(); ImGui::OpenPopup("New C++ Class"); newCppClassRequested_=false; }
+    if (!ImGui::BeginPopupModal("New C++ Class",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::InputText("Class name",name,sizeof(name));
+    ImGui::RadioButton("Actor",&kind,0); ImGui::SameLine(); ImGui::RadioButton("Component",&kind,1);
+    if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
+    if (ImGui::Button("Create")) {
+        try {
+            const auto target=ResolvePlayTarget(FProcess::ExecutablePathWide());
+            if (!target.buildFirst || target.solutionPath.empty()) error="No generated project solution is available.";
+            else if (FActorFactory::Has(name) || FComponentFactory::Has(name)) error="A registered type already has this name.";
+            else {
+                std::filesystem::path header;
+                if (CreateEditorCppClass(target.solutionPath.parent_path(),name,kind==1,header,error)) {
+                    std::string launchStatus;
+                    if (!OpenInVisualStudio(target.solutionPath,&header,launchStatus)) cbStatus_="Class created; Visual Studio open failed: " + launchStatus;
+                    else cbStatus_="Class created. Build Game Module to load it.";
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+        } catch (const std::exception& e) { error=e.what(); }
+    }
+    ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void EditorEngine::DrawStatusBar(float x, float y, float w, float h)
