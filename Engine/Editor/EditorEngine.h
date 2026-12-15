@@ -294,6 +294,7 @@ private:
     bool gizmoWasUsing_ = false;              // latch: snapshot once per gizmo drag
 
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)
+    std::vector<void*> retainedReloadImages_; // keep failed-rollback world vtables mapped
     UWorld*   pieWorld_    = nullptr;    // spawned on Play (deep copy of editorWorld_)
     std::string clipboard_;             // serialized detached actor for Ctrl+C/Ctrl+V
     FSceneRenderer worldRenderer_;

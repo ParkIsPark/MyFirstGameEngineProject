@@ -142,7 +142,26 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     catch (...) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Recovery world preparation failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
     if (!recoveryWorld) { DiscardPrepared(); std::fprintf(stderr, "[GameModule] Recovery world preparation failed; reload cancelled\n"); return EReloadResult::BuildFailed; }
     editor.lastReloadSnapshot_ = snapshot;
-    editor.WidgetApp().ClearViewport();
+    const auto previousCopy = activeCopy_;
+    const auto previousStamp = loadedStamp_;
+    const auto previousSize = loadedSize_;
+    HMODULE previousImage = previousCopy.empty() ? nullptr : LoadLibraryW(previousCopy.c_str());
+    if (!previousCopy.empty() && !previousImage) {
+        DiscardPrepared();
+        std::fprintf(stderr, "[GameModule] Could not retain previous module; reload cancelled\n");
+        return EReloadResult::BuildFailed;
+    }
+    HMODULE candidateGuard = LoadLibraryW(preparedCopy_.c_str());
+    if (!candidateGuard) {
+        if (previousImage) FreeLibrary(previousImage);
+        DiscardPrepared();
+        std::fprintf(stderr, "[GameModule] Could not retain candidate module; reload cancelled\n");
+        return EReloadResult::BuildFailed;
+    }
+    // Keep the previous widgets and world alive while the candidate is tested.
+    // The extra DLL reference keeps their code mapped until commit or rollback.
+    FWidgetApplication previousViewport;
+    std::swap(previousViewport, editor.WidgetApp());
     const auto selection = editor.RememberSelection();
     const auto eye = editor.camEye_; const float yaw = editor.camYaw_, pitch = editor.camPitch_;
     editor.CancelPendingPick();
@@ -150,27 +169,17 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     editor.gridDrag_ = {};
     FlushRenderingCommands();
     editor.DetachRenderScene();
-    FEditorOutliner::RestoreHidden(nullptr, {});
-    editor.detailsLocked_ = false; editor.detailsLockedActor_ = nullptr;
-    editor.detailsNameActor_ = editor.detailsDisplayedActor_ = nullptr;
-    editor.detailsNameEditing_ = false;
-    editor.activeMaterialUndoTarget_ = nullptr;
-    editor.materialUndoCaptured_ = false;
-    editor.selected_ = -1; editor.renderedWorld_ = nullptr;
-    editor.editorWorld_->EndPlay();
-    delete editor.editorWorld_; editor.editorWorld_ = nullptr;
-    FlushRenderingCommands();
     const auto dll = builtDll_;
     editor.subsystemSettings_.clear();
     editor.subsystemSettingsLoaded_ = false;
-    const auto previousCopy = activeCopy_;
-    const auto previousStamp = loadedStamp_;
-    const auto previousSize = loadedSize_;
     activeCopy_.clear(); // Keep the previous DLL available for rollback.
     Unload();
-    bool loaded = ActivatePrepared();
+    bool loaded = false;
     UWorld* restored = nullptr;
     std::string restoreError;
+    try { loaded = ActivatePrepared(); }
+    catch (const std::exception& error) { restoreError = error.what(); Unload(); }
+    catch (...) { restoreError = "unknown activation exception"; Unload(); }
     if (loaded) {
         bool restoreFailed = false;
         try { restored = FWorldSerializer::LoadForReload(snapshot); }
@@ -181,15 +190,38 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     if (!loaded) {
         const std::string reason = restoreError.empty() ? LastError() : "world restore: " + restoreError;
         std::fprintf(stderr, "[GameModule] Reload failed (%s); attempting previous module\n", reason.c_str());
-        if (!previousCopy.empty() && Prepare(previousCopy) && ActivatePrepared()) {
-            loadedStamp_ = previousStamp;
-            loadedSize_ = previousSize;
-            try { restored = FWorldSerializer::LoadForReload(snapshot); }
-            catch (...) { restored = nullptr; }
-            if (!restored) Unload();
+        bool rolledBack = false;
+        if (previousImage) {
+            auto create = GetProcAddress(previousImage, "CreateGameModule");
+            HMODULE rollbackImage = create ? LoadLibraryW(previousCopy.c_str()) : nullptr;
+            if (rollbackImage) {
+                preparedLibrary_ = rollbackImage;
+                preparedCreate_ = reinterpret_cast<void*>(create);
+                preparedCopy_ = previousCopy; preparedStamp_ = previousStamp; preparedSize_ = previousSize;
+                try { rolledBack = ActivatePrepared(); }
+                catch (...) { Unload(); }
+            }
         }
-        if (!restored) std::fprintf(stderr, "[GameModule] Rollback failed; retaining recovery world and snapshot\n");
+        editor.WidgetApp().ClearViewport();
+        FreeLibrary(candidateGuard);
+        std::swap(previousViewport, editor.WidgetApp());
+        editor.AttachRenderScene(editor.editorWorld_);
+        editor.RestoreSelection(selection);
+        editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
+        if (rolledBack) {
+            if (previousImage) FreeLibrary(previousImage);
+        } else {
+            if (previousImage) editor.retainedReloadImages_.push_back(previousImage);
+            std::fprintf(stderr, "[GameModule] Previous module restart failed; retained original world and viewport\n");
+        }
+        return EReloadResult::LoadFailed;
     }
+    editor.SetEditorWorld(restored, editor.worldName_);
+    editor.RestoreSelection(selection);
+    editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
+    previousViewport.ClearViewport();
+    FreeLibrary(candidateGuard);
+    if (previousImage) FreeLibrary(previousImage);
     if (!previousCopy.empty()) {
         std::error_code ec;
         std::filesystem::remove(previousCopy, ec);
@@ -197,10 +229,6 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         std::filesystem::remove(pdb, ec);
         std::filesystem::remove(previousCopy.parent_path(), ec);
     }
-    if (!restored) restored = recoveryWorld.release();
-    editor.SetEditorWorld(restored, editor.worldName_);
-    editor.RestoreSelection(selection);
-    editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
     if (loaded) std::printf("[GameModule] Reloaded %s\n", dll.string().c_str());
     return loaded ? EReloadResult::Reloaded : EReloadResult::LoadFailed;
 }
@@ -365,6 +393,9 @@ EditorEngine::~EditorEngine()
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
     DetachRenderScene();                     // before the active world is destroyed
     delete editorWorld_;
+    WidgetApp().ClearViewport();
+    for (void* image : retainedReloadImages_) FreeLibrary(static_cast<HMODULE>(image));
+    retainedReloadImages_.clear();
     if (auto* scripts = subsystems_.Get<UScriptSubsystem>()) scripts->SetLogSink({});
 }
 
