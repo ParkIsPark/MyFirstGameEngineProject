@@ -95,6 +95,7 @@ int main()
     scripts.Bindings().Register("TestExtension", [](lua_State* state) {
         sol::state_view lua(state);
         lua.set_function("ExtensionValue", [] { return 42; });
+        lua_newtable(state); lua_newtable(state); lua_pushinteger(state,42); lua_setfield(state,-2,"value"); lua_setfield(state,-2,"inner"); lua_setglobal(state,"TestNested");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldActor"); lua_pushvalue(s, 2); lua_setglobal(s, "heldTransform"); lua_pushvalue(s, 3); lua_setglobal(s, "heldComponent"); return 0; });
         lua_setglobal(state, "HoldHandles");
         lua_pushcfunction(state, [](lua_State* s) { lua_pushvalue(s, 1); lua_setglobal(s, "heldInput"); return 0; });
@@ -435,9 +436,9 @@ int main()
       { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "return {BeginPlay=function() error('broken begin') end}"; } world.Tick(.3f); assert(logs.back().find("broken begin")!=std::string::npos);
       { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "return {Properties={Speed=90}, BeginPlay=function(self) assert(self.Speed==123); Engine.Log('recovered begin') end, Tick=function() Engine.Log('recovered tick') end}"; } world.Tick(.3f); assert(logs[logs.size()-2]=="recovered begin" && logs.back()=="recovered tick"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/OwnerModule.lua"); file << R"lua(
-      assert(self==nil and CALLER_SECRET==nil); MODULE_LEAK='private'; local HUD=UI; local store=Save.Set; local changeLevel=Game.LoadLevel; local M={}; function M.run() local t=HUD.AddText('alive'); t:SetText('second owner'); store('module-owner',7); changeLevel('Content/Next.world'); Engine.Log('module owner survived') end; return M
+      assert(self==nil and CALLER_SECRET==nil); assert(Vec3(1,2,3)==Vec3(1,2,3) and Color(1,0,0,1).r==1 and Quat.FromEuler(Vec3(0,0,0)):Rotate(Vec3(1,0,0))==Vec3(1,0,0)); assert(not pcall(function() math.escape=1 end) and not pcall(rawset,math,'escape',1)); assert(TestNested.inner.value==42 and not pcall(function() TestNested.inner.value=9 end)); local seen=false; for k in pairs(TestNested.inner) do if k=='value' then seen=true end end; assert(seen); MODULE_LEAK='private'; local HUD=UI; local store=Save.Set; local changeLevel=Game.LoadLevel; local M={}; function M.run() local t=HUD.AddText('alive'); t:SetText('second owner'); store('module-owner',7); changeLevel('Content/Next.world'); Engine.Log('module owner survived') end; return M
     )lua"; }
-    { std::ofstream file(root / "Content/Scripts/OwnerFirst.lua"); file << "CALLER_SECRET=123; local m=require('OwnerModule'); assert(MODULE_LEAK==nil); return { BeginPlay=function() Events.Emit('shared-module',m.run) end }"; }
+    { std::ofstream file(root / "Content/Scripts/OwnerFirst.lua"); file << "CALLER_SECRET=123; local m=require('OwnerModule'); assert(MODULE_LEAK==nil and TestNested.inner.value==42); return { BeginPlay=function() Events.Emit('shared-module',m.run) end }"; }
     { std::ofstream file(root / "Content/Scripts/OwnerSecond.lua"); file << "local held; local m=require('OwnerModule'); return { BeginPlay=function() Events.On('shared-module',function(fn) held=fn end); Events.On('invoke-module',function() held() end) end }"; }
     { std::ofstream f(root / "Content/Scripts/OwnerEmitter.lua"); f << "return {Tick=function(self) if not self.done then self.done=true; Events.Emit('invoke-module') end end}"; }
     { FWidgetApplication app; app.SetViewportRect({0,0},{300,240}); UWorld world; auto* a=new AActor(); auto* b=new AActor(); auto* c=new AActor();
@@ -451,6 +452,9 @@ int main()
     { std::ofstream f(root / "Content/Scripts/NeedsMissing.lua"); f << "local m=require('MissingThenFixed'); return {BeginPlay=function() Engine.Log(m.value) end}"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/NeedsMissing.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay();
       { std::ofstream f(root / "Content/Scripts/MissingThenFixed.lua"); f << "return {value='missing module recovered'}"; } world.Tick(.3f); assert(logs.back()=="missing module recovered"); world.EndPlay(); }
+    { std::ofstream(root / "Content/Scripts/SyntaxThenFixed.lua") << "this is not valid Lua"; std::ofstream(root / "Content/Scripts/NeedsSyntax.lua") << "local m=require('SyntaxThenFixed'); return {BeginPlay=function() Engine.Log(m.value) end}"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/NeedsSyntax.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay();
+      std::ofstream(root / "Content/Scripts/SyntaxThenFixed.lua") << "return {value='syntax module recovered'}"; world.Tick(.3f); assert(logs.back()=="syntax module recovered"); world.EndPlay(); }
     { std::ofstream(root / "Content/Scripts/GoodPoll.lua") << "return {v='old good'}"; std::ofstream(root / "Content/Scripts/BadPoll.lua") << "return {v=1}";
       std::ofstream f(root / "Content/Scripts/PollDriver.lua"); f << "local a=require('BadPoll'); local b=require('GoodPoll'); return {BeginPlay=function() Engine.Log(b.v) end}"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/PollDriver.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay(); assert(logs.back()=="old good");
