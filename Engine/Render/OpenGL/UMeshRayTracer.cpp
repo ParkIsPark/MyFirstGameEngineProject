@@ -509,19 +509,21 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
     // object never re-uploads the BLAS triangles/BVH (the source of drag stutter).
     size_t sig = 1469598103934665603ull;
     auto mix = [&](size_t v) { sig ^= v; sig *= 1099511628211ull; };
+    std::vector<MeshKey> meshKeys; meshKeys.reserve(meshes.size());
     for (size_t i = 0; i < meshes.size(); ++i)
     {
         if (meshes[i]) {
             const auto key = Key(*meshes[i]);
+            meshKeys.push_back(key);
             mix(static_cast<size_t>(key.first)); mix(static_cast<size_t>(key.first >> 32));
             mix(static_cast<size_t>(key.second)); mix(static_cast<size_t>(key.second >> 32));
-        } else mix(0);
+        } else { meshKeys.emplace_back(0, 0); mix(0); }
         const Material* mt = (i < mats.size()) ? mats[i] : nullptr;
         mix(mt ? mt->texData.size() : 0);
         mix(mt ? (size_t)(mt->texWidth * 73856093 ^ mt->texHeight * 19349663) : 0);
     }
 
-    if (!blasUploaded_ || sig != blasSig_)
+    if (!blasUploaded_ || sig != blasSig_ || meshKeys != uploadedMeshKeys_)
     {
         // ---- Diffuse-texture array: one layer per textured instance. ----
         const int TS = 512;
@@ -587,7 +589,7 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
         uploadBufferTex(nodeTbo_, nodeTex_, GL_RGBA32F, nodeAll.data(), nodeAll.size() * sizeof(glm::vec4));
         uploadBufferTex(idxTbo_,  idxTex_,  GL_R32F,    idxAll.data(),  idxAll.size()  * sizeof(float));
 
-        blasSig_ = sig; blasUploaded_ = true;
+        blasSig_ = sig; uploadedMeshKeys_ = std::move(meshKeys); blasUploaded_ = true;
     }
 
     // ---- Per-instance records (rebuilt every call -- this is the cheap part). ----
@@ -736,6 +738,7 @@ void UMeshRayTracer::Cleanup()
     instLayer_.clear();
     meshOff_.clear();
     blas_.clear();
+    uploadedMeshKeys_.clear();
 }
 
 FMeshRayTracerResourceState UMeshRayTracer::ResourceState() const noexcept

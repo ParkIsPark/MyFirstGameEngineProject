@@ -120,6 +120,7 @@ private:
     // the small instance buffer is rebuilt every call (cheap) so moving objects is fast.
     std::map<MeshKey, MeshBlas> blas_;
     std::map<MeshKey, MeshOff>  meshOff_;
+    std::vector<MeshKey> uploadedMeshKeys_;
     size_t           blasSig_ = 0;
     bool             blasUploaded_ = false;
     std::vector<int> instLayer_;     // per-instance diffuse-texture layer (-1 = none)
