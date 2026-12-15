@@ -40,6 +40,8 @@ The viewport projection menu offers Perspective, Top, Front and Side views. In o
 
 The viewport Snap menu enables translation, rotation and scale snapping and selects their increments; these choices persist in local editor preferences. In the Content Browser, Duplicate (Ctrl+D) copies a single world, material or Lua asset beside the original and starts renaming the copy.
 
+Reflected C++ properties declared with `PROP_DEFAULT(member, flags, value)` offer a Details reset button that restores the explicitly supplied default.
+
 Moving or renaming Content entries shows known references before proceeding. The open world and project settings are updated; other world files are listed for manual review. Deletion also displays known references.
 
 **Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own; an attached Lua script can rotate them.

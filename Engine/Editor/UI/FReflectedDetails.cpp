@@ -39,6 +39,11 @@ bool DrawReflectedDetails(void* object, const std::string& type, EClassKind kind
             if(changed) { next.resize(std::strlen(next.c_str())); WriteProp(*p,self,&next); anyChanged=true; }
             if (endEdit && ImGui::IsItemDeactivatedAfterEdit()) endEdit(); break;
         }}
+        if (p->reset) {
+            ImGui::SameLine(); ImGui::PushID(p->name);
+            if (ImGui::SmallButton("Reset")) { beginEdit(); if (ResetProp(*p,self)) anyChanged=true; if (endEdit) endEdit(); }
+            ImGui::PopID();
+        }
     }
     return anyChanged;
 }

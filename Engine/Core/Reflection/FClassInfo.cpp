@@ -84,3 +84,7 @@ void WriteProp(const FPropInfo& p, void* self, const void* value) {
     }
     NotifyPropChanged(p,self);
 }
+bool ResetProp(const FPropInfo& p, void* self) {
+    if (!p.reset || !self) return false;
+    p.reset(self); NotifyPropChanged(p,self); return true;
+}

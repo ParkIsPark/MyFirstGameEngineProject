@@ -25,4 +25,5 @@ template<class T> FClassInfo MakeClassInfo(const char* name, const char* parent,
 #define REFLECT_BEGIN(Class, ParentClass, TypeName) FClassInfo* Class::StaticClassInfo() { using ReflectClass=Class; static_assert(std::is_base_of_v<ParentClass, Class>, "Reflected parent must be a C++ base"); static FClassInfo info=MakeClassInfo<Class>(TypeName, ReflectedParentName<ParentClass>(), REFLECT_SOURCE_FILE, {
 #define PROP(member, flags) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, nullptr},
 #define PROP_CB(member, flags, callback) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, callback},
+#define PROP_DEFAULT(member, flags, value) {#member, TypeOf<decltype(ReflectClass::member)>(), offsetof(ReflectClass, member), flags, nullptr, [](void* self) { static_cast<ReflectClass*>(self)->member = value; }},
 #define REFLECT_END() }); return &info; }

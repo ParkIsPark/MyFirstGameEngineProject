@@ -10,7 +10,7 @@
 
 enum class EPropType { Float, Int, Bool, Vec3, Color, String };
 enum EPropFlags : uint32_t { PF_Editable=1, PF_Saved=2, PF_Script=4, PF_CustomUI=8, PF_CustomSerialized=16 };
-struct FPropInfo { const char* name; EPropType type; size_t offset; uint32_t flags; void (*onChanged)(void*); };
+struct FPropInfo { const char* name; EPropType type; size_t offset; uint32_t flags; void (*onChanged)(void*); void (*reset)(void*) = nullptr; };
 class AActor;
 class UActorComponent;
 class UWorldSubsystem;
@@ -43,3 +43,4 @@ ENGINE_API void ReportReflectionCastFailure(const FClassInfo& info, const std::t
 ENGINE_API void NotifyPropChanged(const FPropInfo& prop, void* self);
 
 ENGINE_API void WriteProp(const FPropInfo& prop, void* self, const void* value);
+ENGINE_API bool ResetProp(const FPropInfo& prop, void* self);

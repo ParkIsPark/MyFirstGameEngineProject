@@ -14,7 +14,7 @@
 #include <stdexcept>
 struct Base : AActor { float Speed=1.f; static FClassInfo* StaticClassInfo(); };
 struct Derived : Base { int Count=2; static FClassInfo* StaticClassInfo(); };
-REFLECT_BEGIN(Base, AActor, "Base") PROP(Speed, PF_Editable | PF_Saved) REFLECT_END()
+REFLECT_BEGIN(Base, AActor, "Base") PROP_DEFAULT(Speed, PF_Editable | PF_Saved, 1.f) REFLECT_END()
 REFLECT_BEGIN(Derived, Base, "Derived") PROP(Count, PF_Editable | PF_Saved) REFLECT_END()
 struct DuplicateSpeed : Base { float Speed=2.f; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(DuplicateSpeed, Base, "DuplicateSpeed") PROP(Speed, PF_Saved) REFLECT_END()
@@ -60,6 +60,7 @@ REFLECT_BEGIN(StringsFull, AActor, "StringsVersion") PROP(Keep, PF_Saved) PROP(R
 REFLECT_BEGIN(StringsPartial, AActor, "StringsVersion") PROP(Keep, PF_Saved) REFLECT_END()
 struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { editor.editorWorld_=actor.GetWorld(); const bool result=editor.AttachGameComponent(actor, type); editor.editorWorld_=nullptr; return result; } };
 int main() {
+ { Base object; object.Speed=9.f; const auto& prop=Base::StaticClassInfo()->props[0]; assert(ResetProp(prop,&object) && object.Speed==1.f); assert(!ResetProp(Derived::StaticClassInfo()->props[0],&object)); }
  {
    int owner=0;
    assert(!RegisterClassInfo(MarkerFirst::StaticClassInfo(),&owner));
