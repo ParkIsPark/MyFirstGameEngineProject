@@ -107,6 +107,8 @@ public:
 bool FProxyThrowComponent::fail=false;
 struct FInputStateTestAccess {
     static void SetEdges(FInputState& state, std::vector<FInputEdge> edges) { state.edges_=std::move(edges); state.ApplyEdges(); }
+    static void SetKey(FInputState& state,int key,bool held) { state.keys_[key]=held; }
+    static void SetMouse(FInputState& state,int button,bool held) { state.buttons_[button]=held; }
 };
 class FUnknownComponent : public UActorComponent {
 public:
@@ -171,6 +173,16 @@ struct FEditorDeletionTestAccess {
                 auto edit=std::make_shared<UEditableText>(); editor.WidgetApp().AddToViewport(edit); editor.WidgetApp().SetFocus(edit.get());
                 FInputSnapshot mixed; mixed.cursor={350,10}; mixed.chars={'x'}; mixed.edges={{false,'x',false,0,{80,80},true},{true,0,true,0,{350,10}},{true,0,false,0,{350,10}}}; deliver(mixed);
                 assert(edit->text=="x" && !world.GetInput().MousePressed(0));
+                editor.WidgetApp().ClearViewport();
+                FInputSnapshot keyHeld; keyHeld.cursor={80,80}; FInputStateTestAccess::SetKey(keyHeld.world,GLFW_KEY_A,true); io.WantTextInput=true; deliver(keyHeld); assert(!world.GetInput().Key(GLFW_KEY_A)); io.WantTextInput=false;
+                FInputSnapshot heldOutside; heldOutside.cursor={350,10}; FInputStateTestAccess::SetMouse(heldOutside.world,0,true);
+                heldOutside.edges={{false,GLFW_KEY_A,true,0,{80,80}}}; deliver(heldOutside);
+                assert(!world.GetInput().MouseButton(0) && world.GetInput().KeyPressed(GLFW_KEY_A));
+                FInputSnapshot side; side.cursor={350,10}; FInputStateTestAccess::SetMouse(side.world,4,true);
+                side.edges={{true,4,true,0,{350,10}},{true,4,false,0,{350,10}}}; deliver(side);
+                assert(!world.GetInput().MouseButton(4) && !world.GetInput().MousePressed(4) && !world.GetInput().MouseReleased(4));
+                FInputSnapshot ordered; ordered.cursor={350,10}; ordered.edges={{false,GLFW_KEY_A,true,0,{80,80}},{true,0,true,0,{350,10}},{false,GLFW_KEY_A,false,0,{350,10}}}; deliver(ordered);
+                assert(world.GetInput().KeyPressed(GLFW_KEY_A) && !world.GetInput().KeyReleased(GLFW_KEY_A));
                 editor.playing_=false;
             }
             ImGui::EndFrame(); ImGui::DestroyContext();

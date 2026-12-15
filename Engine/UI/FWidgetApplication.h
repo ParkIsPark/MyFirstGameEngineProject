@@ -28,7 +28,7 @@ private:
     std::vector<std::weak_ptr<UWidget>> hover_; std::weak_ptr<UWidget> captured_[3], focused_;
     struct CaptureVisibility { std::weak_ptr<UWidget> widget; std::uint64_t hiddenVersion; };
     std::vector<CaptureVisibility> capturedVisibility_[3];
-    std::uint64_t capturedVersion_[3]{}, rootRemovalVersion_ = 0, focusVersion_ = 0; bool consumed_[3]{};
+    std::uint64_t capturedVersion_[3]{}, rootRemovalVersion_ = 0, focusVersion_ = 0; bool consumed_[8]{};
     bool consumedKeys_[349]{}; bool hasConsumedKeys_ = false;
     std::function<double()> clock_; double lastTime_ = 0; bool hasTime_ = false;
     std::shared_ptr<const FWidgetDrawList> drawList_;

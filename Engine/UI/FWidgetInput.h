@@ -7,7 +7,7 @@ struct FPointerEvent { glm::vec2 pos{}; int button = -1; bool insideClip = true;
 struct FKeyEvent { int key = 0; int mods = 0; };
 struct FInputSnapshot {
     glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false, perEventPointer = false;
-    glm::vec2 scroll{}; bool keyboardBlocked = false;
+    glm::vec2 scroll{}; bool keyboardBlocked = false, finalKeyboardBlocked = false, finalPointerAllowed = true;
     std::vector<FKeyEvent> keyDowns, keyUps;
     std::vector<FInputEdge> edges;
     std::vector<unsigned> chars; FInputState world;
@@ -15,6 +15,7 @@ struct FInputSnapshot {
 
 // Blocked keyboard releases clear held-key state; pointer releases still cancel a capture off-screen.
 inline void FilterWidgetInputSnapshot(FInputSnapshot& snapshot, bool keyboardAllowed, bool pointerAllowed, bool editorFocusMayChange = false) {
+    snapshot.finalKeyboardBlocked=!keyboardAllowed || editorFocusMayChange; snapshot.finalPointerAllowed=pointerAllowed;
     if (!keyboardAllowed || editorFocusMayChange) { snapshot.keyboardBlocked = true; snapshot.keyDowns.clear(); snapshot.chars.clear(); }
     if (!pointerAllowed) { snapshot.cursor = {-1.0e9f, -1.0e9f}; snapshot.pointerCancelled = true; if(!snapshot.perEventPointer) for(auto& edge:snapshot.edges) edge.pointerAllowed=false; for (bool& edge : snapshot.pressed) edge = false; }
 }
@@ -35,6 +36,7 @@ inline void FilterEditorWidgetInput(FInputSnapshot& snapshot, bool wantTextInput
             }
         }
         FilterWidgetInputSnapshot(snapshot, !(wantTextInput || (!viewportFocused && wantCaptureKeyboard) || editorFocusPending), pointerAllowed);
+        snapshot.finalKeyboardBlocked=blocked;
         return;
     }
     const bool editorClick = snapshot.perEventPointer ? std::any_of(snapshot.edges.begin(),snapshot.edges.end(),[](const FInputEdge& e){ return e.mouse && e.pressed && !e.pointerAllowed; }) : !pointerAllowed && (snapshot.pressed[0] || snapshot.pressed[1] || snapshot.pressed[2]);

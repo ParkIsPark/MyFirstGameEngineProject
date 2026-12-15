@@ -22,10 +22,11 @@ void FInputState::RemoveUICallbacks(GLFWwindow* w) {
 
 void FInputState::RemoveEdges(bool mouse,int code) { edges_.erase(std::remove_if(edges_.begin(),edges_.end(),[&](const FInputEdge& e){ return e.mouse==mouse && (code<0 || (!e.character && e.code==code)); }),edges_.end()); }
 void FInputState::ApplyEdges() { for(const auto& e:edges_) { if(e.character) continue; if(e.mouse && e.code>=0 && e.code<8) (e.pressed?mousePressed_:mouseReleased_)[e.code]=true; else if(!e.mouse && e.code>=0 && e.code<349) (e.pressed?pressed_:released_)[e.code]=true; } }
-void FInputState::ApplyRoutedMouse(const FInputState& original,const std::vector<FInputEdge>& kept,const bool consumed[3]) {
-    for(int b=0;b<3;++b) { buttons_[b]=original.buttons_[b] && !consumed[b]; mousePressed_[b]=mouseReleased_[b]=false; }
-    for(const auto& edge:kept) if(edge.mouse && edge.code>=0 && edge.code<3) (edge.pressed?mousePressed_:mouseReleased_)[edge.code]=true;
-    edges_=kept;
+void FInputState::ApplyRoutedInput(const FInputState& original,const std::vector<FInputEdge>& kept,const bool consumed[8],const bool consumedKeys[349],bool keyboardAllowed,bool pointerAllowed) {
+    for(int k=0;k<349;++k) { keys_[k]=original.keys_[k] && keyboardAllowed && !consumedKeys[k]; pressed_[k]=released_[k]=false; }
+    for(int b=0;b<8;++b) { buttons_[b]=original.buttons_[b] && pointerAllowed && !consumed[b]; mousePressed_[b]=mouseReleased_[b]=false; }
+    edges_=kept; ApplyEdges();
+    if(!pointerAllowed) { mouseDelta_={}; scroll_={}; }
 }
 
 bool FInputState::Key(int key) const

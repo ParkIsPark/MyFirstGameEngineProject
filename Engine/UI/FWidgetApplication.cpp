@@ -91,7 +91,8 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
 void FWidgetApplication::ClearViewport() {
     while (!roots_.empty()) RemoveFromViewport(roots_.back().widget.get());
     SetFocus(nullptr); hover_.clear();
-    for (int b=0; b<3; ++b) { ClearCapture(b); consumed_[b]=false; }
+    for (int b=0; b<3; ++b) ClearCapture(b);
+    std::fill(std::begin(consumed_),std::end(consumed_),false);
     std::fill(std::begin(consumedKeys_), std::end(consumedKeys_), false);
     hasConsumedKeys_=false; drawList_.reset();
 }
@@ -140,7 +141,7 @@ void FWidgetApplication::PruneCaptures() {
 }
 bool FWidgetApplication::NeedsInputRouting() {
     PruneCaptures();
-    const bool needed=!roots_.empty() || hasConsumedKeys_ || consumed_[0] || consumed_[1] || consumed_[2];
+    const bool needed=!roots_.empty() || hasConsumedKeys_ || std::any_of(std::begin(consumed_),std::end(consumed_),[](bool v){return v;});
     if (!needed) { hover_.clear(); for (int b=0;b<3;++b) ClearCapture(b); }
     return needed;
 }
@@ -192,7 +193,12 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
         for(auto it=events.rbegin();it!=events.rend();++it) if(it->mouse && it->code>=0 && it->code<3) held[it->code]=!it->pressed;
         out.chars.clear();
         for(const auto& edge:events) {
-            if(edge.mouse && (edge.code<0 || edge.code>=3)) { out.edges.push_back(edge); continue; }
+            if(edge.mouse && (edge.code<0 || edge.code>=8)) { continue; }
+            if(edge.mouse && edge.code>=3) {
+                if(edge.pressed) { consumed_[edge.code]=!edge.pointerAllowed; if(!consumed_[edge.code]) out.edges.push_back(edge); }
+                else { if(!consumed_[edge.code] && edge.pointerAllowed) out.edges.push_back(edge); consumed_[edge.code]=false; }
+                continue;
+            }
             if(edge.mouse && !edge.pointerAllowed && edge.pressed) { ClearCapture(edge.code); consumed_[edge.code]=true; held[edge.code]=true; out.pressed[edge.code]=false; continue; }
             FInputSnapshot step=raw; step.edges.clear(); step.keyDowns.clear(); step.keyUps.clear(); step.chars.clear(); step.world=out.world;
             step.keyboardBlocked=raw.keyboardBlocked || !edge.keyboardAllowed;
@@ -208,12 +214,14 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
             else if(edge.mouse) { if(edge.pressed) out.pressed[edge.code]=false; else out.released[edge.code]=false; }
         }
         FInputSnapshot tail=raw; tail.edges.clear(); tail.keyDowns.clear(); tail.keyUps.clear(); tail.world=out.world;
+        tail.keyboardBlocked=raw.finalKeyboardBlocked;
         tail.chars.clear();
         for(unsigned c:raw.chars) if(std::none_of(events.begin(),events.end(),[&](const FInputEdge& e){ return e.character && static_cast<unsigned>(e.code)==c; })) tail.chars.push_back(c);
         for(int b=0;b<3;++b) { tail.pressed[b]=false; tail.released[b]=false; }
         auto routed=RouteInput(tail); out.world=std::move(routed.world); out.chars.insert(out.chars.end(),routed.chars.begin(),routed.chars.end());
         out.world.SetCharacters(out.chars);
-        out.world.ApplyRoutedMouse(raw.world,out.edges,consumed_);
+        const bool textFocused=dynamic_cast<UEditableText*>(FocusedWidget())!=nullptr;
+        out.world.ApplyRoutedInput(raw.world,out.edges,consumed_,consumedKeys_,!raw.finalKeyboardBlocked && !textFocused,raw.finalPointerAllowed);
         for(int b=0;b<3;++b) { out.down[b]=out.world.MouseButton(b); out.pressed[b]=out.world.MousePressed(b); out.released[b]=out.world.MouseReleased(b); }
         return out;
     }
@@ -222,6 +230,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     if (!roots_.empty()) Layout();
     FInputSnapshot out=raw; const glm::vec2 pos=raw.cursor-origin_;
     if (raw.pointerCancelled) out.world.ClearMouse();
+    if (raw.keyboardBlocked) out.world.ClearKeyboard();
     std::vector<Node> trees; const auto roots = roots_;
     for (const auto& root : roots) trees.push_back(Snapshot(root.widget));
     Path hit;

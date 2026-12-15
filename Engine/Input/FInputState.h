@@ -21,7 +21,7 @@ struct ENGINE_API FInputState
     glm::vec2 Scroll() const { return scroll_; }
     const std::vector<unsigned>& Characters() const { return chars_; }
     const std::vector<FInputEdge>& Edges() const { return edges_; }
-    void ApplyRoutedMouse(const FInputState& original, const std::vector<FInputEdge>& kept, const bool consumed[3]);
+    void ApplyRoutedInput(const FInputState& original, const std::vector<FInputEdge>& kept, const bool consumed[8], const bool consumedKeys[349], bool keyboardAllowed, bool pointerAllowed);
     void SetCharacters(const std::vector<unsigned>& chars) { chars_ = chars; }
     static void InstallUICallbacks(GLFWwindow* window);
     static void RemoveUICallbacks(GLFWwindow* window);
