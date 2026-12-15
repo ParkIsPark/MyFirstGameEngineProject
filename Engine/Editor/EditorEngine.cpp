@@ -185,6 +185,9 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     try { recoveryWorld.reset(FWorldSerializer::LoadWithoutModule(snapshot, Owner())); }
     catch (...) { DiscardPrepared(); editor.ReportModuleFailure("Recovery world preparation failed; reload cancelled."); return EReloadResult::BuildFailed; }
     if (!recoveryWorld) { DiscardPrepared(); editor.ReportModuleFailure("Recovery world preparation failed; reload cancelled."); return EReloadResult::BuildFailed; }
+    decltype(editor.PrepareRenderScene(nullptr)) recoveryScene;
+    try { recoveryScene=editor.PrepareRenderScene(recoveryWorld.get()); }
+    catch (...) { DiscardPrepared(); editor.ReportModuleFailure("Recovery scene preparation failed; reload cancelled."); return EReloadResult::BuildFailed; }
     const auto previousCopy = activeCopy_;
     const auto previousStamp = loadedStamp_;
     const auto previousSize = loadedSize_;
@@ -228,7 +231,6 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     activeCopy_.clear(); // Keep the previous DLL available for rollback.
     Unload();
     bool loaded = false;
-    UWorld* restored = nullptr;
     std::string restoreError;
     auto clearWidgets = [&] { editor.WidgetApp().ClearViewport(); editor.WidgetApp() = FWidgetApplication{}; };
     try { loaded = ActivatePrepared(&editor.WidgetApp()); }
@@ -236,10 +238,12 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     catch (...) { restoreError = "unknown activation exception"; clearWidgets(); Unload(); }
     if (loaded) {
         bool restoreFailed = false;
-        try { restored = FWorldSerializer::LoadForReload(snapshot); }
+        try { std::unique_ptr<UWorld> restored(FWorldSerializer::LoadForReload(snapshot));
+            if(!restored) throw std::runtime_error("world restore returned no world");
+            editor.SetEditorWorld(restored.release(), editor.worldName_); }
         catch (const std::exception& error) { restoreError = error.what(); restoreFailed = true; }
         catch (...) { restoreError = "unknown exception"; restoreFailed = true; }
-        if (restoreFailed || !restored) { clearWidgets(); Unload(); loaded = false; }
+        if (restoreFailed) { clearWidgets(); Unload(); loaded = false; }
     }
     if (!loaded) {
         const std::string reason = restoreError.empty() ? LastError() : "world restore: " + restoreError;
@@ -260,12 +264,12 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
             }
         }
         if (rolledBack) {
-            try { restored = FWorldSerializer::LoadForReload(snapshot); }
-            catch (...) { restored = nullptr; }
-            if (!restored) { clearWidgets(); Unload(); rolledBack = false; }
+            try { std::unique_ptr<UWorld> restored(FWorldSerializer::LoadForReload(snapshot));
+                if(!restored) throw std::runtime_error("rollback returned no world");
+                editor.SetEditorWorld(restored.release(), editor.worldName_); }
+            catch (...) { clearWidgets(); Unload(); rolledBack = false; }
         }
-        if (!restored) restored = recoveryWorld.release();
-        editor.SetEditorWorld(restored, editor.worldName_);
+        if (!rolledBack) editor.SetEditorWorld(recoveryWorld.release(), editor.worldName_, false, std::move(recoveryScene));
         editor.RestoreSelection(selection);
         editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
         if (rolledBack) {
@@ -279,7 +283,6 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         }
         return EReloadResult::LoadFailed;
     }
-    editor.SetEditorWorld(restored, editor.worldName_);
     editor.RestoreSelection(selection);
     editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
     FreeLibrary(candidateGuard);
@@ -482,10 +485,11 @@ void EditorEngine::RebuildActorNames()
     }
 }
 
-void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo)
+void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo, std::unique_ptr<FStagedRenderScene> staged)
 {
     if (!w) return;
     std::unique_ptr<UWorld> prepared(w);
+    auto stagedScene=std::move(staged);
     // Undo worlds have only weak mesh references until they become active.
     // Restore before deleting the current world so an unchanged mesh can be reused.
     const auto& incoming=w->GetScene().Actors;
@@ -500,7 +504,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
         }
     }
     prepared->InitializeSubsystems(EWorldKind::Editor);
-    auto stagedScene=PrepareRenderScene(prepared.get());
+    if(!stagedScene) stagedScene=PrepareRenderScene(prepared.get());
     CancelPendingPick();
     if (ImGui::GetCurrentContext()) ImGui::ClearDragDrop();
     gridDrag_ = {};
@@ -656,10 +660,13 @@ void EditorEngine::NewWorld()
 void EditorEngine::LoadWorld(const std::string& path)
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
-    UWorld* w = FWorldSerializer::LoadFromFile(path.c_str(), proj_.defaultRenderFeatures);
-    if (!w) { std::printf("[Editor] Load failed: %s\n", path.c_str()); return; }
-    const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_string();
-    SetEditorWorld(w, worldName);
+    try {
+        std::unique_ptr<UWorld> w(FWorldSerializer::LoadFromFile(path.c_str(), proj_.defaultRenderFeatures));
+        if (!w) throw std::runtime_error("cannot open world");
+        const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_string();
+        SetEditorWorld(w.release(), worldName);
+    } catch(const std::exception& e) { ReportSnapshotFailure("Open world",e.what()); return; }
+      catch(...) { ReportSnapshotFailure("Open world","unknown error"); return; }
 
 
     ClearHistory();

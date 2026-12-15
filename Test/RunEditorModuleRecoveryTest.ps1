@@ -28,7 +28,7 @@ try {
     if ($LASTEXITCODE) { throw 'Editor build failed' }
     $includes = @((Join-Path $root 'include'), (Join-Path $root 'ThirdParty/Lua/5.4.9/src')) + @((Get-ChildItem (Join-Path $root 'Engine') -Directory -Recurse).FullName)
     $flags = ($includes | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
-    foreach ($name in @('MissingEntry', 'ThrowStartup', 'ThrowRegistration', 'ThrowRestore')) {
+    foreach ($name in @('MissingEntry', 'ThrowStartup', 'ThrowRegistration', 'ThrowRestore', 'ThrowProxy')) {
         $source = Join-Path $root "Test/GameModuleHostFixtures/$name.cpp"
         $output = Join-Path $project "bin/$name.dll"
         $object = Join-Path $work "$name.obj"
@@ -67,6 +67,14 @@ try {
         throw "Editor restore exception test failed; exit $($restore.ExitCode)"
     }
     Write-Host 'Editor module recovery: throwing world restore preserves snapshot, selection and HUD configuration PASS'
+    $proxyOut = Join-Path $work 'proxy.out.log'; $proxyErr = Join-Path $work 'proxy.err.log'
+    $proxyArgs = @('--rhi=vulkan', '--frames=90', '--auto-add-game=RotatingCube', "--auto-throw-restore=$project/bin/ThrowProxy.dll")
+    $proxy = Start-Process -FilePath (Join-Path $project 'bin/RecoveryGate-Editor.exe') -ArgumentList $proxyArgs -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardOutput $proxyOut -RedirectStandardError $proxyErr -PassThru
+    $null=$proxy.Handle
+    if(-not $proxy.WaitForExit(120000)) { $proxy.Kill(); $proxy.WaitForExit(); throw 'Editor proxy recovery test timed out' }
+    $proxyBody=(Get-Content -Raw -LiteralPath $proxyOut)+(Get-Content -Raw -LiteralPath $proxyErr)
+    if($proxy.ExitCode -ne 0 -or $proxyBody -notmatch 'DLL proxy fixture' -or $proxyBody -notmatch '\[GameModule\] DLL exception restoration PASS' -or $proxyBody -notmatch '\[GameModule\] rollback viewport roots PASS') { Write-Host $proxyBody; throw "Editor proxy recovery failed; exit $($proxy.ExitCode)" }
+    Write-Host 'Editor module recovery: throwing scene proxy rolls back safely PASS'
     $inactiveOut = Join-Path $work 'inactive.out.log'; $inactiveErr = Join-Path $work 'inactive.err.log'
     $inactiveArgs = @('--rhi=vulkan', '--frames=90', '--auto-add-game=RotatingCube', '--auto-rollback-failure', "--auto-throw-startup=$project/bin/ThrowStartup.dll")
     $oldFlag = $env:RECOVERY_TEST_FAIL_RESTART

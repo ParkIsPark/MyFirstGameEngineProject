@@ -248,6 +248,11 @@ struct FEditorDeletionTestAccess {
             editor.Undo(); editor.Redo(); editor.BeginPIE();
             assert(editor.editorWorld_==original && original->GetRenderScene()==scene && !editor.playing_);
             assert(editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==30);
+            const auto path=std::filesystem::temp_directory_path()/"goldfish-r5-open-proxy.world";
+            assert(FWorldSerializer::SaveToFile(*original,path.string().c_str()));
+            editor.LoadWorld(path.string());
+            assert(editor.editorWorld_==original && original->GetRenderScene()==scene && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==30);
+            assert(editor.cbStatus_.find("Open world failed")!=std::string::npos); std::filesystem::remove(path);
             FProxyThrowComponent::fail=false;
         }
         {
