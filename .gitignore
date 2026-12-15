@@ -35,6 +35,8 @@ Release/
 # -------------------------------------------------------
 Config/Engine.ini
 Config/EditorSettings.ini
+Config/EditorSnap.ini
+Config/EditorRecentWorlds.txt
 
 # Standalone test executables compiled ad-hoc with g++
 *_test.exe
