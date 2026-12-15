@@ -24,6 +24,8 @@ The editor provides an Outliner, Details, Content Browser and viewport. Click to
 
 New World prompts for a name and a folder under Content. Ctrl+Shift+S opens Save World As; the first save of an untitled world also asks for a path. Existing files require overwrite confirmation. The editor asks whether to save unsaved changes before replacing a world or quitting.
 
+In the Outliner or viewport, F focuses the selected Actor, W/E/R select move/rotate/scale, and Ctrl+D duplicates it. F2 renames the selected Outliner Actor or Content Browser entry. Editing shortcuts follow the focused panel.
+
 **Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own; an attached Lua script can rotate them.
 
 ## Rendering

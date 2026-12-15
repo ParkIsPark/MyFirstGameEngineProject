@@ -296,7 +296,7 @@ void EditorEngine::DrawToolbar()
     }
     ImGui::EndDisabled();
     const char* gizmos[] = { u8"\ue121", u8"\ue149", u8"\ue2ec" };
-    const char* tips[] = { "Move", "Rotate", "Scale" };
+    const char* tips[] = { "Move (W)", "Rotate (E)", "Scale (R)" };
     for (int i=0; i<3; ++i) {
         ImGui::SameLine();
         const bool active = gizmoOp_ == i;
@@ -489,12 +489,22 @@ void EditorEngine::DrawOutliner()
             ImGui::GetWindowDrawList()->AddText(ImVec2(rowMin.x+ImGui::GetTreeNodeToLabelSpacing(),rowMin.y+ImGui::GetStyle().FramePadding.y),ImGui::GetColorU32(ActorIconColor(actor)),ActorGlyph(actor));
             if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen() && ImGui::GetIO().MousePos.x<labelRight) SetSelection(idx);
             if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) FocusActor(idx);
+            if (actorRenameIndex_ == idx) {
+                if (actorRenameFocus_) { ImGui::SetKeyboardFocusHere(); actorRenameFocus_ = false; }
+                ImGui::SetNextItemWidth(-1);
+                if (ImGui::InputText("##ActorRename", cbBuf_, sizeof(cbBuf_), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    if (*cbBuf_ && actor->name != cbBuf_) { PushUndo(); actorNames_[idx] = cbBuf_; actor->name = cbBuf_; }
+                    actorRenameIndex_ = -1;
+                } else if (ImGui::IsItemDeactivated()) actorRenameIndex_ = -1;
+            }
             if(!playing_ && ImGui::BeginDragDropSource()) { const std::string payload=std::to_string(idx)+"\n"+actor->name; ImGui::SetDragDropPayload("OUTLINER_ACTOR",payload.data(),payload.size()); ImGui::TextUnformatted(actorNames_[idx].c_str()); ImGui::EndDragDropSource(); }
             if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=actor; doReparent=true; } ImGui::EndDragDropTarget(); }
             if(!playing_ && ImGui::BeginPopupContextItem()) {
                 SetSelection(idx); if(ImGui::IsWindowAppearing()) std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str());
                 if(ImGui::InputText("Name",cbBuf_,sizeof(cbBuf_),ImGuiInputTextFlags_EnterReturnsTrue)) { PushUndo(); actorNames_[idx]=cbBuf_; actor->name=cbBuf_; ImGui::CloseCurrentPopup(); }
                 if(actor->RootComponent->attachParent && ImGui::MenuItem("Unparent")) { reparentChild=actor; reparentParent=nullptr; doReparent=true; }
+                if(ImGui::MenuItem("Focus", "F")) FocusActor(idx);
+                if(ImGui::MenuItem("Rename", "F2")) { actorRenameIndex_=idx; actorRenameFocus_=true; std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str()); }
                 if(ImGui::MenuItem("Copy", "Ctrl+C")) toCopy=true;
                 if(ImGui::MenuItem("Paste", "Ctrl+V", false, !clipboard_.empty())) toPaste=true;
                 if(ImGui::MenuItem("Duplicate", "Ctrl+D")) toDuplicate=true;

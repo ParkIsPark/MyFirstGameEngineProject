@@ -258,7 +258,7 @@ void EditorEngine::DrawContentBrowser()
             if (cat == "Script" && ImGui::MenuItem("Open")) { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
-            if (ImGui::MenuItem("Rename")) rename(name);
+            if (ImGui::MenuItem("Rename", "F2")) rename(name);
             if (ImGui::MenuItem("Delete")) { cbPendingDelete_ = name; }
             if (ImGui::MenuItem("Show in Explorer")) showExplorer(name);
             ImGui::EndPopup();

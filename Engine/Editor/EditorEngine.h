@@ -346,6 +346,8 @@ private:
     std::string cbFolder_, cbSelected_, cbRenamePath_, cbStatus_, cbPendingDelete_, cbWatchDir_;
     std::string cbClipboard_;
     bool cbClipboardCut_ = false;
+    int actorRenameIndex_ = -1;
+    bool actorRenameFocus_ = false;
     std::vector<std::string> cbBack_, cbForward_;
     void* cbWatch_ = nullptr;
     double cbDirtyAt_ = -1;

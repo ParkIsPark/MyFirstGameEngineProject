@@ -1934,6 +1934,23 @@ void EditorEngine::DrawUI()
             if (contentFocus && !cbSelected_.empty()) cbPendingDelete_ = cbSelected_;
             else if (sceneFocus) DeleteSelected();
         }
+        if (shortcuts && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
+            if (sceneFocus && !flying_ && !io.MouseDown[ImGuiMouseButton_Right]) {
+                if (ImGui::IsKeyPressed(ImGuiKey_F, false) && selected_ >= 0) FocusActor(selected_);
+                if (ImGui::IsKeyPressed(ImGuiKey_W, false)) gizmoOp_ = 0;
+                if (ImGui::IsKeyPressed(ImGuiKey_E, false)) gizmoOp_ = 1;
+                if (ImGui::IsKeyPressed(ImGuiKey_R, false)) gizmoOp_ = 2;
+            }
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
+                if (contentFocus && !cbSelected_.empty()) {
+                    cbRenamePath_ = cbSelected_; cbRenameFocus_ = true;
+                    std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", std::filesystem::u8path(cbSelected_).filename().u8string().c_str());
+                } else if (inPanel(u8"\ue106 World Outliner###WorldOutliner") && selected_ >= 0 && selected_ < static_cast<int>(actorNames_.size())) {
+                    actorRenameIndex_ = selected_; actorRenameFocus_ = true;
+                    std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", actorNames_[selected_].c_str());
+                }
+            }
+        }
     }
 
     ImGuiViewport* vp = ImGui::GetMainViewport();
