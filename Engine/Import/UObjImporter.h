@@ -1,6 +1,10 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <filesystem>
+
+std::vector<std::string> ParseObjMaterialReferences(const std::filesystem::path& base, const std::string& text);
+std::string ParseObjMapReference(const std::filesystem::path& base, const std::string& text);
 
 class UMesh;
 // Returns true when imported winding was reversed to match supplied normals.

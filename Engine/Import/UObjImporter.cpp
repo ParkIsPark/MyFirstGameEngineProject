@@ -9,6 +9,42 @@
 #include <glm/glm.hpp>
 #include <iostream>
 #include <algorithm>
+#include <filesystem>
+#include <iomanip>
+
+namespace {
+std::string TrimObjReference(std::string text) {
+    const auto first=text.find_first_not_of(" \t\r\n"), last=text.find_last_not_of(" \t\r\n");
+    if (first==std::string::npos) return {};
+    text=text.substr(first,last-first+1);
+    if (text.size()>=2 && text.front()=='"' && text.back()=='"') text=text.substr(1,text.size()-2);
+    return text;
+}
+bool ObjReferenceExists(const std::filesystem::path& base, const std::string& text) {
+    std::error_code ec; return std::filesystem::is_regular_file(base/std::filesystem::u8path(text),ec) && !ec;
+}
+}
+
+std::vector<std::string> ParseObjMaterialReferences(const std::filesystem::path& base, const std::string& text)
+{
+    const auto whole=TrimObjReference(text);
+    if (whole.empty()) return {};
+    if (ObjReferenceExists(base,whole)) return {whole};
+    std::vector<std::string> result; std::istringstream stream(text); std::string value;
+    while (stream >> std::quoted(value)) if (!value.empty()) result.push_back(value);
+    return result;
+}
+
+std::string ParseObjMapReference(const std::filesystem::path& base, const std::string& text)
+{
+    for (size_t start=0; start<text.size();) {
+        const auto candidate=TrimObjReference(text.substr(start));
+        if (!candidate.empty() && ObjReferenceExists(base,candidate)) return candidate;
+        const auto space=text.find_first_of(" \t",start); if (space==std::string::npos) break;
+        start=text.find_first_not_of(" \t",space); if (start==std::string::npos) break;
+    }
+    return TrimObjReference(text);
+}
 
 // ---------------------------------------------------------------------------
 // Face-token parser. Walks the token character by character so it handles every
@@ -99,7 +135,7 @@ namespace
             else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }
             else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; ks = c; }
             else if (tag == "Ns") { float s = 0.0f; iss >> s; ns = s; }
-            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); if (!name.empty()) out[cur].diffuseTexPath = dirOf(path) + name; }
+            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(std::filesystem::path(path).parent_path(),name); if (!name.empty()) out[cur].diffuseTexPath = dirOf(path) + name; }
         }
         finish();
     }
@@ -280,7 +316,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         if      (tag == "v")  { glm::vec3 p(0.0f); iss >> p.x >> p.y >> p.z; positions.push_back(p); }
         else if (tag == "vt") { glm::vec2 t(0.0f); iss >> t.x >> t.y;        uvs.push_back(t); }
         else if (tag == "vn") { glm::vec3 n(0.0f); iss >> n.x >> n.y >> n.z; normals.push_back(n); }
-        else if (tag == "mtllib") { std::string mtl; iss >> mtl; LoadMtl(baseDir + mtl, matMap); }
+        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(std::filesystem::path(path).parent_path(),names)) LoadMtl(baseDir + mtl, matMap); }
         else if (tag == "usemtl") { iss >> curMat; }
         else if (tag == "f")
         {

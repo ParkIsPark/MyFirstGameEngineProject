@@ -22,6 +22,8 @@
 #include "AActor.h"
 #include "UScriptComponent.h"
 #include "UMeshComponent.h"
+#include "UMesh.h"
+#include "UObjImporter.h"
 #include "UBoxComponent.h"
 #include "UScriptSubsystem.h"
 
@@ -384,13 +386,16 @@ int main()
     Check(ImportEditorContentFile(content, root / "External/model.obj", "Imported", copiedEntry, copyEntryError) &&
           fs::exists(content / "Imported/model.obj") && fs::exists(content / "Imported/model.mtl") &&
           fs::exists(content / "Imported/texture.png"), "import external OBJ and sidecars into selected folder");
-    Write(root / "External/space.obj", "mtllib \"space model.mtl\" missing.mtl ../outside.mtl C:/outside.mtl\n");
-    Write(root / "External/space model.mtl", "newmtl sample\nmap_Kd \"texture space.png\"\nmap_Bump missing.png\n");
+    Write(root / "External/space.obj", "mtllib \"space model.mtl\" missing.mtl ../outside.mtl C:/outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n");
+    Write(root / "External/space model.mtl", "newmtl sample\nKd 0.2 0.3 0.4\nmap_Kd \"texture space.png\"\nmap_Bump missing.png\n");
     Write(root / "External/texture space.png", "spaced image");
     fs::create_directories(content / "ImportedSpaced");
     Check(ImportEditorContentFile(content, root / "External/space.obj", "ImportedSpaced", copiedEntry, copyEntryError) &&
           fs::exists(content / "ImportedSpaced/space model.mtl") && fs::exists(content / "ImportedSpaced/texture space.png") &&
           copyEntryError.find("skipped") != std::string::npos, "import reports missing and unsafe sidecars while copying names with spaces");
+    { const auto path=(content/"ImportedSpaced/space.obj").string(); auto meshes=UObjImporter::LoadMulti(path.c_str());
+      Check(!meshes.empty() && meshes[0]->material.diffuseTexPath.find("texture space.png")!=std::string::npos, "imported spaced sidecars are parsed by OBJ loader");
+      for (auto* mesh:meshes) delete mesh; }
     fs::create_directories(content / "Collision"); Write(content / "Collision/texture.png", "different");
     Check(!ImportEditorContentFile(content, root / "External/model.obj", "Collision", copiedEntry, copyEntryError) &&
           !fs::exists(content / "Collision/model.obj") && Read(content / "Collision/texture.png")=="different",

@@ -4,6 +4,7 @@
 #include "Material.h"
 #include "UMaterial.h"
 #include "UMeshComponent.h"
+#include "UObjImporter.h"
 #include "../Render/RenderingThread.h"
 #include "../Core/Reflection/FClassInfo.h"
 
@@ -678,20 +679,15 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
             while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value, rest; in >> key;
                 if (key != "mtllib") continue;
                 std::getline(in,rest); rest=trim(rest);
-                if (!addRef({},rest,false)) { std::istringstream names(rest); while (names >> std::quoted(value)) addRef({},value,true); }
+                for (const auto& name:ParseObjMaterialReferences(source.parent_path(),rest)) addRef({},name,true);
             }
             const auto materialRefs = refs;
             for (const auto& material : materialRefs) {
                 std::ifstream in(source.parent_path() / material);
                 while (std::getline(in, line)) { std::istringstream fields(line); std::string key, rest; fields >> key;
                     if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") continue;
-                    std::getline(fields,rest); rest=trim(rest); bool found=false;
-                    for (size_t start=0; start<rest.size();) {
-                        if (addRef(material.parent_path(),rest.substr(start),false)) { found=true; break; }
-                        const auto space=rest.find_first_of(" \t",start); if (space==std::string::npos) break;
-                        start=rest.find_first_not_of(" \t",space); if (start==std::string::npos) break;
-                    }
-                    if (!found && !rest.empty() && skipped.size()<16) skipped.push_back(rest);
+                    std::getline(fields,rest); rest=trim(rest);
+                    if (!rest.empty()) addRef(material.parent_path(),ParseObjMapReference((source.parent_path()/material).parent_path(),rest),true);
                 }
             }
         }
