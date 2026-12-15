@@ -264,8 +264,10 @@ void EditorEngine::DrawContentBrowser()
             }
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
+            if (ImGui::MenuItem("Cut", "Ctrl+X")) { cbSelected_ = name; cbClipboard_ = name; cbClipboardCut_ = true; }
+            if (ImGui::MenuItem("Copy", "Ctrl+C")) { cbSelected_ = name; cbClipboard_ = name; cbClipboardCut_ = false; }
             if (ImGui::MenuItem("Rename", "F2")) rename(name);
-            if (ImGui::MenuItem("Delete")) { cbPendingDelete_ = name; }
+            if (ImGui::MenuItem("Delete", "Del")) { cbPendingDelete_ = name; }
             if (ImGui::MenuItem("Show in Explorer")) showExplorer(name);
             ImGui::EndPopup();
         }

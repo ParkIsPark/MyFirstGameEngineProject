@@ -213,9 +213,11 @@ void EditorEngine::DrawMenuBar()
     if (ImGui::BeginMenu("Edit"))
     {
         const bool canEdit = !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_;
+        if (ImGui::MenuItem("Cut", "Ctrl+X", false, canEdit && selected_ >= 0)) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
         if (ImGui::MenuItem("Copy", "Ctrl+C", false, canEdit && selected_ >= 0)) CopySelected();
         if (ImGui::MenuItem("Paste", "Ctrl+V", false, canEdit && !clipboard_.empty())) PasteClipboard();
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, canEdit && selected_ >= 0)) DuplicateSelected();
+        if (ImGui::MenuItem("Delete", "Del", false, canEdit && selected_ >= 0)) DeleteSelected();
         ImGui::Separator();
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !undoStack_.empty())) Undo();
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !redoStack_.empty())) Redo();
@@ -451,7 +453,7 @@ void EditorEngine::DrawOutliner()
         for(AActor* child:children(actor)) if(visible(child)) return true;
         return false;
     };
-    int toDelete=-1; bool toDuplicate=false, toCopy=false, toPaste=false; AActor* reparentChild=nullptr; AActor* reparentParent=nullptr; bool doReparent=false;
+    int toDelete=-1; bool toDuplicate=false, toCut=false, toCopy=false, toPaste=false; AActor* reparentChild=nullptr; AActor* reparentParent=nullptr; bool doReparent=false;
     auto resolvePayload = [&](const ImGuiPayload* payload) -> AActor* {
         if (!payload || payload->DataSize <= 0) return nullptr;
         const std::string data(static_cast<const char*>(payload->Data), payload->DataSize);
@@ -512,9 +514,10 @@ void EditorEngine::DrawOutliner()
                 if(ImGui::MenuItem("Focus", "F")) FocusActor(idx);
                 if(ImGui::MenuItem("Rename", "F2")) { actorRenameActor_=actor; actorRenameFocus_=true; std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str()); }
                 if(ImGui::MenuItem("Copy", "Ctrl+C")) toCopy=true;
+                if(ImGui::MenuItem("Cut", "Ctrl+X")) toCut=true;
                 if(ImGui::MenuItem("Paste", "Ctrl+V", false, !clipboard_.empty())) toPaste=true;
                 if(ImGui::MenuItem("Duplicate", "Ctrl+D")) toDuplicate=true;
-                if(ImGui::MenuItem("Delete")) toDelete=idx; ImGui::EndPopup();
+                if(ImGui::MenuItem("Delete", "Del")) toDelete=idx; ImGui::EndPopup();
             }
             if(hidden) ImGui::PopStyleVar();
             ImGui::TableSetColumnIndex(1);
@@ -558,6 +561,7 @@ void EditorEngine::DrawOutliner()
         }
     }
     if(toDelete>=0) DeleteActorAt(toDelete);
+    if(toCut) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
     if(toCopy) CopySelected();
     if(toPaste) PasteClipboard();
     if(toDuplicate) DuplicateSelected();
