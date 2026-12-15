@@ -1686,20 +1686,20 @@ void EditorEngine::Render()
 void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
 {
     const ImGuiIO& io = ImGui::GetIO();
-    ImGuiWindow* hovered = nullptr;
-    ImGuiWindow* hoveredUnderMoving = nullptr;
-    ImGui::FindHoveredWindowEx(ImVec2(input.cursor.x, input.cursor.y), false, &hovered, &hoveredUnderMoving);
-    const bool inImage = viewportImageValid_ && input.cursor.x >= viewportImageX_ && input.cursor.y >= viewportImageY_ &&
-        input.cursor.x < viewportImageX_ + viewportWidth_ && input.cursor.y < viewportImageY_ + viewportHeight_;
-    const bool inBar = input.cursor.x >= viewportImageX_ + 6.f && input.cursor.x < viewportImageX_ + viewportWidth_ - 6.f &&
-        input.cursor.y >= viewportImageY_ + 6.f && input.cursor.y < viewportImageY_ + 32.f;
-    const bool inStats = input.cursor.x >= viewportStatsMin_.x && input.cursor.x < viewportStatsMax_.x &&
-        input.cursor.y >= viewportStatsMin_.y && input.cursor.y < viewportStatsMax_.y;
-    const bool sameMouse = input.cursor.x == io.MousePos.x && input.cursor.y == io.MousePos.y;
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const bool hideOverlays = playing_ && WidgetApp().HasVisibleWidgets();
-    const bool pointerAllowed = inImage && (hideOverlays || (!inBar && !inStats)) && !popup && hovered == viewportImageWindow_ &&
-        (!sameMouse || viewportAcceptsPointer_);
+    const auto allowed=[&](glm::vec2 pos) {
+        ImGuiWindow* hovered=nullptr; ImGuiWindow* under=nullptr;
+        ImGui::FindHoveredWindowEx(ImVec2(pos.x,pos.y),false,&hovered,&under);
+        const bool image=viewportImageValid_ && pos.x>=viewportImageX_ && pos.y>=viewportImageY_ && pos.x<viewportImageX_+viewportWidth_ && pos.y<viewportImageY_+viewportHeight_;
+        const bool bar=pos.x>=viewportImageX_+6.f && pos.x<viewportImageX_+viewportWidth_-6.f && pos.y>=viewportImageY_+6.f && pos.y<viewportImageY_+32.f;
+        const bool stats=pos.x>=viewportStatsMin_.x && pos.x<viewportStatsMax_.x && pos.y>=viewportStatsMin_.y && pos.y<viewportStatsMax_.y;
+        const bool same=pos.x==io.MousePos.x && pos.y==io.MousePos.y;
+        return image && (hideOverlays || (!bar && !stats)) && !popup && hovered==viewportImageWindow_ && (!same || viewportAcceptsPointer_);
+    };
+    input.perEventPointer=true;
+    for(auto& edge:input.edges) edge.pointerAllowed=allowed(edge.cursor);
+    const bool pointerAllowed=allowed(input.cursor);
     const ImGuiContext& context = *ImGui::GetCurrentContext();
     const bool editorNavigationActive = io.NavActive && context.NavWindow && context.NavWindow != viewportImageWindow_;
     const bool editorItemActive = context.ActiveId && context.ActiveIdWindow && context.ActiveIdWindow != viewportImageWindow_;

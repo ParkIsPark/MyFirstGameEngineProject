@@ -6,7 +6,7 @@
 struct FPointerEvent { glm::vec2 pos{}; int button = -1; };
 struct FKeyEvent { int key = 0; int mods = 0; };
 struct FInputSnapshot {
-    glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false;
+    glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false, perEventPointer = false;
     glm::vec2 scroll{}; bool keyboardBlocked = false;
     std::vector<FKeyEvent> keyDowns, keyUps;
     std::vector<FInputEdge> edges;
@@ -16,14 +16,14 @@ struct FInputSnapshot {
 // Blocked keyboard releases clear held-key state; pointer releases still cancel a capture off-screen.
 inline void FilterWidgetInputSnapshot(FInputSnapshot& snapshot, bool keyboardAllowed, bool pointerAllowed, bool editorFocusMayChange = false) {
     if (!keyboardAllowed || editorFocusMayChange) { snapshot.keyboardBlocked = true; snapshot.keyDowns.clear(); snapshot.chars.clear(); }
-    if (!pointerAllowed) { snapshot.cursor = {-1.0e9f, -1.0e9f}; snapshot.pointerCancelled = true; for (bool& edge : snapshot.pressed) edge = false; }
+    if (!pointerAllowed) { snapshot.cursor = {-1.0e9f, -1.0e9f}; snapshot.pointerCancelled = true; if(!snapshot.perEventPointer) for(auto& edge:snapshot.edges) edge.pointerAllowed=false; for (bool& edge : snapshot.pressed) edge = false; }
 }
 
 // Conservative one-frame grace for editor clicks outside the viewport and Tab focus navigation.
 inline void FilterEditorWidgetInput(FInputSnapshot& snapshot, bool wantTextInput, bool wantCaptureKeyboard,
                                     bool viewportFocused, bool pointerAllowed, bool editorNavigationActive = false,
                                     bool editorFocusPending = false, bool gameFocus = false) {
-    const bool editorClick = !pointerAllowed && (snapshot.pressed[0] || snapshot.pressed[1] || snapshot.pressed[2]);
+    const bool editorClick = snapshot.perEventPointer ? std::any_of(snapshot.edges.begin(),snapshot.edges.end(),[](const FInputEdge& e){ return e.mouse && e.pressed && !e.pointerAllowed; }) : !pointerAllowed && (snapshot.pressed[0] || snapshot.pressed[1] || snapshot.pressed[2]);
     constexpr int kGlfwKeyTab = 258, kGlfwKeyEnter = 257, kGlfwKeySpace = 32, kGlfwKeyKeypadEnter = 335;
     const bool focusNavigation = std::any_of(snapshot.keyDowns.begin(), snapshot.keyDowns.end(),
         [=](const FKeyEvent& event) {

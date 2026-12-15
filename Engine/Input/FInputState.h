@@ -5,7 +5,7 @@
 #include <glm/glm.hpp>
 
 struct GLFWwindow;
-struct FInputEdge { bool mouse=false; int code=0; bool pressed=false; int mods=0; glm::vec2 cursor{}; };
+struct FInputEdge { bool mouse=false; int code=0; bool pressed=false; int mods=0; glm::vec2 cursor{}; bool character=false; bool pointerAllowed=true; };
 
 struct ENGINE_API FInputState
 {
@@ -21,6 +21,7 @@ struct ENGINE_API FInputState
     glm::vec2 Scroll() const { return scroll_; }
     const std::vector<unsigned>& Characters() const { return chars_; }
     const std::vector<FInputEdge>& Edges() const { return edges_; }
+    void ApplyRoutedMouse(const FInputState& original, const std::vector<FInputEdge>& kept, const bool consumed[3]);
     void SetCharacters(const std::vector<unsigned>& chars) { chars_ = chars; }
     static void InstallUICallbacks(GLFWwindow* window);
     static void RemoveUICallbacks(GLFWwindow* window);

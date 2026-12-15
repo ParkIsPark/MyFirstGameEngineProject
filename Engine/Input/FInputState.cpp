@@ -7,7 +7,7 @@ namespace {
 struct Callbacks { GLFWscrollfun scroll=nullptr; GLFWcharfun character=nullptr; GLFWkeyfun key=nullptr; GLFWmousebuttonfun button=nullptr; glm::vec2 amount{}; std::vector<unsigned> chars; std::vector<FInputEdge> edges; };
 std::unordered_map<GLFWwindow*, Callbacks> callbacks;
 void ScrollCallback(GLFWwindow* w,double x,double y) { auto& c=callbacks[w]; c.amount+=glm::vec2((float)x,(float)y); if(c.scroll) c.scroll(w,x,y); }
-void CharCallback(GLFWwindow* w,unsigned ch) { auto& c=callbacks[w]; c.chars.push_back(ch); if(c.character) c.character(w,ch); }
+void CharCallback(GLFWwindow* w,unsigned ch) { auto& c=callbacks[w]; c.chars.push_back(ch); double x=0,y=0; glfwGetCursorPos(w,&x,&y); c.edges.push_back({false,static_cast<int>(ch),false,0,{float(x),float(y)},true}); if(c.character) c.character(w,ch); }
 void KeyCallback(GLFWwindow* w,int key,int scancode,int action,int mods) { auto& c=callbacks[w]; if(action==GLFW_PRESS || action==GLFW_RELEASE) { double x=0,y=0; glfwGetCursorPos(w,&x,&y); c.edges.push_back({false,key,action==GLFW_PRESS,mods,{float(x),float(y)}}); } if(c.key) c.key(w,key,scancode,action,mods); }
 void MouseCallback(GLFWwindow* w,int button,int action,int mods) { auto& c=callbacks[w]; if(action==GLFW_PRESS || action==GLFW_RELEASE) { double x=0,y=0; glfwGetCursorPos(w,&x,&y); c.edges.push_back({true,button,action==GLFW_PRESS,mods,{float(x),float(y)}}); } if(c.button) c.button(w,button,action,mods); }
 }
@@ -20,8 +20,13 @@ void FInputState::RemoveUICallbacks(GLFWwindow* w) {
     glfwSetScrollCallback(w,it->second.scroll); glfwSetCharCallback(w,it->second.character); glfwSetKeyCallback(w,it->second.key); glfwSetMouseButtonCallback(w,it->second.button); callbacks.erase(it);
 }
 
-void FInputState::RemoveEdges(bool mouse,int code) { edges_.erase(std::remove_if(edges_.begin(),edges_.end(),[&](const FInputEdge& e){ return e.mouse==mouse && (code<0 || e.code==code); }),edges_.end()); }
-void FInputState::ApplyEdges() { for(const auto& e:edges_) { if(e.mouse && e.code>=0 && e.code<8) (e.pressed?mousePressed_:mouseReleased_)[e.code]=true; else if(!e.mouse && e.code>=0 && e.code<349) (e.pressed?pressed_:released_)[e.code]=true; } }
+void FInputState::RemoveEdges(bool mouse,int code) { edges_.erase(std::remove_if(edges_.begin(),edges_.end(),[&](const FInputEdge& e){ return e.mouse==mouse && (code<0 || (!e.character && e.code==code)); }),edges_.end()); }
+void FInputState::ApplyEdges() { for(const auto& e:edges_) { if(e.character) continue; if(e.mouse && e.code>=0 && e.code<8) (e.pressed?mousePressed_:mouseReleased_)[e.code]=true; else if(!e.mouse && e.code>=0 && e.code<349) (e.pressed?pressed_:released_)[e.code]=true; } }
+void FInputState::ApplyRoutedMouse(const FInputState& original,const std::vector<FInputEdge>& kept,const bool consumed[3]) {
+    for(int b=0;b<3;++b) { buttons_[b]=original.buttons_[b] && !consumed[b]; mousePressed_[b]=mouseReleased_[b]=false; }
+    for(const auto& edge:kept) if(edge.mouse && edge.code>=0 && edge.code<3) (edge.pressed?mousePressed_:mouseReleased_)[edge.code]=true;
+    edges_=kept;
+}
 
 bool FInputState::Key(int key) const
 {

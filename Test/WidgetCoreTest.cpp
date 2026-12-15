@@ -93,6 +93,24 @@ static void TestRound2() {
         FInputStateTestAccess::SetEdges(keyInput.world,keyInput.edges); keys.RouteInput(keyInput);
         assert((probe->events==std::vector<int>{GLFW_KEY_A,-GLFW_KEY_A,GLFW_KEY_B,-GLFW_KEY_B}));
     }
+    {
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,100}); auto panel=std::make_shared<UCanvasPanel>();
+        auto button=std::make_shared<UButton>(); FCanvasSlot s; s.offsets={0,0,50,50}; panel->AddChild(button,s); app.AddToViewport(panel);
+        int clicks=0; button->OnClicked=[&]{++clicks;};
+        FInputSnapshot input; input.cursor={150,10}; input.edges={{true,0,true,0,{10,10}},{true,0,false,0,{10,10}},{true,0,true,0,{150,10}},{true,0,false,0,{150,10}}};
+        FInputStateTestAccess::SetEdges(input.world,input.edges); input.pressed[0]=input.released[0]=true;
+        auto routed=app.RouteInput(input); assert(clicks==1 && routed.world.MousePressed(0) && routed.world.MouseReleased(0));
+        assert(routed.world.Edges().size()==2 && routed.world.Edges()[0].cursor.x==150);
+        FInputSnapshot exit; exit.cursor={250,10}; exit.perEventPointer=true;
+        exit.edges={{true,0,true,0,{10,10}},{true,0,false,0,{10,10}}}; FInputStateTestAccess::SetEdges(exit.world,exit.edges); exit.pressed[0]=exit.released[0]=true;
+        FilterEditorWidgetInput(exit,false,false,true,false); app.RouteInput(exit); assert(clicks==2);
+    }
+    {
+        FWidgetApplication app; app.SetViewportRect({0,0},{100,100}); auto edit=std::make_shared<UEditableText>(); app.AddToViewport(edit); app.SetFocus(edit.get());
+        std::string committed; edit->OnTextCommitted=[&](const std::string& value){ committed=value; };
+        FInputSnapshot input; input.edges={{false,'x',false,0,{10,10},true},{false,GLFW_KEY_ENTER,true,0,{10,10}}}; input.chars={'x'}; input.keyDowns={{GLFW_KEY_ENTER,0}};
+        FInputStateTestAccess::SetEdges(input.world,input.edges); app.RouteInput(input); assert(committed=="x");
+    }
     FWidgetApplication app; app.SetViewportRect({0,0},{300,400});
     auto panel=std::make_shared<UCanvasPanel>(); auto button=std::make_shared<UButton>(); auto edit=std::make_shared<UEditableText>();
     FCanvasSlot slot; slot.offsets={0,0,100,30}; panel->AddChild(button,slot); slot.offsets={0,40,100,30}; panel->AddChild(edit,slot); app.AddToViewport(panel);
