@@ -9,6 +9,11 @@
 #include <vector>
 
 static std::vector<std::string> events;
+struct StepActor : AActor {
+    int ticks=0;
+    StepActor() { PrimaryActorTick.bCanEverTick=true; }
+    void Tick(float) override { ++ticks; }
+};
 struct First : UTickableWorldSubsystem {
     void Initialize(UWorld&) override { events.push_back("first init"); }
     void Deinitialize() override { events.push_back("first end"); }
@@ -43,6 +48,14 @@ struct BuiltinStable : UWorldSubsystem { void Initialize(UWorld&) override { eve
 struct StartedActor : AActor { void BeginPlay() override { events.push_back("spawned begin"); } void EndPlay() override { events.push_back("spawned end"); } };
 struct SpawningSubsystem : UWorldSubsystem { void OnWorldBeginPlay() override { GetWorld()->Spawn(new StartedActor()); } };
 int main() {
+    {
+        UWorld world; auto* actor=new StepActor(); world.Spawn(actor); world.BeginPlay();
+        world.SetPaused(true); world.Tick(.016f); assert(actor->ticks==0);
+        world.RequestSingleStep(); world.Tick(.016f); assert(actor->ticks==1 && world.IsPaused());
+        world.Tick(.016f); assert(actor->ticks==1);
+        world.SetPaused(false); world.Tick(.016f); assert(actor->ticks==2);
+        world.EndPlay();
+    }
     int owner;
     FModuleRegistrar registrar(&owner);
     registrar.RegisterWorldSubsystem<First>("First");

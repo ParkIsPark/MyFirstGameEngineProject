@@ -26,6 +26,8 @@ New World prompts for a name and a folder under Content. Ctrl+Shift+S opens Save
 
 In the Outliner or viewport, F focuses the selected Actor, W/E/R select move/rotate/scale, and Ctrl+D duplicates it. F2 renames the selected Outliner Actor or Content Browser entry. Editing shortcuts follow the focused panel.
 
+Alt+P starts Play in Editor; Escape or Shift+F5 stops it. Pause toggles pause, and F10 advances one frame while paused. The toolbar shows Playing or Paused and offers a Step button.
+
 The Details component tree lists owned components. Select a component and use Remove Selected Component, or use its context menu. Required roots and lights stay attached; removal reattaches children when their transforms can be preserved.
 
 Window → Output Log shows bounded Build, Lua and Editor messages with channel and severity filters, Copy and Clear. Select a Lua message containing a script path to open that script; recent editor errors also appear briefly over the viewport.

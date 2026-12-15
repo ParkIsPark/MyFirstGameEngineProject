@@ -325,7 +325,9 @@ void EditorEngine::DrawToolbar()
     if (paused) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.24f,.55f,1,1));
     if (icon(u8"\ue12e", paused ? "Resume" : "Pause", playing_ && pieWorld_)) pieWorld_->SetPaused(!pieWorld_->IsPaused());
     if (paused) ImGui::PopStyleColor();
+    ImGui::SameLine(); if (icon(u8"\ue146", "Step one frame (F10)", paused)) pieWorld_->RequestSingleStep();
     ImGui::SameLine(); if (icon(u8"\ue167", "Stop", playing_)) OnStop();
+    if (playing_) { ImGui::SameLine(); ImGui::TextDisabled("%s", paused ? "Paused" : "Playing"); }
     ImGui::SameLine();
     if (pendingPlayLaunch_) { ImGui::BeginDisabled(); ImGui::Button("Building...", ImVec2(85,28)); ImGui::EndDisabled(); }
     else if (icon(u8"\ue426", "Play in Window", !playing_ && !pendingPlayBuild_ && !buildMgr_.IsRunning())) LaunchGameProcess();

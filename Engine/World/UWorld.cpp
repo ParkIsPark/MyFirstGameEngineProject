@@ -369,6 +369,8 @@ void UWorld::BeginPlay()
 void UWorld::Tick(float dt)
 {
     if (!playing_ || dispatching_ || ticking_) return;
+    const bool framePaused = paused_ && !singleStepRequested_;
+    singleStepRequested_ = false;
     ticking_ = true;
     physicsExecuted_ = false;
     tickParallelStats_.physicsStepMs = tickParallelStats_.duringPhysicsGameThreadMs = tickParallelStats_.physicsOverlapMs = 0;
@@ -377,23 +379,23 @@ void UWorld::Tick(float dt)
         if (!scriptCamera_) spectator_.Tick(camera_, input_, dt);
         const float worldDelta = dt * TimeDilation;
         if (scripts_) {
-            scripts_->AdvanceTime(paused_ ? 0.f : worldDelta);
-            if(IsPIE() && !paused_ && (luaReloadPoll_+=worldDelta)>=.25f) { luaReloadPoll_=0.f; scripts_->RefreshRequireWorld(RenderHistoryId); }
+            scripts_->AdvanceTime(framePaused ? 0.f : worldDelta);
+            if(IsPIE() && !framePaused && (luaReloadPoll_+=worldDelta)>=.25f) { luaReloadPoll_=0.f; scripts_->RefreshRequireWorld(RenderHistoryId); }
         }
-        const ELevelTick tickType = paused_ ? LEVELTICK_PauseTick : LEVELTICK_All;
+        const ELevelTick tickType = framePaused ? LEVELTICK_PauseTick : LEVELTICK_All;
         SetupPhysicsTickFunctions(worldDelta);
-        tickTaskManager_.StartFrame(worldDelta, tickType, paused_);
+        tickTaskManager_.StartFrame(worldDelta, tickType, framePaused);
         const auto afterCallback = [this] { FlushDeferredDestroy(); return !pendingEndPlay_; };
         for (ETickingGroup group : {TG_PrePhysics, TG_StartPhysics, TG_DuringPhysics, TG_EndPhysics, TG_PostPhysics}) {
             tickTaskManager_.RunTickGroup(group, afterCallback);
             if (!afterCallback()) { FinishTick(); return; }
         }
-        if (!paused_) timerManager_.Tick(worldDelta, afterCallback);
+        if (!framePaused) timerManager_.Tick(worldDelta, afterCallback);
         if (!afterCallback()) { FinishTick(); return; }
-        FTickableGameObject::TickObjects(this, tickType, paused_, worldDelta, afterCallback);
+        FTickableGameObject::TickObjects(this, tickType, framePaused, worldDelta, afterCallback);
         if (!afterCallback()) { FinishTick(); return; }
         tickTaskManager_.RunTickGroup(TG_PostUpdateWork, afterCallback);
-        if (!paused_ && !pendingEndPlay_) subsystemCollection_.Tick(worldDelta);
+        if (!framePaused && !pendingEndPlay_) subsystemCollection_.Tick(worldDelta);
     } catch (...) { FinishTick(); throw; }
     FinishTick();
 }
@@ -505,6 +507,7 @@ void UWorld::EndPlay() noexcept
     if (!playing_) return;
     if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
+    singleStepRequested_ = false;
     for (AActor* actor : luaSpawnQueue_) if(actor) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); pendingLuaLevelRoot_.clear(); followActor_ = {}; scriptCamera_ = false; previousContacts_.clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();

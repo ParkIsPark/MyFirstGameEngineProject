@@ -93,8 +93,9 @@ public:
     void StartPhysics(float DeltaSeconds);
     void EndPhysics();
     const FTickParallelStats& TickParallelStats() const { return tickParallelStats_; }
-    void SetPaused(bool paused) { paused_ = paused; }
+    void SetPaused(bool paused) { paused_ = paused; if (!paused) singleStepRequested_ = false; }
     bool IsPaused() const { return paused_; }
+    void RequestSingleStep() { if (paused_) singleStepRequested_ = true; }
     float TimeDilation = 1.f;
     FPostProcessSettings PostProcessSettings;
     FPostProcessSettings ResolvePostProcessSettings(const glm::vec3& eye, float projectExposure) const;
@@ -132,6 +133,7 @@ private:
     bool ticking_ = false;
     bool pendingEndPlay_ = false;
     bool paused_ = false;
+    bool singleStepRequested_ = false;
     bool scriptCamera_ = false;
     FScene* renderScene_ = nullptr;
     UScene        scene_;
