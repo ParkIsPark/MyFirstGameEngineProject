@@ -150,6 +150,26 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            namespace fs = std::filesystem;
+            const fs::path previous=fs::current_path();
+            const fs::path project=fs::temp_directory_path() / ("editor-mesh-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(project / "Content/Assets"); fs::create_directories(project / "Content/Already/Assets");
+            std::ofstream(project / "Content/Assets/mesh.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+            std::ofstream(project / "Content/Assets/mat.material") << "MaterialFormat = 2\n";
+            fs::current_path(project);
+            EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_=(project / "Content").string();
+            auto* actor=new AActor(); auto* mesh=new UMeshComponent(); actor->SetMesh(mesh);
+            mesh->meshRef="Content/Assets/mesh.obj"; mesh->materialRef="Content/Assets/mat.material";
+            editor.editorWorld_->Spawn(actor);
+            assert(!editor.ApplyContentMove("Assets","Already/Assets"));
+            assert(fs::exists(project / "Content/Assets/mesh.obj") && mesh->meshRef=="Content/Assets/mesh.obj");
+            assert(editor.ApplyContentMove("Assets","Renamed"));
+            assert(mesh->meshRef=="Content/Renamed/mesh.obj" && mesh->materialRef=="Content/Renamed/mat.material");
+            fs::current_path(previous);
+            fs::remove(project / "Content/Renamed/mesh.obj"); fs::remove(project / "Content/Renamed/mat.material"); fs::remove(project / "Content/Renamed");
+            fs::remove(project / "Content/Already/Assets"); fs::remove(project / "Content/Already"); fs::remove(project / "Content"); fs::remove(project);
+        }
+        {
             EditorEngine editor; editor.editorWorld_=new UWorld();
             auto* actor=new AActor(); actor->SetMesh(new UMeshComponent()); editor.editorWorld_->Spawn(actor);
             editor.detailsDisplayedActor_=actor; editor.detailSelectedComponent_=actor->mesh; editor.detailComp_=EditorEngine::DetailMesh;
@@ -207,6 +227,7 @@ struct FEditorDeletionTestAccess {
             fs::create_directories(dir / "Scripts");
             std::ofstream(dir / "Scripts/UniqueRemapActor.lua") << "return {}";
             std::ofstream(dir / "Other.world") << "Path = Content/Scripts/UniqueRemapActor.lua\n";
+            const auto previous=fs::current_path(); fs::current_path(dir);
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
             auto* actor = new AActor(); actor->name = "Scripted";
             auto& script = actor->AddComponent<UScriptComponent>();
@@ -217,6 +238,7 @@ struct FEditorDeletionTestAccess {
             assert(editor.ApplyContentMove("Scripts/UniqueRemapActor.lua", "Scripts/UniqueRemapRenamed.lua"));
             assert(fs::exists(dir / "Scripts/UniqueRemapRenamed.lua") && script.ScriptPath() == fs::path("Content/Scripts/UniqueRemapRenamed.lua"));
             assert(std::get<double>(script.Properties().at("Speed")) == 2.0);
+            fs::current_path(previous);
             fs::remove(dir / "Scripts/UniqueRemapRenamed.lua"); fs::remove(dir / "Scripts"); fs::remove(dir / "Other.world"); fs::remove(dir);
         }
         {
