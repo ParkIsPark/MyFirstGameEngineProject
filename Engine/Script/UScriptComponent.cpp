@@ -40,7 +40,7 @@ void UScriptComponent::BeginPlay() noexcept
             [handle](lua_State* state) { PushLuaActorHandle(state, handle); }, actor->GetWorld()->RenderHistoryId, properties_);
         requireEpoch_=subsystem_->RequireEpoch(actor->GetWorld()->RenderHistoryId);
         if (instance_ && !stopRequested_ && instance_->BeginPlay()) begun_ = true;
-        else instance_.reset();
+        else { auto failed=instance_ ? instance_->Asset() : subsystem_->CachedScriptAsset(scriptPath_); if(failed) { failedReloadHash_=failed->contentHash; failedReloadEpoch_=requireEpoch_; } instance_.reset(); }
     }
     catch (...) { instance_.reset(); }
     callbackActive_ = false;
@@ -49,7 +49,7 @@ void UScriptComponent::BeginPlay() noexcept
 
 void UScriptComponent::Tick(float deltaSeconds) noexcept
 {
-    if (!begun_ || !instance_ || callbackActive_) return;
+    if (!subsystem_ || !attempted_ || callbackActive_) return;
     callbackActive_ = true;
     if (GetOwner() && GetOwner()->GetWorld() && GetOwner()->GetWorld()->IsPIE()) {
         reloadPoll_ += deltaSeconds; if (reloadPoll_ >= .25f) { reloadPoll_=0; TryHotReload(); }
@@ -65,18 +65,18 @@ void UScriptComponent::Tick(float deltaSeconds) noexcept
 void UScriptComponent::TryHotReload() noexcept
 {
     try {
-        auto* actor=GetOwner(); if(!subsystem_ || !actor || !instance_) return;
+        auto* actor=GetOwner(); if(!subsystem_ || !actor) return;
         const auto epoch=subsystem_->RefreshRequireWorld(actor->GetWorld()->RenderHistoryId);
         auto asset=subsystem_->RefreshScriptAsset(scriptPath_);
-        if(!asset || (asset==instance_->Asset() && epoch==requireEpoch_) || (asset->contentHash==failedReloadHash_ && epoch==failedReloadEpoch_)) return;
+        if(!asset || (instance_ && asset==instance_->Asset() && epoch==requireEpoch_) || (asset->contentHash==failedReloadHash_ && epoch==failedReloadEpoch_)) return;
         size_t index=0; for(const auto& component:actor->Components()) { if(component.get()==this) break; ++index; }
         const auto handle=MakeLuaActorHandle(*actor);
         auto replacement=subsystem_->CreateScriptInstance(scriptPath_,"Actor=\""+actor->name+"\" Component=ScriptComponent["+std::to_string(index)+"]",
             [handle](lua_State* state) { PushLuaActorHandle(state,handle); },actor->GetWorld()->RenderHistoryId,properties_);
         if(!replacement) { failedReloadHash_=asset->contentHash; failedReloadEpoch_=epoch; return; }
-        instance_->EndPlay(); instance_.reset();
+        if(instance_ && begun_) instance_->EndPlay(); instance_.reset();
         instance_=std::move(replacement); tickFailed_=false; failedReloadHash_=0; requireEpoch_=epoch;
-        begun_=!stopRequested_ && instance_->BeginPlay(); if(!begun_) instance_.reset();
+        begun_=!stopRequested_ && instance_->BeginPlay(); if(!begun_) { failedReloadHash_=asset->contentHash; failedReloadEpoch_=epoch; instance_.reset(); }
     } catch (...) { /* preserve the running instance after native failures */ }
 }
 

@@ -150,6 +150,15 @@ int main() {
       world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
       check(count("stop during deferred spawn")==1 && count("deferred stop deinit")==1 && world.GetScene().Actors.size()==2 && !world.GetSubsystem<UScriptWorldSubsystem>(),"stop during deferred spawn cancels the remaining queued actors");
       current=nullptr; scripts.Shutdown(); }
+    write("RecoverWorld.lua", "return { Initialize=function() error('bad world startup') end }");
+    check(UScriptWorldSubsystem::SaveSettings({"Scripts/RecoverWorld.lua"},false,error),"world reload fixture saved"); logs.clear();
+    { UScriptSubsystem scripts([&](std::string_view s){logs.emplace_back(s);}); scripts.SetProjectRoot(root); scripts.Init();
+      { UWorld world; world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay();
+        write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered startup') end, Tick=function() Engine.Log('world recovered tick') end }");
+        world.Tick(.3f); check(count("world recovered startup")==1 && count("world recovered tick")==1,"world script retries failed startup after edit");
+        write("RecoverWorld.lua", "return { Initialize=function() error('bad world reload again') end }"); world.Tick(.3f);
+        write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered again') end, Tick=function() Engine.Log('world second tick') end }"); world.Tick(.3f);
+        check(count("world recovered again")==1 && count("world second tick")==1,"world script retries failed reload after edit"); world.EndPlay(); } scripts.Shutdown(); }
     bool saved=UScriptWorldSubsystem::SaveSettings({"Scripts/B.lua","Scripts/A.lua"},false,error);
     if (!saved) std::cout << "Save error: " << error << '\n';
     auto reloaded=UScriptWorldSubsystem::LoadSettings();

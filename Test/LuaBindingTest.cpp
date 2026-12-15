@@ -414,7 +414,9 @@ int main()
       { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "this is not valid lua syntax"; } world.Tick(.3f); assert(logs.back()=="old tick");
       { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "local m=require('HotMod'); return { Properties={Speed=90}, BeginPlay=function(self) Engine.Log('new '..self.Speed..' module '..m.value) end, Tick=function(self) Engine.Log('new tick') end }"; }
       world.Tick(.3f); assert(logs.size()>=start+5 && logs[logs.size()-3]=="old end" && (logs[logs.size()-2]=="new 123.0 module 1" || logs[logs.size()-2]=="new 123 module 1") && logs.back()=="new tick");
-      { std::ofstream f(root / "Content/Scripts/HotMod.lua"); f << "return { value=222 }"; } world.Tick(.3f); assert((logs[logs.size()-2]=="new 123.0 module 222" || logs[logs.size()-2]=="new 123 module 222") && logs.back()=="new tick"); world.EndPlay(); }
+      { std::ofstream f(root / "Content/Scripts/HotMod.lua"); f << "return { value=222 }"; } world.Tick(.3f); assert((logs[logs.size()-2]=="new 123.0 module 222" || logs[logs.size()-2]=="new 123 module 222") && logs.back()=="new tick");
+      { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "return {BeginPlay=function() error('broken begin') end}"; } world.Tick(.3f); assert(logs.back().find("broken begin")!=std::string::npos);
+      { std::ofstream f(root / "Content/Scripts/HotReload.lua"); f << "return {Properties={Speed=90}, BeginPlay=function(self) assert(self.Speed==123); Engine.Log('recovered begin') end, Tick=function() Engine.Log('recovered tick') end}"; } world.Tick(.3f); assert(logs[logs.size()-2]=="recovered begin" && logs.back()=="recovered tick"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/OwnerModule.lua"); file << R"lua(
       local M={}; function M.run() local t=UI.AddText('alive'); t:SetText('second owner'); Save.Set('module-owner',7); Game.LoadLevel('Content/Next.world'); Engine.Log('module owner survived') end; return M
     )lua"; }
@@ -424,6 +426,10 @@ int main()
       a->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/OwnerFirst.lua"); b->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/OwnerSecond.lua"); world.Spawn(a); world.Spawn(b);
       world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(world.Destroy(a)); world.Tick(.01f);
       assert(logs.size()==start+1 && logs.back()=="module owner survived" && app.HasRoots() && world.TakeLuaLevel()==fs::canonical(root / "Content/Next.world")); world.EndPlay(); }
+    { std::ofstream f(root / "Content/Scripts/FailedAtStart.lua"); f << "return {BeginPlay=function() error('startup bad') end}"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/FailedAtStart.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay();
+      { std::ofstream f(root / "Content/Scripts/FailedAtStart.lua"); f << "return {BeginPlay=function() Engine.Log('startup recovered') end, Tick=function() Engine.Log('startup tick') end}"; }
+      world.Tick(.3f); assert(logs[logs.size()-2]=="startup recovered" && logs.back()=="startup tick"); world.EndPlay(); }
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
     { std::ofstream file(root / "Content/Scripts/Properties.lua"); file << R"lua(

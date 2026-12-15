@@ -226,12 +226,20 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
     }
 }
 
+std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::FindCached(const std::filesystem::path& path) const { auto it=assets_.find(path.lexically_normal()); return it==assets_.end()?nullptr:it->second; }
+
 void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); }
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::filesystem::path& path)
 {
     const auto normalized=path.lexically_normal();
     auto current=assets_.find(normalized);
-    if(current==assets_.end()) return Load(path);
+    if(current==assets_.end()) {
+        std::error_code ec; const auto time=std::filesystem::last_write_time(projectRoot_/normalized,ec); if(ec) return {};
+        const auto size=std::filesystem::file_size(projectRoot_/normalized,ec); if(ec) return {};
+        const auto failed=failed_.find(normalized); if(failed!=failed_.end() && failed->second.time==time && failed->second.size==size) return {};
+        try { auto fresh=Load(path); failed_.erase(normalized); return fresh; }
+        catch(...) { failed_[normalized]={time,size}; throw; }
+    }
     const auto old=current->second;
     std::error_code ec; const auto time=std::filesystem::last_write_time(projectRoot_/normalized,ec);
     if(ec) return old;

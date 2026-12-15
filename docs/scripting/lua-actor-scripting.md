@@ -66,7 +66,7 @@ return {
 
 ## Execution modes and lifecycle
 
-Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or initialization failure leaves the old running instance in place. Game builds do not poll for hot reload.
+Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or top-level error leaves the old running instance in place. A failed BeginPlay stops that instance; editing the script again retries it during PIE. Game builds do not poll for hot reload.
 
 Editor PIE call stack:
 

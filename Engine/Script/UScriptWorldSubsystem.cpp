@@ -101,25 +101,28 @@ void UScriptWorldSubsystem::Initialize(UWorld& world) {
         std::string normalized,error;
         if (!NormalizeEntry(path,normalized,error)) { std::fprintf(stderr,"[ScriptSubsystem] Path=\"%s\" Phase=load: %s\n",path.c_str(),error.c_str()); continue; }
         if (!scripts) { std::fprintf(stderr,"[ScriptSubsystem] Path=\"%s\" Phase=load: Lua service unavailable\n",path.c_str()); continue; }
-        auto instance=scripts->CreateWorldScriptInstance(std::filesystem::path("Content") / std::filesystem::u8path(normalized), world.RenderHistoryId);
-        if (instance && instance->BeginPlay()) entries_.push_back({std::move(instance),false});
+        const auto source=std::filesystem::path("Content") / std::filesystem::u8path(normalized);
+        auto instance=scripts->CreateWorldScriptInstance(source, world.RenderHistoryId);
+        FEntry entry; entry.path=source;
+        if (instance && instance->BeginPlay()) entry.instance=std::move(instance);
+        else { auto failed=instance ? instance->Asset() : scripts->CachedScriptAsset(source); if(failed) entry.failedReloadHash=failed->contentHash; }
+        entries_.push_back(std::move(entry));
     }
 }
 void UScriptWorldSubsystem::Tick(float dt) {
     for(auto& entry : entries_) {
-        if (!entry.instance) continue;
         auto* world=GetWorld();
         if (world && world->IsPIE() && (entry.reloadPoll+=dt)>=.25f) {
             entry.reloadPoll=0;
             auto* scripts=world->GetScriptSubsystem();
             if(scripts) {
                 const auto epoch=scripts->RefreshRequireWorld(world->RenderHistoryId);
-                auto asset=scripts->RefreshScriptAsset(entry.instance->Asset()->projectRelativePath);
-                if(asset && (asset!=entry.instance->Asset() || epoch!=entry.requireEpoch) && (asset->contentHash!=entry.failedReloadHash || epoch!=entry.failedReloadEpoch)) {
+                auto asset=scripts->RefreshScriptAsset(entry.path);
+                if(asset && (!entry.instance || asset!=entry.instance->Asset() || epoch!=entry.requireEpoch) && (asset->contentHash!=entry.failedReloadHash || epoch!=entry.failedReloadEpoch)) {
                     auto replacement=scripts->CreateWorldScriptInstance(asset->projectRelativePath,world->RenderHistoryId);
                     if(replacement) {
-                        entry.instance->EndPlay(); entry.instance=std::move(replacement); entry.tickFailed=false; entry.failedReloadHash=0; entry.requireEpoch=epoch;
-                        if(entry.instance->BeginPlay()) entry.instance->OnStart(); else entry.instance.reset();
+                        if(entry.instance) entry.instance->EndPlay(); entry.instance=std::move(replacement); entry.tickFailed=false; entry.failedReloadHash=0; entry.requireEpoch=epoch;
+                        if(entry.instance->BeginPlay()) entry.instance->OnStart(); else { entry.failedReloadHash=asset->contentHash; entry.failedReloadEpoch=epoch; entry.instance.reset(); }
                     } else { entry.failedReloadHash=asset->contentHash; entry.failedReloadEpoch=epoch; }
                 }
             }

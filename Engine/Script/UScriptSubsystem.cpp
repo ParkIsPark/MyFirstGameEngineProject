@@ -281,6 +281,8 @@ std::uint64_t UScriptSubsystem::RefreshRequireWorld(std::uint64_t world) noexcep
 
 void UScriptSubsystem::ClearRequireWorld(std::uint64_t world) noexcept { if (require_) require_->ClearWorld(world); }
 
+std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::CachedScriptAsset(const std::filesystem::path& path) const { return cache_ ? cache_->FindCached(path) : nullptr; }
+
 void UScriptSubsystem::ClearScriptCache()
 {
     if (!instances_.empty()) throw std::logic_error("cannot clear Lua cache while instances are live");

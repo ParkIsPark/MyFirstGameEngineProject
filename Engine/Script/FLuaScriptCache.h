@@ -12,6 +12,7 @@ class FLuaScriptCache
 public:
     FLuaScriptCache(lua_State* state, std::filesystem::path projectRoot);
     std::shared_ptr<const FLuaScriptAsset> Load(const std::filesystem::path& projectRelativePath);
+    std::shared_ptr<const FLuaScriptAsset> FindCached(const std::filesystem::path& path) const;
     void Clear();
     std::shared_ptr<const FLuaScriptAsset> Refresh(const std::filesystem::path& path);
 

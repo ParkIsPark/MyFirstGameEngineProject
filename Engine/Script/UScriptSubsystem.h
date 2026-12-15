@@ -38,6 +38,7 @@ public:
         const std::filesystem::path& path, std::string diagnosticOwner,
         std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
     std::unique_ptr<FLuaScriptInstance> CreateWorldScriptInstance(const std::filesystem::path& path, std::uint64_t worldId = 0);
+    std::shared_ptr<const FLuaScriptAsset> CachedScriptAsset(const std::filesystem::path& path) const;
     void ClearScriptCache();
     std::shared_ptr<const FLuaScriptAsset> RefreshScriptAsset(const std::filesystem::path& path);
     void ClearRequireWorld(std::uint64_t world) noexcept;
