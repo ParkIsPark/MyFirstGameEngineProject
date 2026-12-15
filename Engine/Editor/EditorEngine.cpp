@@ -571,7 +571,11 @@ bool EditorEngine::OnWindowCloseRequested()
 
 void EditorEngine::RequestWorldAction(EWorldRequest request, const std::string& path)
 {
-    if (pendingWorldRequest_ != EWorldRequest::None) return;
+    if (pendingWorldRequest_ != EWorldRequest::None) {
+        worldPromptError_ = "Finish or cancel the current world request first.";
+        cbStatus_ = worldPromptError_;
+        return;
+    }
     if ((request == EWorldRequest::New || request == EWorldRequest::Open) && !CanReplaceWorld()) {
         cbStatus_ = "Cannot replace the world while Play or a reload is active."; return;
     }
