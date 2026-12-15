@@ -1014,6 +1014,19 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
 
     if (ext == ".world") { RequestWorldAction(EWorldRequest::Open, path); return; }
 
+    // Reject unsupported and invalid meshes before creating any Content files.
+    std::string sourcePath, destinationPath;
+    if ((ext != ".obj" && ext != ".fbx" && ext != ".mesh") ||
+        !EditorLegacyPathFromUtf8(assetPath.generic_u8string(), sourcePath) ||
+        !EditorLegacyPathFromUtf8((fs::u8path(contentDir_) / assetPath.filename()).generic_u8string(), destinationPath)) {
+        cbStatus_ = "Unsupported mesh file or path: " + assetPath.generic_u8string(); return;
+    }
+    UMesh* sourceMesh = LoadMeshFile(sourcePath);
+    if (!sourceMesh || !sourceMesh->HasValidGeometry() || sourceMesh->vertices.empty() || sourceMesh->indices.empty()) {
+        UMesh::InvalidateResolved(sourcePath);
+        cbStatus_ = "Could not import mesh: " + assetPath.generic_u8string(); return;
+    }
+
     // Copy the source into Content/ so the project still resolves it next launch,
     // then load from (and reference) the in-Content copy.
     const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();

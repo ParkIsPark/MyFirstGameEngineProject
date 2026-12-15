@@ -247,7 +247,10 @@ struct FEditorDeletionTestAccess {
             assert(fs::exists("Content/unicode.obj") && editor.editorWorld_->GetScene().Actors.size()==3);
             std::ofstream(root/"External/invalid.obj") << "not a mesh\n";
             drop(root/"External/invalid.obj");
-            assert(editor.editorWorld_->GetScene().Actors.size()==3 && editor.cbStatus_.find("Could not import mesh")!=std::string::npos);
+            assert(editor.editorWorld_->GetScene().Actors.size()==3 && !fs::exists("Content/invalid.obj") && editor.cbStatus_.find("Could not import mesh")!=std::string::npos);
+            std::ofstream(root/"External/invalid.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+            drop(root/"External/invalid.obj");
+            assert(editor.editorWorld_->GetScene().Actors.size()==4 && fs::exists("Content/invalid.obj"));
             fs::current_path(previous);
             fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/model_2.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content/unicode.obj"); fs::remove(root/"Project/Content/invalid.obj"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
             fs::remove(unicodeFolder/"unicode.obj"); fs::remove(unicodeFolder);
