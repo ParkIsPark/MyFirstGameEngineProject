@@ -410,6 +410,12 @@ int main()
     Check(!ImportEditorContentFile(content, root / "External/model.obj", "Collision", copiedEntry, copyEntryError) &&
           !fs::exists(content / "Collision/model.obj") && Read(content / "Collision/texture.png")=="different",
           "conflicting sidecar aborts without overwriting destination");
+    fs::create_directories(content / "PrefixCollision"); Write(content / "PrefixCollision/model.mtl", "newmtl");
+    Check(!ImportEditorContentFile(content, root / "External/model.obj", "PrefixCollision", copiedEntry, copyEntryError) &&
+          !fs::exists(content / "PrefixCollision/model.obj"), "shorter existing sidecar is not equal to its source");
+    Write(content / "PrefixCollision/model.mtl", Read(root / "External/model.mtl") + "extra");
+    Check(!ImportEditorContentFile(content, root / "External/model.obj", "PrefixCollision", copiedEntry, copyEntryError) &&
+          !fs::exists(content / "PrefixCollision/model.obj"), "longer existing sidecar is not equal to its source");
     const fs::path nestedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/NewNested");
     const fs::path dottedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/New.Version");
     Check(nestedWorldSave == content / "Worlds/NewNested.world" &&

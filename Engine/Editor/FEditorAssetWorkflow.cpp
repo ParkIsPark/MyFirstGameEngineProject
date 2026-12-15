@@ -711,7 +711,7 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 if (fs::exists(to)) {
                     if (ResolveEditorContentEntryForShell(root, relFolder / relative.filename()).empty()) throw std::runtime_error("Unsafe sidecar collision.");
                     std::ifstream a(from, std::ios::binary), b(to, std::ios::binary);
-                    if (!a || !b || !std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(), std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
+                    if (!a || !b || fs::file_size(from) != fs::file_size(to) || !std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(), std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
                 } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
             }
             fs::copy_file(source, folder / leaf, fs::copy_options::none);
