@@ -1607,7 +1607,7 @@ void EditorEngine::DrawKeyboardShortcuts()
         ImGui::TextUnformatted("Edit: Ctrl+Z/Y Undo/Redo; Ctrl+X/C/V Cut/Copy/Paste");
         ImGui::TextUnformatted("Selection: Delete, Ctrl+D Duplicate, F2 Rename, F Focus");
         ImGui::TextUnformatted("Gizmo: W Move, E Rotate, R Scale");
-        ImGui::TextUnformatted("Details vector fields: L/U locks or unlocks proportions.");
+        ImGui::TextUnformatted("Details vector fields: the L/U lock button controls proportions.");
         ImGui::TextUnformatted("Play: Alt+P Play; Shift+F5 Stop (Escape outside game viewport)");
         ImGui::TextUnformatted("Pause: Pause key; F10 Step one frame");
         ImGui::Separator();
@@ -1715,8 +1715,10 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
     std::uint64_t hash=1469598103934665603ull; for (unsigned char c:identity) { hash^=c; hash*=1099511628211ull; }
     char key[24]; std::snprintf(key,sizeof(key),"%016llx",static_cast<unsigned long long>(hash));
     static std::unordered_map<std::string,bool> locks;
-    const auto path=(std::filesystem::absolute("Config/EditorSnap.ini")).wstring();
-    const std::string cacheKey=std::filesystem::path(path).u8string()+"/"+key;
+    std::error_code pathError;
+    const auto workingDirectory=std::filesystem::current_path(pathError);
+    const auto path=(pathError ? std::filesystem::path() : workingDirectory / "Config/EditorSnap.ini").wstring();
+    const std::string cacheKey=(pathError ? std::string() : workingDirectory.u8string())+"/"+key;
     auto found=locks.find(cacheKey);
     if (found==locks.end()) { FIniFile ini; ini.LoadFromFile("Config/EditorSnap.ini"); found=locks.emplace(cacheKey,ini.GetBool("VectorLocks",key,false)).first; }
     bool& locked=found->second; bool changed=false;
@@ -1771,7 +1773,7 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
     const bool toggled=ImGui::SmallButton(locked ? "L" : "U"); if (locked) ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock proportions");
     if (toggled) { locked=!locked; std::error_code ec; std::filesystem::create_directories("Config",ec);
-        if (!ec) { const std::wstring wideKey(key,key+std::strlen(key)); WritePrivateProfileStringW(L"VectorLocks",wideKey.c_str(),locked?L"1":L"0",path.c_str()); } }
+        if (!ec && !pathError) { const std::wstring wideKey(key,key+std::strlen(key)); WritePrivateProfileStringW(L"VectorLocks",wideKey.c_str(),locked?L"1":L"0",path.c_str()); } }
     ImGui::PopID(); ImGui::GetCurrentContext()->LastItemData=selected;
     return changed;
 }
