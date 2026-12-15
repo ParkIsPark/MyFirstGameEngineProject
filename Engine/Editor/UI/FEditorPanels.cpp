@@ -212,6 +212,10 @@ void EditorEngine::DrawMenuBar()
     else fileMenuOpen_ = false;
     if (ImGui::BeginMenu("Edit"))
     {
+        if (ImGui::MenuItem("Copy", "Ctrl+C", false, !playing_ && selected_ >= 0)) CopySelected();
+        if (ImGui::MenuItem("Paste", "Ctrl+V", false, !playing_ && !clipboard_.empty())) PasteClipboard();
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !playing_ && selected_ >= 0)) DuplicateSelected();
+        ImGui::Separator();
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !undoStack_.empty())) Undo();
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !redoStack_.empty())) Redo();
         ImGui::EndMenu();
@@ -441,7 +445,7 @@ void EditorEngine::DrawOutliner()
         for(AActor* child:children(actor)) if(visible(child)) return true;
         return false;
     };
-    int toDelete=-1; AActor* reparentChild=nullptr; AActor* reparentParent=nullptr; bool doReparent=false;
+    int toDelete=-1; bool toDuplicate=false, toCopy=false, toPaste=false; AActor* reparentChild=nullptr; AActor* reparentParent=nullptr; bool doReparent=false;
     auto resolvePayload = [&](const ImGuiPayload* payload) -> AActor* {
         if (!payload || payload->DataSize <= 0) return nullptr;
         const std::string data(static_cast<const char*>(payload->Data), payload->DataSize);
@@ -491,6 +495,9 @@ void EditorEngine::DrawOutliner()
                 SetSelection(idx); if(ImGui::IsWindowAppearing()) std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str());
                 if(ImGui::InputText("Name",cbBuf_,sizeof(cbBuf_),ImGuiInputTextFlags_EnterReturnsTrue)) { PushUndo(); actorNames_[idx]=cbBuf_; actor->name=cbBuf_; ImGui::CloseCurrentPopup(); }
                 if(actor->RootComponent->attachParent && ImGui::MenuItem("Unparent")) { reparentChild=actor; reparentParent=nullptr; doReparent=true; }
+                if(ImGui::MenuItem("Copy", "Ctrl+C")) toCopy=true;
+                if(ImGui::MenuItem("Paste", "Ctrl+V", false, !clipboard_.empty())) toPaste=true;
+                if(ImGui::MenuItem("Duplicate", "Ctrl+D")) toDuplicate=true;
                 if(ImGui::MenuItem("Delete")) toDelete=idx; ImGui::EndPopup();
             }
             if(hidden) ImGui::PopStyleVar();
@@ -535,6 +542,9 @@ void EditorEngine::DrawOutliner()
         }
     }
     if(toDelete>=0) DeleteActorAt(toDelete);
+    if(toCopy) CopySelected();
+    if(toPaste) PasteClipboard();
+    if(toDuplicate) DuplicateSelected();
 }
 
 AActor* EditorEngine::DetailsActor()

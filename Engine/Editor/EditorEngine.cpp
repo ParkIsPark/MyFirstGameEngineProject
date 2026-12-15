@@ -871,6 +871,31 @@ void EditorEngine::PasteClipboard()
     else SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
 }
 
+void EditorEngine::DuplicateSelected()
+{
+    if (playing_ || !editorWorld_) return;
+    auto& actors = editorWorld_->GetScene().Actors;
+    if (selected_ < 0 || selected_ >= static_cast<int>(actors.size())) return;
+    AActor* source = actors[selected_];
+    try {
+        std::unique_ptr<AActor> clone(CloneActor(source));
+        if (!clone) return;
+        const std::string base = source->name.empty() ? "Actor" : source->name;
+        int suffix = 1;
+        do { clone->name = base + "_" + std::to_string(suffix++); }
+        while (std::any_of(actors.begin(), actors.end(), [&](const AActor* actor) { return actor && actor->name == clone->name; }));
+        USceneComponent* parent = source->RootComponent->attachParent;
+        if (parent) parent->ReserveChildAttachment();
+        actors.reserve(actors.size() + 1); actorNames_.reserve(actorNames_.size() + 1);
+        if (!TryPushUndo()) return;
+        if (parent) clone->RootComponent->AttachTo(parent);
+        editorWorld_->Spawn(clone.get());
+        actorNames_.push_back(clone->name); clone.release();
+        SetSelection(static_cast<int>(actors.size()) - 1);
+    } catch (const std::exception& e) { ReportSnapshotFailure("Duplicate", e.what()); }
+      catch (...) { ReportSnapshotFailure("Duplicate", "unknown error"); }
+}
+
 void EditorEngine::DeleteSelected()
 {
     DeleteActorAt(selected_);
@@ -1880,6 +1905,7 @@ void EditorEngine::DrawUI()
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected();
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_X, false)) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();
+            if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_D, false)) DuplicateSelected();
             if (contentFocus && (ImGui::IsKeyPressed(ImGuiKey_C, false) || ImGui::IsKeyPressed(ImGuiKey_X, false))) {
                 cbClipboard_ = cbSelected_; cbClipboardCut_ = ImGui::IsKeyPressed(ImGuiKey_X, false);
             }

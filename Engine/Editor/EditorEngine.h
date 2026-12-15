@@ -110,6 +110,7 @@ private:
     AActor* AddGameActor(const std::string& type);
     void CopySelected();                  // Ctrl+C -> clone selected into clipboard
     void PasteClipboard();                // Ctrl+V -> spawn a clone of the clipboard
+    void DuplicateSelected();
     void DeleteSelected();                // Delete -> remove the selected actor
     void DeleteActorAt(int index);        // shared editor deletion; preserves child world TRS
     void ImportAsset(const std::string& path);  // .obj/.fbx -> mesh actor; .world -> load
