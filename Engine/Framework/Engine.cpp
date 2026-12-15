@@ -325,13 +325,15 @@ bool Engine::SwitchRequestedLevel(UWorld*& world, EWorldKind kind)
     if (!world) return false;
     const auto root=world->PendingLuaLevelRoot(); const auto path=world->TakeLuaLevel(); if (path.empty()) return false;
     std::unique_ptr<UWorld> next;
-    try { next.reset(FWorldSerializer::LoadContainedFile(path,root,proj_.defaultRenderFeatures)); }
+    std::unique_ptr<FStagedRenderScene> staged;
+    try { next.reset(FWorldSerializer::LoadContainedFile(path,root,proj_.defaultRenderFeatures));
+        if(!next) throw std::runtime_error("empty level result");
+        next->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>()); next->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
+        next->SetWidgetApp(&WidgetApp()); next->InitializeSubsystems(kind); staged=PrepareRenderScene(next.get()); next->BeginPlay(); }
     catch (const std::exception& error) { std::cerr << "[Game] Level load failed: " << error.what() << '\n'; return false; }
     if (!next) { std::cerr << "[Game] Level load failed: " << path.string() << '\n'; return false; }
-    FlushRenderingCommands(); world->EndPlay(); DetachRenderScene(); delete world; world=nullptr;
-    world=next.release(); world->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
-    world->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>()); world->SetWidgetApp(&WidgetApp());
-    AttachRenderScene(world); world->InitializeSubsystems(kind); world->BeginPlay();
+    FlushRenderingCommands(); world->EndPlay(); CommitRenderScene(std::move(staged)); delete world;
+    world=next.release();
     return true;
 }
 void Engine::ProcessRequestedLevel() { if (role_==Role::Game) SwitchRequestedLevel(world_,EWorldKind::Game); }

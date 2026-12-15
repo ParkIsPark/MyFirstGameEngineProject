@@ -63,10 +63,18 @@ struct FInputStateTestAccess {
 struct TestLevelEngine : Engine {
     void Prepare(const std::filesystem::path& root) {
         auto* scripts=subsystems_.Get<UScriptSubsystem>(); scripts->SetProjectRoot(root); scripts->Init();
-        world_=new UWorld(); world_->SetScriptSubsystem(scripts); auto* actor=new AActor(); actor->name="old"; world_->Spawn(actor); world_->BeginPlay();
+        world_=new UWorld(); world_->SetScriptSubsystem(scripts); auto* actor=new AActor(); actor->name="old"; world_->Spawn(actor); world_->BeginPlay(); AttachRenderScene(world_);
     }
     UWorld* Current() const { return world_; }
     void Apply() { ProcessRequestedLevel(); }
+};
+struct LevelReadFailure : UActorComponent {
+    std::string_view TypeName() const override { return "LevelReadFailure"; }
+    void Serialize(FArchive& archive) override { if(archive.IsLoading()) throw std::runtime_error("level read fixture"); UActorComponent::Serialize(archive); }
+};
+struct LevelProxyFailure : UPrimitiveComponent {
+    std::string_view TypeName() const override { return "LevelProxyFailure"; }
+    FPrimitiveSceneProxy* CreateSceneProxy() override { throw std::runtime_error("level proxy fixture"); }
 };
 REFLECT_BEGIN(LuaFixtureActor, AActor, "LuaFixtureActor")
  PROP(Speed, PF_Editable | PF_Saved | PF_Script) PROP(Count, PF_Saved | PF_Script) PROP(Secret, PF_Saved) PROP(Active, PF_Saved | PF_Script)
@@ -573,6 +581,20 @@ int main(int argc, char** argv)
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/LegacyActor.world";
       std::ofstream(path) << "WorldFormat = 3\n[Actor]\nType = Actor\nName = legacy\n";
       before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="legacy"); }
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/Spaced.world";
+      std::ofstream(path) << "WorldFormat = 3\n[ World ]\n[ Actor ]\nType = Actor\nName = spaced\n";
+      before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="spaced"); }
+    {
+      int owner=0; FComponentFactory::Register("LevelReadFailure",[]()->UActorComponent*{return new LevelReadFailure;},&owner);
+      FComponentFactory::Register("LevelProxyFailure",[]()->UActorComponent*{return new LevelProxyFailure;},&owner);
+      TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); auto* scene=before->GetRenderScene(); const auto path=root/"Content/Failing.world";
+      for(const char* type:{"LevelReadFailure","LevelProxyFailure"}) {
+          { UWorld target; auto* actor=new AActor(); if(std::string(type)=="LevelReadFailure") actor->AddComponent<LevelReadFailure>(); else actor->AddComponent<LevelProxyFailure>(); target.Spawn(actor); std::ofstream(path) << FWorldSerializer::Save(target); }
+          before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply();
+          assert(engine.Current()==before && before->GetRenderScene()==scene && before->GetScene().Actors[0]->name=="old");
+      }
+      FComponentFactory::UnregisterModule(&owner);
+    }
     {
       const auto inside=root / "Content/LevelSwap", backup=root / "Content/LevelSwapBackup", outside=root / "ExternalLevel";
       fs::create_directories(inside); fs::create_directories(outside);
