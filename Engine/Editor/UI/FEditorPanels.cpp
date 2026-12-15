@@ -176,6 +176,7 @@ void EditorEngine::DrawMenuBar()
         const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
         if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) RequestWorldAction(EWorldRequest::New);
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
+        if (ImGui::MenuItem("Save World As...", "Ctrl+Shift+S")) BeginWorldPathDialog(false);
         if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
         {
             bool any = false;

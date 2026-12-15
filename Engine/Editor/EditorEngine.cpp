@@ -73,6 +73,7 @@
 #include "../Framework/FWorldSubsystemCollection.h"
 
 #include <cstdio>
+#include <cstring>
 #include <cfloat>
 #include <cctype>
 #include <cmath>
@@ -462,19 +463,89 @@ EditorEngine::~EditorEngine()
 // ---------------------------------------------------------------------------
 bool EditorEngine::SaveWorld()
 {
+    if (worldName_ == "Untitled") { BeginWorldPathDialog(false); return false; }
+    return WriteWorldTo(std::filesystem::u8path(worldName_));
+}
+
+bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
+{
     FinalizeShapePreview();
-    const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
+    namespace fs = std::filesystem;
+    const fs::path folder = ResolveEditorContentFolder(contentDir_, stem.parent_path());
+    if (folder.empty() || stem.filename().empty() || stem.filename() == "." || stem.filename() == "..") {
+        cbStatus_ = "Invalid world path."; return false;
+    }
+    const fs::path path = folder / (stem.filename().u8string() + ".world");
+    if (fs::exists(path) && ResolveEditorContentEntryForShell(contentDir_, stem.parent_path() / path.filename()).empty()) {
+        cbStatus_ = "Cannot save to an unsafe world path."; return false;
+    }
     if (!FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) {
         std::fprintf(stderr, "[Editor] Failed to save %s\n", path.string().c_str());
         cbStatus_ = "Could not save the world.";
         return false;
     }
+    worldName_ = stem.generic_u8string();
     savedRevision_ = revision_;
     scriptGestureId_=0; scriptGestureScript_=nullptr;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
     std::printf("[Editor] Saved %s\n", path.string().c_str());
     return true;
+}
+
+void EditorEngine::BeginWorldPathDialog(bool creating)
+{
+    worldPathNew_ = creating; worldPathDialog_ = true; worldPathOverwrite_ = false;
+    std::snprintf(worldPathFolder_, sizeof(worldPathFolder_), "%s", cbFolder_.c_str());
+    std::snprintf(worldPathLeaf_, sizeof(worldPathLeaf_), "%s", creating ? "NewWorld" :
+        std::filesystem::u8path(worldName_).filename().u8string().c_str());
+}
+
+void EditorEngine::DrawWorldPathDialog()
+{
+    namespace fs = std::filesystem;
+    if (worldPathDialog_) { ImGui::OpenPopup("World Path"); worldPathDialog_ = false; }
+    if (!ImGui::BeginPopupModal("World Path", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (ImGui::InputText("Folder under Content", worldPathFolder_, sizeof(worldPathFolder_))) worldPathOverwrite_ = false;
+    if (ImGui::InputText("World name", worldPathLeaf_, sizeof(worldPathLeaf_))) worldPathOverwrite_ = false;
+    if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
+    bool save = ImGui::Button(worldPathOverwrite_ ? "Confirm overwrite" : "Save");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) { savePendingAction_ = false; worldPathOverwrite_ = false; ImGui::CloseCurrentPopup(); }
+    if (save) {
+        try {
+            const fs::path folder = fs::u8path(worldPathFolder_), leaf = fs::u8path(worldPathLeaf_);
+            if (leaf.empty() || leaf != leaf.filename() || leaf == "." || leaf == ".." ||
+                std::string(worldPathLeaf_).find_first_of("<>:\"/\\|?*") != std::string::npos ||
+                worldPathLeaf_[std::strlen(worldPathLeaf_)-1] == '.' || worldPathLeaf_[std::strlen(worldPathLeaf_)-1] == ' ')
+                throw std::runtime_error("Enter a valid single world name.");
+            fs::path stem = leaf;
+            if (stem.extension() == ".world") stem.replace_extension();
+            else if (!stem.extension().empty()) throw std::runtime_error("World names must end in .world.");
+            if (ResolveEditorContentFolder(contentDir_, folder).empty()) throw std::runtime_error("Choose an existing Content folder.");
+            const fs::path relative = folder / stem;
+            const fs::path target = ResolveEditorContentFolder(contentDir_, folder) / (stem.u8string() + ".world");
+            if (fs::exists(target) && ResolveEditorContentEntryForShell(contentDir_, folder / target.filename()).empty())
+                throw std::runtime_error("Cannot overwrite an unsafe world path.");
+            if (fs::exists(target) && !worldPathOverwrite_) { worldPathOverwrite_ = true; cbStatus_ = "File exists. Confirm overwrite."; }
+            else {
+                bool ok = false;
+                if (worldPathNew_) {
+                    auto world = std::make_unique<UWorld>();
+                    if (FWorldSerializer::SaveToFile(*world, target.string().c_str())) {
+                        SetEditorWorld(world.release(), relative.generic_u8string()); ClearHistory();
+                        revision_ = nextRevision_++; savedRevision_ = revision_; ScanContent(); ok = true;
+                    }
+                } else ok = WriteWorldTo(relative);
+                if (ok) {
+                    cbSelected_ = (relative.generic_u8string() + ".world"); cbRescan_ = true; cbStatus_.clear();
+                    worldPathOverwrite_ = false; ImGui::CloseCurrentPopup();
+                    if (savePendingAction_) { savePendingAction_ = false; ExecuteWorldAction(); }
+                } else cbStatus_ = "Could not save the world.";
+            }
+        } catch (const std::exception& e) { cbStatus_ = e.what(); }
+    }
+    ImGui::EndPopup();
 }
 
 bool EditorEngine::OnWindowCloseRequested()
@@ -498,18 +569,22 @@ void EditorEngine::ExecuteWorldAction()
     const auto request = pendingWorldRequest_;
     const auto path = pendingWorldPath_;
     pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear();
-    if (request == EWorldRequest::New) NewWorld();
+    if (request == EWorldRequest::New) BeginWorldPathDialog(true);
     else if (request == EWorldRequest::Open) LoadWorld(path);
     else if (request == EWorldRequest::Quit) glfwSetWindowShouldClose(window_, GLFW_TRUE);
 }
 
 void EditorEngine::DrawUnsavedWorldPrompt()
 {
+    if (savePendingAction_) return;
     if (pendingWorldRequest_ != EWorldRequest::None && !ImGui::IsPopupOpen("Unsaved World"))
         ImGui::OpenPopup("Unsaved World");
     if (ImGui::BeginPopupModal("Unsaved World", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Save changes to the current world?");
-        if (ImGui::Button("Save") && SaveWorld()) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Save")) {
+            if (SaveWorld()) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
+            else if (worldPathDialog_) { savePendingAction_ = true; ImGui::CloseCurrentPopup(); }
+        }
         ImGui::SameLine();
         if (ImGui::Button("Don't Save")) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
@@ -1784,6 +1859,7 @@ void EditorEngine::DrawUI()
     uiStats_ = worldRenderer_.Stats();
     FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
     DrawUnsavedWorldPrompt();
+    DrawWorldPathDialog();
 
     // Keyboard shortcuts (editor only; ignore while typing in a text field).
     {
@@ -1792,7 +1868,7 @@ void EditorEngine::DrawUI()
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) Undo();
             if (ImGui::IsKeyPressed(ImGuiKey_Y, false)) Redo();
-            if (ImGui::IsKeyPressed(ImGuiKey_S, false)) SaveWorld();
+            if (ImGui::IsKeyPressed(ImGuiKey_S, false)) { if (io.KeyShift) BeginWorldPathDialog(false); else SaveWorld(); }
             if (ImGui::IsKeyPressed(ImGuiKey_C, false)) CopySelected();
             if (ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();
         }

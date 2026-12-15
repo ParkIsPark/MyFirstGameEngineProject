@@ -80,6 +80,11 @@ private:
     void RequestWorldAction(EWorldRequest request, const std::string& path = {});
     void ExecuteWorldAction();
     void DrawUnsavedWorldPrompt();
+    void BeginWorldPathDialog(bool creating);
+    void DrawWorldPathDialog();
+    bool WriteWorldTo(const std::filesystem::path& stem);
+    bool worldPathDialog_ = false, worldPathNew_ = false, worldPathOverwrite_ = false, savePendingAction_ = false;
+    char worldPathFolder_[512] = {}, worldPathLeaf_[256] = {};
     EWorldRequest pendingWorldRequest_ = EWorldRequest::None;
     std::string pendingWorldPath_;
     void NewWorld();                     // replace editor world with an empty one
@@ -300,7 +305,7 @@ private:
     char detailsNameBuffer_[256] = {};
     bool detailsNameEditing_ = false;
     int detailComp_ = DetailActor; // built-in kind, or DetailScriptBase + Components() index
-    std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
+    std::string worldName_ = "Untitled";   // Content-relative stem -> Content/<worldName_>.world
 
     std::vector<std::string> undoStack_, redoStack_;
     ULandscapeComponent* landscapeDrag_ = nullptr;
