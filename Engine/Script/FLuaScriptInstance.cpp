@@ -233,7 +233,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
 void FLuaScriptInstance::Release() noexcept
 {
     if (owner_ && owner_->instanceCleanup_ && schedulerId_) { try { owner_->instanceCleanup_(schedulerId_); } catch (...) {} }
-    if (owner_ && owner_->require_ && !worldId_) owner_->require_->ClearOwner(schedulerId_);
+    if (owner_ && owner_->require_) owner_->require_->ClearOwner(schedulerId_);
     Schedulers().erase(schedulerId_); schedulerId_ = 0;
     if (state_)
     {

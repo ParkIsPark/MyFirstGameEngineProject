@@ -284,7 +284,7 @@ same handle operations then safely do nothing. Voices stop with their world.
 
 A returned actor table may declare `Properties = { Speed = 90, Enabled = true, Name = "spin", Offset = Vec3(0,0,0), Tint = Color(1,1,1,1) }`. Details discovers these defaults and edits number, boolean, string, Vec3, and Color fields. Values are stored in the world and copied to `self` before BeginPlay. Renaming a property or changing its type falls back to its new default. Reserved callback names and `Actor` cannot be properties.
 
-`require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Results are shared within one Play world session; a nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
+`require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Each script gets its own module instance and environment, cached until that script ends; compiled bytecode is shared. A nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
 
 ```lua
 local label = UI.AddText("Score: 0", {x=16, y=16, width=180, height=30})
