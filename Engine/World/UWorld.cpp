@@ -253,6 +253,7 @@ void UWorld::Spawn(AActor* a)
     postProcessVolumes_.reserve(postProcessVolumes_.size() + volumeCount);
     scene_.Actors.push_back(a);
     a->world_ = this;
+    try {
     if (auto* volume = dynamic_cast<APostProcessVolume*>(a)) RegisterPostProcessVolume(volume);
     for (const auto& component : a->Components())
         if (auto* volume = dynamic_cast<UPostProcessComponent*>(component.get())) RegisterPostProcessVolume(volume);
@@ -266,6 +267,14 @@ void UWorld::Spawn(AActor* a)
         if (component->GetRenderDirtyFlags()) MarkActorComponentForNeededEndOfFrameUpdate(component.get());
     if (playing_) { DispatchScope scope(dispatching_); BeginActor(a); }
     if (pendingEndPlay_ && !ticking_) { pendingEndPlay_ = false; EndPlay(); }
+    } catch (...) {
+        if(HasLuaActorHandle(*a)) EndActor(a);
+        if(renderScene_) for(const auto& component:a->Components()) if(auto* primitive=dynamic_cast<UPrimitiveComponent*>(component.get())) renderScene_->RemovePrimitive(primitive);
+        if(auto* volume=dynamic_cast<APostProcessVolume*>(a)) UnregisterPostProcessVolume(volume);
+        for(const auto& component:a->Components()) { if(auto* volume=dynamic_cast<UPostProcessComponent*>(component.get())) UnregisterPostProcessVolume(volume); ClearActorComponentEndOfFrameUpdate(component.get()); }
+        scene_.Actors.erase(std::remove(scene_.Actors.begin(),scene_.Actors.end(),a),scene_.Actors.end()); a->world_=nullptr;
+        throw;
+    }
 }
 
 AActor* UWorld::ReleaseActor(AActor* actor)

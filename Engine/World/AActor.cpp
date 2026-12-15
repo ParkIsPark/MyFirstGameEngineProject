@@ -145,18 +145,23 @@ void AActor::AdoptComponent(UActorComponent* component)
     component->owner_ = this;
     try {
         if (world_) if (auto* volume = dynamic_cast<UPostProcessComponent*>(component)) world_->RegisterPostProcessVolume(volume);
+        if (world_ && world_->GetRenderScene())
+            if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component)) {
+                world_->GetRenderScene()->AddPrimitive(primitive);
+                if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
+            }
+        if (world_ && component->GetRenderDirtyFlags()) world_->MarkActorComponentForNeededEndOfFrameUpdate(component);
     } catch (...) {
+        if(world_) {
+            if(auto* volume=dynamic_cast<UPostProcessComponent*>(component)) world_->UnregisterPostProcessVolume(volume);
+            if(auto* primitive=dynamic_cast<UPrimitiveComponent*>(component)) if(world_->GetRenderScene()) world_->GetRenderScene()->RemovePrimitive(primitive);
+            world_->ClearActorComponentEndOfFrameUpdate(component);
+        }
         component->owner_ = nullptr;
         components_.back().release();
         components_.pop_back();
         throw;
     }
-    if (world_ && world_->GetRenderScene())
-        if (auto* primitive = dynamic_cast<UPrimitiveComponent*>(component)) {
-            world_->GetRenderScene()->AddPrimitive(primitive);
-            if (primitive->SceneProxy) primitive->UActorComponent::DoDeferredRenderUpdates();
-        }
-    if (world_ && component->GetRenderDirtyFlags()) world_->MarkActorComponentForNeededEndOfFrameUpdate(component);
 }
 
 void AActor::RemoveOwnedComponent(UActorComponent* component)

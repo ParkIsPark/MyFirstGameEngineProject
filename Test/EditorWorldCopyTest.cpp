@@ -14,6 +14,9 @@
 #include "../Engine/UI/UButton.h"
 #include "../Engine/UI/UCanvasPanel.h"
 #include "../Engine/UI/UEditableText.h"
+#include "../Engine/Render/FScene.h"
+#include "../Engine/Render/FPrimitiveSceneProxy.h"
+#include "../Engine/Render/RenderCommand.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #define GLFW_INCLUDE_NONE
@@ -114,6 +117,14 @@ public:
     FPrimitiveSceneProxy* CreateSceneProxy() override { if (fail) throw std::runtime_error("proxy failure"); return nullptr; }
 };
 bool FProxyThrowComponent::fail=false;
+struct FProxyGoodComponent : UPrimitiveComponent { FPrimitiveSceneProxy* CreateSceneProxy() override { return new FPrimitiveSceneProxy(); } };
+struct AProxyThrowActor : AActor {
+    static int live;
+    AProxyThrowActor() { ++live; AddComponent<FProxyGoodComponent>(); AddComponent<FProxyThrowComponent>(); }
+    ~AProxyThrowActor() override { --live; }
+    const char* TypeName() const override { return "ProxyThrowActor"; }
+};
+int AProxyThrowActor::live=0;
 struct FInputStateTestAccess {
     static void SetEdges(FInputState& state, std::vector<FInputEdge> edges) { state.edges_=std::move(edges); state.ApplyEdges(); }
     static void SetKey(FInputState& state,int key,bool held) { state.keys_[key]=held; }
@@ -125,6 +136,19 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            int owner=0; FActorFactory::Register("ProxyThrowActor",[]()->AActor* { return new AProxyThrowActor; },&owner);
+            FComponentFactory::Register("ProxyThrowComponent",[]()->UActorComponent* { return new FProxyThrowComponent; },&owner);
+            EditorEngine editor; editor.editorWorld_=new UWorld(); auto* existing=new AActor(); existing->name="existing"; editor.editorWorld_->Spawn(existing); editor.AttachRenderScene(editor.editorWorld_);
+            auto* scene=editor.editorWorld_->GetRenderScene(); FlushRenderingCommands(); const auto initialProxies=scene->Proxies.size();
+            editor.undoStack_={FWorldSerializer::Save(*editor.editorWorld_)}; editor.undoRevisions_={1}; editor.redoStack_=editor.undoStack_; editor.redoRevisions_={2}; editor.revision_=3;
+            FProxyThrowComponent::fail=true;
+            assert(!editor.AddActor("ProxyThrowActor","failed",true)); FlushRenderingCommands();
+            assert(AProxyThrowActor::live==0 && editor.editorWorld_->GetScene().Actors.size()==1 && scene->Proxies.size()==initialProxies);
+            const auto count=existing->Components().size(); assert(!editor.AttachGameComponent(*existing,"ProxyThrowComponent")); FlushRenderingCommands();
+            assert(existing->Components().size()==count && scene->Proxies.size()==initialProxies && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3);
+            FProxyThrowComponent::fail=false; FComponentFactory::UnregisterModule(&owner); FActorFactory::UnregisterModule(&owner);
+        }
         {
             int owner=0; FActorFactory::Register("WideAttachment",[]()->AActor* { return new AWideAttachment; },&owner);
             UWorld world; auto* actor=new AWideAttachment(); world.Spawn(actor);

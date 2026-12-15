@@ -1382,11 +1382,15 @@ bool EditorEngine::AttachGameComponent(AActor& actor, const std::string& typeNam
     catch (const std::exception& error) { cbStatus_ = "Could not create " + typeName + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
     catch (...) { cbStatus_ = "Could not create " + typeName + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
     if (!component) return false;
-    if (!TryPushUndo()) return false;
-    auto* scene = dynamic_cast<USceneComponent*>(component.get());
-    actor.AdoptComponent(component.get());
+    std::string snapshot;
+    try {
+        snapshot=FWorldSerializer::Save(*editorWorld_); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1);
+        if(auto* scene=dynamic_cast<USceneComponent*>(component.get())) { auto* parent=actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent; parent->ReserveChildAttachment(); scene->AttachTo(parent); }
+        actor.AdoptComponent(component.get());
+    } catch(const std::exception& e) { ReportSnapshotFailure("Add component",e.what()); return false; }
+      catch(...) { ReportSnapshotFailure("Add component","unknown error"); return false; }
     component.release();
-    if (scene) scene->AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent);
+    PushUndoSnapshot(std::move(snapshot));
     return true;
 }
 

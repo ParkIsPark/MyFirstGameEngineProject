@@ -58,7 +58,7 @@ struct StringsFull : AActor { std::string Keep, Removed; const char* TypeName() 
 struct StringsPartial : AActor { std::string Keep; const char* TypeName() const override { return "StringsVersion"; } static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(StringsFull, AActor, "StringsVersion") PROP(Keep, PF_Saved) PROP(Removed, PF_Saved) REFLECT_END()
 REFLECT_BEGIN(StringsPartial, AActor, "StringsVersion") PROP(Keep, PF_Saved) REFLECT_END()
-struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { return editor.AttachGameComponent(actor, type); } };
+struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { editor.editorWorld_=actor.GetWorld(); const bool result=editor.AttachGameComponent(actor, type); editor.editorWorld_=nullptr; return result; } };
 int main() {
  {
    int owner=0;

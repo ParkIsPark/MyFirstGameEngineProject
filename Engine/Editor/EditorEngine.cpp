@@ -708,11 +708,14 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
     }
     if (!a) return nullptr;
     std::unique_ptr<AActor> pending(a);
-    if (!TryPushUndo()) return nullptr;
-    a->name = name;
-    a->SetActorLocation(pos);
-    editorWorld_->Spawn(a);
+    std::string snapshot;
+    try {
+        snapshot=FWorldSerializer::Save(*editorWorld_); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1); actorNames_.reserve(actorNames_.size()+1);
+        a->name = name; a->SetActorLocation(pos); editorWorld_->Spawn(a);
+    } catch(const std::exception& e) { ReportSnapshotFailure("Add actor",e.what()); return nullptr; }
+      catch(...) { ReportSnapshotFailure("Add actor","unknown error"); return nullptr; }
     pending.release();
+    PushUndoSnapshot(std::move(snapshot));
     actorNames_.push_back(name);
     SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     return a;
