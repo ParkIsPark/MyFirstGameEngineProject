@@ -15,6 +15,21 @@ bool RegisterClassInfo(FClassInfo* info, FModuleHandle owner) {
     for (const auto& prop : info->props) if (!prop.name || reserved.count(prop.name)) {
         std::fprintf(stderr,"[Reflection] Class %s has reserved property %s\n", info->name, prop.name ? prop.name : "<null>"); return false;
     }
+    auto conflicts=[&](const FClassInfo* start) {
+        std::unordered_set<std::string> names, visited;
+        for(auto* current=start; current;) {
+            if(!visited.insert(current->name).second) return true;
+            for(const auto& prop:current->props) if((prop.flags & PF_Saved) && !names.insert(prop.name).second) return true;
+            if(!current->parent || !*current->parent) break;
+            if(info->kind==current->kind && std::string(current->parent)==info->name) current=info;
+            else { auto i=Table().find({current->kind,current->parent}); current=i==Table().end()?nullptr:i->second.info; }
+        }
+        return false;
+    };
+    if(conflicts(info)) { std::fprintf(stderr,"[Reflection] Class %s has ambiguous saved properties\n",info->name); return false; }
+    for(const auto& entry:Table()) if(entry.first.first==info->kind && conflicts(entry.second.info)) {
+        std::fprintf(stderr,"[Reflection] Class %s would make saved properties ambiguous in %s\n",info->name,entry.second.info->name); return false;
+    }
     auto result=Table().emplace(Key{info->kind, info->name}, Entry{info, owner});
     if (!result.second) std::fprintf(stderr,"[Reflection] Duplicate class %s (existing owner %p, new owner %p)\n",info->name,result.first->second.owner,owner);
     return result.second;

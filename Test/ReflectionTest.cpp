@@ -16,6 +16,8 @@ struct Base : AActor { float Speed=1.f; static FClassInfo* StaticClassInfo(); };
 struct Derived : Base { int Count=2; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(Base, AActor, "Base") PROP(Speed, PF_Editable | PF_Saved) REFLECT_END()
 REFLECT_BEGIN(Derived, Base, "Derived") PROP(Count, PF_Editable | PF_Saved) REFLECT_END()
+struct DuplicateSpeed : Base { float Speed=2.f; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(DuplicateSpeed, Base, "DuplicateSpeed") PROP(Speed, PF_Saved) REFLECT_END()
 struct IGameInterface { virtual ~IGameInterface()=default; virtual int Marker() const { return 9; } };
 struct GameTest : IGameInterface, AActor {
     float Speed=12.f; glm::vec4 Tint{1.f}; int changes=0;
@@ -52,6 +54,15 @@ REFLECT_BEGIN(StringsFull, AActor, "StringsVersion") PROP(Keep, PF_Saved) PROP(R
 REFLECT_BEGIN(StringsPartial, AActor, "StringsVersion") PROP(Keep, PF_Saved) REFLECT_END()
 struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { return editor.AttachGameComponent(actor, type); } };
 int main() {
+ {
+   int owner=0;
+   assert(RegisterClassInfo(Base::StaticClassInfo(),&owner));
+   assert(!RegisterClassInfo(DuplicateSpeed::StaticClassInfo(),&owner));
+   UnregisterClassInfoModule(&owner);
+   assert(RegisterClassInfo(DuplicateSpeed::StaticClassInfo(),&owner));
+   assert(!RegisterClassInfo(Base::StaticClassInfo(),&owner));
+   UnregisterClassInfoModule(&owner);
+ }
  {
    int versionOwner=0;
    assert(RegisterClassInfo(StringsFull::StaticClassInfo(),&versionOwner));
