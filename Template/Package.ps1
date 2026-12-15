@@ -68,6 +68,37 @@ function Copy-SafePackageTree([string]$Source, [string]$Destination, [string]$Bo
     }
 }
 
+function Get-GameImports([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    function Read16([int]$Offset) { if ($Offset -lt 0 -or $Offset + 2 -gt $bytes.Length) { throw 'Invalid Game executable.' }; return [BitConverter]::ToUInt16($bytes,$Offset) }
+    function Read32([int]$Offset) { if ($Offset -lt 0 -or $Offset + 4 -gt $bytes.Length) { throw 'Invalid Game executable.' }; return [BitConverter]::ToUInt32($bytes,$Offset) }
+    if ((Read16 0) -ne 0x5a4d) { throw 'Invalid Game executable.' }
+    $pe = [int](Read32 0x3c); if ((Read32 $pe) -ne 0x4550) { throw 'Invalid Game executable.' }
+    $sections = Read16 ($pe+6); $optionalSize = Read16 ($pe+20); $optional = $pe+24
+    $magic = Read16 $optional
+    $directory = if ($magic -eq 0x10b) { $optional+104 } elseif ($magic -eq 0x20b) { $optional+120 } else { throw 'Invalid Game executable.' }
+    $importRva = Read32 $directory; if (!$importRva) { return @() }
+    $sectionOffset=$optional+$optionalSize
+    function ResolveRva([uint32]$Rva) {
+        for($i=0;$i -lt $sections;$i++) {
+            $base=$sectionOffset+40*$i; $virtualSize=Read32 ($base+8); $start=Read32 ($base+12); $rawSize=Read32 ($base+16); $raw=Read32 ($base+20)
+            if($Rva -ge $start -and [uint64]$Rva -lt ([uint64]$start+[Math]::Max($virtualSize,$rawSize))) {
+                $relative=[uint64]$Rva-$start; if($relative -ge $rawSize) { break }; return [int]($raw+$relative)
+            }
+        }
+        throw 'Invalid Game import table.'
+    }
+    $offset=ResolveRva $importRva; $imports=[Collections.Generic.List[string]]::new()
+    while($true) {
+        $nameRva=Read32 ($offset+12); if(!$nameRva) { break }
+        $nameOffset=ResolveRva $nameRva; $end=$nameOffset
+        while($end -lt $bytes.Length -and $bytes[$end] -ne 0) { $end++ }
+        if($end -eq $bytes.Length) { throw 'Invalid Game import name.' }
+        $imports.Add([Text.Encoding]::ASCII.GetString($bytes,$nameOffset,$end-$nameOffset)); $offset+=20
+    }
+    return $imports.ToArray()
+}
+
 function Publish-GamePackage([string]$Root) {
     $manifests = @(Get-ChildItem -LiteralPath $Root -Filter '*.proj' -File)
     if ($manifests.Count -ne 1) { Write-Host '  Game package skipped: expected one project manifest.'; return }
@@ -75,12 +106,19 @@ function Publish-GamePackage([string]$Root) {
     $game = Join-Path $Root "bin/$projectName-Game.exe"
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { Write-Host '  Game package skipped: build Game first.'; return }
     if ((Test-PathContainsReparsePoint $game $Root) -or (Test-PathContainsReparsePoint $manifests[0].FullName $Root)) { throw 'Game package input contains a reparse point.' }
+    $runtimeNames=@('glfw3.dll','glew32.dll','freeglut.dll','assimp-vc143-mt.dll')
+    $imports=@(Get-GameImports $game)
+    foreach($name in $runtimeNames) {
+        if($imports -notcontains $name) { continue }
+        $dll=Join-Path $Root "bin/$name"
+        if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Test-PathContainsReparsePoint $dll $Root)) { throw "Required Game runtime DLL missing or unsafe: $name" }
+    }
     # A fresh directory avoids deleting or mixing any earlier delivery or user files.
     $output = Join-Path $Root ('GamePackage-' + [Guid]::NewGuid().ToString('N'))
     $bin = Join-Path $output 'bin'
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
     Copy-Item -LiteralPath $game -Destination $bin
-    foreach ($name in @('glfw3.dll', 'glew32.dll', 'freeglut.dll', 'assimp-vc143-mt.dll')) {
+    foreach ($name in $runtimeNames) {
         $dll = Join-Path $Root "bin/$name"
         if ((Test-Path -LiteralPath $dll -PathType Leaf) -and -not (Test-PathContainsReparsePoint $dll $Root)) { Copy-Item -LiteralPath $dll -Destination $bin }
     }

@@ -16,6 +16,18 @@ function Write-Utf8([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.UTF8Encoding]::new($false))
 }
 
+function Write-GameFixture([string]$Path) {
+    $parent=Split-Path -Parent $Path; New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $bytes=New-Object byte[] 1024
+    function Put16([int]$Offset,[uint16]$Value) { [BitConverter]::GetBytes($Value).CopyTo($bytes,$Offset) }
+    function Put32([int]$Offset,[uint32]$Value) { [BitConverter]::GetBytes($Value).CopyTo($bytes,$Offset) }
+    Put16 0 0x5a4d; Put32 0x3c 128; Put32 128 0x4550; Put16 134 1; Put16 148 224; Put16 152 0x10b
+    Put32 (152+104) 0x1000; $section=152+224; Put32 ($section+8) 512; Put32 ($section+12) 0x1000; Put32 ($section+16) 512; Put32 ($section+20) 512
+    $names=@('glfw3.dll','glew32.dll','assimp-vc143-mt.dll'); $nameOffset=592
+    for($i=0;$i -lt $names.Count;$i++) { Put32 (512+20*$i+12) (0x1000+$nameOffset-512); $nameBytes=[Text.Encoding]::ASCII.GetBytes($names[$i]); $nameBytes.CopyTo($bytes,$nameOffset); $nameOffset += $nameBytes.Length+1 }
+    [IO.File]::WriteAllBytes($Path,$bytes)
+}
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $packageScript = Join-Path $repoRoot 'Template\Package.ps1'
 $generatorScript = Join-Path $repoRoot 'Scripts\GenerateProject.ps1'
@@ -98,14 +110,14 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $projectDir 'Fixture.proj') 'ProjectName = Fixture'
     Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Render]`nShadows=0`n[ScriptSubsystems]`nScripts=Scripts/Referenced.lua;Scripts/Nested/Unreferenced.lua"
     Write-Utf8 (Join-Path $projectDir 'Config/EditorSettings.ini') 'editor-only'
-    Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Game.exe') 'game executable'
+    Write-GameFixture (Join-Path $projectDir 'bin/Fixture-Game.exe')
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Editor.exe') 'editor executable'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture.dll') 'game module'
     Write-Utf8 (Join-Path $projectDir 'bin/Engine.dll') 'engine editor module'
     Write-Utf8 (Join-Path $projectDir 'bin/EngineDll.lib') 'editor import library'
     Write-Utf8 (Join-Path $projectDir 'bin/HotReload/old/Fixture.dll') 'old loaded copy'
-    Write-Utf8 (Join-Path $projectDir 'bin/glfw3.dll') 'runtime library'
+    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll')) { Write-Utf8 (Join-Path $projectDir "bin/$runtime") 'runtime library' }
     $regularOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir)
     Assert-True ($LASTEXITCODE -eq 0) 'regular package freeze succeeds against a minimal engine root with spaces'
     $deliveries = @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*')
@@ -115,7 +127,8 @@ Script = Content/Scripts/Referenced.lua
     $junctionTarget = Join-Path $tempRoot 'External Engine'
     Write-Utf8 (Join-Path $junctionProject 'EngineRoot.props') '<Project><PropertyGroup><EngineRootDir>$(SolutionDir)</EngineRootDir></PropertyGroup></Project>'
     Write-Utf8 (Join-Path $junctionProject 'Fixture.proj') 'ProjectName = Fixture'
-    Write-Utf8 (Join-Path $junctionProject 'bin/Fixture-Game.exe') 'game'
+    Write-GameFixture (Join-Path $junctionProject 'bin/Fixture-Game.exe')
+    foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll')) { Write-Utf8 (Join-Path $junctionProject "bin/$runtime") 'runtime library' }
     Write-Utf8 (Join-Path $junctionTarget 'Content/secret.txt') 'outside project'
     $junction = Join-Path $junctionProject 'Engine'
     & cmd.exe /d /c "mklink /J `"$junction`" `"$junctionTarget`"" | Out-Null
@@ -126,6 +139,15 @@ Script = Content/Scripts/Referenced.lua
         $junctionDelivery = @(Get-ChildItem -LiteralPath $junctionProject -Directory -Filter 'GamePackage-*')[0].FullName
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $junctionDelivery 'Engine/Content/secret.txt'))) 'package excludes content reached through a source ancestor junction'
     } finally { [IO.Directory]::Delete($junction, $false) }
+    $requiredDll=Join-Path $projectDir 'bin/assimp-vc143-mt.dll'
+    $backupDll=Join-Path $projectDir 'bin/assimp-fixture-backup.tmp'
+    Move-Item -LiteralPath $requiredDll -Destination $backupDll
+    try {
+        $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+        try { $failureOutput=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir 2>&1); $failureCode=$LASTEXITCODE }
+        finally { $ErrorActionPreference=$oldPreference }
+        Assert-True ($failureCode -ne 0 -and (($failureOutput -join "`n") -match 'assimp-vc143-mt.dll') -and @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*').Count -eq 1) 'missing imported runtime fails before publishing a delivery'
+    } finally { Move-Item -LiteralPath $backupDll -Destination $requiredDll }
     foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
         Assert-True ((Get-Content -LiteralPath (Join-Path $delivery "Content/Engine/Fonts/$font") -Raw) -ceq "marker $font") "Game package includes $font"
     }
