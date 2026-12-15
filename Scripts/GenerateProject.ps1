@@ -267,6 +267,9 @@ $templateScripts = Join-Path $TemplateDir 'Content\Scripts'
 if (Test-Path -LiteralPath $templateScripts -PathType Container) {
     Copy-Item -LiteralPath $templateScripts -Destination (Join-Path $dest 'Content') -Recurse
 }
+$sampleScripts = Join-Path $dest 'Content\Scripts\Samples'
+New-Item -ItemType Directory -Path $sampleScripts -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $EngineRoot 'Content\Scripts\Samples\Spinner.lua') -Destination $sampleScripts
 
 # ── [4/4] .sln (Editor|Win32 + Game|Win32) ────────────────────────────────────
 $slnLines = @(

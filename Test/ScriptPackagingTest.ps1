@@ -217,6 +217,10 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ((Test-Path -LiteralPath $generatedExample) -and
                  (Get-Content -LiteralPath $generatedExample -Raw) -ceq (Get-Content -LiteralPath $templateExample -Raw)) `
         'generated projects contain the byte-identical template ExampleActor script'
+    $generatedSpinner = Join-Path $generated 'Content\Scripts\Samples\Spinner.lua'
+    Assert-True ((Test-Path -LiteralPath $generatedSpinner) -and
+                 (Get-FileHash -LiteralPath $generatedSpinner).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repoRoot 'Content\Scripts\Samples\Spinner.lua')).Hash) `
+        'generated projects include the current Spinner sample'
     [xml]$generatedProject = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.vcxproj') -Raw
     $generatedSolution = Get-Content -LiteralPath (Join-Path $generated 'GeneratedLua.sln') -Raw
     Assert-True ((Get-Content -LiteralPath (Join-Path $generated 'Project.ini') -Raw) -match '(?m)^Name\s*=\s*GeneratedLua\s*$') `
@@ -233,7 +237,7 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($visibleLua.Count -eq 1) 'generated project files expose nested Lua content in Solution Explorer'
     $generatedManifest = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $generated 'Package.ps1') `
         -ScriptManifestOnly)
-    Assert-True ($LASTEXITCODE -eq 0 -and ($generatedManifest -join "`n") -ceq "Content/Scripts/ExampleActor.lua`nContent/Scripts/ScoreLog.lua") `
+    Assert-True ($LASTEXITCODE -eq 0 -and ($generatedManifest -join "`n") -ceq "Content/Scripts/ExampleActor.lua`nContent/Scripts/Samples/Spinner.lua`nContent/Scripts/ScoreLog.lua") `
         'generated project package dry-run discovers its example through the same manifest policy'
 
     $engineProjectText = Get-Content -LiteralPath (Join-Path $repoRoot 'Engine.vcxproj') -Raw
