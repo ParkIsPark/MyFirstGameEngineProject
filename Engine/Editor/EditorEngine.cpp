@@ -460,19 +460,63 @@ EditorEngine::~EditorEngine()
 }
 
 // ---------------------------------------------------------------------------
-void EditorEngine::SaveWorld()
+bool EditorEngine::SaveWorld()
 {
     FinalizeShapePreview();
     const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
     if (!FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) {
         std::fprintf(stderr, "[Editor] Failed to save %s\n", path.string().c_str());
-        return;
+        cbStatus_ = "Could not save the world.";
+        return false;
     }
     savedRevision_ = revision_;
     scriptGestureId_=0; scriptGestureScript_=nullptr;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
     std::printf("[Editor] Saved %s\n", path.string().c_str());
+    return true;
+}
+
+bool EditorEngine::OnWindowCloseRequested()
+{
+    FinalizeShapePreview();
+    if (revision_ == savedRevision_) return true;
+    RequestWorldAction(EWorldRequest::Quit);
+    return false;
+}
+
+void EditorEngine::RequestWorldAction(EWorldRequest request, const std::string& path)
+{
+    if (pendingWorldRequest_ != EWorldRequest::None) return;
+    FinalizeShapePreview();
+    pendingWorldRequest_ = request; pendingWorldPath_ = path;
+    if (revision_ == savedRevision_) ExecuteWorldAction();
+}
+
+void EditorEngine::ExecuteWorldAction()
+{
+    const auto request = pendingWorldRequest_;
+    const auto path = pendingWorldPath_;
+    pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear();
+    if (request == EWorldRequest::New) NewWorld();
+    else if (request == EWorldRequest::Open) LoadWorld(path);
+    else if (request == EWorldRequest::Quit) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+}
+
+void EditorEngine::DrawUnsavedWorldPrompt()
+{
+    if (pendingWorldRequest_ != EWorldRequest::None && !ImGui::IsPopupOpen("Unsaved World"))
+        ImGui::OpenPopup("Unsaved World");
+    if (ImGui::BeginPopupModal("Unsaved World", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Save changes to the current world?");
+        if (ImGui::Button("Save") && SaveWorld()) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Don't Save")) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) { pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear(); ImGui::CloseCurrentPopup(); }
+        if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
+        ImGui::EndPopup();
+    }
 }
 
 void EditorEngine::RebuildActorNames()
@@ -806,7 +850,7 @@ void EditorEngine::ImportAsset(const std::string& path)
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
     const std::string stem = assetPath.stem().string();
 
-    if (ext == ".world") { LoadWorld(path); return; }
+    if (ext == ".world") { RequestWorldAction(EWorldRequest::Open, path); return; }
 
     // Copy the source into Content/ so the project still resolves it next launch,
     // then load from (and reference) the in-Content copy.
@@ -1739,6 +1783,7 @@ void EditorEngine::DrawUI()
     viewportImageValid_ = false;
     uiStats_ = worldRenderer_.Stats();
     FEditorMenuBar(*this).Draw();   // BeginMainMenuBar shrinks the viewport work area below
+    DrawUnsavedWorldPrompt();
 
     // Keyboard shortcuts (editor only; ignore while typing in a text field).
     {

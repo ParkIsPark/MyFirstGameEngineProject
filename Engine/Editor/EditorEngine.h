@@ -62,6 +62,7 @@ protected:
     void Render()    override;
     void TickEditorObjects(float dt) override;
     void ProcessRequestedLevel() override;
+    bool OnWindowCloseRequested() override;
     UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
     UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
     IUIFrame* UIFrame() override { return nullptr; }
@@ -74,7 +75,13 @@ private:
     friend struct FEditorDeletionTestAccess;
     friend class FEditorToolbar; friend class FEditorMenuBar; friend class FEditorBottomTabs;
     friend class FEditorStatusBar; friend class FEditorOutliner; friend class FEditorContentBrowser; friend class FEditorDetailsPanel;
-    void SaveWorld();                    // editor world -> Content/<name>.world
+    bool SaveWorld();                    // editor world -> Content/<name>.world
+    enum class EWorldRequest { None, New, Open, Quit };
+    void RequestWorldAction(EWorldRequest request, const std::string& path = {});
+    void ExecuteWorldAction();
+    void DrawUnsavedWorldPrompt();
+    EWorldRequest pendingWorldRequest_ = EWorldRequest::None;
+    std::string pendingWorldPath_;
     void NewWorld();                     // replace editor world with an empty one
     void NewMaterial();                  // write a fresh Content/Material_N.material
     void ApplyMaterialToSelected(const std::string& path);  // assign a material asset to the selection

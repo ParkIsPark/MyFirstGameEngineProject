@@ -87,6 +87,8 @@ void FEngineLoop::Tick()
     const float dt = (std::min)(static_cast<float>(now - lastTime_), kMaxDeltaSeconds);
     lastTime_ = now;
     glfwPollEvents();
+    if (!finalCapture_ && glfwWindowShouldClose(engine_->window_) && !engine_->OnWindowCloseRequested())
+        glfwSetWindowShouldClose(engine_->window_, GLFW_FALSE);
     input_ = FInputState::Capture(engine_->window_, input_);
     if (!finalCapture_ && glfwWindowShouldClose(engine_->window_)) return;
 

@@ -80,6 +80,7 @@ protected:
     void DetachRenderScene();
     bool SwitchRequestedLevel(UWorld*& world, EWorldKind kind);
     virtual void ProcessRequestedLevel();
+    virtual bool OnWindowCloseRequested() { return true; }
     // ---- hooks (override in the app) ----
     virtual void    OnStartup() {}              // once, after GL is ready
     virtual void    OnShutdown() {}             // finish derived worlds before subsystem shutdown

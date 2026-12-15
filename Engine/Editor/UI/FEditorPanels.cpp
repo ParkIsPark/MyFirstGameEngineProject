@@ -174,7 +174,7 @@ void EditorEngine::DrawMenuBar()
         fileMenuOpen_ = true;
         const auto& codeTarget = menuPlayTarget_;
         const bool visualStudioDiscoveryComplete = codeTarget.buildFirst && StartVisualStudioDiscovery();
-        if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) NewWorld();
+        if (ImGui::MenuItem("New World", nullptr, false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_)) RequestWorldAction(EWorldRequest::New);
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
         if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
         {
@@ -182,7 +182,7 @@ void EditorEngine::DrawMenuBar()
             for (const FEditorContentAsset& e : content_)
                 if (e.category == "World")
                 { const std::string label = e.relativePath.generic_u8string();
-                  any = true; if (ImGui::MenuItem(label.c_str(), nullptr, false, e.codePageSupported)) { std::string path; if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), path)) LoadWorld(path); }
+                  any = true; if (ImGui::MenuItem(label.c_str(), nullptr, false, e.codePageSupported)) { std::string path; if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), path)) RequestWorldAction(EWorldRequest::Open, path); }
                   if (!e.codePageSupported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("code page unsupported name"); }
             if (!any) ImGui::TextDisabled("(no .world in Content/)");
             ImGui::EndMenu();
@@ -205,7 +205,7 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Project Settings...")) showProjectSettings_ = true;
         if (ImGui::MenuItem("Developer Settings...")) showDeveloperSettings_ = true;
         ImGui::Separator();
-        if (ImGui::MenuItem("Quit")) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        if (ImGui::MenuItem("Quit")) RequestWorldAction(EWorldRequest::Quit);
         ImGui::EndMenu();
     }
     else fileMenuOpen_ = false;

@@ -302,9 +302,9 @@ void EditorEngine::DrawContentBrowser()
     if (!cbStatus_.empty()) { ImGui::TextColored(ImVec4(.75f,.35f,.35f,1), "%s", cbStatus_.c_str()); ImGui::SameLine(); if (ImGui::SmallButton("x")) cbStatus_.clear(); }
     ImGui::EndChild();
 
-    if (newWorldClicked) NewWorld();
+    if (newWorldClicked) RequestWorldAction(EWorldRequest::New);
     if (newMaterialClicked) NewMaterial();
-    if (!deferredWorld.empty()) LoadWorld(deferredWorld);
+    if (!deferredWorld.empty()) RequestWorldAction(EWorldRequest::Open, deferredWorld);
     if (!deferredImport.empty()) ImportAsset(deferredImport);
 
     // Native OS file picker (blocks until the user picks/cancels). Deferred to
