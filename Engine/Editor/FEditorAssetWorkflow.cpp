@@ -207,11 +207,18 @@ bool EditScriptWithShell(const fs::path& path, std::string& status) {
 bool EditScriptAtLine(const fs::path& path, int line, std::string& status) {
 #ifdef _WIN32
     if (line>0 && fs::is_regular_file(path)) {
-        wchar_t executable[32768]{};
-        const DWORD count=SearchPathW(nullptr,L"code.exe",nullptr,static_cast<DWORD>(std::size(executable)),executable,nullptr);
-        if (count>0 && count<std::size(executable)) {
-            const std::wstring args=L"--goto \""+path.wstring()+L":"+std::to_wstring(line)+L"\"";
-            if (LaunchEditorFile(fs::path(executable),args)) { status.clear(); return true; }
+        const std::wstring args=L"--goto \""+path.wstring()+L":"+std::to_wstring(line)+L"\"";
+        for (const wchar_t* name : {L"code.exe", L"code.cmd"}) {
+            wchar_t executable[32768]{};
+            const DWORD count=SearchPathW(nullptr,name,nullptr,static_cast<DWORD>(std::size(executable)),executable,nullptr);
+            if (count>0 && count<std::size(executable) && LaunchEditorFile(fs::path(executable),args)) { status.clear(); return true; }
+        }
+        wchar_t localAppData[32768]{};
+        const DWORD count=GetEnvironmentVariableW(L"LOCALAPPDATA",localAppData,static_cast<DWORD>(std::size(localAppData)));
+        if (count>0 && count<std::size(localAppData)) {
+            const fs::path executable=fs::path(localAppData)/L"Programs"/L"Microsoft VS Code"/L"Code.exe";
+            std::error_code ec;
+            if (fs::is_regular_file(executable,ec) && LaunchEditorFile(executable,args)) { status.clear(); return true; }
         }
     }
 #endif
