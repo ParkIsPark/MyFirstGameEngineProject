@@ -180,7 +180,7 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Save World", "Ctrl+S")) SaveWorld();
         if (ImGui::MenuItem("Save World As...", "Ctrl+Shift+S")) BeginWorldPathDialog(false);
         if (ImGui::MenuItem("Find World...", "Ctrl+O", false, CanReplaceWorld())) worldPickerRequested_=true;
-        std::string recentChoice;
+        std::filesystem::path recentChoice;
         if (ImGui::BeginMenu("Recent Worlds", CanReplaceWorld())) {
             const auto count=recentWorlds_.size();
             recentWorlds_.erase(std::remove_if(recentWorlds_.begin(),recentWorlds_.end(),[&](const std::string& name) { std::string error; return !ValidateEditorStartupWorld(contentDir_,name,error); }),recentWorlds_.end());
@@ -188,7 +188,7 @@ void EditorEngine::DrawMenuBar()
             for (const auto& name : recentWorlds_) {
                 if (ImGui::MenuItem(name.c_str())) {
                     const auto file=std::filesystem::absolute(std::filesystem::u8path(contentDir_)) / std::filesystem::u8path(name + ".world");
-                    EditorLegacyPathFromUtf8(file.generic_u8string(),recentChoice);
+                    recentChoice=file;
                 }
             }
             if (recentWorlds_.empty()) ImGui::TextDisabled("(no recent worlds)");
@@ -201,8 +201,7 @@ void EditorEngine::DrawMenuBar()
             for (const FEditorContentAsset& e : content_)
                 if (e.category == "World")
                 { const std::string label = e.relativePath.generic_u8string();
-                  any = true; if (ImGui::MenuItem(label.c_str(), nullptr, false, e.codePageSupported)) { std::string path; if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), path)) RequestWorldAction(EWorldRequest::Open, path); }
-                  if (!e.codePageSupported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("code page unsupported name"); }
+                  any = true; if (ImGui::MenuItem(label.c_str())) RequestWorldAction(EWorldRequest::Open, ResolveEditorContentPath(contentDir_, e)); }
             if (!any) ImGui::TextDisabled("(no .world in Content/)");
             ImGui::EndMenu();
         }

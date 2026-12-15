@@ -575,7 +575,7 @@ bool EditorEngine::OnWindowCloseRequested()
     return false;
 }
 
-void EditorEngine::RequestWorldAction(EWorldRequest request, const std::string& path)
+void EditorEngine::RequestWorldAction(EWorldRequest request, const std::filesystem::path& path)
 {
     if (pendingWorldRequest_ != EWorldRequest::None) {
         worldPromptError_ = "Finish or cancel the current world request first.";
@@ -1496,13 +1496,10 @@ void EditorEngine::DrawWorldPicker()
     if (!ImGui::BeginPopupModal("Open World",nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
     filter.Draw("Search",300.f);
     ImGui::BeginChild("##worlds",ImVec2(400,250),true);
-    std::string chosen;
+    std::filesystem::path chosen;
     for (const auto& asset : content_) if (asset.category=="World") {
         const auto name=asset.relativePath.generic_u8string(); if (!filter.PassFilter(name.c_str())) continue;
-        if (ImGui::Selectable(name.c_str(),false,asset.codePageSupported?0:ImGuiSelectableFlags_Disabled)) {
-            const auto full=ResolveEditorContentPath(contentDir_,asset).generic_u8string();
-            if (!EditorLegacyPathFromUtf8(full,chosen)) cbStatus_="World path is unsupported by the current code page.";
-        }
+        if (ImGui::Selectable(name.c_str())) chosen=ResolveEditorContentPath(contentDir_,asset);
     }
     ImGui::EndChild();
     if (!chosen.empty()) { RequestWorldAction(EWorldRequest::Open,chosen); ImGui::CloseCurrentPopup(); }

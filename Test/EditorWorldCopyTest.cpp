@@ -362,7 +362,10 @@ struct FEditorDeletionTestAccess {
             const fs::path path = dir / fs::path(L"\ud55c\uae00.world");
             UWorld initial; assert(FWorldSerializer::SaveToFile(initial, path));
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
-            editor.LoadWorld(path);
+            editor.revision_=1; editor.savedRevision_=0;
+            editor.RequestWorldAction(EditorEngine::EWorldRequest::Open,path);
+            assert(editor.pendingWorldPath_==path);
+            editor.ExecuteWorldAction();
             assert(editor.worldName_ == fs::path(L"\ud55c\uae00").generic_u8string());
             const bool saved = editor.SaveWorld();
             if (!saved) std::cerr << "unicode save failed: " << editor.cbStatus_ << " hasPath=" << editor.hasWorldPath_ << " dialog=" << editor.worldPathDialog_ << '\n';

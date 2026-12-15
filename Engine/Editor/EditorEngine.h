@@ -85,7 +85,7 @@ private:
     friend class FEditorStatusBar; friend class FEditorOutliner; friend class FEditorContentBrowser; friend class FEditorDetailsPanel;
     bool SaveWorld();                    // editor world -> Content/<name>.world
     enum class EWorldRequest { None, New, Open, Quit };
-    void RequestWorldAction(EWorldRequest request, const std::string& path = {});
+    void RequestWorldAction(EWorldRequest request, const std::filesystem::path& path = {});
     bool CanReplaceWorld() const { return !playing_ && !reloadDeferred_ && !pendingPlayBuild_; }
     void ExecuteWorldAction();
     void DrawUnsavedWorldPrompt();
@@ -97,7 +97,7 @@ private:
     std::string worldPathError_, worldPromptError_;
     char worldPathFolder_[512] = {}, worldPathLeaf_[256] = {};
     EWorldRequest pendingWorldRequest_ = EWorldRequest::None;
-    std::string pendingWorldPath_;
+    std::filesystem::path pendingWorldPath_;
     bool NewWorld(std::unique_ptr<UWorld> world, const std::string& name);
     void NewMaterial();                  // write a fresh Content/Material_N.material
     void ApplyMaterialToSelected(const std::string& path);  // assign a material asset to the selection
