@@ -328,11 +328,26 @@ bool Engine::SwitchRequestedLevel(UWorld*& world, EWorldKind kind)
     std::unique_ptr<FStagedRenderScene> staged;
     try { next.reset(FWorldSerializer::LoadContainedFile(path,root,proj_.defaultRenderFeatures));
         if(!next) throw std::runtime_error("empty level result");
-        next->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>()); next->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
-        next->SetWidgetApp(&WidgetApp()); next->InitializeSubsystems(kind); staged=PrepareRenderScene(next.get()); next->BeginPlay(); }
+        staged=PrepareRenderScene(next.get()); }
     catch (const std::exception& error) { std::cerr << "[Game] Level load failed: " << error.what() << '\n'; return false; }
+    catch (...) { std::cerr << "[Game] Level load failed: unknown exception\n"; return false; }
     if (!next) { std::cerr << "[Game] Level load failed: " << path.string() << '\n'; return false; }
-    FlushRenderingCommands(); world->EndPlay(); CommitRenderScene(std::move(staged)); delete world;
+    FlushRenderingCommands(); world->EndPlay();
+    try {
+        next->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>()); next->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
+        next->SetWidgetApp(&WidgetApp()); next->InitializeSubsystems(kind); next->BeginPlay();
+    } catch (const std::exception& error) {
+        std::cerr << "[Game] Level startup failed: " << error.what() << '\n';
+        staged.reset(); next.reset();
+        try { world->InitializeSubsystems(kind); world->BeginPlay(); } catch (...) { std::cerr << "[Game] Previous level restart failed\n"; }
+        return false;
+    } catch (...) {
+        std::cerr << "[Game] Level startup failed: unknown exception\n";
+        staged.reset(); next.reset();
+        try { world->InitializeSubsystems(kind); world->BeginPlay(); } catch (...) { std::cerr << "[Game] Previous level restart failed\n"; }
+        return false;
+    }
+    CommitRenderScene(std::move(staged)); delete world;
     world=next.release();
     return true;
 }

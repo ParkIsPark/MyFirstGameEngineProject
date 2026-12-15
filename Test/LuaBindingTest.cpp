@@ -61,11 +61,13 @@ struct FInputStateTestAccess {
     static FInputState HoldW() { FInputState input; input.keys_[GLFW_KEY_W] = true; return input; }
 };
 struct TestLevelEngine : Engine {
-    void Prepare(const std::filesystem::path& root) {
+    void Prepare(const std::filesystem::path& root, const char* script=nullptr, FLuaLogSink sink={}) {
         auto* scripts=subsystems_.Get<UScriptSubsystem>(); scripts->SetProjectRoot(root); scripts->Init();
-        world_=new UWorld(); world_->SetScriptSubsystem(scripts); auto* actor=new AActor(); actor->name="old"; world_->Spawn(actor); world_->BeginPlay(); AttachRenderScene(world_);
+        if(sink) scripts->SetLogSink(std::move(sink));
+        world_=new UWorld(); world_->SetScriptSubsystem(scripts); auto* actor=new AActor(); actor->name="old"; if(script) actor->AddComponent<UScriptComponent>().SetScriptPath(script); world_->Spawn(actor); world_->BeginPlay(); AttachRenderScene(world_);
     }
     UWorld* Current() const { return world_; }
+    UScriptSubsystem* Scripts() { return subsystems_.Get<UScriptSubsystem>(); }
     void Apply() { ProcessRequestedLevel(); }
 };
 struct LevelReadFailure : UActorComponent {
@@ -600,6 +602,23 @@ int main(int argc, char** argv)
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/Spaced.world";
       std::ofstream(path) << "WorldFormat = 3\n[ World ]\n[ Actor ]\nType = Actor\nName = spaced\n";
       before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="spaced"); }
+    {
+      std::ofstream(root/"Content/Scripts/OutgoingLevel.lua") << "return {Tick=function(self) if not self.sent then self.sent=true; Game.LoadLevel('Content/LiveTarget.world') end end, EndPlay=function() Engine.Log('outgoing ended') end}";
+      std::ofstream(root/"Content/Scripts/IncomingLevel.lua") << "return {BeginPlay=function() Engine.Log('incoming started') end}";
+      { UWorld target; auto* actor=new AActor(); actor->name="incoming"; actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/IncomingLevel.lua"); target.Spawn(actor); std::ofstream(root/"Content/LiveTarget.world") << FWorldSerializer::Save(target); }
+      std::vector<std::string> messages; TestLevelEngine engine; engine.Prepare(root,"Content/Scripts/OutgoingLevel.lua",[&](std::string_view value){messages.emplace_back(value);});
+      auto* old=engine.Current(); old->Tick(.5f); assert(old->PendingLuaLevelRoot()==fs::canonical(root)); engine.Apply();
+      assert(engine.Current()!=old && engine.Current()->GetScene().Actors[0]->name=="incoming");
+      assert(messages.size()>=2 && messages[messages.size()-2]=="outgoing ended" && messages.back()=="incoming started");
+    }
+    {
+      int owner=0; FComponentFactory::Register("LevelProxyFailure",[]()->UActorComponent*{return new LevelProxyFailure;},&owner);
+      { UWorld target; auto* actor=new AActor(); actor->AddComponent<LevelProxyFailure>(); target.Spawn(actor); std::ofstream(root/"Content/LiveTarget.world") << FWorldSerializer::Save(target); }
+      std::vector<std::string> messages; TestLevelEngine engine; engine.Prepare(root,"Content/Scripts/OutgoingLevel.lua",[&](std::string_view value){messages.emplace_back(value);});
+      auto* old=engine.Current(); old->Tick(.5f); auto clock=engine.Scripts()->CoreState().lock(); const auto before=clock->now; engine.Apply();
+      assert(engine.Current()==old && clock->now==before && std::find(messages.begin(),messages.end(),"outgoing ended")==messages.end());
+      FComponentFactory::UnregisterModule(&owner);
+    }
     {
       int owner=0; FComponentFactory::Register("LevelReadFailure",[]()->UActorComponent*{return new LevelReadFailure;},&owner);
       FComponentFactory::Register("LevelProxyFailure",[]()->UActorComponent*{return new LevelProxyFailure;},&owner);
