@@ -129,54 +129,62 @@ namespace
         return part != child.end();
     }
 
-    std::string ReadValidatedSource(const std::filesystem::path& root,
-        const std::filesystem::path& relative, size_t maxBytes,
-        FLuaSourceRevision& revision, std::uintmax_t& fileSize, bool& observed)
+    std::unique_ptr<SourceHandle> OpenValidatedSource(const std::filesystem::path& root,
+        const std::filesystem::path& relative, FLuaSourceRevision& revision, bool& observed)
     {
 #ifdef _WIN32
         // Allow renames, but keep reading this exact file object afterward.
         // Deny concurrent writers so a source read has stable bytes as well.
-        const SourceHandle source(CreateFileW((root / relative).c_str(), GENERIC_READ,
+        auto source=std::make_unique<SourceHandle>(CreateFileW((root / relative).c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
-        const auto finalPath = FinalPath(source.value);
+        revision=Revision(source->value);
+        const auto finalPath = FinalPath(source->value);
         if (!IsWithin(finalPath, root / "Content/Scripts"))
             throw std::runtime_error("canonical path escapes Content/Scripts");
         BY_HANDLE_FILE_INFORMATION information{};
-        if (GetFileType(source.value) != FILE_TYPE_DISK ||
-            !GetFileInformationByHandle(source.value, &information) ||
+        if (GetFileType(source->value) != FILE_TYPE_DISK ||
+            !GetFileInformationByHandle(source->value, &information) ||
             (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
             throw std::runtime_error("script is not a regular file");
 #else
         // Descriptor-relative no-follow traversal anchors each step to the
         // already-open parent. Reject symlinks conservatively on POSIX; a
         // concurrent rename cannot redirect a later open through another path.
-        SourceHandle source(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        auto source=std::make_unique<SourceHandle>(open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
         for (auto part = relative.begin(); part != relative.end(); ++part)
         {
             const bool directory = std::next(part) != relative.end();
-            const int next = openat(source.value, part->c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC |
+            const int next = openat(source->value, part->c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC |
                 (directory ? O_DIRECTORY : O_NONBLOCK));
             if (next < 0) throw std::system_error(errno, std::generic_category(), "cannot open contained script path");
-            close(source.value);
-            source.value = next;
+            close(source->value);
+            source->value = next;
         }
         struct stat information{};
-        if (fstat(source.value, &information) != 0 || !S_ISREG(information.st_mode))
+        if (fstat(source->value, &information) != 0 || !S_ISREG(information.st_mode))
             throw std::runtime_error("script is not a regular file");
+        revision=Revision(source->value);
 #endif
-        const auto initial = Revision(source.value);
-        revision=initial; observed=true;
+        observed=true;
+        return source;
+    }
+    std::string ReadValidatedSource(const std::filesystem::path& root,
+        const std::filesystem::path& relative, size_t maxBytes,
+        FLuaSourceRevision& revision, std::uintmax_t& fileSize, bool& observed)
+    {
+        auto source=OpenValidatedSource(root,relative,revision,observed);
+        const auto initial=revision;
         std::string bytes;
         std::array<char, 8192> buffer{};
         for (;;)
         {
 #ifdef _WIN32
             DWORD count = 0;
-            if (!ReadFile(source.value, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
+            if (!ReadFile(source->value, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr))
                 throw std::system_error(static_cast<int>(GetLastError()), std::system_category(), "cannot read script source");
 #else
-            const auto count = read(source.value, buffer.data(), buffer.size());
+            const auto count = read(source->value, buffer.data(), buffer.size());
             if (count < 0)
             {
                 if (errno == EINTR) continue;
@@ -187,7 +195,7 @@ namespace
             if(static_cast<size_t>(count)>maxBytes-bytes.size()) throw std::runtime_error("script source exceeds inspection limit");
             bytes.append(buffer.data(), static_cast<size_t>(count));
         }
-        revision = Revision(source.value);
+        revision = Revision(source->value);
         if (revision != initial || revision.size != bytes.size()) throw std::runtime_error("script changed while reading");
         fileSize = revision.size;
         return bytes;
@@ -277,7 +285,9 @@ bool FLuaScriptCache::Probe(const std::filesystem::path& path, FLuaSourceRevisio
         for(const auto& part:path) if(part=="..") return false;
         const auto normalized=path.lexically_normal();
         if(!IsWithin(normalized,std::filesystem::path("Content/Scripts"))) return false;
-        revision=ProbeRevision(projectRoot_/normalized); return true;
+        bool observed=false;
+        auto handle=OpenValidatedSource(projectRoot_,normalized,revision,observed);
+        return observed;
     } catch (...) { return false; }
 }
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::filesystem::path& path)

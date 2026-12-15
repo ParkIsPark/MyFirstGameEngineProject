@@ -583,6 +583,18 @@ int main(int argc, char** argv)
       assert(broken.RefreshEditorProperties(scripts) && std::get<double>(broken.PropertyDefaults().at("Speed"))==88);
     }
     {
+      const auto outside=root/"OutsideScripts"; fs::create_directory(outside);
+      std::ofstream(outside/"Module.lua") << "return {Speed=66}";
+      const auto link=root/"Content/Scripts/Denied"; assert(CreateLevelJunction(outside,link));
+      std::ofstream(root/"Content/Scripts/DeniedConsumer.lua") << "local m=require('Denied.Module'); return {Properties={Speed=m.Speed}}";
+      UScriptComponent denied; denied.SetScriptPath("Content/Scripts/DeniedConsumer.lua");
+      assert(!denied.RefreshEditorProperties(scripts)); const auto after=logs.size();
+      for(int i=0;i<30;++i) assert(!denied.RefreshEditorProperties(scripts));
+      assert(logs.size()==after);
+      assert(fs::remove(link)); fs::create_directory(link); std::ofstream(link/"Module.lua") << "return {Speed=67}";
+      assert(denied.RefreshEditorProperties(scripts) && std::get<double>(denied.PropertyDefaults().at("Speed"))==67);
+    }
+    {
       const auto huge=[&](const fs::path& path) { std::ofstream f(path,std::ios::binary); std::string block(8192,' '); for(int i=0;i<513;++i) f.write(block.data(),block.size()); f << "return {}"; };
       huge(root / "Content/Scripts/InspectionHugeMain.lua");
       UScriptComponent main; main.SetScriptPath("Content/Scripts/InspectionHugeMain.lua");

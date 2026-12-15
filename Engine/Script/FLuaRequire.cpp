@@ -209,7 +209,7 @@ std::uint64_t FLuaRequire::ProbeInspectionWorld() {
         auto initial=watch.second ? std::make_pair(true,watch.second->revision) : std::make_pair(valid,revision);
         auto inserted=impl_->inspectionProbes.emplace(watch.first,initial);
         auto& previous=inserted.first->second;
-        if(previous.first!=valid || (valid && previous.second!=revision)) { previous={valid,revision}; changed=true; }
+        if(previous.first!=valid || previous.second!=revision) { previous={valid,revision}; changed=true; }
     }
     if(changed) ++impl_->epochs[0];
     return Epoch(0);
