@@ -267,10 +267,15 @@ void EditorEngine::DrawMenuBar()
     }
     if (ImGui::BeginMenu("Build"))
     {
+        if (!buildMenuOpen_) {
+            buildMenuTarget_ = {};
+            try { buildMenuTarget_=ResolvePlayTarget(FProcess::ExecutablePathWide()); }
+            catch (const std::exception& e) { cbStatus_=std::string("Could not locate build target: ")+e.what(); }
+        }
+        buildMenuOpen_=true;
         if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning() && !pendingPlayLaunch_))
             BuildEngine();
-        const auto target = ResolvePlayTarget(FProcess::ExecutablePathWide());
-        const bool projectAvailable = target.buildFirst && !playing_ && !buildMgr_.IsRunning() && !pendingPlayLaunch_ && !pendingPlayBuild_;
+        const bool projectAvailable = buildMenuTarget_.buildFirst && !playing_ && !buildMgr_.IsRunning() && !pendingPlayLaunch_ && !pendingPlayBuild_;
         if (ImGui::MenuItem("Build Game Module", nullptr, false, projectAvailable)) BuildProject(false);
         if (ImGui::MenuItem("Build Standalone", nullptr, false, projectAvailable)) BuildProject(true);
         if (!projectAvailable) ImGui::TextDisabled("Project build unavailable while playing/building or without a generated solution.");
@@ -278,6 +283,7 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
         ImGui::EndMenu();
     }
+    else buildMenuOpen_=false;
 
     bool openAbout = false;
     if (ImGui::BeginMenu("Help")) {

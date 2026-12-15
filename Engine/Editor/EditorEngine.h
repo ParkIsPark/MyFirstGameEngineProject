@@ -263,6 +263,8 @@ private:
     bool subsystemTabWasOpen_ = false;
     FPlayTarget menuPlayTarget_;
     bool fileMenuOpen_ = false;
+    FPlayTarget buildMenuTarget_;
+    bool buildMenuOpen_ = false;
     bool autoScriptSettings_ = false;
     // Render settings (ini-persisted): independent Editor + Game profiles. The
     // editor viewport uses editorRS_, the played game (PIE + standalone) uses
