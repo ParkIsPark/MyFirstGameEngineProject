@@ -146,8 +146,9 @@ int main()
         fs::path header; std::string error;
         Check(!CreateEditorCppClass(project,"World",true,header,error) && !fs::exists(project / "Source/World.h"), "reject engine UWorld collision before creating files");
         Check(!CreateEditorCppClass(project,"ActorComponent",true,header,error) && !fs::exists(project / "Source/ActorComponent.h"), "reject component parent collision before creating files");
-        Write(project / "Source/Nested/Existing.h", "struct AScoreSubsystem {};\n");
+        Write(project / "Source/Nested/Existing.h", "class [[nodiscard]] AScoreSubsystem {};\nusing UExistingAlias = int;\n");
         Check(!CreateEditorCppClass(project,"ScoreSubsystem",false,header,error) && !fs::exists(project / "Source/ScoreSubsystem.h"), "reject nested project C++ type collision");
+        Check(!CreateEditorCppClass(project,"ExistingAlias",true,header,error) && !fs::exists(project / "Source/ExistingAlias.h"), "reject project type alias collision");
         Check(CreateEditorCppClass(project,"Mover",false,header,error) && fs::exists(header) &&
               Read(project / "Source/GeneratedRegistration.cpp").find("RegisterGeneratedMover(registrar)")!=std::string::npos &&
               Read(project / "Source/GameModule.cpp").find("RegisterGeneratedClasses(registrar)")!=std::string::npos,

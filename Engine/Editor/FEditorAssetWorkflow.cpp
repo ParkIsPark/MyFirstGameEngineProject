@@ -776,7 +776,7 @@ bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
         fs::path engineRoot=ResolveEditorEngineRoot(root);
         const fs::path props=root / "EngineRoot.props";
         if (!fs::is_regular_file(props) && fs::is_directory(fs::current_path()/"Engine")) engineRoot=fs::current_path();
-        const std::regex declaration("\\b(?:class|struct)\\s+(?:(?:ENGINE_API|ENGINE_DLL)\\s+)?"+cppType+"\\b");
+        const std::regex declaration("\\b(?:class|struct)\\s+(?:(?:\\[\\[[^\\]]*\\]\\]|ENGINE_API|ENGINE_DLL)\\s*)*"+cppType+"\\b|\\busing\\s+"+cppType+"\\s*=|\\btypedef\\b[^;{}]*\\b"+cppType+"\\s*;");
         const auto checkHeaders=[&](const fs::path& dir) {
             if (!fs::is_directory(dir)) return;
             for (fs::recursive_directory_iterator it(dir), end; it!=end; ++it) {
