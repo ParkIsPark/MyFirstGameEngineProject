@@ -144,7 +144,15 @@ namespace
             else if (tag == "Kd") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; kd = c; }
             else if (tag == "Ks") { glm::vec3 c(0.0f); iss >> c.x >> c.y >> c.z; ks = c; }
             else if (tag == "Ns") { float s = 0.0f; iss >> s; ns = s; }
-            else if (tag == "map_Kd") { std::string name; std::getline(iss >> std::ws, name); name=ParseObjMapReference(path.parent_path(),name); if (!name.empty()) out[cur].diffuseTexPath = ResolveObjReference(path.parent_path(),name).string(); }
+            else if (tag == "map_Kd") {
+                std::string name; std::getline(iss >> std::ws, name);
+                try {
+                    name = ParseObjMapReference(path.parent_path(), name);
+                    if (!name.empty()) out[cur].diffuseTexPath = ResolveObjReference(path.parent_path(), name).string();
+                } catch (const std::exception& e) {
+                    std::cerr << "OBJ: skipping texture reference that cannot be represented: " << e.what() << '\n';
+                }
+            }
         }
         finish();
     }
