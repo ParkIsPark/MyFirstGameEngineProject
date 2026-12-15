@@ -27,7 +27,12 @@ namespace
     }
     void ReleaseThread(lua_State* registry,int reference) noexcept {
         lua_rawgeti(registry,LUA_REGISTRYINDEX,reference); auto* thread=lua_tothread(registry,-1); lua_pop(registry,1);
-        if(thread) { lua_closethread(thread,registry); ManagedThreads().erase(thread); }
+        if(thread) {
+            auto found=ManagedThreads().find(thread);
+            try { FLuaExecutionScope scope(found==ManagedThreads().end()?0:found->second); lua_closethread(thread,registry); }
+            catch (...) { lua_closethread(thread,registry); }
+            ManagedThreads().erase(thread);
+        }
         luaL_unref(registry,LUA_REGISTRYINDEX,reference);
     }
     std::unordered_map<lua_State*, FRunning>& RunningCoroutines() { static std::unordered_map<lua_State*, FRunning> map; return map; }
@@ -419,8 +424,10 @@ void FLuaScriptInstance::TickCoroutines(float delta) noexcept
 }
 void FLuaScriptInstance::CancelCoroutines() noexcept
 {
-    if (owner_ && owner_->registryState_) for (auto& task : coroutines_) ReleaseThread(owner_->registryState_, task.reference);
-    coroutines_.clear();
+    if(cancelling_) return;
+    cancelling_=true; std::vector<FCoroutine> pending; pending.swap(coroutines_);
+    if (owner_ && owner_->registryState_) for (auto& task : pending) ReleaseThread(owner_->registryState_, task.reference);
+    cancelling_=false;
 }
 int FLuaScriptInstance::Wait(lua_State* state)
 {
@@ -436,6 +443,7 @@ int FLuaScriptInstance::TimerAfter(lua_State* state)
     const auto id = static_cast<std::uint64_t>(lua_tointeger(state, lua_upvalueindex(1)));
     const auto found = Schedulers().find(id);
     if (found == Schedulers().end()) return luaL_error(state, "script has ended");
+    if (found->second->cancelling_) return luaL_error(state, "script is ending");
     const lua_Number seconds = luaL_checknumber(state, 1); luaL_checktype(state, 2, LUA_TFUNCTION);
     if (!std::isfinite(seconds) || seconds < 0) return luaL_error(state, "Timer.After expects a non-negative finite duration");
     lua_State* thread = lua_newthread(state);

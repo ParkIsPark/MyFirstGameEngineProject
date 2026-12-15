@@ -20,21 +20,50 @@ using WatchMap=std::map<std::filesystem::path,std::shared_ptr<const FLuaScriptAs
 struct Session { FLuaScriptCache* cache; lua_State* registry; int environment; std::uint64_t owner=0; int services=LUA_NOREF; WatchMap* watches=nullptr; std::map<std::string,Entry> modules; };
 struct Call { const FLuaScriptAsset* asset; std::uint64_t session; int reference = LUA_NOREF; };
 int ReadOnlyModuleService(lua_State* L) { return luaL_error(L,"module services are read-only"); }
-int CallModuleService(lua_State* L) { const int n=lua_gettop(L); lua_pushvalue(L,lua_upvalueindex(1)); lua_insert(L,1); lua_remove(L,2); lua_call(L,n-1,LUA_MULTRET); return lua_gettop(L); }
+void PushActiveService(lua_State* L,int key) {
+    key=lua_absindex(L,key); auto found=OwnerSessions().find(CurrentLuaExecutionOwner());
+    if(found==OwnerSessions().end()) { lua_pushnil(L); return; }
+    lua_rawgeti(L,LUA_REGISTRYINDEX,found->second->services); lua_pushvalue(L,key); lua_rawget(L,-2);
+    const bool allowed=lua_toboolean(L,-1)!=0; lua_pop(L,2); if(!allowed) { lua_pushnil(L); return; }
+    lua_rawgeti(L,LUA_REGISTRYINDEX,found->second->environment); lua_pushvalue(L,key); lua_gettable(L,-2); lua_remove(L,-2);
+}
+int ForwardedCallDone(lua_State* L,int,lua_KContext) { return lua_gettop(L); }
+int CallModuleGlobal(lua_State* L) {
+    const int n=lua_gettop(L); PushActiveService(L,lua_upvalueindex(1));
+    if(!lua_isfunction(L,-1)) return luaL_error(L,"module function is unavailable");
+    lua_insert(L,1); lua_callk(L,n,LUA_MULTRET,0,ForwardedCallDone); return lua_gettop(L);
+}
+int CallModuleService(lua_State* L) {
+    const int n=lua_gettop(L); PushActiveService(L,lua_upvalueindex(1));
+    if(lua_isnil(L,-1)) return luaL_error(L,"module service is unavailable");
+    lua_insert(L,1); lua_remove(L,2); lua_callk(L,n-1,LUA_MULTRET,0,ForwardedCallDone); return lua_gettop(L);
+}
+int CallModuleServiceMember(lua_State* L) {
+    const int n=lua_gettop(L); PushActiveService(L,lua_upvalueindex(1));
+    if(!lua_istable(L,-1)) return luaL_error(L,"module service is unavailable");
+    lua_pushvalue(L,lua_upvalueindex(2)); lua_gettable(L,-2); lua_remove(L,-2);
+    if(!lua_isfunction(L,-1)) return luaL_error(L,"module service function is unavailable");
+    lua_insert(L,1); lua_callk(L,n,LUA_MULTRET,0,ForwardedCallDone); return lua_gettop(L);
+}
+int ModuleServiceIndex(lua_State* L) {
+    const char* key=lua_type(L,2)==LUA_TSTRING?lua_tostring(L,2):nullptr;
+    if(key && key[0]=='_' && key[1]=='_') { lua_pushnil(L); return 1; }
+    PushActiveService(L,lua_upvalueindex(1)); if(!lua_istable(L,-1)) return luaL_error(L,"module service is unavailable");
+    lua_pushvalue(L,2); lua_gettable(L,-2); lua_remove(L,-2);
+    if(lua_isfunction(L,-1)) { lua_pop(L,1); lua_pushvalue(L,lua_upvalueindex(1)); lua_pushvalue(L,2); lua_pushcclosure(L,CallModuleServiceMember,2); }
+    return 1;
+}
 int ModuleIndex(lua_State* L) {
-    auto found=OwnerSessions().find(CurrentLuaExecutionOwner());
-    if(found==OwnerSessions().end()) return luaL_error(L,"module requires an active calling script");
     const char* key=lua_type(L,2)==LUA_TSTRING?lua_tostring(L,2):nullptr;
     if(!key || !std::strcmp(key,"self") || !std::strcmp(key,"_G")) { lua_pushnil(L); return 1; }
-    lua_rawgeti(L,LUA_REGISTRYINDEX,found->second->services); lua_pushvalue(L,2); lua_rawget(L,-2);
-    if(!lua_toboolean(L,-1)) { lua_pushnil(L); return 1; } lua_pop(L,2);
-    lua_rawgeti(L,LUA_REGISTRYINDEX,found->second->environment); lua_pushvalue(L,2); lua_gettable(L,-2);
-    if(lua_istable(L,-1) && std::strcmp(key,"Vec3") && std::strcmp(key,"Color")) {
+    PushActiveService(L,2);
+    if(lua_isfunction(L,-1)) { lua_pop(L,1); lua_pushvalue(L,2); lua_pushcclosure(L,CallModuleGlobal,1); }
+    else if(lua_istable(L,-1)) {
         const int target=lua_gettop(L); lua_newtable(L); lua_newtable(L);
-        lua_pushvalue(L,target); lua_setfield(L,-2,"__index");
+        lua_pushvalue(L,2); lua_pushcclosure(L,ModuleServiceIndex,1); lua_setfield(L,-2,"__index");
         lua_pushcfunction(L,ReadOnlyModuleService); lua_setfield(L,-2,"__newindex");
         lua_pushboolean(L,0); lua_setfield(L,-2,"__metatable"); lua_pushboolean(L,1); lua_setfield(L,-2,"__rawset_locked");
-        if(lua_getmetatable(L,target)) { lua_getfield(L,-1,"__call"); const bool callable=lua_isfunction(L,-1); lua_pop(L,2); if(callable) { lua_pushvalue(L,target); lua_pushcclosure(L,CallModuleService,1); lua_setfield(L,-2,"__call"); } }
+        if(lua_getmetatable(L,target)) { lua_getfield(L,-1,"__call"); const bool callable=lua_isfunction(L,-1); lua_pop(L,2); if(callable) { lua_pushvalue(L,2); lua_pushcclosure(L,CallModuleService,1); lua_setfield(L,-2,"__call"); } }
         lua_setmetatable(L,-2);
     }
     return 1;

@@ -75,6 +75,7 @@ private:
     std::vector<FCoroutine> coroutines_;
     std::vector<int> idleThreads_;
     FLuaProperties defaultProperties_, propertyOverrides_;
+    bool cancelling_ = false;
     bool inspection_ = false;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
