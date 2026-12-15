@@ -12,6 +12,9 @@ int main() {
     auto target = EditorEngine::ResolvePlayTarget(root / "bin/Foo-Editor.exe");
     assert(target.buildFirst && target.project == "Foo" && fs::path(target.gameExe) == root / "bin/Foo-Game.exe");
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Test.exe").buildFirst);
+    assert(EditorEngine::ResolvePlayTarget(root / "bin/Test.exe").gameExe.empty());
+    auto single=EditorEngine::ResolvePlayTarget(root / "bin/Test.exe",true);
+    assert(!single.buildFirst && fs::path(single.gameExe)==root / "bin/Test.exe");
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe").buildFirst);
     assert(EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe").gameExe.empty());
     std::ofstream(root / "bin/Missing-Game.exe") << "existing game";

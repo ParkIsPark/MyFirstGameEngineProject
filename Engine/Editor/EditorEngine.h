@@ -47,7 +47,8 @@ class ULandscapeComponent;
 class EditorEngine : public Engine
 {
 public:
-    static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe);
+    static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe, bool singleExecutableGame = false);
+    void SetSingleExecutableGame(bool enabled) { singleExecutableGame_ = enabled; }
     EditorEngine();
     ~EditorEngine() override;
     void ConfigureGameModule(FGameModuleHost& host);
@@ -222,6 +223,7 @@ private:
     FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
     bool pendingPlayLaunch_ = false;
+    bool singleExecutableGame_ = false;
     bool pendingPlayBuild_ = false;
     bool reloadDeferred_ = false, reloadSafePoint_ = false;
     FGameModuleHost* gameModule_ = nullptr;

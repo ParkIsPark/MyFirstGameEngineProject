@@ -1000,10 +1000,11 @@ void EditorEngine::ProcessRequestedLevel()
     if (playing_ && SwitchRequestedLevel(pieWorld_,EWorldKind::PIE)) renderedWorld_=nullptr;
 }
 
-FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorExe)
+FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorExe, bool singleExecutableGame)
 {
     namespace fs = std::filesystem;
     FPlayTarget result;
+    if (singleExecutableGame) { try { result.gameExe=editorExe.string(); } catch (...) {} return result; }
     const fs::path root = editorExe.parent_path().parent_path();
     FIniFile projectConfig;
     std::string project;
@@ -1045,7 +1046,7 @@ void EditorEngine::LaunchGameProcess()
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
     const std::string args = MakePlayWindowArguments(tmp, RHIBackend() == ERHIBackend::Vulkan, demoHUDEnabled_);
-    const FPlayTarget target = ResolvePlayTarget(exe);
+    const FPlayTarget target = ResolvePlayTarget(exe, singleExecutableGame_);
     if (target.buildFirst) {
         pendingPlayExe_ = target.gameExe;
         pendingPlayArgs_ = args;

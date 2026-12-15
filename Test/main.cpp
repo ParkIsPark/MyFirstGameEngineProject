@@ -11212,6 +11212,7 @@ int main(int argc, char** argv)
 
     // default: the ImGui editor (page 7)
     EditorEngine editor;
+    editor.SetSingleExecutableGame(true);
     if (!editor.Init(1280, 800, "MyEngine Editor")) return -1;
     return GuardedMain(editor, argc, argv);
 }
