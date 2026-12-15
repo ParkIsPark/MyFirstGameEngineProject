@@ -74,13 +74,14 @@ public:
     std::uint32_t ValidationMessageCount() const;
     std::uint32_t MinimizedFrameCount() const;
     std::uint64_t RetiredBufferReleaseCount() const;
+    std::uint64_t RetiredTextureReleaseCount() const;
+private:
+    friend struct FVulkanRetirementTestAccess;
     // Render-thread diagnostics: inspect and collect native retirements without
     // advancing the completed fence serial.
     VkBuffer BufferHandleForTesting(const FRHIBuffer& buffer) const;
     bool BufferPendingRetirementForTesting(VkBuffer buffer) const;
     void CollectRetiredBuffers();
-    std::uint64_t RetiredTextureReleaseCount() const;
-private:
     void UpdateCompletedSerial(bool queueIdle = false);
     friend class FVulkanCommandList;
     struct FState;

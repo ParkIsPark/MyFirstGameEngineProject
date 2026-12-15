@@ -45,6 +45,12 @@
 #include <iostream>
 #include <chrono>
 
+struct FVulkanRetirementTestAccess {
+    static VkBuffer Handle(const FVulkanDevice& d, const FRHIBuffer& b) { return d.BufferHandleForTesting(b); }
+    static bool Pending(const FVulkanDevice& d, VkBuffer b) { return d.BufferPendingRetirementForTesting(b); }
+    static void Collect(FVulkanDevice& d) { d.CollectRetiredBuffers(); }
+};
+
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
 static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std::uint8_t>& bytes, std::string& error) {
     bool called=false,ok=false;
@@ -668,8 +674,8 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         std::uint64_t inFlight = 0;
         SubmitRenderingCommand("InspectOldMesh", [&] {
             auto* data = oldComponent->mesh->RenderData(); assert(data && data->vertexBuffer && data->indexBuffer);
-            oldVertex = vk->BufferHandleForTesting(*data->vertexBuffer);
-            oldIndex = vk->BufferHandleForTesting(*data->indexBuffer);
+            oldVertex = FVulkanRetirementTestAccess::Handle(*vk, *data->vertexBuffer);
+            oldIndex = FVulkanRetirementTestAccess::Handle(*vk, *data->indexBuffer);
             inFlight = vk->CurrentFrameRetireSerial();
             assert(oldVertex && oldIndex && inFlight > vk->CompletedFrameSerial());
         });
@@ -682,10 +688,10 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         FlushRenderingCommands();
         assert(renderer.Render(world,camera,target,features,quality,backend,0,nullptr,2));
         SubmitRenderingCommand("RetirementCollectBeforeFence", [&] {
-            assert(submitted > vk->CompletedFrameSerial());
-            assert(vk->BufferPendingRetirementForTesting(oldVertex) && vk->BufferPendingRetirementForTesting(oldIndex));
-            vk->CollectRetiredBuffers();
-            assert(vk->BufferPendingRetirementForTesting(oldVertex) && vk->BufferPendingRetirementForTesting(oldIndex));
+            assert(inFlight > vk->CompletedFrameSerial());
+            assert(FVulkanRetirementTestAccess::Pending(*vk, oldVertex) && FVulkanRetirementTestAccess::Pending(*vk, oldIndex));
+            FVulkanRetirementTestAccess::Collect(*vk);
+            assert(FVulkanRetirementTestAccess::Pending(*vk, oldVertex) && FVulkanRetirementTestAccess::Pending(*vk, oldIndex));
             vk->PresentRendered();
         });
         FlushRenderingCommands();
@@ -694,10 +700,10 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
             frame(pick,true);
         }
         SubmitRenderingCommand("RetirementCollectAfterFence", [&] {
-            vk->WaitIdle(); vk->CollectRetiredBuffers();
+            vk->WaitIdle(); FVulkanRetirementTestAccess::Collect(*vk);
             assert(vk->CompletedFrameSerial() >= submitted && vk->CompletedFrameSerial() >= inFlight &&
                    vk->RetiredBufferReleaseCount() > releasesBefore);
-            assert(!vk->BufferPendingRetirementForTesting(oldVertex) && !vk->BufferPendingRetirementForTesting(oldIndex));
+            assert(!FVulkanRetirementTestAccess::Pending(*vk, oldVertex) && !FVulkanRetirementTestAccess::Pending(*vk, oldIndex));
         });
         FlushRenderingCommands();
         for (const auto& item : retired) assert(item.expired());
