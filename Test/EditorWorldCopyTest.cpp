@@ -17,10 +17,11 @@
 class ATestSpinner : public AActor {
 public:
     float Speed = 3.5f;
+    std::string Label;
     static FClassInfo* StaticClassInfo();
     const char* TypeName() const override { return "TestSpinner"; }
 };
-REFLECT_BEGIN(ATestSpinner, AActor, "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) REFLECT_END()
+REFLECT_BEGIN(ATestSpinner, AActor, "TestSpinner") PROP(Speed, PF_Editable|PF_Saved) PROP(Label, PF_Editable|PF_Saved) REFLECT_END()
 class AConstructedMesh : public AActor {
 public:
     UMeshComponent* builtin = nullptr;
@@ -191,6 +192,19 @@ struct FEditorDeletionTestAccess {
         }
         RegisterClassInfo(ATestSpinner::StaticClassInfo(), &owner);
         FActorFactory::Register("TestSpinner", []() -> AActor* { return new ATestSpinner; }, &owner);
+        {
+            UWorld world; auto* actor=new ATestSpinner(); actor->Label="  first\n[Actor]\nlast \t"; world.Spawn(actor);
+            auto text=FWorldSerializer::Save(world);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text));
+            auto* result=dynamic_cast<ATestSpinner*>(copy->GetScene().Actors[0]);
+            assert(result && result->Label==actor->Label && copy->GetScene().Actors.size()==1);
+            const auto marker=text.find("__ReflectedStringEncoding = 1\n"); assert(marker!=std::string::npos);
+            text.erase(marker,std::string("__ReflectedStringEncoding = 1\n").size());
+            const auto label=text.find("Label = "); assert(label!=std::string::npos);
+            text.replace(label,text.find('\n',label)-label,"Label = @str1:beef");
+            std::unique_ptr<UWorld> legacy(FWorldSerializer::Load(text));
+            assert(dynamic_cast<ATestSpinner*>(legacy->GetScene().Actors[0])->Label=="@str1:beef");
+        }
         {
             EditorEngine guarded;
             guarded.RecordReloadAttempt(10, 100);

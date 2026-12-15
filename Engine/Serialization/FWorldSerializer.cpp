@@ -71,6 +71,19 @@ namespace
         return false;
     }
 
+    std::string EncodeReflectedString(const std::string& value) {
+        static const char digits[]="0123456789abcdef"; std::string result; result.reserve(value.size()*2);
+        for (unsigned char c : value) { result+=digits[c>>4]; result+=digits[c&15]; }
+        return result;
+    }
+    bool DecodeReflectedString(const std::string& text, std::string& value) {
+        if (text.size()%2) return false;
+        auto digit=[](char c) { return c>='0' && c<='9' ? c-'0' : c>='a' && c<='f' ? c-'a'+10 : -1; };
+        std::string decoded; decoded.reserve(text.size()/2);
+        for (size_t i=0;i<text.size();i+=2) { int a=digit(text[i]),b=digit(text[i+1]); if(a<0 || b<0) return false; decoded+=char((a<<4)|b); }
+        value=std::move(decoded); return true;
+    }
+
     // Loading assigns values without edit callbacks; objects are not attached yet.
     template<class T> void SerializeReflected(FArchive& ar, T* object, const std::string& type)
     {
@@ -91,7 +104,20 @@ namespace
             case EPropType::Int: ar.Field(p->name, *static_cast<int*>(address)); break;
             case EPropType::Bool: ar.Field(p->name, *static_cast<bool*>(address)); break;
             case EPropType::Vec3: ar.Field(p->name, *static_cast<glm::vec3*>(address)); break;
-            case EPropType::String: ar.Field(p->name, *static_cast<std::string*>(address)); break;
+            case EPropType::String: {
+                auto& target=*static_cast<std::string*>(address);
+                int encoding=0;
+                if (ar.IsLoading()) {
+                    if (ar.HasField("__ReflectedStringEncoding")) ar.Field("__ReflectedStringEncoding",encoding);
+                    std::string value; ar.Field(p->name,value);
+                    if (encoding==1) { if(!DecodeReflectedString(value,target)) Warn("invalid encoded reflected string"); }
+                    else target=std::move(value);
+                } else {
+                    if (!ar.HasField("__ReflectedStringEncoding")) { encoding=1; ar.Field("__ReflectedStringEncoding",encoding); }
+                    auto value=EncodeReflectedString(target); ar.Field(p->name,value);
+                }
+                break;
+            }
             case EPropType::Color: {
                 auto& color = *static_cast<glm::vec4*>(address);
                 std::string value;
