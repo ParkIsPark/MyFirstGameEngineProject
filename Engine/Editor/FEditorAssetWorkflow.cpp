@@ -831,3 +831,34 @@ bool ValidateEditorStartupWorld(const fs::path& contentRoot, const std::string& 
         return true;
     } catch (const std::exception& e) { error = e.what(); return false; }
 }
+
+bool RemapEditorContentReference(const fs::path& contentRoot, const fs::path& from,
+    const fs::path& to, std::string& reference)
+{
+    if (reference.empty() || from.empty() || to.empty()) return false;
+    try {
+        const fs::path original = fs::u8path(reference).lexically_normal();
+        const bool absolute = original.is_absolute();
+        bool projectRelative = false;
+        fs::path relative = original;
+        if (absolute) {
+            const fs::path root = fs::absolute(contentRoot).lexically_normal();
+            if (!IsWithin(original, root)) return false;
+            auto child=original.begin(); for (auto parent=root.begin(); parent!=root.end(); ++parent) ++child;
+            relative.clear(); for (; child!=original.end(); ++child) relative /= *child;
+        } else if (!relative.empty() && SamePathPart(*relative.begin(), fs::path("Content"))) {
+            fs::path tail; auto part=relative.begin(); ++part; for (; part!=relative.end(); ++part) tail /= *part;
+            relative = tail; projectRelative = true;
+        }
+        auto part = relative.begin();
+        for (const auto& expected : from) {
+            if (part == relative.end() || !SamePathPart(*part, expected)) return false;
+            ++part;
+        }
+        fs::path replacement = to;
+        for (; part != relative.end(); ++part) replacement /= *part;
+        if (absolute) replacement = fs::absolute(contentRoot) / replacement;
+        else if (projectRelative) replacement = fs::path("Content") / replacement;
+        reference = replacement.lexically_normal().generic_u8string(); return true;
+    } catch (...) { return false; }
+}

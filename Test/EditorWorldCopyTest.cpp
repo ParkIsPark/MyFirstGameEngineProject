@@ -7,6 +7,8 @@
 #include "UMeshComponent.h"
 #include "UBoxComponent.h"
 #include "UScriptComponent.h"
+#include "UScriptWorldSubsystem.h"
+#include "FIniFile.h"
 #include "ULandscapeComponent.h"
 #include "UI/FEditorPanels.h"
 #include "../Engine/UI/FWidgetApplication.h"
@@ -144,6 +146,47 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            namespace fs = std::filesystem;
+            const fs::path previous = fs::current_path();
+            const fs::path project = fs::temp_directory_path() / ("editor-settings-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(project / "Content/Scripts"); fs::create_directories(project / "Content/Worlds");
+            fs::create_directories(project / "Setting"); fs::create_directories(project / "Config");
+            std::ofstream(project / "Content/Scripts/Old.lua") << "return {}";
+            std::ofstream(project / "Content/Worlds/Old.world") << "world";
+            std::ofstream(project / "Setting/DefaultEngine.ini") << "[Startup]\nDefaultWorld=Worlds/Old\n";
+            std::ofstream(project / "Config/GameSettings.ini") << "[ScriptSubsystems]\nScripts=Scripts/Old.lua\n";
+            fs::current_path(project);
+            EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (project / "Content").string();
+            assert(editor.ApplyContentMove("Scripts/Old.lua", "Scripts/New.lua"));
+            assert(UScriptWorldSubsystem::LoadSettings() == std::vector<std::string>{"Scripts/New.lua"});
+            assert(editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world"));
+            FIniFile settings; assert(settings.LoadFromFile("Setting/DefaultEngine.ini"));
+            assert(settings.GetString("Startup", "DefaultWorld", "") == "Worlds/New");
+            fs::current_path(previous);
+            fs::remove(project / "Content/Scripts/New.lua"); fs::remove(project / "Content/Scripts");
+            fs::remove(project / "Content/Worlds/New.world"); fs::remove(project / "Content/Worlds"); fs::remove(project / "Content");
+            fs::remove(project / "Setting/DefaultEngine.ini"); fs::remove(project / "Setting");
+            fs::remove(project / "Config/GameSettings.ini"); fs::remove(project / "Config"); fs::remove(project);
+        }
+        {
+            namespace fs = std::filesystem;
+            const fs::path dir = fs::temp_directory_path() / ("editor-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(dir / "Scripts");
+            std::ofstream(dir / "Scripts/UniqueRemapActor.lua") << "return {}";
+            std::ofstream(dir / "Other.world") << "Path = Content/Scripts/UniqueRemapActor.lua\n";
+            EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
+            auto* actor = new AActor(); actor->name = "Scripted";
+            auto& script = actor->AddComponent<UScriptComponent>();
+            script.SetScriptPath("Content/Scripts/UniqueRemapActor.lua"); script.EditProperties()["Speed"] = 2.0;
+            editor.editorWorld_->Spawn(actor);
+            const auto references = editor.FindContentReferences("Scripts/UniqueRemapActor.lua");
+            assert(std::find(references.begin(), references.end(), "World: Other.world") != references.end());
+            assert(editor.ApplyContentMove("Scripts/UniqueRemapActor.lua", "Scripts/UniqueRemapRenamed.lua"));
+            assert(fs::exists(dir / "Scripts/UniqueRemapRenamed.lua") && script.ScriptPath() == fs::path("Content/Scripts/UniqueRemapRenamed.lua"));
+            assert(std::get<double>(script.Properties().at("Speed")) == 2.0);
+            fs::remove(dir / "Scripts/UniqueRemapRenamed.lua"); fs::remove(dir / "Scripts"); fs::remove(dir / "Other.world"); fs::remove(dir);
+        }
         {
             EditorEngine editor; editor.editorWorld_ = new UWorld();
             auto* actor = new AActor(); actor->name = "Components";

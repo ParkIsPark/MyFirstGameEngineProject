@@ -30,6 +30,8 @@ The Details component tree lists owned components. Select a component and use Re
 
 Window → Output Log shows bounded Build, Lua and Editor messages with channel and severity filters, Copy and Clear. Select a Lua message containing a script path to open that script; recent editor errors also appear briefly over the viewport.
 
+Moving or renaming Content entries shows known references before proceeding. The open world and project settings are updated; other world files are listed for manual review. Deletion also displays known references.
+
 **Add / Cube** places a cube using the shared `/Engine/BasicShapes/Cube.mesh` asset eight units in front of the camera. It renders through the shared hardware path. Arbitrary viewport-surface click-to-place coordinates are **not implemented by this renderer migration**; viewport left-click currently selects an Actor. This distinction matters for a literal click-position assignment rubric. `AActor::Tick` is empty, so placed cubes do not rotate on their own; an attached Lua script can rotate them.
 
 ## Rendering

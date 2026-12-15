@@ -69,6 +69,7 @@
 #include "../Script/UScriptSubsystem.h"
 #include "../UI/UButton.h"
 #include "../Script/UScriptWorldSubsystem.h"
+#include "../Script/FScriptPath.h"
 #include "UI/FReflectedDetails.h"
 #include "../Framework/FWorldSubsystemCollection.h"
 
@@ -1860,6 +1861,137 @@ std::string EditorEngine::CopyToContent(const std::string& src)
     return localAsset.generic_string();
 }
 
+std::vector<std::string> EditorEngine::FindContentReferences(const std::filesystem::path& path)
+{
+    namespace fs = std::filesystem;
+    std::vector<std::string> result;
+    auto normalize=[](std::string text) {
+        for (char& c : text) { if (c=='\\') c='/'; else c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
+        return text;
+    };
+    const std::string needle=normalize(path.generic_u8string());
+    if (needle.empty()) return result;
+    auto references=[&](const std::string& text) { return normalize(text).find(needle)!=std::string::npos; };
+    try {
+        if (editorWorld_ && references(FWorldSerializer::Save(*editorWorld_))) result.push_back("Open world (including unsaved changes)");
+        std::string current=worldName_ + ".world";
+        if (hasWorldPath_ && RemapEditorContentReference(contentDir_,path,path,current)) result.push_back("Open world file");
+        FIniFile ini;
+        if (ini.LoadFromFile("Setting/DefaultEngine.ini")) {
+            std::string startup=ini.GetString("Startup","DefaultWorld","");
+            if (!startup.empty()) { startup += ".world"; if (RemapEditorContentReference(contentDir_,path,path,startup)) result.push_back("Project Settings: startup world"); }
+        }
+        for (auto entry : UScriptWorldSubsystem::LoadSettings())
+            if (RemapEditorContentReference(contentDir_,path,path,entry)) { result.push_back("Project Settings: script subsystems"); break; }
+        for (const auto& asset : DiscoverEditorContent(contentDir_)) {
+            if (asset.category != "World") continue;
+            if (hasWorldPath_ && normalize(asset.relativePath.generic_u8string()) == normalize(worldName_ + ".world")) continue;
+            std::ifstream input(ResolveEditorContentPath(contentDir_,asset),std::ios::binary);
+            if (!input) { result.push_back("Unreadable world: " + asset.relativePath.generic_u8string()); continue; }
+            const std::string text((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
+            if (references(text)) result.push_back("World: " + asset.relativePath.generic_u8string());
+        }
+    } catch (const std::exception& e) { result.push_back(std::string("Reference scan incomplete: ") + e.what()); }
+    return result;
+}
+
+void EditorEngine::QueueContentMove(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    if (!pendingContentFrom_.empty()) { cbStatus_ = "Finish the current Content operation first."; return; }
+    if (from.empty() || to.empty() || from == to) return;
+    const auto source=ResolveEditorContentEntryForShell(contentDir_,from);
+    if (source.empty()) { cbStatus_ = "Invalid Content source."; return; }
+    if (std::filesystem::is_regular_file(source)) {
+        auto lower=[](std::string value) { for (char& c : value) c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return value; };
+        if (lower(from.extension().u8string()) != lower(to.extension().u8string())) { cbStatus_ = "Changing an asset's file extension is not supported."; return; }
+    }
+    pendingContentFrom_=from; pendingContentTo_=to; pendingContentReferences_=FindContentReferences(from); cbStatus_.clear();
+}
+
+bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    namespace fs = std::filesystem;
+    struct FScriptChange { UScriptComponent* component; fs::path path; FLuaProperties properties; };
+    struct FMeshChange { UMeshComponent* component; std::string mesh, material; };
+    std::vector<FScriptChange> scripts; std::vector<FMeshChange> meshes;
+    std::string oldStartup; std::vector<std::string> oldSubsystems;
+    bool startupWritten=false, subsystemsWritten=false, fileMoved=false;
+    auto rollbackSettings = [&] {
+        std::string error;
+        if (startupWritten && !FProjectDescriptor::SaveProjectSettings("Setting/DefaultEngine.ini",oldStartup,proj_.defaultRenderFeatures)) cbStatus_ += " Startup settings rollback failed.";
+        if (subsystemsWritten && !UScriptWorldSubsystem::SaveSettings(oldSubsystems,false,error)) cbStatus_ += " Script settings rollback failed: " + error;
+        startupWritten=false; subsystemsWritten=false;
+    };
+    try {
+        if (playing_) { cbStatus_ = "Stop Play before moving Content."; return false; }
+        for (AActor* actor : editorWorld_->GetScene().Actors) if (actor) for (const auto& owned : actor->Components()) {
+            if (auto* script=dynamic_cast<UScriptComponent*>(owned.get())) {
+                std::string path=script->ScriptPath().generic_u8string();
+                if (RemapEditorContentReference(contentDir_,from,to,path))
+                    scripts.push_back({script,NormalizeScriptProjectPath(fs::u8path(path)),script->Properties()});
+            }
+            if (auto* mesh=dynamic_cast<UMeshComponent*>(owned.get())) {
+                std::string meshPath=fs::path(mesh->meshRef).generic_u8string(), materialPath=fs::path(mesh->materialRef).generic_u8string();
+                const bool meshChanged=RemapEditorContentReference(contentDir_,from,to,meshPath);
+                const bool materialChanged=RemapEditorContentReference(contentDir_,from,to,materialPath);
+                if (meshChanged || materialChanged) {
+                    std::string meshLegacy=mesh->meshRef, materialLegacy=mesh->materialRef;
+                    if ((meshChanged && !EditorLegacyPathFromUtf8(meshPath,meshLegacy)) || (materialChanged && !EditorLegacyPathFromUtf8(materialPath,materialLegacy)))
+                        throw std::runtime_error("The new asset path is unsupported by the renderer code page.");
+                    meshes.push_back({mesh,meshLegacy,materialLegacy});
+                }
+            }
+        }
+        std::string world=worldName_+".world"; const bool worldChanged=hasWorldPath_ && RemapEditorContentReference(contentDir_,from,to,world);
+        FIniFile ini; ini.LoadFromFile("Setting/DefaultEngine.ini");
+        oldStartup=ini.GetString("Startup","DefaultWorld","");
+        std::string newStartup=oldStartup.empty()?std::string():oldStartup+".world";
+        const bool startupChanged=!newStartup.empty() && RemapEditorContentReference(contentDir_,from,to,newStartup);
+        if (startupChanged) { fs::path stem=fs::u8path(newStartup); stem.replace_extension(); newStartup=stem.generic_u8string(); }
+        oldSubsystems=UScriptWorldSubsystem::LoadSettings(); auto newSubsystems=oldSubsystems; bool subsystemsChanged=false;
+        for (auto& path : newSubsystems) if (RemapEditorContentReference(contentDir_,from,to,path)) {
+            std::string normalized, error; if (!UScriptWorldSubsystem::NormalizeEntry(path,normalized,error)) throw std::runtime_error(error);
+            path=normalized; subsystemsChanged=true;
+        }
+        std::string settingError;
+        if (subsystemsChanged) {
+            if (!UScriptWorldSubsystem::SaveSettings(newSubsystems,false,settingError)) throw std::runtime_error(settingError);
+            subsystemsWritten=true;
+        }
+        if (startupChanged && !FProjectDescriptor::SaveProjectSettings("Setting/DefaultEngine.ini",newStartup,proj_.defaultRenderFeatures)) {
+            throw std::runtime_error("Could not update the startup world setting.");
+        }
+        startupWritten=startupChanged;
+        fs::path moved; bool ok=false;
+        if (from.parent_path()==to.parent_path()) ok=RenameEditorContentEntry(contentDir_,from,to.filename(),cbStatus_);
+        else if (from.filename()==to.filename()) ok=MoveEditorContentEntry(contentDir_,from,to.parent_path(),moved,cbStatus_);
+        if (!ok) {
+            rollbackSettings();
+            return false;
+        }
+        fileMoved=true;
+        FlushRenderingCommands();
+        for (const auto& change : scripts) { change.component->SetScriptPath(change.path); change.component->EditProperties()=change.properties; }
+        for (const auto& change : meshes) {
+            if (change.component->meshRef != change.mesh) { change.component->meshRef=change.mesh; change.component->mesh=UMesh::Resolve(change.mesh); }
+            if (change.component->materialRef != change.material) { change.component->materialRef=change.material; change.component->sharedMaterial=UMaterial::Resolve(change.material); }
+            change.component->MarkRenderStateDirty();
+        }
+        if (worldChanged) { fs::path stem=fs::u8path(world); stem.replace_extension(); worldName_=stem.generic_u8string(); }
+        if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
+        if (subsystemsChanged) refreshMovedScriptSettings_=true;
+        if (!scripts.empty() || !meshes.empty()) { ClearHistory(); revision_=nextRevision_++; }
+        const fs::path current=fs::u8path(cbFolder_), rest=current.lexically_relative(from);
+        if (current==from) cbFolder_=to.generic_u8string();
+        else if (!rest.empty() && *rest.begin()!="..") cbFolder_=(to/rest).generic_u8string();
+        cbSelected_=to.generic_u8string(); cbRescan_=true; cbStatus_.clear(); return true;
+    } catch (const std::exception& e) {
+        cbStatus_=std::string(fileMoved ? "Content moved, but reference update failed: " : "Could not move Content: ")+e.what();
+        if (!fileMoved) rollbackSettings();
+        return false;
+    }
+}
+
 void EditorEngine::SetActorParent(AActor* child, AActor* parent)
 {
     if (!child || child == parent) return;
@@ -2062,19 +2194,8 @@ void EditorEngine::DrawUI()
                     const fs::path folder = ResolveEditorContentFolder(contentDir_, fs::u8path(cbFolder_));
                     if (source.empty() || folder.empty()) cbStatus_ = "Invalid source or destination.";
                     else if (cbClipboardCut_) {
-                        fs::path moved;
                         const fs::path sourceRelative = fs::u8path(cbClipboard_);
-                        if (MoveEditorContentEntry(contentDir_, fs::u8path(cbClipboard_), fs::u8path(cbFolder_), moved, cbStatus_)) {
-                            if (hasWorldPath_) {
-                                const fs::path world = fs::u8path(worldName_ + ".world");
-                                const fs::path rest = world.lexically_relative(sourceRelative);
-                                fs::path replacement;
-                                if (world == sourceRelative) replacement = moved;
-                                else if (!rest.empty() && *rest.begin() != "..") replacement = moved / rest;
-                                if (!replacement.empty()) { replacement.replace_extension(); worldName_ = replacement.generic_u8string(); }
-                            }
-                            cbSelected_ = moved.generic_u8string(); cbClipboard_.clear(); cbRescan_ = true;
-                        }
+                        QueueContentMove(sourceRelative, fs::u8path(cbFolder_) / sourceRelative.filename());
                     } else if (!fs::is_regular_file(source)) cbStatus_ = "Only files can be copied.";
                     else {
                         fs::path copied;
@@ -2593,6 +2714,12 @@ void EditorEngine::DrawProjectSettings()
             if (ini.LoadFromFile("Setting/DefaultEngine.ini")) def = ini.GetString("Startup", "DefaultWorld", "");
             projectFeatures = FRenderQualityCVars::Read("Game").features;
             std::snprintf(buf, sizeof(buf), "%s", def.c_str());
+            refreshMovedScriptSettings_=false; movedStartupOld_.clear(); movedStartupNew_.clear();
+        }
+        if (refreshMovedScriptSettings_) { scriptPaths=UScriptWorldSubsystem::LoadSettings(); refreshMovedScriptSettings_=false; }
+        if (!movedStartupOld_.empty()) {
+            if (movedStartupOld_ == buf) std::snprintf(buf, sizeof(buf), "%s", movedStartupNew_.c_str());
+            movedStartupOld_.clear(); movedStartupNew_.clear();
         }
         bool subsystemTabOpen = false;
         if (ImGui::BeginTabBar("ProjectSettingsTabs")) {

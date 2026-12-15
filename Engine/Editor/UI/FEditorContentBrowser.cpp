@@ -107,13 +107,7 @@ void EditorEngine::DrawContentBrowser()
         for (const char* type : types) if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)) {
             const fs::path root = fs::absolute(fs::u8path(contentDir_)).lexically_normal();
             const fs::path source = fs::u8path(static_cast<const char*>(payload->Data)).lexically_normal().lexically_relative(root);
-            fs::path out;
-            if (MoveEditorContentEntry(contentDir_, source, fs::u8path(destination), out, cbStatus_)) {
-                const fs::path current = fs::u8path(cbFolder_); const fs::path rest = current.lexically_relative(source);
-                if (current == source) cbFolder_ = out.generic_u8string();
-                else if (!rest.empty() && *rest.begin() != "..") cbFolder_ = (out / rest).generic_u8string();
-                cbRescan_ = true;
-            }
+            QueueContentMove(source, fs::u8path(destination) / source.filename());
         }
         ImGui::EndDragDropTarget();
     };
@@ -347,18 +341,33 @@ void EditorEngine::DrawContentBrowser()
     }
 
     if (!renFrom.empty()) {
-        if (RenameEditorContentEntry(contentDir_, renFrom, renTo, cbStatus_)) {
-            const fs::path current = fs::u8path(cbFolder_), rest = current.lexically_relative(renFrom);
-            const fs::path replacement = renFrom.parent_path() / renTo;
-            if (current == renFrom) cbFolder_ = replacement.generic_u8string();
-            else if (!rest.empty() && *rest.begin() != "..") cbFolder_ = (replacement / rest).generic_u8string();
-            cbRescan_ = true;
+        if (renTo.empty() || renTo != renTo.filename() || renTo == "." || renTo == "..") cbStatus_ = "Enter a single valid name.";
+        else QueueContentMove(renFrom, renFrom.parent_path() / renTo);
+    }
+    if (!pendingContentFrom_.empty()) ImGui::OpenPopup("Move Content?");
+    if (ImGui::BeginPopupModal("Move Content?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextWrapped("Move %s to %s?", pendingContentFrom_.generic_u8string().c_str(), pendingContentTo_.generic_u8string().c_str());
+        if (!pendingContentReferences_.empty()) {
+            ImGui::TextUnformatted("References found:");
+            for (const auto& reference : pendingContentReferences_) ImGui::BulletText("%s", reference.c_str());
+            ImGui::TextWrapped("Other world files are listed for review and are not rewritten.");
         }
+        if (ImGui::Button("Move")) {
+            if (ApplyContentMove(pendingContentFrom_, pendingContentTo_)) {
+                if (cbClipboardCut_ && fs::u8path(cbClipboard_) == pendingContentFrom_) cbClipboard_.clear();
+                pendingContentFrom_.clear(); pendingContentTo_.clear(); pendingContentReferences_.clear(); ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine(); if (ImGui::Button("Cancel")) { pendingContentFrom_.clear(); pendingContentTo_.clear(); pendingContentReferences_.clear(); ImGui::CloseCurrentPopup(); }
+        if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
+        ImGui::EndPopup();
     }
     if (!cbPendingDelete_.empty()) ImGui::OpenPopup("Delete?");
     if (ImGui::BeginPopupModal("Delete?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const fs::path full = ResolveEditorContentEntryForShell(contentDir_, fs::u8path(cbPendingDelete_));
         ImGui::Text("Delete %s?", fs::u8path(cbPendingDelete_).filename().u8string().c_str());
+        if (referenceDeletePath_ != fs::u8path(cbPendingDelete_)) { referenceDeletePath_ = fs::u8path(cbPendingDelete_); deleteContentReferences_ = FindContentReferences(referenceDeletePath_); }
+        if (!deleteContentReferences_.empty()) { ImGui::TextUnformatted("References found:"); for (const auto& reference : deleteContentReferences_) ImGui::BulletText("%s", reference.c_str()); }
         if (!full.empty() && fs::is_directory(full)) {
             size_t count=0; std::error_code ec; fs::recursive_directory_iterator it(full, fs::directory_options::skip_permission_denied, ec), end;
             for (; !ec && it != end; it.increment(ec)) ++count; ImGui::Text("Contains %zu entries", count);
@@ -369,9 +378,9 @@ void EditorEngine::DrawContentBrowser()
                 op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
                 if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) cbStatus_ = "Could not move entry to the Recycle Bin.";
                 else cbRescan_ = true; }
-            cbPendingDelete_.clear(); ImGui::CloseCurrentPopup();
+            cbPendingDelete_.clear(); referenceDeletePath_.clear(); deleteContentReferences_.clear(); ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine(); if (ImGui::Button("Cancel")) { cbPendingDelete_.clear(); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine(); if (ImGui::Button("Cancel")) { cbPendingDelete_.clear(); referenceDeletePath_.clear(); deleteContentReferences_.clear(); ImGui::CloseCurrentPopup(); }
         ImGui::EndPopup();
     }
 

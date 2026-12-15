@@ -170,6 +170,13 @@ private:
     void RenderViewport(FSceneRenderer& renderer);
     void DrawContentBrowser();
     void NavigateContentFolder(const std::string& folder);
+    void QueueContentMove(const std::filesystem::path& from, const std::filesystem::path& to);
+    bool ApplyContentMove(const std::filesystem::path& from, const std::filesystem::path& to);
+    std::vector<std::string> FindContentReferences(const std::filesystem::path& path);
+    std::filesystem::path pendingContentFrom_, pendingContentTo_, referenceDeletePath_;
+    std::vector<std::string> pendingContentReferences_, deleteContentReferences_;
+    bool refreshMovedScriptSettings_ = false;
+    std::string movedStartupOld_, movedStartupNew_;
     void DrawBuildLog();                  // background-build output panel
     void DrawOutputLog();
     bool showOutputLog_ = false;

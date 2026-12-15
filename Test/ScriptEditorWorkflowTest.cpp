@@ -326,6 +326,12 @@ int main()
     Check(EditorWorldIsContentAsset(content, content / "Root.world") &&
           !EditorWorldIsContentAsset(content, root / "Root.world"),
           "only in-Content worlds retain their save path");
+    std::string remapped = "Content/Scripts/Old/Actor.lua";
+    Check(RemapEditorContentReference(content, "Scripts/Old", "Scripts/New", remapped) &&
+          remapped == "Content/Scripts/New/Actor.lua", "remap nested project-relative asset references");
+    remapped = "Content/Scripts/Older/Actor.lua";
+    Check(!RemapEditorContentReference(content, "Scripts/Old", "Scripts/New", remapped),
+          "remap respects complete path components");
     Write(content / "CopySource/model.obj", "mtllib model.mtl\nv 0 0 0\n");
     Write(content / "CopySource/model.mtl", "newmtl sample\nmap_Kd texture.png\n");
     Write(content / "CopySource/texture.png", "image");
