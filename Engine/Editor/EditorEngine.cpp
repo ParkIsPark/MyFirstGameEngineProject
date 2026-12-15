@@ -503,11 +503,12 @@ void EditorEngine::BeginWorldPathDialog(bool creating)
 {
     try {
         worldPathNew_ = creating; worldPathOverwrite_ = false;
+        worldPathError_.clear();
         std::snprintf(worldPathFolder_, sizeof(worldPathFolder_), "%s", cbFolder_.c_str());
         std::snprintf(worldPathLeaf_, sizeof(worldPathLeaf_), "%s", creating ? "NewWorld" :
             std::filesystem::u8path(worldName_).filename().u8string().c_str());
         worldPathDialog_ = true;
-    } catch (const std::exception& e) { worldPathDialog_ = false; cbStatus_ = std::string("Could not choose world path: ") + e.what(); }
+    } catch (const std::exception& e) { worldPathDialog_ = false; worldPathError_ = std::string("Could not choose world path: ") + e.what(); cbStatus_ = worldPathError_; }
 }
 
 void EditorEngine::DrawWorldPathDialog()
@@ -517,7 +518,7 @@ void EditorEngine::DrawWorldPathDialog()
     if (!ImGui::BeginPopupModal("World Path", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     if (ImGui::InputText("Folder under Content", worldPathFolder_, sizeof(worldPathFolder_))) worldPathOverwrite_ = false;
     if (ImGui::InputText("World name", worldPathLeaf_, sizeof(worldPathLeaf_))) worldPathOverwrite_ = false;
-    if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
+    if (!worldPathError_.empty()) ImGui::TextWrapped("%s", worldPathError_.c_str());
     bool save = ImGui::Button(worldPathOverwrite_ ? "Confirm overwrite" : "Save");
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) { savePendingAction_ = false; projectUseCurrentAfterSave_ = false; worldPathOverwrite_ = false; ImGui::CloseCurrentPopup(); }
@@ -539,7 +540,7 @@ void EditorEngine::DrawWorldPathDialog()
             const fs::path target = ResolveEditorContentFolder(contentDir_, folder) / (stem.u8string() + ".world");
             if (fs::exists(target) && ResolveEditorContentEntryForShell(contentDir_, folder / target.filename()).empty())
                 throw std::runtime_error("Cannot overwrite an unsafe world path.");
-            if (fs::exists(target) && !worldPathOverwrite_) { worldPathOverwrite_ = true; cbStatus_ = "File exists. Confirm overwrite."; }
+            if (fs::exists(target) && !worldPathOverwrite_) { worldPathOverwrite_ = true; worldPathError_ = "File exists. Confirm overwrite."; }
             else {
                 bool ok = false;
                 if (worldPathNew_) {
@@ -550,12 +551,12 @@ void EditorEngine::DrawWorldPathDialog()
                     }
                 } else ok = WriteWorldTo(relative);
                 if (ok) {
-                    cbSelected_ = (relative.generic_u8string() + ".world"); cbRescan_ = true; cbStatus_.clear();
+                    cbSelected_ = (relative.generic_u8string() + ".world"); cbRescan_ = true; worldPathError_.clear();
                     worldPathOverwrite_ = false; ImGui::CloseCurrentPopup();
                     if (savePendingAction_) { savePendingAction_ = false; ExecuteWorldAction(); }
-                } else cbStatus_ = "Could not save the world.";
+                } else worldPathError_ = worldPathNew_ || cbStatus_.empty() ? "Could not save the world." : cbStatus_;
             }
-        } catch (const std::exception& e) { cbStatus_ = e.what(); }
+        } catch (const std::exception& e) { worldPathError_ = e.what(); }
     }
     ImGui::EndPopup();
 }
@@ -576,6 +577,7 @@ void EditorEngine::RequestWorldAction(EWorldRequest request, const std::string& 
     }
     FinalizeShapePreview();
     pendingWorldRequest_ = request; pendingWorldPath_ = path;
+    worldPromptError_.clear();
     if (revision_ == savedRevision_) ExecuteWorldAction();
 }
 
@@ -602,12 +604,13 @@ void EditorEngine::DrawUnsavedWorldPrompt()
         if (ImGui::Button("Save")) {
             if (SaveWorld()) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
             else if (worldPathDialog_) { savePendingAction_ = true; ImGui::CloseCurrentPopup(); }
+            else worldPromptError_ = cbStatus_;
         }
         ImGui::SameLine();
         if (ImGui::Button("Don't Save")) { ExecuteWorldAction(); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) { pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear(); ImGui::CloseCurrentPopup(); }
-        if (!cbStatus_.empty()) ImGui::TextWrapped("%s", cbStatus_.c_str());
+        if (!worldPromptError_.empty()) ImGui::TextWrapped("%s", worldPromptError_.c_str());
         ImGui::EndPopup();
     }
 }
