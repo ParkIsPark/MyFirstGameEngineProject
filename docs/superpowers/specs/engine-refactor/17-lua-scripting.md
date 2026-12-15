@@ -1,8 +1,8 @@
 # 17. Lua 스크립팅: 바인딩·리플렉션·게임 스크립트
 
-> Status: Implemented through plan 15 L1?L5. See [Lua Actor Scripting](../../../scripting/lua-actor-scripting.md) for the current API, constraints, and sample.
+> Status: Implemented through plan 15 L1–L5. See [Lua Actor Scripting](../../../scripting/lua-actor-scripting.md) for the current API, constraints, and sample.
 
-상태: 설계안. 구현은 사용자가 "시작"한 뒤 한다.
+Status: implemented; see the API reference for current behavior and limitations.
 
 ## 1. 목적
 
