@@ -17,7 +17,7 @@ std::map<std::uint64_t, Session*>& Sessions() { static std::map<std::uint64_t, S
 std::map<std::uint64_t, Session*>& OwnerSessions() { static std::map<std::uint64_t, Session*> value; return value; }
 struct Entry { bool loading = true; int reference = LUA_NOREF; std::shared_ptr<const FLuaScriptAsset> asset; };
 using WatchMap=std::map<std::filesystem::path,std::shared_ptr<const FLuaScriptAsset>>;
-struct Session { FLuaScriptCache* cache; lua_State* registry; int environment; std::uint64_t owner=0; int services=LUA_NOREF; WatchMap* watches=nullptr; std::map<std::string,Entry> modules; };
+struct Session { FLuaScriptCache* cache; lua_State* registry; int environment; std::uint64_t owner=0; int services=LUA_NOREF; WatchMap* watches=nullptr; std::map<std::filesystem::path,std::pair<bool,FLuaSourceRevision>>* inspectionProbes=nullptr; std::map<std::string,Entry> modules; };
 struct Call { const FLuaScriptAsset* asset; std::uint64_t session; int reference = LUA_NOREF; };
 int ReadOnlyModuleService(lua_State* L) { return luaL_error(L,"module services are read-only"); }
 void PushActiveService(lua_State* L,int key) {
@@ -144,7 +144,12 @@ int RequireImpl(lua_State* L, char* error, size_t errorSize) noexcept {
             lua_rawgeti(L,LUA_REGISTRYINDEX,cached->second.reference); return 1;
         }
         std::shared_ptr<const FLuaScriptAsset> asset;
-        try { asset=session.cache->Load(path); } catch(...) { (*session.watches)[path]={}; throw; }
+        try { asset=session.cache->Load(path); } catch(...) {
+            (*session.watches)[path]={};
+            if(session.inspectionProbes) { bool existed=false; FLuaSourceRevision revision{}; if(session.cache->LastAttempt(path,existed,revision)) (*session.inspectionProbes)[path]={existed,revision}; }
+            throw;
+        }
+        if(session.inspectionProbes) (*session.inspectionProbes)[path]={true,asset->revision};
         session.modules.emplace(name,Entry{});
         Call call{asset.get(),id};
         lua_pushcfunction(L,Execute); lua_pushlightuserdata(L,&call);
@@ -185,7 +190,7 @@ void FLuaRequire::Install(lua_State* L,int environment,std::uint64_t world,std::
         lua_newtable(L); const int services=lua_gettop(L); CopyKeys(L,environment,services); lua_pushboolean(L,1); lua_setfield(L,services,"require");
         if(lua_getmetatable(L,environment)) { lua_getfield(L,-1,"__index"); if(lua_istable(L,-1)) CopyKeys(L,-1,services); lua_pop(L,2); }
         const int serviceRef=luaL_ref(L,LUA_REGISTRYINDEX);
-        auto session=std::make_unique<Session>(); session->cache=&impl_->cache; session->registry=impl_->registry; session->environment=ref; session->owner=owner; session->services=serviceRef; session->watches=&impl_->watches[world];
+        auto session=std::make_unique<Session>(); session->cache=&impl_->cache; session->registry=impl_->registry; session->environment=ref; session->owner=owner; session->services=serviceRef; session->watches=&impl_->watches[world]; if(world==0) session->inspectionProbes=&impl_->inspectionProbes;
         const auto id=nextSession.fetch_add(1); auto result=impl_->owners.emplace(key,Impl::Owner{id,std::move(session)}); it=result.first; Sessions().emplace(id,it->second.session.get()); OwnerSessions().emplace(owner,it->second.session.get());
     }
     lua_pushinteger(L,static_cast<lua_Integer>(it->second.id)); lua_pushcclosure(L,Require,1); lua_setfield(L,environment,"require");

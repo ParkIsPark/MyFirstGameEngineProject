@@ -19,6 +19,7 @@ public:
     void Clear();
     std::shared_ptr<const FLuaScriptAsset> Refresh(const std::filesystem::path& path);
     bool Probe(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept;
+    bool LastAttempt(const std::filesystem::path& path, bool& existed, FLuaSourceRevision& revision) const noexcept;
 
 private:
     std::uint64_t refreshCount_ = 0;
@@ -27,4 +28,5 @@ private:
     std::filesystem::path projectRoot_;
     std::map<std::filesystem::path, std::shared_ptr<const FLuaScriptAsset>> assets_;
     std::map<std::filesystem::path, FLuaSourceRevision> failed_;
+    std::map<std::filesystem::path, std::pair<bool,FLuaSourceRevision>> attempts_;
 };

@@ -545,6 +545,17 @@ int main(int argc, char** argv)
       assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts));
       assert(std::get<double>(first.PropertyDefaults().at("Speed"))==12345 && std::get<double>(second.PropertyDefaults().at("Speed"))==12345); }
     {
+      std::ofstream(root / "Content/Scripts/InspectMissingConsumer.lua") << "local m=require('InspectMissingDependency'); return {Properties={Speed=m.Speed}}";
+      UScriptComponent missing; missing.SetScriptPath("Content/Scripts/InspectMissingConsumer.lua"); assert(!missing.RefreshEditorProperties(scripts));
+      std::ofstream(root / "Content/Scripts/InspectMissingDependency.lua") << "return {Speed=77}";
+      assert(missing.RefreshEditorProperties(scripts) && std::get<double>(missing.PropertyDefaults().at("Speed"))==77);
+      std::ofstream(root / "Content/Scripts/InspectBrokenDependency.lua") << "invalid lua !!!";
+      std::ofstream(root / "Content/Scripts/InspectBrokenConsumer.lua") << "local m=require('InspectBrokenDependency'); return {Properties={Speed=m.Speed}}";
+      UScriptComponent broken; broken.SetScriptPath("Content/Scripts/InspectBrokenConsumer.lua"); assert(!broken.RefreshEditorProperties(scripts));
+      std::ofstream(root / "Content/Scripts/InspectBrokenDependency.lua") << "return {Speed=88}";
+      assert(broken.RefreshEditorProperties(scripts) && std::get<double>(broken.PropertyDefaults().at("Speed"))==88);
+    }
+    {
       const auto huge=[&](const fs::path& path) { std::ofstream f(path,std::ios::binary); std::string block(8192,' '); for(int i=0;i<513;++i) f.write(block.data(),block.size()); f << "return {}"; };
       huge(root / "Content/Scripts/InspectionHugeMain.lua");
       UScriptComponent main; main.SetScriptPath("Content/Scripts/InspectionHugeMain.lua");

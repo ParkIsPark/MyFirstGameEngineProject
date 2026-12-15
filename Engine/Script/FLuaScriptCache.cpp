@@ -131,7 +131,7 @@ namespace
 
     std::string ReadValidatedSource(const std::filesystem::path& root,
         const std::filesystem::path& relative, size_t maxBytes,
-        FLuaSourceRevision& revision, std::uintmax_t& fileSize)
+        FLuaSourceRevision& revision, std::uintmax_t& fileSize, bool& observed)
     {
 #ifdef _WIN32
         // Allow renames, but keep reading this exact file object afterward.
@@ -166,6 +166,7 @@ namespace
             throw std::runtime_error("script is not a regular file");
 #endif
         const auto initial = Revision(source.value);
+        revision=initial; observed=true;
         std::string bytes;
         std::array<char, 8192> buffer{};
         for (;;)
@@ -232,7 +233,9 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
         if (cached != assets_.end()) return cached->second;
 
         auto asset = std::make_shared<FLuaScriptAsset>();
-        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_, asset->revision, asset->fileSize);
+        auto& attempt=attempts_[normalized]; attempt={false,{}};
+        const std::string source = ReadValidatedSource(projectRoot_, normalized, sourceLimit_, attempt.second, asset->fileSize, attempt.first);
+        asset->revision=attempt.second;
         asset->projectRelativePath = normalized;
         asset->contentHash = 14695981039346656037ull;
         for (const unsigned char byte : source)
@@ -261,7 +264,11 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
 
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::FindCached(const std::filesystem::path& path) const { auto it=assets_.find(path.lexically_normal()); return it==assets_.end()?nullptr:it->second; }
 
-void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); }
+void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); attempts_.clear(); }
+bool FLuaScriptCache::LastAttempt(const std::filesystem::path& path, bool& existed, FLuaSourceRevision& revision) const noexcept {
+    try { const auto it=attempts_.find(path.lexically_normal()); if(it==attempts_.end()) return false;
+        existed=it->second.first; revision=it->second.second; return true; } catch (...) { return false; }
+}
 bool FLuaScriptCache::Probe(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept
 {
     try {
