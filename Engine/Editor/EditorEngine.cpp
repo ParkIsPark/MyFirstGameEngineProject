@@ -469,6 +469,7 @@ void EditorEngine::SaveWorld()
         return;
     }
     savedRevision_ = revision_;
+    scriptGestureId_=0; scriptGestureScript_=nullptr;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
     std::printf("[Editor] Saved %s\n", path.string().c_str());

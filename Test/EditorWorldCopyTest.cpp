@@ -22,6 +22,7 @@
 #include <cassert>
 #include <memory>
 #include <limits>
+#include <chrono>
 
 class ATestSpinner : public AActor {
 public:
@@ -116,6 +117,17 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor();
+            auto& script=actor->AddComponent<UScriptComponent>(); script.EditProperties()["Speed"]=1.0; editor.editorWorld_->Spawn(actor);
+            const auto dir=std::filesystem::temp_directory_path()/("goldfish-r5-save-gesture-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())); std::filesystem::create_directories(dir);
+            editor.contentDir_=dir.string(); editor.worldName_="Gesture";
+            assert(editor.SetScriptOverride(script,"Speed",2.0,123)); editor.SaveWorld(); assert(editor.savedRevision_==editor.revision_);
+            assert(editor.SetScriptOverride(script,"Speed",3.0,123)); assert(editor.savedRevision_!=editor.revision_);
+            editor.Undo(); auto* restored=editor.editorWorld_->GetScene().Actors[0]->FindComponent<UScriptComponent>();
+            assert(restored && std::get<double>(restored->Properties().at("Speed"))==2.0 && editor.savedRevision_==editor.revision_);
+            std::filesystem::remove(dir/"Gesture.world"); std::filesystem::remove(dir);
+        }
         {
             EditorEngine editor; editor.editorWorld_=new UWorld();
             const auto empty=FWorldSerializer::Save(*editor.editorWorld_); auto* actor=new AActor();
