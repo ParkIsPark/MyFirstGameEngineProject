@@ -42,6 +42,7 @@ namespace
     thread_local bool g_strictReload = false;
     thread_local bool g_strictRuntime = false;
     thread_local std::size_t* g_attachmentVisits = nullptr;
+    thread_local std::size_t* g_componentMatchVisits = nullptr;
     thread_local const std::unordered_set<std::string>* g_excludedActors = nullptr;
     thread_local const std::unordered_set<std::string>* g_excludedComponents = nullptr;
 
@@ -386,6 +387,12 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     std::vector<ComponentParent> pendingComponents;
     std::unordered_map<AActor*, std::vector<UActorComponent*>> loadedComponents;
     std::unordered_map<AActor*, std::vector<UActorComponent*>> constructorComponents;
+    struct ComponentIndex {
+        std::unordered_map<std::string, std::vector<UActorComponent*>> named;
+        std::vector<UActorComponent*> unnamed;
+        std::unordered_set<UActorComponent*> alive;
+    };
+    std::unordered_map<AActor*, ComponentIndex> componentIndexes;
     std::unordered_map<AActor*, size_t> unnamedIndices;
     std::unordered_set<UActorComponent*> matchedSubobjects;
     bool actorHasNamedSubobjects = false;
@@ -457,7 +464,13 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             std::unique_ptr<AActor> ownedActor(g_excludedActors && g_excludedActors->count(type) ? nullptr : FActorFactory::Create(type));
             if (!ownedActor) { Warn("unknown actor type '" + type + "' replaced with Actor"); ownedActor = std::make_unique<AActor>(); ownedActor->unknownTypeName = type; }
             AActor* act = ownedActor.get();
-            for (const auto& component : act->Components()) constructorComponents[act].push_back(component.get());
+            for (const auto& component : act->Components()) {
+                auto* item=component.get(); if(g_componentMatchVisits) ++*g_componentMatchVisits;
+                constructorComponents[act].push_back(item);
+                auto& lookup=componentIndexes[act]; lookup.alive.insert(item);
+                if(item->defaultSubobjectName.empty()) lookup.unnamed.push_back(item);
+                else lookup.named[std::string(item->TypeName())+"\n"+item->defaultSubobjectName].push_back(item);
+            }
             act->Serialize(a);
             std::string parentName; a.Field("Parent", parentName);
             int parentComponent = -1; a.Field("ParentComponent", parentComponent);
@@ -486,31 +499,25 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             a.Field("Root", root); a.Field("MeshSlot", meshSlot); a.Field("PhysicsSlot", physicsSlot);
             a.Field("LightSlot", lightSlot); a.Field("ParentComponent", parentIndex);
             const size_t index = loadedComponents[curActor].size();
-            const auto& existing = curActor->Components();
+            auto& lookup=componentIndexes[curActor];
             UActorComponent* raw = nullptr;
             bool orphanNative = false;
+            const auto usable = [&](UActorComponent* candidate) {
+                if(g_componentMatchVisits) ++*g_componentMatchVisits;
+                return candidate && lookup.alive.count(candidate) && !matchedSubobjects.count(candidate) &&
+                    candidate->TypeName()==type && !candidate->unknownTypePlaceholder;
+            };
             if (named) {
-                for (const auto& candidate : existing) {
-                    if (!subobject.empty() && candidate->defaultSubobjectName == subobject &&
-                        candidate->TypeName() == type && !candidate->unknownTypePlaceholder &&
-                        !matchedSubobjects.count(candidate.get())) { raw = candidate.get(); break; }
-                }
+                const auto found=lookup.named.find(type+"\n"+subobject);
+                if (!subobject.empty() && found!=lookup.named.end())
+                    for(auto* candidate:found->second) if(usable(candidate)) { raw=candidate; break; }
                 if (!raw) { orphanNative = true; Warn("missing or changed default subobject '" + subobject + "' preserved as placeholder"); }
             } else if (!actorHasNamedSubobjects) {
-                // Old worlds have no stable subobject names; retain their index fallback.
-                const auto& initial = constructorComponents[curActor];
-                if (index < initial.size()) for (const auto& candidate : existing)
-                    if (candidate.get() == initial[index] && !matchedSubobjects.count(candidate.get()) &&
-                        candidate->TypeName() == type && !candidate->unknownTypePlaceholder) raw = candidate.get();
+                const auto& initial=constructorComponents[curActor];
+                if(index<initial.size() && usable(initial[index])) raw=initial[index];
             } else {
-                const size_t ordinal = unnamedIndices[curActor]++;
-                size_t current = 0;
-                for (auto* original : constructorComponents[curActor]) for (const auto& candidate : existing) {
-                    if (candidate.get() != original || !candidate->defaultSubobjectName.empty()) continue;
-                    if (current++ == ordinal && !matchedSubobjects.count(candidate.get()) &&
-                        candidate->TypeName() == type && !candidate->unknownTypePlaceholder) raw = candidate.get();
-                    break;
-                }
+                const size_t ordinal=unnamedIndices[curActor]++;
+                if(ordinal<lookup.unnamed.size() && usable(lookup.unnamed[ordinal])) raw=lookup.unnamed[ordinal];
             }
             std::unique_ptr<UActorComponent> comp;
             if (!raw) {
@@ -544,7 +551,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                     if (!preserve && oldRoot != scene) {
                         bool retained = false;
                         for (const auto& component : curActor->Components()) if (component.get() == oldRoot) retained = true;
-                        if (!retained) for (auto& original : constructorComponents[curActor]) if (original == oldRoot) original = nullptr;
+                        if (!retained) { lookup.alive.erase(oldRoot); for (auto& original : constructorComponents[curActor]) if (original == oldRoot) original = nullptr; }
                     }
                     scene->SetRelativeTransform(loc, rot, scale);
                 }
@@ -693,6 +700,7 @@ void FWorldSerializer::SetWarningSink(FWarningSink sink)
     g_warningSink = std::move(sink);
 }
 void FWorldSerializer::SetAttachmentVisitCounterForTest(std::size_t* counter) { g_attachmentVisits=counter; }
+void FWorldSerializer::SetComponentMatchVisitCounterForTest(std::size_t* counter) { g_componentMatchVisits=counter; }
 
 UWorld* FWorldSerializer::LoadFromFile(const char* path, const FRenderFeatures& defaults)
 {

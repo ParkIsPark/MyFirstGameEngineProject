@@ -36,4 +36,5 @@ namespace FWorldSerializer
     // Empty restores the default stderr diagnostic behavior.
     ENGINE_API void        SetWarningSink(FWarningSink sink);
     ENGINE_API void        SetAttachmentVisitCounterForTest(std::size_t* counter);
+    ENGINE_API void        SetComponentMatchVisitCounterForTest(std::size_t* counter);
 }

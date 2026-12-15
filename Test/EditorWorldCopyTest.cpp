@@ -173,10 +173,10 @@ struct FEditorDeletionTestAccess {
             auto* pivot=dynamic_cast<USceneComponent*>(actor->Components()[1].get());
             actor->RootComponent->children.clear(); actor->RootComponent->children.push_back(pivot);
             for(size_t i=2;i<actor->Components().size();++i) { auto* child=dynamic_cast<USceneComponent*>(actor->Components()[i].get()); child->attachParent=pivot; pivot->children.push_back(child); }
-            const auto text=FWorldSerializer::Save(world); std::size_t visits=0; FWorldSerializer::SetAttachmentVisitCounterForTest(&visits);
-            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text)); FWorldSerializer::SetAttachmentVisitCounterForTest(nullptr);
+            const auto text=FWorldSerializer::Save(world); std::size_t visits=0, matches=0; FWorldSerializer::SetAttachmentVisitCounterForTest(&visits); FWorldSerializer::SetComponentMatchVisitCounterForTest(&matches);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text)); FWorldSerializer::SetAttachmentVisitCounterForTest(nullptr); FWorldSerializer::SetComponentMatchVisitCounterForTest(nullptr);
             auto* restored=copy->GetScene().Actors[0]; auto* loadedPivot=dynamic_cast<USceneComponent*>(restored->Components()[1].get());
-            assert(visits<=650 && loadedPivot->children.size()==600);
+            assert(visits<=650 && matches<2500 && loadedPivot->children.size()==600);
             for(auto* child:loadedPivot->children) assert(child->attachParent==loadedPivot);
             copy.reset(); FActorFactory::UnregisterModule(&owner);
         }
