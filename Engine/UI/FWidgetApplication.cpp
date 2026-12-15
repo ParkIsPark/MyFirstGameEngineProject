@@ -56,9 +56,6 @@ void Flatten(const Node& node, std::vector<std::shared_ptr<UWidget>>& out) {
     out.push_back(node.widget);
     for (const auto& child : node.children) Flatten(child, out);
 }
-bool Has(const Path& path, const UWidget* widget) {
-    return std::any_of(path.begin(), path.end(), [widget](const auto& item) { return item.get() == widget; });
-}
 }
 
 void FWidgetApplication::SetViewportRect(glm::vec2 origin, glm::vec2 size) { origin_=origin; size_=size; Layout(); }
@@ -229,9 +226,13 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     for (auto it=trees.rbegin(); it!=trees.rend(); ++it) if (CollectHit(*it,pos,hit)) break;
     Path previousHover;
     for (const auto& weak : hover_) if (auto widget=weak.lock()) previousHover.push_back(std::move(widget));
+    std::unordered_set<UWidget*> hitSet, previousSet;
+    hitSet.reserve(hit.size()); previousSet.reserve(previousHover.size());
+    for (const auto& widget : hit) { if (hoverVisits_) ++*hoverVisits_; hitSet.insert(widget.get()); }
+    for (const auto& widget : previousHover) { if (hoverVisits_) ++*hoverVisits_; previousSet.insert(widget.get()); }
     for (auto it=previousHover.rbegin(); it!=previousHover.rend(); ++it)
-        if (Contains(it->get()) && !Has(hit,it->get())) (*it)->OnMouseLeave();
-    for (const auto& w : hit) if (Contains(w.get()) && !Has(previousHover,w.get())) w->OnMouseEnter();
+        { if (hoverVisits_) ++*hoverVisits_; if (Contains(it->get()) && !hitSet.count(it->get())) (*it)->OnMouseLeave(); }
+    for (const auto& w : hit) { if (hoverVisits_) ++*hoverVisits_; if (Contains(w.get()) && !previousSet.count(w.get())) w->OnMouseEnter(); }
     hover_.clear(); for (const auto& w : hit) if (Contains(w.get())) hover_.push_back(w);
     auto bubble = [&](const Path& path, const auto& fn) {
         for (auto it=path.rbegin(); it!=path.rend(); ++it) {

@@ -368,6 +368,10 @@ int main() {
         auto leaf=std::make_shared<CaptureProbe>(); parent->AddChild(leaf,full);
         deep.AddToViewport(root); std::size_t visits=0; deep.SetContainsVisitCounterForTest(&visits);
         deep.Tick(); assert(visits < 8u*depth);
+        std::size_t hoverVisits=0; deep.SetHoverVisitCounterForTest(&hoverVisits);
+        FInputSnapshot stationary; stationary.cursor={10,10}; deep.RouteInput(stationary);
+        hoverVisits=0; deep.RouteInput(stationary); assert(hoverVisits < 6u*depth);
+        deep.SetHoverVisitCounterForTest(nullptr);
         FInputSnapshot press; press.cursor={10,10}; press.down[0]=press.pressed[0]=true; deep.RouteInput(press);
         visits=0; deep.NeedsInputRouting(); assert(visits < 3u*depth);
         deep.SetContainsVisitCounterForTest(nullptr);

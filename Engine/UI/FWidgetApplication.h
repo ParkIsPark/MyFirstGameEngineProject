@@ -20,6 +20,7 @@ public:
     void SetFocus(UWidget* widget);
     void SetTimeSourceForTest(std::function<double()> source) { clock_ = std::move(source); hasTime_ = false; }
     void SetContainsVisitCounterForTest(std::size_t* counter) { containsVisits_ = counter; }
+    void SetHoverVisitCounterForTest(std::size_t* counter) { hoverVisits_ = counter; }
 private:
     struct Root { std::shared_ptr<UWidget> widget; int z; };
     std::vector<Root> roots_; glm::vec2 origin_{}, size_{};
@@ -35,5 +36,6 @@ private:
     struct Membership { std::uint64_t version=0; bool visible=false; };
     mutable std::unordered_map<UWidget*,Membership> membership_;
     std::size_t* containsVisits_ = nullptr;
+    std::size_t* hoverVisits_ = nullptr;
     void Layout(); void ClearCapture(int button); void PruneCaptures(); bool Contains(UWidget*) const;
 };
