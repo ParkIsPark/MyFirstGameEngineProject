@@ -86,6 +86,9 @@ private:
     // Undo/redo via whole-world snapshots (FWorldSerializer text). PushUndo()
     // captures the CURRENT state before a mutation; Undo/Redo swap states.
     void PushUndo();
+    void PushUndoSnapshot(std::string snapshot);
+    bool TryPushUndo() noexcept;
+    void ReportSnapshotFailure(const char* operation, const char* detail) noexcept;
     void Undo();
     void Redo();
     void ClearHistory();

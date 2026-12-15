@@ -874,10 +874,11 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     if (mc.mesh && MatchesDetail("Triangles")) ImGui::Text("Triangles: %s", FormatCount(static_cast<size_t>(mc.mesh->triangleCount())).c_str());
     if (MatchesDetail("Max Draw Distance")) {
         float distance = mc.MaxDrawDistance;
-        if (ImGui::DragFloat("Max Draw Distance", &distance, 0.1f, 0.f, 100000.f)) {
+        const bool changed=ImGui::DragFloat("Max Draw Distance", &distance, 0.1f, 0.f, 100000.f);
+        SnapshotDetailsEditStart();
+        if (changed) {
             mc.MaxDrawDistance = std::max(0.f, distance); mc.MarkRenderStateDirty();
         }
-        SnapshotDetailsEditStart();
     }
     if (MatchesDetail("Cast Shadow")) {
         bool cast = mc.bCastShadow;
@@ -1024,9 +1025,10 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         // Per-instance texture repeat (this object only, not the shared material).
         if(MatchesDetail("Texture Tiling")) {
         glm::vec2 tiling = mc.uvTiling;
-        if (ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f))
-        { mc.uvTiling = tiling; mc.MarkRenderStateDirty(); }
+        const bool tilingChanged=ImGui::DragFloat2("Texture Tiling", &tiling.x, 0.05f, 0.01f, 256.0f);
         SnapshotDetailsEditStart();
+        if (tilingChanged)
+        { mc.uvTiling = tiling; mc.MarkRenderStateDirty(); }
         }
         if(!gDetailsFilter.IsActive()) ImGui::Separator();
 
@@ -1055,14 +1057,14 @@ void EditorEngine::DrawCollisionDetails(UShapeComponent& phys)
     if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeRotation(rot); }
     glm::vec3 scale=phys.relScale;
     if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scale.x,.05f,.01f,1000.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) phys.SetRelativeScale(scale); }
-    if(phys.GetShape()==EShape::Sphere && MatchesDetail("Radius")) { ImGui::DragFloat("Radius (size)",&static_cast<USphereComponent*>(&phys)->radius,.05f,.01f,1000.f); SnapshotDetailsEditStart(); }
-    else if(phys.GetShape()==EShape::Box && MatchesDetail("Half Extents")) { ImGui::DragFloat3("Half Extents (size)",&static_cast<UBoxComponent*>(&phys)->halfExtents.x,.05f,.01f,1000.f); SnapshotDetailsEditStart(); }
+    if(phys.GetShape()==EShape::Sphere && MatchesDetail("Radius")) { auto* sphere=static_cast<USphereComponent*>(&phys); float next=sphere->radius; bool changed=ImGui::DragFloat("Radius (size)",&next,.05f,.01f,1000.f); SnapshotDetailsEditStart(); if(changed) sphere->radius=next; }
+    else if(phys.GetShape()==EShape::Box && MatchesDetail("Half Extents")) { auto* box=static_cast<UBoxComponent*>(&phys); auto next=box->halfExtents; bool changed=ImGui::DragFloat3("Half Extents (size)",&next.x,.05f,.01f,1000.f); SnapshotDetailsEditStart(); if(changed) box->halfExtents=next; }
     bool simulate=phys.bSimulate;
     if(MatchesDetail("Simulate Physics")) { if(ImGui::Checkbox("Simulate Physics",&simulate)) { PushUndo(); phys.bSimulate=simulate; } }
     ImGui::BeginDisabled(!phys.bSimulate);
-    if(MatchesDetail("Mass")) { ImGui::DragFloat("Mass",&phys.mass,.1f,0.f,100.f); SnapshotDetailsEditStart(); }
-    if(MatchesDetail("Restitution")) { ImGui::DragFloat("Restitution",&phys.restitution,.01f,0.f,1.f); SnapshotDetailsEditStart(); }
-    if(MatchesDetail("Friction")) { ImGui::DragFloat("Friction",&phys.friction,.01f,0.f,1.f); SnapshotDetailsEditStart(); }
+    if(MatchesDetail("Mass")) { float next=phys.mass; bool changed=ImGui::DragFloat("Mass",&next,.1f,0.f,100.f); SnapshotDetailsEditStart(); if(changed) phys.mass=next; }
+    if(MatchesDetail("Restitution")) { float next=phys.restitution; bool changed=ImGui::DragFloat("Restitution",&next,.01f,0.f,1.f); SnapshotDetailsEditStart(); if(changed) phys.restitution=next; }
+    if(MatchesDetail("Friction")) { float next=phys.friction; bool changed=ImGui::DragFloat("Friction",&next,.01f,0.f,1.f); SnapshotDetailsEditStart(); if(changed) phys.friction=next; }
     bool gravity=phys.bAffectedByGravity;
     if(MatchesDetail("Affected by Gravity")) { if(ImGui::Checkbox("Affected by Gravity",&gravity)) { PushUndo(); phys.bAffectedByGravity=gravity; } }
     ImGui::EndDisabled();
@@ -1076,14 +1078,14 @@ void EditorEngine::DrawLightDetails(ALight& light)
         else if (dynamic_cast<UDirectionalLightComponent*>(lc)) ImGui::SeparatorText("Directional Light");
         else ImGui::SeparatorText("Point Light");
     }
-    if(MatchesDetail("Light Color")) { ImGui::ColorEdit3("Light Color", &lc->LightColor.x); SnapshotDetailsEditStart(); }
-    if(MatchesDetail("Intensity")) { bool changed=ImGui::DragFloat3("Intensity", &lc->LightIntensity.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); if (changed) lc->MarkRenderDynamicDataDirty(); }
+    if(MatchesDetail("Light Color")) { auto next=lc->LightColor; bool changed=ImGui::ColorEdit3("Light Color", &next.x); SnapshotDetailsEditStart(); if(changed) lc->LightColor=next; }
+    if(MatchesDetail("Intensity")) { auto next=lc->LightIntensity; bool changed=ImGui::DragFloat3("Intensity", &next.x, .05f, 0.f, 50.f); SnapshotDetailsEditStart(); if (changed) { lc->LightIntensity=next; lc->MarkRenderDynamicDataDirty(); } }
 
     if (auto* point = dynamic_cast<PointLightComponent*>(lc)) {
         if (MatchesDetail("Attenuation Radius")) {
-            bool changed=ImGui::DragFloat("Attenuation Radius", &point->AttenuationRadius, .1f, 0.f, 100000.f);
+            float next=point->AttenuationRadius; bool changed=ImGui::DragFloat("Attenuation Radius", &next, .1f, 0.f, 100000.f);
             SnapshotDetailsEditStart();
-            if (changed) point->MarkRenderDynamicDataDirty();
+            if (changed) { point->AttenuationRadius=next; point->MarkRenderDynamicDataDirty(); }
         }
     }
     if (auto* sun = dynamic_cast<UDirectionalLightComponent*>(lc)) {
@@ -1142,9 +1144,9 @@ void EditorEngine::DrawLightDetails(ALight& light)
         ImGui::Separator();
 
         }
-        if(MatchesDetail("Sky Horizon")) { ImGui::ColorEdit3("Sky Horizon", &el->horizonColor.x); SnapshotDetailsEditStart(); }
-        if(MatchesDetail("Sky Zenith")) { ImGui::ColorEdit3("Sky Zenith", &el->zenithColor.x); SnapshotDetailsEditStart(); }
-        if(MatchesDetail("Sky Exponent")) { ImGui::DragFloat("Sky Exponent", &el->skyExp, .02f, .05f, 8.f); SnapshotDetailsEditStart(); }
+        if(MatchesDetail("Sky Horizon")) { auto next=el->horizonColor; bool changed=ImGui::ColorEdit3("Sky Horizon", &next.x); SnapshotDetailsEditStart(); if(changed) el->horizonColor=next; }
+        if(MatchesDetail("Sky Zenith")) { auto next=el->zenithColor; bool changed=ImGui::ColorEdit3("Sky Zenith", &next.x); SnapshotDetailsEditStart(); if(changed) el->zenithColor=next; }
+        if(MatchesDetail("Sky Exponent")) { float next=el->skyExp; bool changed=ImGui::DragFloat("Sky Exponent", &next, .02f, .05f, 8.f); SnapshotDetailsEditStart(); if(changed) el->skyExp=next; }
         if(!gDetailsFilter.IsActive()) ImGui::TextDisabled("Drives hemisphere GI + sky (all render modes)");
     }
     else if(MatchesDetail("Position"))
@@ -1360,7 +1362,7 @@ bool EditorEngine::AttachGameComponent(AActor& actor, const std::string& typeNam
     catch (const std::exception& error) { cbStatus_ = "Could not create " + typeName + ": " + error.what(); std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
     catch (...) { cbStatus_ = "Could not create " + typeName + ": unknown exception"; std::fprintf(stderr, "[Editor] %s\n", cbStatus_.c_str()); return false; }
     if (!component) return false;
-    PushUndo();
+    if (!TryPushUndo()) return false;
     auto* scene = dynamic_cast<USceneComponent*>(component.get());
     actor.AdoptComponent(component.get());
     component.release();

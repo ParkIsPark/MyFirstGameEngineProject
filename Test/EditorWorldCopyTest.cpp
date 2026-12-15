@@ -91,6 +91,19 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            const auto empty=FWorldSerializer::Save(*editor.editorWorld_);
+            editor.undoStack_.push_back(empty); editor.undoRevisions_.push_back(10);
+            editor.redoStack_.push_back(empty); editor.redoRevisions_.push_back(20);
+            editor.revision_=30; editor.nextRevision_=31;
+            editor.editorWorld_->Spawn(new AThrowingActor()); auto* original=editor.editorWorld_;
+            assert(!editor.AddActor("Actor","blocked"));
+            assert(editor.editorWorld_==original && editor.editorWorld_->GetScene().Actors.size()==1 && editor.revision_==30 && editor.nextRevision_==31);
+            editor.Undo(); editor.Redo(); editor.BeginPIE();
+            assert(editor.editorWorld_==original && !editor.playing_ && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.undoRevisions_.back()==10 && editor.redoRevisions_.back()==20 && editor.revision_==30);
+            assert(editor.cbStatus_.find("Play failed")!=std::string::npos && editor.showBuildLog_);
+        }
+        {
             struct ShutdownWidget : UWidget {
                 AActor* actor = nullptr; bool* observed = nullptr;
                 bool IsFocusable() const override { return true; }

@@ -86,6 +86,7 @@
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 
 namespace {
+struct FEditorSnapshotFailure : std::runtime_error { using std::runtime_error::runtime_error; };
 uint64_t ModuleContentHash(const std::filesystem::path& path, uint64_t stamp, uintmax_t size) {
     static std::filesystem::path cachedPath;
     static uint64_t cachedStamp = 0, cachedHash = 0;
@@ -484,6 +485,7 @@ void EditorEngine::RebuildActorNames()
 void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool restoreUndo)
 {
     if (!w) return;
+    std::unique_ptr<UWorld> prepared(w);
     CancelPendingPick();
     if (ImGui::GetCurrentContext()) ImGui::ClearDragDrop();
     gridDrag_ = {};
@@ -503,6 +505,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
             landscape->RestoreUndoSnapshot(old);
         }
     }
+    prepared->InitializeSubsystems(EWorldKind::Editor);
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
@@ -513,8 +516,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     DetachRenderScene();
     FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;
-    editorWorld_ = w;
-    editorWorld_->InitializeSubsystems(EWorldKind::Editor);
+    editorWorld_ = prepared.release();
     AttachRenderScene(editorWorld_);
     renderedWorld_ = nullptr;
     worldName_   = name;
@@ -563,17 +565,38 @@ void EditorEngine::ClearHistory()
     undoRevisions_.clear(); redoRevisions_.clear();
 }
 
+void EditorEngine::ReportSnapshotFailure(const char* operation, const char* detail) noexcept
+{
+    try { cbStatus_=std::string(operation)+" failed: "+detail; buildMgr_.Append("[Editor] "+cbStatus_); showBuildLog_=true; std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); } catch (...) {}
+}
+bool EditorEngine::TryPushUndo() noexcept
+{
+    try { PushUndo(); return true; }
+    catch (const std::exception& e) { ReportSnapshotFailure("Edit snapshot",e.what()); }
+    catch (...) { ReportSnapshotFailure("Edit snapshot","unknown error"); }
+    return false;
+}
+
 void EditorEngine::PushUndo()
+{
+    if (!editorWorld_) return;
+    std::string snapshot;
+    try { snapshot=FWorldSerializer::Save(*editorWorld_); }
+    catch (const std::exception& e) { throw FEditorSnapshotFailure(e.what()); }
+    catch (...) { throw FEditorSnapshotFailure("unknown serialization error"); }
+    PushUndoSnapshot(std::move(snapshot));
+}
+void EditorEngine::PushUndoSnapshot(std::string snapshot)
 {
     // If 64 later actions would evict the drag token, finish that gesture
     // before enforcing the normal history limit.
     if(landscapeDragUndo_ && undoStack_.size()>=64 && undoRevisions_.front()==landscapeDragUndoRevision_)
         EndLandscapeDrag(false);
     FinalizeShapePreview();
-    if (!editorWorld_) return;
+    undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1);
     undoRevisions_.push_back(revision_);
     revision_ = nextRevision_++;
-    undoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
+    undoStack_.push_back(std::move(snapshot));
     // Keep one extra slot while a drag can still be cancelled.
     const size_t limit=landscapeDragUndo_ ? 65u : 64u;
     if (undoStack_.size() > limit) { undoStack_.erase(undoStack_.begin()); undoRevisions_.erase(undoRevisions_.begin()); }
@@ -589,11 +612,15 @@ void EditorEngine::Undo()
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
-    redoRevisions_.push_back(revision_);
-    revision_ = undoRevisions_.back(); undoRevisions_.pop_back();
-    redoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
-    UWorld* prev = FWorldSerializer::Load(undoStack_.back(), FRenderFeatures{}, true); undoStack_.pop_back();
-    SetEditorWorld(prev, worldName_, true);                   // adopts prev (takes ownership)
+    std::string snapshot; std::unique_ptr<UWorld> prev;
+    try { snapshot=FWorldSerializer::Save(*editorWorld_); prev.reset(FWorldSerializer::Load(undoStack_.back(), FRenderFeatures{}, true)); if(!prev) throw std::runtime_error("could not prepare undo world"); redoStack_.reserve(redoStack_.size()+1); redoRevisions_.reserve(redoRevisions_.size()+1); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Undo",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Undo","unknown error"); return; }
+    try { SetEditorWorld(prev.release(), worldName_, true); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Undo",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Undo","unknown error"); return; }
+    redoRevisions_.push_back(revision_); redoStack_.push_back(std::move(snapshot));
+    revision_ = undoRevisions_.back(); undoRevisions_.pop_back(); undoStack_.pop_back();
     RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
@@ -605,11 +632,15 @@ void EditorEngine::Redo()
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
-    undoRevisions_.push_back(revision_);
-    revision_ = redoRevisions_.back(); redoRevisions_.pop_back();
-    undoStack_.push_back(FWorldSerializer::Save(*editorWorld_));
-    UWorld* next = FWorldSerializer::Load(redoStack_.back(), FRenderFeatures{}, true); redoStack_.pop_back();
-    SetEditorWorld(next, worldName_, true);                   // adopts next (takes ownership)
+    std::string snapshot; std::unique_ptr<UWorld> next;
+    try { snapshot=FWorldSerializer::Save(*editorWorld_); next.reset(FWorldSerializer::Load(redoStack_.back(), FRenderFeatures{}, true)); if(!next) throw std::runtime_error("could not prepare redo world"); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Redo",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Redo","unknown error"); return; }
+    try { SetEditorWorld(next.release(), worldName_, true); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Redo",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Redo","unknown error"); return; }
+    undoRevisions_.push_back(revision_); undoStack_.push_back(std::move(snapshot));
+    revision_ = redoRevisions_.back(); redoRevisions_.pop_back(); redoStack_.pop_back();
     RestoreSelection(selection);
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
@@ -669,10 +700,12 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
         a = new AActor();
     }
     if (!a) return nullptr;
-    PushUndo();                              // capture pre-add state
+    std::unique_ptr<AActor> pending(a);
+    if (!TryPushUndo()) return nullptr;
     a->name = name;
     a->SetActorLocation(pos);
     editorWorld_->Spawn(a);
+    pending.release();
     actorNames_.push_back(name);
     SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     return a;
@@ -686,7 +719,9 @@ void EditorEngine::CopySelected()
     UWorld container;
     container.GetScene().Actors.push_back(actors[selected_]);
     struct FBorrowedActorGuard { UScene& scene; ~FBorrowedActorGuard() { scene.Actors.clear(); } } guard{container.GetScene()};
-    clipboard_ = FWorldSerializer::Save(container);
+    try { clipboard_ = FWorldSerializer::Save(container); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Copy",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Copy","unknown error"); return; }
     std::printf("[Editor] copied '%s'\n", actors[selected_]->name.c_str());
 }
 
@@ -697,9 +732,11 @@ void EditorEngine::PasteClipboard()
     if (!pasted || pasted->GetScene().Actors.empty()) return;
     AActor* a = pasted->ReleaseActor(pasted->GetScene().Actors.front());
     if (!a) return;
-    PushUndo();
+    std::unique_ptr<AActor> pending(a);
+    if (!TryPushUndo()) return;
     a->SetActorLocation(a->GetActorLocation() + glm::vec3(1.0f, 0.0f, 0.0f));  // offset so it's visible
     editorWorld_->Spawn(a);
+    pending.release();
     actorNames_.push_back(a->name.empty() ? "Actor" : a->name);
     if(landscapeDrag_) { CancelPendingPick(); selected_=static_cast<int>(editorWorld_->GetScene().Actors.size()-1); }
     else SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
@@ -717,7 +754,7 @@ void EditorEngine::DeleteActorAt(int index)
     auto& actors = editorWorld_->GetScene().Actors;
     if (index < 0 || index >= (int)actors.size()) return;
     CancelPendingPick();
-    PushUndo();
+    if (!TryPushUndo()) return;
 
     AActor* removed = actors[index];
     if (detailsLockedActor_ == removed) { detailsLocked_ = false; detailsLockedActor_ = nullptr; }
@@ -767,7 +804,7 @@ void EditorEngine::ImportAsset(const std::string& path)
     UMesh* mesh = LoadMeshFile(local);
     if (!mesh) { std::printf("[Editor] Import failed: %s\n", path.c_str()); return; }
 
-    PushUndo();                              // capture pre-import state
+    if (!TryPushUndo()) return;
 
     AActor* a = new AActor();
     a->name = stem;
@@ -905,14 +942,21 @@ void EditorEngine::BeginPIE()
     if (playing_ || !editorWorld_) return;
     FlushRenderingCommands();
     FinalizeShapePreview();
-    std::unique_ptr<UWorld> candidate(CopyWorld(*editorWorld_, /*resetPhysics=*/true));
+    std::unique_ptr<UWorld> candidate;
+    try { candidate.reset(CopyWorld(*editorWorld_, /*resetPhysics=*/true)); }
+    catch (const std::exception& e) { ReportSnapshotFailure("Play",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Play","unknown error"); return; }
+    if (!candidate) { ReportSnapshotFailure("Play","could not prepare play world"); return; }
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
-    candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
-    candidate->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
-    candidate->SetWidgetApp(&WidgetApp());
-    candidate->InitializeSubsystems(EWorldKind::PIE);
-    candidate->BeginPlay();
+    try {
+        candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
+        candidate->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
+        candidate->SetWidgetApp(&WidgetApp());
+        candidate->InitializeSubsystems(EWorldKind::PIE);
+        candidate->BeginPlay();
+    } catch (const std::exception& e) { ReportSnapshotFailure("Play",e.what()); return; }
+    catch (...) { ReportSnapshotFailure("Play","unknown error"); return; }
     pieWorld_ = candidate.release();
     AttachRenderScene(pieWorld_);
     renderedWorld_ = nullptr;
@@ -1571,7 +1615,7 @@ void EditorEngine::SetActorParent(AActor* child, AActor* parent)
     for (USceneComponent* p = newParent; p; p = p->attachParent)
         if (p == child->RootComponent) return;
 
-    PushUndo();
+    if (!TryPushUndo()) return;
     USceneComponent& rc = *child->RootComponent;
     const glm::vec3 worldPos = rc.GetWorldLocation();      // keep world position
     rc.AttachTo(parent ? parent->RootComponent : nullptr);
@@ -1623,7 +1667,14 @@ void EditorEngine::Render()
         // NoMouse suppresses ImGui hovering but leaves MousePos available to overlays.
         ImGui::GetIO().MousePos=ImVec2(-FLT_MAX,-FLT_MAX);
     }
-    DrawUI();
+    ImGuiErrorRecoveryState recovery; ImGui::ErrorRecoveryStoreState(&recovery);
+    try { DrawUI(); }
+    catch (const FEditorSnapshotFailure& e) {
+        ReportSnapshotFailure("Edit snapshot",e.what());
+        ImGui::ClearActiveID();
+        auto& io=ImGui::GetIO(); const bool assertions=io.ConfigErrorRecoveryEnableAssert;
+        io.ConfigErrorRecoveryEnableAssert=false; ImGui::ErrorRecoveryTryToRecoverState(&recovery); io.ConfigErrorRecoveryEnableAssert=assertions;
+    }
     uiFrame_.EndFrame();
 }
 
@@ -2081,7 +2132,7 @@ void EditorEngine::ApplyMaterialToSelected(const std::string& path)
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
     UMeshComponent* mc = actors[selected_]->mesh;
     if (!mc) return;
-    PushUndo();
+    if (!TryPushUndo()) return;
     mc->materialRef = path;
     mc->sharedMaterial = UMaterial::Resolve(path);
     mc->MarkRenderStateDirty();
@@ -2494,12 +2545,17 @@ void EditorEngine::UpdateLandscapeDrag(float mouseY)
     float height=landscapeDragStartHeight_+(landscapeDragStartY_-mouseY)*landscapeDragUnitsPerPixel_;
     if(height==landscapeDrag_->Heights[landscapeDragZ_*landscapeDrag_->NumX+landscapeDragX_]) return;
     if(!landscapeDragUndo_) {
-        landscapeDragRedo_.swap(redoStack_); landscapeDragRedoRevisions_.swap(redoRevisions_);
+        std::string snapshot;
+        try { snapshot=FWorldSerializer::Save(*editorWorld_); }
+        catch(const std::exception& e) { throw FEditorSnapshotFailure(e.what()); }
+        catch(...) { throw FEditorSnapshotFailure("unknown serialization error"); }
+        auto redo=redoStack_; auto redoRevisions=redoRevisions_;
         if(undoStack_.size()>=64) {
-            landscapeDragEvictedUndo_=undoStack_.front(); undoStack_.erase(undoStack_.begin());
-            landscapeDragEvictedRevision_=undoRevisions_.front(); undoRevisions_.erase(undoRevisions_.begin());
+            landscapeDragEvictedUndo_=undoStack_.front(); landscapeDragEvictedRevision_=undoRevisions_.front();
         }
-        PushUndo(); landscapeDragUndo_=true; landscapeDragUndoRevision_=undoRevisions_.back();
+        PushUndoSnapshot(std::move(snapshot));
+        landscapeDragRedo_=std::move(redo); landscapeDragRedoRevisions_=std::move(redoRevisions);
+        landscapeDragUndo_=true; landscapeDragUndoRevision_=undoRevisions_.back();
         if(landscapeDrag_->mesh) landscapeDrag_->mesh->SetInteractiveEditing(true);
     }
     landscapeDrag_->SetHeight(landscapeDragX_,landscapeDragZ_,height);
