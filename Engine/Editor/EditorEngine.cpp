@@ -165,7 +165,6 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     try { recoveryWorld.reset(FWorldSerializer::LoadWithoutModule(snapshot, Owner())); }
     catch (...) { DiscardPrepared(); editor.ReportModuleFailure("Recovery world preparation failed; reload cancelled."); return EReloadResult::BuildFailed; }
     if (!recoveryWorld) { DiscardPrepared(); editor.ReportModuleFailure("Recovery world preparation failed; reload cancelled."); return EReloadResult::BuildFailed; }
-    editor.lastReloadSnapshot_ = snapshot;
     const auto previousCopy = activeCopy_;
     const auto previousStamp = loadedStamp_;
     const auto previousSize = loadedSize_;
@@ -182,10 +181,10 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         editor.ReportModuleFailure("Could not retain candidate module; reload cancelled.");
         return EReloadResult::BuildFailed;
     }
-    // Keep the previous widgets and world alive while the candidate is tested.
-    // The extra DLL reference keeps their code mapped until commit or rollback.
-    FWidgetApplication previousViewport;
-    std::swap(previousViewport, editor.WidgetApp());
+    // Widget instances can reference actors in the outgoing world. Destroy them
+    // before that world, while its module and world subsystems are still live.
+    editor.WidgetApp().ClearViewport();
+    editor.WidgetApp() = FWidgetApplication{};
     const auto selection = editor.RememberSelection();
     const auto eye = editor.camEye_; const float yaw = editor.camYaw_, pitch = editor.camPitch_;
     editor.CancelPendingPick();
@@ -193,6 +192,15 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     editor.gridDrag_ = {};
     FlushRenderingCommands();
     editor.DetachRenderScene();
+    FEditorOutliner::RestoreHidden(nullptr, {});
+    editor.detailsLocked_ = false; editor.detailsLockedActor_ = nullptr;
+    editor.detailsNameActor_ = editor.detailsDisplayedActor_ = nullptr;
+    editor.detailsNameEditing_ = false;
+    editor.activeMaterialUndoTarget_ = nullptr; editor.materialUndoCaptured_ = false;
+    editor.selected_ = -1; editor.renderedWorld_ = nullptr;
+    editor.editorWorld_->EndPlay();
+    delete editor.editorWorld_; editor.editorWorld_ = nullptr;
+    FlushRenderingCommands();
     const auto dll = builtDll_;
     editor.subsystemSettings_.clear();
     editor.subsystemSettingsLoaded_ = false;
@@ -226,27 +234,29 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
                 catch (...) { Unload(); }
             }
         }
-        editor.WidgetApp().ClearViewport();
-        editor.WidgetApp() = FWidgetApplication{};
+        editor.WidgetApp().ClearViewport(); editor.WidgetApp() = FWidgetApplication{};
         FreeLibrary(candidateGuard);
-        std::swap(previousViewport, editor.WidgetApp());
-        editor.AttachRenderScene(editor.editorWorld_);
+        if (rolledBack) {
+            try { restored = FWorldSerializer::LoadForReload(snapshot); }
+            catch (...) { restored = nullptr; }
+            if (!restored) { Unload(); rolledBack = false; }
+        }
+        if (!restored) restored = recoveryWorld.release();
+        editor.SetEditorWorld(restored, editor.worldName_);
         editor.RestoreSelection(selection);
         editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
         if (rolledBack) {
             if (previousImage) FreeLibrary(previousImage);
         } else {
-            if (previousImage) editor.retainedReloadImages_.push_back(previousImage);
+            if (previousImage) FreeLibrary(previousImage);
             editor.inactiveRejectedHash_ = candidateHash;
-            editor.ReportModuleFailure("Game module inactive: previous module restart failed. Rebuild the game module to recover; world and viewport are retained.");
+            editor.ReportModuleFailure("Game module inactive: previous module restart failed. Rebuild the game module to recover; unknown game types are preserved in the recovery world.");
         }
         return EReloadResult::LoadFailed;
     }
     editor.SetEditorWorld(restored, editor.worldName_);
     editor.RestoreSelection(selection);
     editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
-    previousViewport.ClearViewport();
-    previousViewport = FWidgetApplication{};
     FreeLibrary(candidateGuard);
     if (previousImage) FreeLibrary(previousImage);
     if (!previousCopy.empty()) {
@@ -424,8 +434,6 @@ EditorEngine::~EditorEngine()
     delete editorWorld_;
     WidgetApp().ClearViewport();
     WidgetApp() = FWidgetApplication{};
-    for (void* image : retainedReloadImages_) FreeLibrary(static_cast<HMODULE>(image));
-    retainedReloadImages_.clear();
     if (auto* scripts = subsystems_.Get<UScriptSubsystem>()) scripts->SetLogSink({});
 }
 
@@ -1073,29 +1081,24 @@ void EditorEngine::RunReloadTestHooks() {
         if (ok) {
             SetSelection(static_cast<int>(actorIndex));
             actors[actorIndex]->SetActorLocation({3.25f, 4.5f, 5.75f});
+            editorWorld_->BeginPlay(); // Fixture: an actor uses its world subsystem during EndPlay.
             PushUndo();
             const auto text = FWorldSerializer::Save(*editorWorld_);
-            UWorld* const world = editorWorld_;
             const auto owner = gameModule_->Owner();
-            auto hud = std::make_shared<UButton>();
-            WidgetApp().AddToViewport(hud);
-            int clockCalls = 0;
-            WidgetApp().SetTimeSourceForTest([&clockCalls] { ++clockCalls; return 0.0; });
+            demoHUDEnabled_ = true;
             for (const auto& path : {testInvalidDll_, testMissingDll_, testThrowStartupDll_, testThrowRegistrationDll_}) {
                 gameModule_->builtDll_ = path;
                 showBuildLog_ = false;
                 const auto result = gameModule_->ReloadIfChanged(*this);
-                const auto previousCalls = clockCalls; WidgetApp().Tick();
                 const auto log = buildMgr_.Snapshot();
                 const bool intact = result == FGameModuleHost::EReloadResult::LoadFailed && gameModule_->Owner() == owner &&
-                    editorWorld_ == world && selected_ == static_cast<int>(actorIndex) && FWorldSerializer::Save(*editorWorld_) == text &&
-                    WidgetApp().HasRoots() && hud.use_count() >= 2 && clockCalls > previousCalls && !undoStack_.empty() &&
+                    editorWorld_ && selected_ == static_cast<int>(actorIndex) && FWorldSerializer::Save(*editorWorld_) == text &&
+                    demoHUDEnabled_ && !undoStack_.empty() &&
                     showBuildLog_ && !moduleStatus_.empty() && !log.empty() && log.back().find("[GameModule]") != std::string::npos;
                 std::printf("[GameModule] transaction %s %s\n", path.c_str(), intact ? "PASS" : "FAILED");
                 ok = ok && intact;
             }
-            WidgetApp().RemoveFromViewport(hud.get());
-            WidgetApp().SetTimeSourceForTest({});
+            demoHUDEnabled_ = false;
         }
         gameModule_->builtDll_ = original;
         observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
@@ -1113,16 +1116,15 @@ void EditorEngine::RunReloadTestHooks() {
             text.replace(mesh, std::string("Type = Mesh").size(), "Type = ThrowRestoreComponent");
             auto* world = FWorldSerializer::Load(text);
             if (world) SetEditorWorld(world, worldName_); else ok = false;
-            UWorld* const previousWorld = editorWorld_;
             const auto previousOwner = gameModule_->Owner();
             const auto previousSelection = selected_;
-            auto hud = std::make_shared<UButton>(); WidgetApp().AddToViewport(hud);
+            const auto previousText = FWorldSerializer::Save(*editorWorld_);
+            demoHUDEnabled_ = true;
             gameModule_->builtDll_ = testThrowDll_;
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
-            ok = ok && editorWorld_ == previousWorld && gameModule_->Owner() == previousOwner && selected_ == previousSelection &&
-                WidgetApp().HasRoots() && hud.use_count() >= 2 &&
-                FWorldSerializer::Save(*editorWorld_).find("Type = ThrowRestoreComponent") != std::string::npos;
-            WidgetApp().RemoveFromViewport(hud.get());
+            ok = ok && editorWorld_ && gameModule_->Owner() == previousOwner && selected_ == previousSelection && demoHUDEnabled_ &&
+                FWorldSerializer::Save(*editorWorld_) == previousText;
+            demoHUDEnabled_ = false;
             gameModule_->builtDll_ = original;
             const auto retry = gameModule_->ReloadIfChanged(*this);
             ok = (retry == FGameModuleHost::EReloadResult::Reloaded || retry == FGameModuleHost::EReloadResult::Unchanged) && ok;

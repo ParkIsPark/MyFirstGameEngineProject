@@ -10,6 +10,18 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Scripts/GenerateProject.ps1') -Parent $work -Name RecoveryGate
     if ($LASTEXITCODE) { throw 'Project generation failed' }
+    $actorHeader = Join-Path $project 'Source/SampleRotator.h'
+    $actorSource = Join-Path $project 'Source/SampleRotator.cpp'
+    $subsystemHeader = Join-Path $project 'Source/ScoreSubsystem.h'
+    $moduleSource = Join-Path $project 'Source/GameModule.cpp'
+    $text = [IO.File]::ReadAllText($actorHeader).Replace('void Tick(float dt) override;', 'void Tick(float dt) override; void EndPlay() override;')
+    [IO.File]::WriteAllText($actorHeader, $text)
+    $text = [IO.File]::ReadAllText($actorSource) + "`n#include <cstdio>`nvoid ARotatingCube::EndPlay() { auto* s = GetWorld()->GetSubsystem<UScoreSubsystem>(); std::puts(s ? `"[Fixture] EndPlay subsystem alive`" : `"[Fixture] EndPlay subsystem missing`"); }`n"
+    [IO.File]::WriteAllText($actorSource, $text)
+    $text = [IO.File]::ReadAllText($subsystemHeader).Replace('void Tick(float dt) override;', 'bool ShouldCreateSubsystem(EWorldKind) const override { return true; } void Tick(float dt) override;')
+    [IO.File]::WriteAllText($subsystemHeader, $text)
+    $text = [IO.File]::ReadAllText($moduleSource).Replace('#include "SampleRotator.h"', "#include <cstdio>`n#include `"SampleRotator.h`"").Replace('class FSampleGameModule : public IGameModule {', 'class FSampleGameModule : public IGameModule {').Replace('    void Startup(FModuleRegistrar& registrar) override {', '    void Shutdown() override { std::puts("[Fixture] module shutdown"); }' + "`n" + '    void Startup(FModuleRegistrar& registrar) override {')
+    [IO.File]::WriteAllText($moduleSource, $text)
     $env:_CL_ = '/FS'
     & $msbuild (Join-Path $project 'RecoveryGate.sln') /m:1 /nr:false /p:Configuration=Editor /p:Platform=Win32 /v:quiet
     if ($LASTEXITCODE) { throw 'Editor build failed' }
@@ -34,11 +46,13 @@ try {
     if (-not $process.WaitForExit(120000)) { $process.Kill(); $process.WaitForExit(); throw 'Editor recovery test timed out' }
     $body = (Get-Content -Raw -LiteralPath $out) + (Get-Content -Raw -LiteralPath $err)
     if ($process.ExitCode -ne 0 -or $body -notmatch '\[GameModule\] transaction failures PASS' -or
-        [regex]::Matches($body, '(?m)^\[GameModule\] transaction .+ PASS\s*$').Count -ne 5) {
+        [regex]::Matches($body, '(?m)^\[GameModule\] transaction .+ PASS\s*$').Count -ne 5 -or
+        $body.IndexOf('[Fixture] EndPlay subsystem alive') -lt 0 -or
+        $body.IndexOf('[Fixture] module shutdown') -lt $body.IndexOf('[Fixture] EndPlay subsystem alive')) {
         Write-Host $body
         throw "Editor recovery test failed; exit $($process.ExitCode)"
     }
-    Write-Host 'Editor module recovery: four failure modes preserve module, world, selection and viewport PASS'
+    Write-Host 'Editor module recovery: four failure modes preserve module, snapshot, selection and HUD configuration; EndPlay precedes module shutdown PASS'
     $restoreOut = Join-Path $work 'restore.out.log'; $restoreErr = Join-Path $work 'restore.err.log'
     $restoreArgs = @('--rhi=vulkan', '--frames=90', '--auto-add-game=RotatingCube', "--auto-throw-restore=$project/bin/ThrowRestore.dll")
     $restore = Start-Process -FilePath (Join-Path $project 'bin/RecoveryGate-Editor.exe') -ArgumentList $restoreArgs -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardOutput $restoreOut -RedirectStandardError $restoreErr -PassThru
@@ -49,7 +63,7 @@ try {
         Write-Host $restoreBody
         throw "Editor restore exception test failed; exit $($restore.ExitCode)"
     }
-    Write-Host 'Editor module recovery: throwing world restore preserves world and viewport PASS'
+    Write-Host 'Editor module recovery: throwing world restore preserves snapshot, selection and HUD configuration PASS'
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).Path
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

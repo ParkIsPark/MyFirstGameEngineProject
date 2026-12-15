@@ -283,7 +283,6 @@ private:
     std::string worldName_ = "EditorWorld";   // Content-relative stem -> Content/<worldName_>.world
 
     std::vector<std::string> undoStack_, redoStack_;
-    std::string lastReloadSnapshot_; // retained if module/world restoration fails
     ULandscapeComponent* landscapeDrag_ = nullptr;
     int landscapeDragX_ = 0, landscapeDragZ_ = 0;
     std::size_t landscapeDragActorIndex_=0, landscapeDragComponentIndex_=0;
@@ -298,7 +297,6 @@ private:
     bool gizmoWasUsing_ = false;              // latch: snapshot once per gizmo drag
 
     UWorld*   editorWorld_ = nullptr;   // the live edited world (replaceable: New/Load)
-    std::vector<void*> retainedReloadImages_; // keep failed-rollback world vtables mapped
     UWorld*   pieWorld_    = nullptr;    // spawned on Play (deep copy of editorWorld_)
     std::string clipboard_;             // serialized detached actor for Ctrl+C/Ctrl+V
     FSceneRenderer worldRenderer_;

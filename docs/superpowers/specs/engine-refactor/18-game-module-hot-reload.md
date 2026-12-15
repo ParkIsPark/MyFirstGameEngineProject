@@ -144,8 +144,9 @@ Play 클릭
   - 바뀌었고 PIE 중이 아니면 3단계를 한다.
   - PIE 중이면 Stop 뒤에 한다.
 - **재로드 실패:** DLL을 열 수 없거나 `CreateGameModule`이 없으면 검증 단계에서 중단하고 기존 모듈, 월드와 뷰포트를 유지한다.
-  - 새 모듈 시작이나 월드 복원이 실패하면 이전 DLL을 다시 활성화하고 보관한 원래 월드·선택·뷰포트 위젯을 복원한다. 이전 DLL 이미지는 롤백과 기존 객체 정리가 끝날 때까지 메모리에 둔다. 실패 원인은 로그에 남긴다.
-  - 이전 DLL 재시작까지 실패하면 원래 월드와 위젯, 마지막 텍스트 스냅숏과 이전 DLL 이미지를 유지한다. 빈 월드로 조용히 대체하지 않는다.
+  - 월드 텍스트·선택·Demo HUD 설정을 기록하고 기존 월드를 EndPlay·삭제한 뒤 기존 모듈을 종료한다. 새 모듈의 시작이나 복원이 실패하면 이전 DLL을 다시 시작하고 텍스트에서 월드와 선택을 복원한다.
+  - 이전 DLL 재시작까지 실패하면 엔진 타입의 복구 월드에 알 수 없는 타입의 직렬화 내용을 보존하고 모듈 비활성 상태를 표시한다. 빈 월드로 조용히 대체하지 않는다.
+  - 위젯 객체는 월드보다 먼저 정리한다. Demo HUD 설정은 유지된다. 현재 모듈 Startup에는 일반 위젯 구성을 재생성하는 API가 없다.
 - **바꿀 수 없는 경우:** 엔진(Engine.dll) 코드를 바꿨으면 에디터를 다시 켜야 한다. Build 메뉴에서 안내한다.
 
 Reload failures appear in Build Log and the status bar, including deferred reloads. If rollback also fails, the game module is inactive; Play is blocked until the user rebuilds a changed game DLL. Identical failed DLL contents are not retried.
