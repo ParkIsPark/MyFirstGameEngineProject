@@ -27,7 +27,7 @@ Vulkan 백엔드 구현은 R8 뒤의 단계다([07-rhi.md](07-rhi.md) ③). 이 
 
 ## R5 FScene 프록시 저장 (결정, 2026-12-04, 사용자 "ㅇㅇ 그렇게 하자")
 
-계획만. 언리얼 근거 경로는 `Engine/Source/Runtime/` 기준.
+Historical plan detail.  언리얼 근거 경로는 `Engine/Source/Runtime/` 기준.
 
 - 지금: 매 프레임 `ExtractRenderScene`으로 `FRenderScene`을 새로 뽑는다(`Engine/Render/UWorldRenderer.cpp:338`). R5에서 **지속 `FScene`**으로 바꾼다.
 - `FScene`이 프록시와 병렬 배열(월드 행렬, 이전 프레임 행렬, 바운드 등)을 **지속 배열**로 관리한다. 씬 정보(`FPrimitiveSceneInfo`)마다 자기 `PackedIndex`(병렬 배열 안 칸 번호)를 가진다(언리얼 `Renderer/Public/PrimitiveSceneInfo.h:590`).
@@ -68,7 +68,7 @@ Vulkan 백엔드 구현은 R8 뒤의 단계다([07-rhi.md](07-rhi.md) ③). 이 
 
 ## R7 draw 명령 캐시 (결정, 2026-12-04, 사용자 "우리 계획에도 그걸 넣어놓자ㅇㅇ")
 
-계획만. 언리얼 `FMeshDrawCommand` 방식. 근거 경로는 `Engine/Source/Runtime/` 기준.
+Historical plan detail.  언리얼 `FMeshDrawCommand` 방식. 근거 경로는 `Engine/Source/Runtime/` 기준.
 
 - **만드는 시점**: 프록시가 `FScene`에 추가될 때 패스별(ShadowDepth, PrePass, BasePass, …)로 draw 명령을 만들어 캐시한다. 메시·텍스처 업로드 때가 아니다. 같은 메시라도 컴포넌트마다 재질이 다를 수 있어서다.
 - **명령 내용**: PSO 키([07-rhi.md](07-rhi.md) ③-6), VB, IB, 섹션(`firstIndex`·`indexCount`, R6.5), 인스턴스 칸(`PackedIndex`, 위 "R5 FScene 프록시 저장"), 재질 텍스처 바인딩.
@@ -81,7 +81,7 @@ Vulkan 백엔드 구현은 R8 뒤의 단계다([07-rhi.md](07-rhi.md) ③). 이 
 
 ## R7.5 (1) 렌더 스레드 수명 (사용자 승인, 2026-12-03 "ㅇㅇ 넣도록 해라")
 
-계획만.
+Historical plan detail.
 
 - **생성 시점**: GL 컨텍스트(RHI) 초기화 뒤, 월드 로드 전에 만든다. 언리얼 순서 `PostInitRHI` → `InitRenderingThread`(`Engine/Source/Runtime/Launch/Private/LaunchEngineLoop.cpp:3963-3968`). 워커 풀(`FTaskGraph`)은 그보다 먼저 만든다(같은 파일 2604).
 - **`FlushRenderingCommands()`**: 게임 스레드가 렌더 명령 큐가 빌 때까지 기다린다. 부르는 곳: 창 크기 변경, 월드 교체(PIE 시작/종료, `SetEditorWorld`), 셰이더 리로드.
@@ -92,7 +92,7 @@ Vulkan 백엔드 구현은 R8 뒤의 단계다([07-rhi.md](07-rhi.md) ③). 이 
 
 ## R7.5 (4) 틱 병렬화 (사용자 승인, 2026-12-03 "ㅇㅇ 넘겨")
 
-계획만. 언리얼 근거 경로는 `Engine/Source/Runtime/` 기준(UE 5.9).
+Historical plan detail.  언리얼 근거 경로는 `Engine/Source/Runtime/` 기준(UE 5.9).
 
 ### 새 객체
 

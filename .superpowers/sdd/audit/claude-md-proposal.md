@@ -13,3 +13,5 @@ Lua Actor handles can read and write transforms. The following scripting proposa
 Replace the later claim that Lua cannot manipulate transforms with the current Actor handle behavior. XAudio2 uses the Windows SDK system component; no-device and --headless playback log once and return no-op handles.
 
 Replace the Vulkan rendering sentence "the game UI described in 08 is not implemented" with "The runtime widget UI is available on the Vulkan Game and editor viewport paths."
+
+Replace the stale CLAUDE.md pass-order sentence with the deferred order above. Add the Vulkan SDK glslc compiler to the clean-build prerequisites. Hold resolved meshes via FMeshAssetRef or a render snapshot meshOwner; do not retain a borrowed raw UMesh pointer across frames without ownership.

@@ -1,6 +1,6 @@
 # 11. 에디터 UI 정리 (Proposal A 시안 적용)
 
-상태: 설계 초안(2026-12-07). 사용자가 시안을 승인했고("지금 시안 좋다", "이 ui 리팩토링도 같이 진행하면서 잘 해보도록"), 이 문서는 시안을 코드로 옮기는 방법과 순서를 정한다.
+Status: **Implemented**. The approved editor UI was applied; the design description below is historical. See the audit for remaining interaction verification.
 
 ## 의도
 

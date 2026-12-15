@@ -66,7 +66,7 @@ Presentation evaluates `exposed = HDR * exp2(ExposureEV)`, applies the ACES fitt
 
 ## Build, capabilities and routing
 
-Use Windows, VS2022 with C++ workload/Windows SDK, C++17, and Win32. Dependency setup is vendored: headers in `include`, libraries in `lib`, runtime DLLs beside the executable in `bin`, and upstream Lua 5.4.9 in `ThirdParty/Lua`. A clean Vulkan shader build also needs the Vulkan SDK `glslc` compiler on PATH and a suitable graphics driver.
+Use Windows, VS2022 with C++ workload/Windows SDK, C++17, and Win32. Dependency setup is vendored: headers in `include`, libraries in `lib`, runtime DLLs beside the executable in `bin`, and Lua 5.4.9 with the local `LUA_GCINSPECT` patch in `ThirdParty/Lua`. A clean Vulkan shader build also needs the Vulkan SDK `glslc` compiler on PATH and a suitable graphics driver.
 
 `Engine::Init` tries OpenGL 4.3 compatibility and then 3.3 compatibility, initializes GLEW after making the context current, probes the actual version/entry points and establishes a context-generation identity. Below 3.3 is fatal. Hardware geometry, G-buffer, raster lighting, reflection, presentation, and the OpenGL 3.3 ray path use GLSL 330. The OpenGL 4.3 ray path uses GLSL 430, SSBOs and image outputs.
 
