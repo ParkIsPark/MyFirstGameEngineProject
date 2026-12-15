@@ -55,6 +55,11 @@ struct ClearOnCaptureLost : CaptureProbe {
     FWidgetApplication* app = nullptr; int lost = 0;
     void OnMouseCaptureLost() override { ++lost; app->ClearViewport(); }
 };
+struct CancelOnDown : CaptureProbe {
+    int lost=0;
+    bool OnMouseDown(const FPointerEvent&) override { ++downs; visibility=EVisibility::Hidden; visibility=EVisibility::Visible; return true; }
+    void OnMouseCaptureLost() override { ++lost; }
+};
 struct TrackingPanel : UCanvasPanel {
     int ups=0; bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
@@ -258,6 +263,18 @@ int main() {
     assert(upperRelease->ups==1 && lowerRelease->ups==0 && out.released[0]);
 
     // Capture is weak and is invalidated on removal, root removal, or hidden/collapsed state.
+    {
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,200}); auto widget=std::make_shared<CancelOnDown>(); app.AddToViewport(widget);
+        in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; app.RouteInput(in); assert(widget->lost==1);
+        in={}; in.cursor={20,20}; in.released[0]=true; app.RouteInput(in); assert(widget->ups==0 && widget->lost==1);
+    }
+    {
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,200}); auto parent=std::make_shared<CaptureProbe>(); auto child=std::make_shared<Probe>();
+        parent->AddChild(child,full); app.AddToViewport(parent);
+        in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+        in={}; in.cursor={300,300}; in.released[0]=true; app.RouteInput(in);
+        assert(child->downs==1 && parent->downs==1 && parent->ups==1 && child->ups==0);
+    }
     {
         FWidgetApplication app; app.SetViewportRect({0,0},{200,200});
         auto widget=std::make_shared<ClearOnCaptureLost>(); widget->app=&app; app.AddToViewport(widget);

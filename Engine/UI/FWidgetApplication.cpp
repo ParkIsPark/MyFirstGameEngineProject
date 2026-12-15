@@ -217,12 +217,22 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
     for (int b=0; b<3; ++b) {
         if (raw.pressed[b]) {
             ClearCapture(b); consumed_[b]=false;
-            const auto target=hit.empty() ? std::shared_ptr<UWidget>{} : hit.back();
-            const auto attachment=target ? target->AttachmentVersion() : 0;
             const auto rootVersion=rootRemovalVersion_;
-            std::vector<CaptureVisibility> visibilityPath;
-            for (const auto& widget : hit) visibilityPath.push_back({widget,widget->visibility.HiddenVersion()});
-            consumed_[b]=bubble(hit,[&](UWidget* w){return w->OnMouseDown({pos,b});});
+            std::shared_ptr<UWidget> target;
+            std::uint64_t attachment=0;
+            std::vector<CaptureVisibility> visibilityPath, candidatePath;
+            std::vector<std::uint64_t> candidateVersions;
+            for (const auto& widget : hit) { candidatePath.push_back({widget,widget->visibility.HiddenVersion()}); candidateVersions.push_back(widget->AttachmentVersion()); }
+            for (size_t i=hit.size(); i>0; --i) {
+                const auto& widget=hit[i-1]; if (!Contains(widget.get())) continue;
+                if (widget->OnMouseDown({pos,b})) {
+                    consumed_[b]=true; target=widget; attachment=candidateVersions[i-1];
+                    visibilityPath.assign(candidatePath.begin(),candidatePath.begin()+i); break;
+                }
+            }
+            if (!target && !hit.empty()) {
+                target=hit.back(); attachment=candidateVersions.back(); visibilityPath=std::move(candidatePath);
+            }
             bool visibleThroughout=true;
             for (const auto& item : visibilityPath) {
                 auto widget=item.widget.lock();
@@ -230,7 +240,7 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
             }
             if (target && visibleThroughout && attachment==target->AttachmentVersion() && rootVersion==rootRemovalVersion_ && Contains(target.get())) {
                 captured_[b]=target; capturedVersion_[b]=attachment; capturedVisibility_[b]=std::move(visibilityPath);
-            }
+            } else if (target && consumed_[b]) target->OnMouseCaptureLost();
             UWidget* focus=nullptr;
             for (auto it=hit.rbegin();it!=hit.rend();++it) if (Contains(it->get()) && (*it)->IsFocusable()) { focus=it->get(); break; }
             SetFocus(focus);
