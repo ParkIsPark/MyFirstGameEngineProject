@@ -96,6 +96,16 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_=new UWorld(); const auto initial=FWorldSerializer::Save(*editor.editorWorld_);
+            auto* actor=new AActor(); auto& script=actor->AddComponent<UScriptComponent>(); editor.editorWorld_->Spawn(actor);
+            for(int i=0;i<256;++i) script.EditProperties()["key"+std::to_string(i)]=double(i);
+            editor.undoStack_.push_back(initial); editor.undoRevisions_.push_back(1); editor.revision_=2;
+            assert(!editor.SetScriptOverride(script,"extra",1.0) && script.Properties().size()==256 && editor.undoStack_.size()==1);
+            assert(!editor.SetScriptOverride(script,"key0",std::string(600000,'x')) && script.Properties().size()==256);
+            script.EditProperties()["broken"]=1.0; assert(editor.RemoveScriptOverride(script,"broken") && script.Properties().size()==256);
+            editor.Undo(); assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.empty());
+        }
+        {
             EditorEngine editor; editor.editorWorld_=new UWorld();
             const auto empty=FWorldSerializer::Save(*editor.editorWorld_);
             editor.undoStack_.push_back(empty); editor.undoRevisions_.push_back(10);

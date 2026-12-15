@@ -30,7 +30,7 @@ void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
     const int table=lua_gettop(s); lua_pushnil(s);
     while(lua_next(s,table)) {
         if(lua_type(s,-2)!=LUA_TSTRING) throw std::runtime_error("property names must be strings");
-        size_t size=0; const char* name=lua_tolstring(s,-2,&size); if(!size || size>128 || out.size()>=256) throw std::runtime_error("invalid property name or count");
+        size_t size=0; const char* name=lua_tolstring(s,-2,&size); if(!size || size>128 || out.size()>=LuaPropertyMaxEntries) throw std::runtime_error("invalid property name or count");
         const std::string_view key(name,size);
         if(key.find('\0')!=std::string_view::npos || key=="Actor" || key=="Properties" || key=="BeginPlay" || key=="Tick" || key=="EndPlay" || key=="OnHit" || key=="Initialize" || key=="Deinitialize" || key=="OnStart" || key=="OnLevelLoaded" || key=="OnActorSpawned" || key=="OnActorDestroyed") throw std::runtime_error("property name is reserved");
         lua_pushvalue(s,-2); lua_rawget(s,module); const bool occupied=!lua_isnil(s,-1); lua_pop(s,1);
@@ -75,7 +75,7 @@ void ApplyLuaProperties(lua_State* s,int self,const FLuaProperties& defaults,con
     }
 }
 std::string EncodeLuaProperties(const FLuaProperties& values) {
-    if (values.size()>256) throw std::runtime_error("script properties exceed the 256-entry limit");
+    if (values.size()>LuaPropertyMaxEntries) throw std::runtime_error("script properties exceed the 256-entry limit");
     std::string result="v1;";
     for(const auto& entry:values) {
         std::ostringstream out; out<<std::setprecision(17); char type='n';
@@ -87,20 +87,20 @@ std::string EncodeLuaProperties(const FLuaProperties& values) {
         case 4: { type='c'; const auto v=std::get<glm::vec4>(entry.second); out<<v.x<<' '<<v.y<<' '<<v.z<<' '<<v.w; break; }
         case 5: type='i'; out<<std::get<std::int64_t>(entry.second); break;
         }
-        result+=Hex(entry.first); result+=','; result+=type; result+=','; result+=Hex(out.str()); result+=';'; if(result.size()>1024*1024) throw std::runtime_error("script properties too large");
+        result+=Hex(entry.first); result+=','; result+=type; result+=','; result+=Hex(out.str()); result+=';'; if(result.size()>LuaPropertyMaxBytes) throw std::runtime_error("script properties too large");
     }
     return result;
 }
 FLuaProperties DecodeLuaProperties(const std::string& text) {
     FLuaProperties result; if(text.empty()) return result;
-    if(text.size()>1024*1024 || text.compare(0,3,"v1;")!=0) throw std::runtime_error("invalid script properties");
+    if(text.size()>LuaPropertyMaxBytes || text.compare(0,3,"v1;")!=0) throw std::runtime_error("invalid script properties");
     size_t pos=3;
     while(pos<text.size()) {
         const auto end=text.find(';',pos); if(end==std::string::npos) { std::fprintf(stderr,"[Lua Properties] ignored malformed trailing record\n"); break; }
         try {
             const auto a=text.find(',',pos); if(a==std::string::npos || a>=end || a+2>=end || text[a+2]!=',') throw std::runtime_error("invalid record");
             auto name=Unhex(text.substr(pos,a-pos)), value=Unhex(text.substr(a+3,end-a-3)); const char type=text[a+1];
-            if(name.empty() || name.size()>128 || result.size()>=256 || result.count(name)) throw std::runtime_error("invalid name");
+            if(name.empty() || name.size()>128 || result.size()>=LuaPropertyMaxEntries || result.count(name)) throw std::runtime_error("invalid name");
             if(type=='s') { if(value.size()>4096) throw std::runtime_error("string too long"); result.emplace(std::move(name),std::move(value)); }
             else if(type=='b') { if(value!="0" && value!="1") throw std::runtime_error("invalid boolean"); result.emplace(std::move(name),value=="1"); }
             else if(type=='i') { size_t used=0; auto n=std::stoll(value,&used); if(used!=value.size()) throw std::runtime_error("invalid integer"); result.emplace(std::move(name),static_cast<std::int64_t>(n)); }

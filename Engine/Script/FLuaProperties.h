@@ -9,6 +9,8 @@
 struct lua_State;
 using FLuaPropertyValue = std::variant<double, bool, std::string, glm::vec3, glm::vec4, std::int64_t>;
 using FLuaProperties = std::map<std::string, FLuaPropertyValue>;
+inline constexpr std::size_t LuaPropertyMaxEntries = 256;
+inline constexpr std::size_t LuaPropertyMaxBytes = 1024 * 1024;
 
 ENGINE_API bool LuaPropertyTypesMatch(const FLuaPropertyValue& a, const FLuaPropertyValue& b) noexcept;
 

@@ -12,6 +12,7 @@
 #include "FEditorAssetWorkflow.h"
 #include "UMesh.h"
 #include "../Developer/FDeveloperWorldRenderRoute.h"
+#include "../Script/FLuaProperties.h"
 
 #include <vector>
 #include <string>
@@ -135,6 +136,8 @@ private:
     void DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& volume);
     void DrawLightDetails(ALight& light);
     void DrawScriptDetails(AActor& actor, UScriptComponent& script);
+    bool SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value);
+    bool RemoveScriptOverride(UScriptComponent& script, const std::string& name);
     void DrawAddComponentDetails(AActor& actor);
     bool AttachGameComponent(AActor& actor, const std::string& typeName);
     void SnapshotDetailsEditStart();

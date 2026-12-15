@@ -1251,17 +1251,16 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                 }
                 else if (auto* value=std::get_if<glm::vec3>(&next)) changed=ImGui::DragFloat3(entry.first.c_str(),&value->x,.1f);
                 else if (auto* value=std::get_if<glm::vec4>(&next)) changed=ImGui::ColorEdit4(entry.first.c_str(),&value->x);
-                if(ImGui::IsItemActivated()) PushUndo();
-                if(changed) values[entry.first]=std::move(next);
+                if(changed) SetScriptOverride(script,entry.first,std::move(next));
                 ImGui::PopID();
             }
             std::string remove;
             for(const auto& entry:values) {
                 auto def=defaults.find(entry.first); if(def!=defaults.end() && LuaPropertyTypesMatch(entry.second,def->second)) continue;
                 ImGui::PushID(entry.first.c_str()); ImGui::TextDisabled("%s (stale)",entry.first.c_str()); ImGui::SameLine();
-                if(ImGui::SmallButton("Remove")) { PushUndo(); remove=entry.first; } ImGui::PopID();
+                if(ImGui::SmallButton("Remove")) remove=entry.first; ImGui::PopID();
             }
-            if(!remove.empty()) values.erase(remove);
+            if(!remove.empty()) RemoveScriptOverride(script,remove);
         }
     }
     if (MatchesDetail("Remove Component") && ImGui::Button("Remove Component"))
@@ -1270,6 +1269,23 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         if (actor.RemoveNonSpatialComponent(&script))
         { detailComp_ = DetailActor; scriptValidation_.clear(); }
     }
+}
+
+bool EditorEngine::SetScriptOverride(UScriptComponent& script, const std::string& name, FLuaPropertyValue value)
+{
+    auto candidate=script.Properties(); candidate[name]=std::move(value);
+    try { (void)EncodeLuaProperties(candidate); }
+    catch(const std::exception& e) { scriptValidation_=e.what(); return false; }
+    if (!TryPushUndo()) return false;
+    script.EditProperties()=std::move(candidate); scriptValidation_.clear(); return true;
+}
+bool EditorEngine::RemoveScriptOverride(UScriptComponent& script, const std::string& name)
+{
+    auto& values=script.EditProperties(); if(values.find(name)==values.end()) return false;
+    bool valid=true; try { (void)EncodeLuaProperties(values); } catch (...) { valid=false; }
+    if(valid) { if(!TryPushUndo()) return false; }
+    else { redoStack_.clear(); redoRevisions_.clear(); revision_=nextRevision_++; }
+    values.erase(name); scriptValidation_.clear(); return true;
 }
 
 void EditorEngine::DrawPostProcessVolumeDetails(FPostProcessVolumeProperties& volume)
