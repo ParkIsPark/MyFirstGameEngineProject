@@ -154,6 +154,23 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            namespace fs=std::filesystem;
+            const auto previous=fs::current_path();
+            const auto root=fs::temp_directory_path() / ("editor-snap-duplicate-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(root/"Content"); fs::current_path(root);
+            std::ofstream("Content/Item.world") << "fixture";
+            EditorEngine editor; editor.contentDir_="Content";
+            editor.DuplicateContentAsset("Item.world");
+            assert(editor.cbSelected_==editor.cbRenamePath_ && editor.cbSelected_!="Item.world" && fs::exists(fs::u8path("Content")/fs::u8path(editor.cbSelected_)));
+            assert(editor.cbRenameFocus_ && editor.cbRescan_);
+            editor.translationSnap_=true; editor.rotationSnap_=true; editor.scaleSnap_=true;
+            editor.translationSnapStep_=5.f; editor.rotationSnapStep_=30.f; editor.scaleSnapStep_=.25f; editor.SaveSnapSettings();
+            EditorEngine loaded; loaded.LoadSnapSettings();
+            assert(loaded.translationSnap_ && loaded.rotationSnap_ && loaded.scaleSnap_ && loaded.translationSnapStep_==5.f && loaded.rotationSnapStep_==30.f && loaded.scaleSnapStep_==.25f);
+            const auto duplicate=fs::u8path(editor.cbSelected_); fs::current_path(previous);
+            fs::remove(root/"Content"/duplicate); fs::remove(root/"Content/Item.world"); fs::remove(root/"Content"); fs::remove(root/"Config/EditorSnap.ini"); fs::remove(root/"Config"); fs::remove(root);
+        }
+        {
             EditorEngine editor; editor.editorWorld_=new UWorld();
             editor.camEye_={3.f,4.f,5.f}; editor.camYaw_=22.f; editor.camPitch_=-10.f;
             editor.viewportProjection_=1; editor.orthoCenter_={100.f,200.f,300.f};

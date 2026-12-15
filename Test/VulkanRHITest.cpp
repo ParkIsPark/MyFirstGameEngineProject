@@ -492,6 +492,23 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     flipRejected = injectedFlip->ready.load(std::memory_order_acquire) && injectedFlip->ok &&
         injectedFlip->owner != flipExpected;
     assert(flipRejected);
+    camera.orthographic=true; camera.orthoHeight=5.f; camera.SetFOV(60.f,float(width)/height);
+    bool orthoFlip=false, orthoHit=false;
+    for (int y : ys) for (int x : xs) {
+        auto pick=std::make_shared<FViewportPickRequest>();
+        pick->x=(x+.5f)/width; pick->y=(y+.5f)/height; pick->worldId=world.RenderHistoryId;
+        frame(pick,true);
+        assert(pick->ready.load(std::memory_order_acquire) && pick->ok);
+        FEditorDeletionTestAccess::Pick(editor,camera,x,height-1-y,width,height);
+        int index=FEditorDeletionTestAccess::Selected(editor);
+        const auto expected=index<0 ? std::uintptr_t(0) : reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[index]);
+        FEditorDeletionTestAccess::Pick(editor,camera,x,y,width,height);
+        index=FEditorDeletionTestAccess::Selected(editor);
+        const auto flipped=index<0 ? std::uintptr_t(0) : reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[index]);
+        assert(pick->owner==expected); orthoHit |= expected!=0; orthoFlip |= expected!=flipped;
+    }
+    assert(orthoHit && orthoFlip);
+    camera.orthographic=false; camera.SetFOV(60.f,float(width)/height);
     std::cerr << "[PickingTest] grid done " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     if (threaded) {
         auto first=std::make_shared<FViewportPickRequest>();
