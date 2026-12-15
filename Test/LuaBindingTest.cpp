@@ -84,13 +84,21 @@ REFLECT_END()
 int main(int argc, char** argv)
 {
     namespace fs = std::filesystem;
-    if (argc == 4 && std::string(argv[1]) == "save-worker") {
+    if (argc == 5 && std::string(argv[1]) == "save-worker") {
         std::vector<std::string> logs;
+        const auto base=fs::u8path(argv[4]).wstring();
+        HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,(base+L"-ready-"+fs::u8path(argv[3]).wstring()).c_str());
+        HANDLE start=OpenEventW(SYNCHRONIZE,FALSE,(base+L"-start").c_str());
+        if(!ready || !start) { std::cerr << "worker event open error " << GetLastError() << '\n'; return 10; }
+        SetEvent(ready); CloseHandle(ready); const auto wait=WaitForSingleObject(start,30000); CloseHandle(start);
+        if(wait!=WAIT_OBJECT_0) { std::cerr << "worker start wait " << wait << " error " << GetLastError() << '\n'; return 11; }
         UScriptSubsystem worker([&](std::string_view s) { logs.emplace_back(s); });
         worker.SetProjectRoot(fs::path(argv[2])); worker.Init();
         UWorld world; auto* actor=new AActor();
         actor->AddComponent<UScriptComponent>().SetScriptPath(std::string("Content/Scripts/Worker") + argv[3] + ".lua");
         world.Spawn(actor); world.SetScriptSubsystem(&worker); world.BeginPlay(); world.EndPlay();
+        std::ofstream diagnostic(fs::path(argv[2])/"Saved"/(std::string("worker-")+argv[3]+".log"));
+        for(const auto& item:logs) diagnostic << item << '\n';
         return logs.size()==1 && logs[0]=="worker done" ? 0 : 1;
     }
     const auto root = fs::temp_directory_path() / ("lua-core-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -467,14 +475,22 @@ int main(int argc, char** argv)
             std::ofstream f(root / ("Content/Scripts/Worker"+std::to_string(i)+".lua"));
             f << "return { BeginPlay=function() for n=1,50 do Save.Set('worker" << i << "-'..n,n) end Engine.Log('worker done') end }";
         }
+        { std::ofstream f(root/"Content/Scripts/Worker2.lua"); f << "return {BeginPlay=function() for n=1,400 do local a=Save.Get('worker0-1'); local b=Save.Get('worker1-1'); assert(a==nil or a==1); assert(b==nil or b==1) end Engine.Log('worker done') end}"; }
         wchar_t exe[MAX_PATH]; assert(GetModuleFileNameW(nullptr,exe,MAX_PATH));
-        PROCESS_INFORMATION children[2]{};
-        for (int i=0;i<2;++i) {
-            std::wstring command=L"\""+std::wstring(exe)+L"\" save-worker \""+root.wstring()+L"\" "+std::to_wstring(i);
+        const auto base=L"Local\\GoldfishSave-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64());
+        HANDLE startEvent=CreateEventW(nullptr,TRUE,FALSE,(base+L"-start").c_str()); assert(startEvent);
+        HANDLE ready[3]{}; PROCESS_INFORMATION children[3]{};
+        for (int i=0;i<3;++i) {
+            ready[i]=CreateEventW(nullptr,TRUE,FALSE,(base+L"-ready-"+std::to_wstring(i)).c_str()); assert(ready[i]);
+            std::wstring command=L"\""+std::wstring(exe)+L"\" save-worker \""+root.wstring()+L"\" "+std::to_wstring(i)+L" \""+base+L"\"";
             STARTUPINFOW startup{}; startup.cb=sizeof(startup);
             assert(CreateProcessW(nullptr,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&children[i]));
         }
-        for(auto& child:children) { assert(WaitForSingleObject(child.hProcess,60000)==WAIT_OBJECT_0); DWORD code=1; assert(GetExitCodeProcess(child.hProcess,&code) && code==0); CloseHandle(child.hThread); CloseHandle(child.hProcess); }
+        const auto readyResult=WaitForMultipleObjects(3,ready,TRUE,30000); if(readyResult!=WAIT_OBJECT_0) std::cerr << "save workers not ready: " << readyResult << " error " << GetLastError() << '\n'; assert(readyResult==WAIT_OBJECT_0);
+        SetEvent(startEvent); CloseHandle(startEvent); for(auto event:ready) CloseHandle(event);
+        for(int i=0;i<3;++i) { auto& child=children[i]; const auto waited=WaitForSingleObject(child.hProcess,60000); DWORD code=1; const bool got=GetExitCodeProcess(child.hProcess,&code)!=0;
+            if(waited!=WAIT_OBJECT_0 || !got || code!=0) { std::ifstream diagnostic(root/"Saved"/("worker-"+std::to_string(i)+".log")); std::cerr << "save worker " << i << " wait=" << waited << " exit=" << code << " error=" << GetLastError() << "\n" << diagnostic.rdbuf(); }
+            assert(waited==WAIT_OBJECT_0 && got && code==0); CloseHandle(child.hThread); CloseHandle(child.hProcess); }
         std::ifstream saved(root / "Saved/LuaSave.dat"); std::string line; int count=0;
         while(std::getline(saved,line)) if(line.find("776f726b6572")==0) ++count;
         assert(count==100);
