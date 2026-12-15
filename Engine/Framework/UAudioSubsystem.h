@@ -25,6 +25,8 @@ public:
     bool HasDevice() const noexcept;
     size_t ActiveVoiceCount() const noexcept;
 private:
+    friend struct FAudioSubsystemTestAccess;
+    void HandleVoiceCreationFailure(long result);
     struct FImpl;
     std::unique_ptr<FImpl> impl_;
 };

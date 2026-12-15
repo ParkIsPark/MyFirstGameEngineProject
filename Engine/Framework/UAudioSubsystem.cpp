@@ -128,18 +128,20 @@ std::uint64_t UAudioSubsystem::Play(const std::filesystem::path& path,float volu
     auto wave=LoadWave(impl_->root,path,impl_->cache); if (!impl_->initialized) Init();
     if (!impl_->master) return id;
     auto voice=std::make_unique<FImpl::Voice>(); voice->pcm=std::move(wave.pcm); voice->world=world;
-    if (FAILED(impl_->engine->CreateSourceVoice(&voice->source,&wave.format))) {
-        impl_->voices.clear(); if(impl_->master) { impl_->master->DestroyVoice(); impl_->master=nullptr; }
-        if(impl_->engine) { impl_->engine->Release(); impl_->engine=nullptr; }
-        if(!impl_->warned) { std::fprintf(stderr,"[Audio] Device unavailable; playback is disabled.\n"); impl_->warned=true; }
-        return id;
-    }
+    const HRESULT result=impl_->engine->CreateSourceVoice(&voice->source,&wave.format);
+    if (FAILED(result)) { voice.reset(); HandleVoiceCreationFailure(result); return id; }
     XAUDIO2_BUFFER buffer{}; buffer.AudioBytes=static_cast<UINT32>(voice->pcm.size()); buffer.pAudioData=voice->pcm.data(); buffer.Flags=XAUDIO2_END_OF_STREAM;
     if (FAILED(voice->source->SetVolume(volume)) || FAILED(voice->source->SubmitSourceBuffer(&buffer)) || FAILED(voice->source->Start())) {
         throw std::runtime_error("cannot start audio playback");
     }
     impl_->voices.emplace(id,std::move(voice));
     return id;
+}
+void UAudioSubsystem::HandleVoiceCreationFailure(long result) {
+    if(result!=XAUDIO2_E_DEVICE_INVALIDATED) throw std::runtime_error("cannot create audio voice");
+    impl_->voices.clear(); if(impl_->master) { impl_->master->DestroyVoice(); impl_->master=nullptr; }
+    if(impl_->engine) { impl_->engine->Release(); impl_->engine=nullptr; }
+    if(!impl_->warned) { std::fprintf(stderr,"[Audio] Device unavailable; playback is disabled.\n"); impl_->warned=true; }
 }
 void UAudioSubsystem::Stop(std::uint64_t handle) noexcept {
     const auto found=impl_->voices.find(handle); if (found==impl_->voices.end()) return;

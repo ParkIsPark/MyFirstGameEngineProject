@@ -38,6 +38,7 @@ struct LuaFixtureActor : AActor {
     const char* TypeName() const override { return "LuaFixtureActor"; }
     static FClassInfo* StaticClassInfo();
 };
+struct FAudioSubsystemTestAccess { static void FailVoice(UAudioSubsystem& audio,long result) { audio.HandleVoiceCreationFailure(result); } };
 struct FInputStateTestAccess {
     static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
     static FInputState HoldW() { FInputState input; input.keys_[GLFW_KEY_W] = true; return input; }
@@ -331,7 +332,9 @@ int main()
     { UAudioSubsystem audio; audio.SetProjectRoot(root); audio.Init(); APTTYPE apartment; APTTYPEQUALIFIER qualifier;
       assert(SUCCEEDED(CoGetApartmentType(&apartment,&qualifier)) && (apartment==APTTYPE_STA || apartment==APTTYPE_MAINSTA)); audio.Play("Audio/short.wav",1.f,1);
       if(audio.HasDevice()) { assert(audio.ActiveVoiceCount()==1); for(int i=0;i<150 && audio.ActiveVoiceCount();++i) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); audio.Tick(.02f); } assert(audio.ActiveVoiceCount()==0); }
-      audio.Shutdown(); }
+      const bool hadDevice=audio.HasDevice(); bool rejected=false; try { FAudioSubsystemTestAccess::FailVoice(audio,static_cast<long>(0x8007000eu)); } catch(const std::runtime_error&) { rejected=true; }
+      assert(rejected && audio.HasDevice()==hadDevice); if(hadDevice) { audio.Play("Audio/short.wav",1.f,1); assert(audio.HasDevice()); }
+      FAudioSubsystemTestAccess::FailVoice(audio,static_cast<long>(0x88960004u)); assert(!audio.HasDevice()); audio.Play("Audio/short.wav",1.f,1); assert(!audio.HasDevice()); audio.Shutdown(); }
     { std::ofstream image(root / "Content/ui.ppm",std::ios::binary); image << "P6\n1 1\n255\n"; image.put(0); image.put(0); image.put(0); }
     { std::ofstream file(root / "Content/Scripts/UI.lua"); file << R"lua(
       return { BeginPlay=function(self)
