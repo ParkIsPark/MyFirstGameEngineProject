@@ -194,6 +194,19 @@ Script = Content/Scripts/Referenced.lua
         try { $failureOutput=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir 2>&1); $failureCode=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
         Assert-True ($failureCode -ne 0 -and (($failureOutput -join "`n") -match 'TestCube.p0.vert.spv') -and @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*').Count -eq 1) 'truncated SPIR-V after magic prevents delivery'
     } finally { [IO.File]::WriteAllBytes($shader,$shaderBytes) }
+    $mutated=[byte[]]$shaderBytes.Clone(); $mutated[8]=$mutated[8] -bxor 1; [IO.File]::WriteAllBytes($shader,$mutated)
+    try {
+        $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+        try { $failureOutput=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir 2>&1); $failureCode=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
+        Assert-True ($failureCode -ne 0 -and (($failureOutput -join "`n") -match 'TestCube.p0.vert.spv')) 'valid-sized shader mutation after digest prevents delivery'
+    } finally { [IO.File]::WriteAllBytes($shader,$shaderBytes) }
+    $reflectTool=Join-Path $repoRoot 'bin/Shaders/.build/RemapVulkanBindings.exe'
+    $fragment=Join-Path $repoRoot 'bin/Shaders/TestCube.p0.frag.spv'
+    Assert-True ((Test-Path $reflectTool) -and (Test-Path $fragment)) 'built reflection tool and fragment fixture exist'
+    $wrongStage=Join-Path $tempRoot 'Wrong.p0.vert.spv'; Copy-Item -LiteralPath $fragment -Destination $wrongStage
+    $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+    try { $ignored=@(& $reflectTool --verify $wrongStage 2>&1); $reflectionCode=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
+    Assert-True ($reflectionCode -ne 0) 'reflection rejects fragment shader in vertex slot'
     foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
         Assert-True ((Get-Content -LiteralPath (Join-Path $delivery "Content/Engine/Fonts/$font") -Raw) -ceq "marker $font") "Game package includes $font"
     }

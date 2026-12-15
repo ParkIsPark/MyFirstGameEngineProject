@@ -1,5 +1,6 @@
 #include "spirv_reflect.h"
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -35,10 +36,20 @@ int main(int argc, char** argv) {
         default: std::cerr << "unsupported shader stage\n"; spvReflectDestroyShaderModule(&module); return 1;
         }
         if(verify) {
-            bool ok=true;
-            for(uint32_t j=0;j<module.descriptor_binding_count;++j) if(module.descriptor_bindings[j].set!=set) ok=false;
+            const std::string path(argv[i]);
+            const auto suffix = [&path](const char* value) { const size_t n=std::strlen(value); return path.size()>=n && path.compare(path.size()-n,n,value)==0; };
+            const bool stageMatches =
+                (suffix(".vert.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_VERTEX_BIT) ||
+                (suffix(".frag.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_FRAGMENT_BIT) ||
+                (suffix(".geom.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_GEOMETRY_BIT) ||
+                (suffix(".tesc.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_TESSELLATION_CONTROL_BIT) ||
+                (suffix(".tese.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_TESSELLATION_EVALUATION_BIT) ||
+                (suffix(".comp.spv") && module.shader_stage==SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT);
+            bool ok=stageMatches && module.entry_point_name && std::strcmp(module.entry_point_name,"main")==0 && module.entry_point_count==1;
+            for(uint32_t j=0;j<module.descriptor_binding_count;++j)
+                if(module.descriptor_bindings[j].set!=set || module.descriptor_bindings[j].binding!=first+j*stride) ok=false;
             spvReflectDestroyShaderModule(&module);
-            if(!ok) { std::cerr << "invalid shader descriptor set: " << argv[i] << '\n'; return 1; }
+            if(!ok) { std::cerr << "invalid shader stage, entry point or descriptor layout: " << argv[i] << '\n'; return 1; }
             continue;
         }
         bool ok = true;
