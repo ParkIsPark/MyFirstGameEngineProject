@@ -1002,3 +1002,17 @@ bool SaveEditorStartupWorldOnly(const fs::path& iniFile, const std::string& valu
         return true;
     } catch (const std::exception& e) { error=e.what(); return false; }
 }
+
+bool DeleteEditorPlaySnapshot(const fs::path& contentRoot, const fs::path& snapshot, std::string& error)
+{
+    error.clear();
+    try {
+        const fs::path folder=fs::absolute(contentRoot).parent_path() / "Saved/PlaySessions";
+        const fs::path target=fs::absolute(snapshot).lexically_normal();
+        const auto leaf=target.filename().u8string();
+        if (target.parent_path()!=folder.lexically_normal() || leaf.rfind("session-",0)!=0 || target.extension()!= ".world" ||
+            HasAnyReparsePoint(folder) || HasAnyReparsePoint(target)) throw std::runtime_error("Invalid Play session snapshot.");
+        std::error_code ec; fs::remove(target,ec); if (ec) throw std::runtime_error(ec.message());
+        return true;
+    } catch (const std::exception& e) { error=e.what(); return false; }
+}

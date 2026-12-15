@@ -389,9 +389,10 @@ void EditorEngine::TickEditorObjects(float dt) {
         pendingPlayLaunch_ = false;
         if (buildMgr_.Succeeded()) {
             const bool ok = FProcess::LaunchDetached(pendingPlayExe_, pendingPlayArgs_);
-            if (!ok) { cbStatus_ = "Game build succeeded; launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
+            if (!ok) { std::string cleanup; DeleteEditorPlaySnapshot(std::filesystem::path(contentDir_),pendingPlaySnapshot_,cleanup); cbStatus_ = "Game build succeeded; launch FAILED."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
             std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
-        } else { showBuildLog_ = true; cbStatus_ = "Game build FAILED; launch cancelled."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
+        } else { std::string cleanup; DeleteEditorPlaySnapshot(std::filesystem::path(contentDir_),pendingPlaySnapshot_,cleanup); showBuildLog_ = true; cbStatus_ = "Game build FAILED; launch cancelled."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
+        pendingPlaySnapshot_.clear();
     }
 #else
     (void)dt;
@@ -1272,7 +1273,7 @@ void EditorEngine::LaunchGameProcess()
     FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path content=fs::absolute(fs::u8path(contentDir_),ec);
+    const fs::path content=fs::absolute(fs::path(contentDir_),ec);
     if (ec) { cbStatus_="Could not resolve project Content directory: "+ec.message(); return; }
     const fs::path folder = content.parent_path() / "Saved" / "PlaySessions";
     fs::create_directories(folder, ec);
@@ -1287,6 +1288,8 @@ void EditorEngine::LaunchGameProcess()
     for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
         const auto name = it->path().filename().u8string();
         if (name.rfind("session-", 0) != 0 || it->path().extension() != ".world") continue;
+        const DWORD attributes=GetFileAttributesW(it->path().c_str());
+        if (attributes==INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
         std::error_code itemError;
         if (it->is_regular_file(itemError) && !itemError && it->last_write_time(itemError) < staleBefore && !itemError)
             fs::remove(it->path(), itemError);
@@ -1295,37 +1298,44 @@ void EditorEngine::LaunchGameProcess()
     fs::path snapshot;
     for (int attempts = 0; attempts < 100; ++attempts) {
         const auto stamp = static_cast<unsigned long long>(std::chrono::system_clock::now().time_since_epoch().count());
-        snapshot = MakePlaySnapshotPath(contentDir_, GetCurrentProcessId(), stamp + serial++);
+        snapshot = MakePlaySnapshotPath(fs::path(contentDir_), GetCurrentProcessId(), stamp + serial++);
         if (snapshot.empty()) { cbStatus_="Could not resolve Play session snapshot path."; return; }
         HANDLE file = CreateFileW(snapshot.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); break; }
         snapshot.clear();
     }
     if (snapshot.empty()) { cbStatus_ = "Could not create a unique Play session snapshot."; return; }
-    const std::string tmp = snapshot.string();
-    if (!FWorldSerializer::SaveToFile(*editorWorld_, tmp.c_str())) {
-        fs::remove(snapshot, ec);
-        std::printf("[Editor] Play (Window) cancelled: failed to save world snapshot\n"); return;
+    std::string tmp;
+    if (!EditorLegacyPathFromUtf8(snapshot.generic_u8string(),tmp)) {
+        std::string cleanup; DeleteEditorPlaySnapshot(content,snapshot,cleanup); cbStatus_="Play snapshot path is unsupported by the current code page."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup; return;
+    }
+    if (!FWorldSerializer::SaveToFile(*editorWorld_, snapshot)) {
+        std::string cleanup; DeleteEditorPlaySnapshot(content,snapshot,cleanup);
+        cbStatus_="Play (Window) cancelled: failed to save world snapshot."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup;
+        return;
     }
     const std::string exe = FProcess::ExecutablePath();
-    if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
+    if (exe.empty()) { std::string cleanup; DeleteEditorPlaySnapshot(content,snapshot,cleanup); cbStatus_="Cannot resolve editor executable path."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup; return; }
     const std::string args = MakePlayWindowArguments(tmp, RHIBackend() == ERHIBackend::Vulkan, demoHUDEnabled_);
     const FPlayTarget target = ResolvePlayTarget(exe, singleExecutableGame_);
     if (target.buildFirst) {
         pendingPlayExe_ = target.gameExe;
         pendingPlayArgs_ = args;
+        pendingPlaySnapshot_ = snapshot;
         pendingPlayLaunch_ = true;
         showBuildLog_ = true;
         buildMgr_.Start(target.sln, "Game", target.project);
         return;
     }
     if (target.gameExe.empty()) {
+        std::string cleanup; DeleteEditorPlaySnapshot(content,snapshot,cleanup);
         cbStatus_ = "Play (Window) failed: no Game executable or solution was found.";
+        if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup;
         buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; showBuildLog_ = true;
         std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); return;
     }
     const bool ok = FProcess::LaunchDetached(target.gameExe, args);
-    if (!ok) { cbStatus_ = "Game launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
+    if (!ok) { std::string cleanup; DeleteEditorPlaySnapshot(content,snapshot,cleanup); cbStatus_ = "Game launch FAILED."; if (!cleanup.empty()) cbStatus_ += " Snapshot cleanup failed: " + cleanup; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
     } catch (const std::exception& e) { cbStatus_=std::string("Play in Window failed: ")+e.what(); }
 }

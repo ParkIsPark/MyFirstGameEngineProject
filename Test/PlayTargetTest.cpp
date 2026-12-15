@@ -4,6 +4,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#ifdef NDEBUG
+#error PlayTargetTest requires assertions enabled
+#endif
 int main() {
     namespace fs = std::filesystem;
     const fs::path root = fs::temp_directory_path() / ("play-target-test-a-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -11,6 +14,14 @@ int main() {
     assert(snapshot == fs::absolute(root) / "Saved/PlaySessions/session-123-456.world");
     assert(snapshot != MakePlaySnapshotPath(root / "Content", 123, 457));
     assert(MakePlayWindowArguments(snapshot.string(), true, false).find(snapshot.string()) != std::string::npos);
+    fs::create_directories(snapshot.parent_path()); std::ofstream(snapshot) << "temporary snapshot";
+    std::string cleanupError;
+    const bool removed=DeleteEditorPlaySnapshot(root / "Content",snapshot,cleanupError);
+    assert(removed && !fs::exists(snapshot));
+    std::ofstream(root / "outside.world") << "keep";
+    const bool rejected=DeleteEditorPlaySnapshot(root / "Content",root / "outside.world",cleanupError);
+    assert(!rejected && fs::exists(root / "outside.world"));
+    fs::remove(root / "outside.world"); fs::remove(snapshot.parent_path()); fs::remove(snapshot.parent_path().parent_path());
     fs::create_directories(root / "bin");
     std::ofstream(root / "Foo.sln") << "test";
     auto target = EditorEngine::ResolvePlayTarget(root / "bin/Foo-Editor.exe");

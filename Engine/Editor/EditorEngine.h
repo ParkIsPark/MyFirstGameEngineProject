@@ -321,6 +321,7 @@ private:
     bool testRollbackFailure_ = false;
     struct FGridDrag { ULandscapeComponent* owner = nullptr; int x = 0, z = 0; std::vector<float> heights; } gridDrag_;
     std::string pendingPlayExe_, pendingPlayArgs_;
+    std::filesystem::path pendingPlaySnapshot_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
     bool viewportMaximized_ = false;
     bool showViewportGrid_ = true, showViewportLights_ = true, showViewportColliders_ = true;

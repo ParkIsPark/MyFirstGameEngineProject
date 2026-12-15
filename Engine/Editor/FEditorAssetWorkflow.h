@@ -94,6 +94,7 @@ bool ValidateEditorStartupWorld(const std::filesystem::path& contentRoot,
 bool RemapEditorContentReference(const std::filesystem::path& contentRoot,
     const std::filesystem::path& from, const std::filesystem::path& to, std::string& reference);
 bool SaveEditorStartupWorldOnly(const std::filesystem::path& iniFile, const std::string& value, std::string& error);
+bool DeleteEditorPlaySnapshot(const std::filesystem::path& contentRoot, const std::filesystem::path& snapshot, std::string& error);
 UScriptComponent* ScriptComponentAt(AActor& actor, size_t componentIndex) noexcept;
 
 // Accepts an existing in-project Lua asset or copies an external Lua file into
