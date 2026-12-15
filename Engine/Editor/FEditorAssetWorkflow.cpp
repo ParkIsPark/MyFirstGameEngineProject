@@ -989,6 +989,7 @@ bool SaveEditorStartupWorldOnly(const fs::path& iniFile, const std::string& valu
             output+=line; output+='\n';
         }
         if (input.bad() || !found) throw std::runtime_error("Startup world setting is missing or unreadable.");
+        input.close();
         fs::path temp=iniFile; temp += ".editor-startup-tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 #ifdef _WIN32
         HANDLE file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);

@@ -183,7 +183,7 @@ struct FEditorDeletionTestAccess {
             assert(!editor.ApplyContentMove("Assets","Already/Assets"));
             assert(fs::exists(project / "Content/Assets/mesh.obj") && mesh->meshRef=="Content/Assets/mesh.obj");
             assert(editor.ApplyContentMove("Assets","Renamed"));
-            assert(mesh->meshRef=="Content/Renamed/mesh.obj" && mesh->materialRef=="Content/Renamed/mat.material");
+            assert(fs::path(mesh->meshRef).generic_string()=="Content/Renamed/mesh.obj" && fs::path(mesh->materialRef).generic_string()=="Content/Renamed/mat.material");
             fs::current_path(previous);
             fs::remove(project / "Content/Renamed/mesh.obj"); fs::remove(project / "Content/Renamed/mat.material"); fs::remove(project / "Content/Renamed");
             fs::remove(project / "Content/Already/Assets"); fs::remove(project / "Content/Already"); fs::remove(project / "Content"); fs::remove(project);
@@ -230,7 +230,9 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (project / "Content").string();
             assert(editor.ApplyContentMove("Scripts/Old.lua", "Scripts/New.lua"));
             assert(UScriptWorldSubsystem::LoadSettings() == std::vector<std::string>{"Scripts/New.lua"});
-            assert(editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world"));
+            const bool renamedWorld=editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world");
+            if (!renamedWorld) std::cerr << "world remap failed: " << editor.cbStatus_ << '\n';
+            assert(renamedWorld);
             FIniFile settings; assert(settings.LoadFromFile("Setting/DefaultEngine.ini"));
             assert(settings.GetString("Startup", "DefaultWorld", "") == "Worlds/New");
             assert(settings.GetString("Render", "RayTracingBackend", "") == "KeepThis" && settings.GetString("Render", "CustomKey", "") == "Untouched");
