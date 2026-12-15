@@ -2198,8 +2198,9 @@ void EditorEngine::DrawUI()
             ImGuiWindow* panel = ImGui::FindWindowByName(name);
             return focused && panel && (focused == panel || ImGui::IsWindowChildOf(focused, panel, false, false));
         };
-        const bool contentFocus = inPanel(u8"\ue0d7 Content Browser###ContentBrowser");
-        const bool sceneFocus = inPanel(u8"\ue106 World Outliner###WorldOutliner") || inPanel("Viewport") || inPanel("##MaximizedViewport");
+        const bool contentFocus = showContentBrowser_ && inPanel(u8"\ue0d7 Content Browser###ContentBrowser");
+        const bool sceneFocus = (showOutliner_ && inPanel(u8"\ue106 World Outliner###WorldOutliner")) ||
+            (showViewport_ && (inPanel("Viewport") || inPanel("##MaximizedViewport")));
         const bool shortcuts = !playing_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_ &&
             !io.MouseDown[ImGuiMouseButton_Right] && !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (shortcuts && io.KeyCtrl)
@@ -2294,33 +2295,35 @@ void EditorEngine::DrawUI()
     if ((resetLayout_ || !ImGui::DockBuilderGetNode(dockId)) && (vp->WorkSize.x <= 0 || vp->WorkSize.y <= 0)) resetLayout_ = true;
     ImGui::DockSpaceOverViewport(dockId, vp);
     ImGuiWindowClass panelClass;
-    panelClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
-    ImGui::SetNextWindowClass(&panelClass);
-    if (ImGui::Begin(u8"\ue106 World Outliner###WorldOutliner")) FEditorOutliner(*this).Draw();
-    ImGui::End();
+    panelClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton;
+    if (showOutliner_) { ImGui::SetNextWindowClass(&panelClass);
+        if (ImGui::Begin(u8"\ue106 World Outliner###WorldOutliner",&showOutliner_)) FEditorOutliner(*this).Draw();
+        ImGui::End(); }
     viewportFocused_ = false;
     const bool maximized = viewportMaximized_;
-    ImGui::SetNextWindowClass(&panelClass);
-    if (ImGui::Begin("Viewport")) { if (!maximized) DrawViewport(); }
-    else if (!maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
-    ImGui::End();
-    ImGui::SetNextWindowClass(&panelClass);
-    if (focusContent) ImGui::SetNextWindowFocus();
-    contentBrowserVisible_ = ImGui::Begin(u8"\ue0d7 Content Browser###ContentBrowser");
-    if (contentBrowserVisible_) FEditorContentBrowser(*this).Draw();
-    ImGui::End();
+    if (showViewport_) { ImGui::SetNextWindowClass(&panelClass);
+        if (ImGui::Begin("Viewport",&showViewport_)) { if (!maximized) DrawViewport(); }
+        else if (!maximized) { flying_ = false; viewportWidth_ = viewportHeight_ = 0; }
+        ImGui::End(); }
+    else { flying_=false; viewportWidth_=viewportHeight_=0; }
+    contentBrowserVisible_=false;
+    if (showContentBrowser_) { ImGui::SetNextWindowClass(&panelClass);
+        if (focusContent) ImGui::SetNextWindowFocus();
+        contentBrowserVisible_ = ImGui::Begin(u8"\ue0d7 Content Browser###ContentBrowser",&showContentBrowser_);
+        if (contentBrowserVisible_) FEditorContentBrowser(*this).Draw();
+        ImGui::End(); }
     if (shapePreviewTarget_)
     {
         const AActor* detailsActor = DetailsActor();
         if (!detailsActor || detailsActor->mesh != shapePreviewTarget_ || detailComp_ != DetailMesh)
             FinalizeShapePreview();
     }
-    ImGui::SetNextWindowClass(&panelClass);
-    if (ImGui::Begin(u8"\ue154 Details###Details")) FEditorDetailsPanel(*this).Draw();
-    ImGui::End();
+    if (showDetails_) { ImGui::SetNextWindowClass(&panelClass);
+        if (ImGui::Begin(u8"\ue154 Details###Details",&showDetails_)) FEditorDetailsPanel(*this).Draw();
+        ImGui::End(); }
     if (shapePreviewTarget_ && !ImGui::IsAnyItemActive()) FinalizeShapePreview();
     if (showBuildLog_) FEditorBottomTabs(*this).Draw();
-    if (maximized && vp->WorkSize.x > 0 && vp->WorkSize.y > 0)
+    if (showViewport_ && maximized && vp->WorkSize.x > 0 && vp->WorkSize.y > 0)
     {
         ImGui::SetNextWindowPos(vp->WorkPos);
         ImGui::SetNextWindowSize(vp->WorkSize);
@@ -2363,6 +2366,7 @@ void EditorEngine::DrawUI()
         ImGui::End();
     }
     if (showOutputLog_) DrawOutputLog();
+    if (showKeyboardShortcuts_) DrawKeyboardShortcuts();
     if (showDemo_) ImGui::ShowDemoWindow(&showDemo_);
 }
 
@@ -3328,12 +3332,15 @@ void EditorEngine::DrawViewport()
     const std::string rtText = DescribeRayTracingStatus(viewportFeatures, uiStats_);
     const float statsW = std::min((float)w, std::max(ImGui::CalcTextSize(fpsText).x, ImGui::CalcTextSize(rtText.c_str()).x) + 16.f);
     const ImVec2 statsMin(imageMin.x + w - statsW - 8.f, imageMin.y + 42.f), statsMax(imageMin.x + w - 8.f, imageMin.y + 78.f);
-    viewportStatsMin_ = {statsMin.x, statsMin.y}; viewportStatsMax_ = {statsMax.x, statsMax.y};
+    viewportStatsMin_ = showViewportStats_ ? glm::vec2(statsMin.x, statsMin.y) : glm::vec2(0.f);
+    viewportStatsMax_ = showViewportStats_ ? glm::vec2(statsMax.x, statsMax.y) : glm::vec2(0.f);
     const bool hideOverlays = playing_ && WidgetApp().HasVisibleWidgets();
     if (!hideOverlays) {
-    draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
-    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
-    draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
+    if (showViewportStats_) {
+        draw->AddRectFilled(statsMin, statsMax, IM_COL32(0,0,0,89), 4.f);
+        draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 3), IM_COL32(160,220,170,255), fpsText);
+        draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
+    }
     }
     const char* help = u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
     const ImVec2 helpSize = ImGui::CalcTextSize(help);
@@ -3402,7 +3409,7 @@ void EditorEngine::DrawViewport()
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const auto inside = [&](ImVec2 lo, ImVec2 hi) { return mouse.x >= lo.x && mouse.x < hi.x && mouse.y >= lo.y && mouse.y < hi.y; };
     const bool popupOpen = popupWasOpen || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    const bool overlayBlocked = barHovered || (!hideOverlays && inside(statsMin, statsMax)) ||
+    const bool overlayBlocked = barHovered || (!hideOverlays && showViewportStats_ && inside(statsMin, statsMax)) ||
         (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
     viewportAcceptsPointer_ = imageHovered && !overlayBlocked;
     if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }

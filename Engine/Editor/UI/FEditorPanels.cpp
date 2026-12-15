@@ -223,8 +223,21 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !redoStack_.empty())) Redo();
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("View")) {
+        ImGui::MenuItem("Grid", nullptr, &showViewportGrid_);
+        ImGui::MenuItem("Light icons", nullptr, &showViewportLights_);
+        ImGui::MenuItem("Colliders", nullptr, &showViewportColliders_);
+        ImGui::MenuItem("Statistics", nullptr, &showViewportStats_);
+        ImGui::MenuItem("Depth View", nullptr, &depthView_);
+        ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu("Window"))
     {
+        ImGui::MenuItem("World Outliner", nullptr, &showOutliner_);
+        ImGui::MenuItem("Details", nullptr, &showDetails_);
+        ImGui::MenuItem("Content Browser", nullptr, &showContentBrowser_);
+        ImGui::MenuItem("Viewport", nullptr, &showViewport_);
+        ImGui::Separator();
         ImGui::MenuItem("Build Log", nullptr, &showBuildLog_);
         ImGui::MenuItem("Output Log", nullptr, &showOutputLog_);
         if (ImGui::MenuItem("Demo HUD (PIE)", nullptr, demoHUDEnabled_)) SetDemoHUD(!demoHUDEnabled_);
@@ -250,6 +263,10 @@ void EditorEngine::DrawMenuBar()
 
     bool openAbout = false;
     if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Keyboard Shortcuts")) showKeyboardShortcuts_=true;
+        if (ImGui::MenuItem("Lua Scripting Documentation")) OpenWithShell("docs/scripting/lua-actor-scripting.md",cbStatus_);
+        if (ImGui::MenuItem("Game Module Documentation")) OpenWithShell("docs/scripting/game-module-debugging.md",cbStatus_);
+        ImGui::Separator();
         openAbout = ImGui::MenuItem("About");
         ImGui::EndMenu();
     }
@@ -1527,6 +1544,22 @@ void EditorEngine::DrawOutputLog()
             ImGui::PopID();
         }
         ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void EditorEngine::DrawKeyboardShortcuts()
+{
+    ImGui::SetNextWindowSize(ImVec2(500,400),ImGuiCond_FirstUseEver);
+    if (ImGui::Begin("Keyboard Shortcuts",&showKeyboardShortcuts_)) {
+        ImGui::TextUnformatted("World: Ctrl+S Save, Ctrl+Shift+S Save As");
+        ImGui::TextUnformatted("Edit: Ctrl+Z/Y Undo/Redo; Ctrl+X/C/V Cut/Copy/Paste");
+        ImGui::TextUnformatted("Selection: Delete, Ctrl+D Duplicate, F2 Rename, F Focus");
+        ImGui::TextUnformatted("Gizmo: W Move, E Rotate, R Scale");
+        ImGui::TextUnformatted("Play: Alt+P Play; Escape or Shift+F5 Stop");
+        ImGui::TextUnformatted("Pause: Pause key; F10 Step one frame");
+        ImGui::Separator();
+        ImGui::TextWrapped("Editing shortcuts follow the focused panel and are suspended while typing or using a dialog.");
     }
     ImGui::End();
 }

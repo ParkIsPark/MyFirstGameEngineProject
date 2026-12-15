@@ -180,7 +180,10 @@ private:
     std::string movedStartupOld_, movedStartupNew_;
     void DrawBuildLog();                  // background-build output panel
     void DrawOutputLog();
+    void DrawKeyboardShortcuts();
     bool showOutputLog_ = false;
+    bool showOutliner_ = true, showDetails_ = true, showContentBrowser_ = true, showViewport_ = true;
+    bool showKeyboardShortcuts_ = false, showViewportStats_ = true;
     std::string observedEditorStatus_;
     double statusToastUntil_ = 0;
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
