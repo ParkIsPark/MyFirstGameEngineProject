@@ -51,6 +51,10 @@ struct CaptureProbe : Probe {
     bool OnMouseDown(const FPointerEvent&) override { ++downs; return true; }
     bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
+struct ClearOnCaptureLost : CaptureProbe {
+    FWidgetApplication* app = nullptr; int lost = 0;
+    void OnMouseCaptureLost() override { ++lost; app->ClearViewport(); }
+};
 struct TrackingPanel : UCanvasPanel {
     int ups=0; bool OnMouseUp(const FPointerEvent&) override { ++ups; return false; }
 };
@@ -244,6 +248,12 @@ int main() {
     assert(upperRelease->ups==1 && lowerRelease->ups==0 && out.released[0]);
 
     // Capture is weak and is invalidated on removal, root removal, or hidden/collapsed state.
+    {
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,200});
+        auto widget=std::make_shared<ClearOnCaptureLost>(); widget->app=&app; app.AddToViewport(widget);
+        in={}; in.cursor={20,20}; in.down[0]=in.pressed[0]=true; app.RouteInput(in);
+        app.ClearViewport(); assert(widget->lost==1 && !app.HasRoots());
+    }
     FWidgetApplication lifetime; lifetime.SetViewportRect({0,0},{200,200});
     auto lifeRoot=std::make_shared<UCanvasPanel>(); auto lifeWidget=std::make_shared<Probe>();
     lifeWidget->handle=true; lifeRoot->AddChild(lifeWidget,full); lifetime.AddToViewport(lifeRoot);

@@ -125,8 +125,9 @@ void FWidgetApplication::SetFocus(UWidget* w) {
 }
 bool FWidgetApplication::HasVisibleWidgets() const { for (const auto& r : roots_) if (Visible(r.widget.get())) return true; return false; }
 void FWidgetApplication::ClearCapture(int button) {
-    if (auto widget=captured_[button].lock()) widget->OnMouseCaptureLost();
+    auto widget=captured_[button].lock();
     captured_[button].reset(); capturedVisibility_[button].clear();
+    if (widget) widget->OnMouseCaptureLost();
 }
 void FWidgetApplication::PruneCaptures() {
     for (int b=0; b<3; ++b) {
