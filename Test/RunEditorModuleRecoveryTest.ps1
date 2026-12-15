@@ -15,7 +15,7 @@ try {
     if ($LASTEXITCODE) { throw 'Editor build failed' }
     $includes = @((Join-Path $root 'include'), (Join-Path $root 'ThirdParty/Lua/5.4.9/src')) + @((Get-ChildItem (Join-Path $root 'Engine') -Directory -Recurse).FullName)
     $flags = ($includes | ForEach-Object { '/I"' + $_ + '"' }) -join ' '
-    foreach ($name in @('MissingEntry', 'ThrowStartup', 'ThrowRegistration')) {
+    foreach ($name in @('MissingEntry', 'ThrowStartup', 'ThrowRegistration', 'ThrowRestore')) {
         $source = Join-Path $root "Test/GameModuleHostFixtures/$name.cpp"
         $output = Join-Path $project "bin/$name.dll"
         $object = Join-Path $work "$name.obj"
@@ -39,6 +39,17 @@ try {
         throw "Editor recovery test failed; exit $($process.ExitCode)"
     }
     Write-Host 'Editor module recovery: four failure modes preserve module, world, selection and viewport PASS'
+    $restoreOut = Join-Path $work 'restore.out.log'; $restoreErr = Join-Path $work 'restore.err.log'
+    $restoreArgs = @('--rhi=vulkan', '--frames=90', '--auto-add-game=RotatingCube', "--auto-throw-restore=$project/bin/ThrowRestore.dll")
+    $restore = Start-Process -FilePath (Join-Path $project 'bin/RecoveryGate-Editor.exe') -ArgumentList $restoreArgs -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardOutput $restoreOut -RedirectStandardError $restoreErr -PassThru
+    $null = $restore.Handle
+    if (-not $restore.WaitForExit(120000)) { $restore.Kill(); $restore.WaitForExit(); throw 'Editor restore exception test timed out' }
+    $restoreBody = (Get-Content -Raw -LiteralPath $restoreOut) + (Get-Content -Raw -LiteralPath $restoreErr)
+    if ($restore.ExitCode -ne 0 -or $restoreBody -notmatch '\[GameModule\] DLL exception restoration PASS') {
+        Write-Host $restoreBody
+        throw "Editor restore exception test failed; exit $($restore.ExitCode)"
+    }
+    Write-Host 'Editor module recovery: throwing world restore preserves world and viewport PASS'
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).Path
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

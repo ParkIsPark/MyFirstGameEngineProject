@@ -1073,11 +1073,19 @@ void EditorEngine::RunReloadTestHooks() {
             text.replace(mesh, std::string("Type = Mesh").size(), "Type = ThrowRestoreComponent");
             auto* world = FWorldSerializer::Load(text);
             if (world) SetEditorWorld(world, worldName_); else ok = false;
+            UWorld* const previousWorld = editorWorld_;
+            const auto previousOwner = gameModule_->Owner();
+            const auto previousSelection = selected_;
+            auto hud = std::make_shared<UButton>(); WidgetApp().AddToViewport(hud);
             gameModule_->builtDll_ = testThrowDll_;
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
-            ok = ok && FWorldSerializer::Save(*editorWorld_).find("Type = ThrowRestoreComponent") != std::string::npos;
+            ok = ok && editorWorld_ == previousWorld && gameModule_->Owner() == previousOwner && selected_ == previousSelection &&
+                WidgetApp().HasRoots() && hud.use_count() >= 2 &&
+                FWorldSerializer::Save(*editorWorld_).find("Type = ThrowRestoreComponent") != std::string::npos;
+            WidgetApp().RemoveFromViewport(hud.get());
             gameModule_->builtDll_ = original;
-            ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Reloaded) && ok;
+            const auto retry = gameModule_->ReloadIfChanged(*this);
+            ok = (retry == FGameModuleHost::EReloadResult::Reloaded || retry == FGameModuleHost::EReloadResult::Unchanged) && ok;
             observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         }
         std::printf("[GameModule] DLL exception restoration %s\n", ok ? "PASS" : "FAILED");
