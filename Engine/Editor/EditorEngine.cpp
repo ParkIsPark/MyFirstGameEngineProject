@@ -94,6 +94,16 @@ uint64_t ModuleContentHash(const std::filesystem::path& path) {
         for (std::streamsize i=0; i<input.gcount(); ++i) { hash ^= static_cast<unsigned char>(data[i]); hash *= 1099511628211ull; }
     return input.bad() ? 0 : (hash ? hash : 1);
 }
+void RemoveReloadCopy(const std::filesystem::path& path) {
+    if (path.empty()) return;
+    std::error_code ec;
+    const bool removed = std::filesystem::remove(path, ec);
+    if (ec) { std::fprintf(stderr, "[GameModule] Could not remove reload copy: %s\n", ec.message().c_str()); return; }
+    if (!removed && std::filesystem::exists(path, ec)) return;
+    auto pdb = path; pdb.replace_extension(L".pdb");
+    std::filesystem::remove(pdb, ec); ec.clear();
+    std::filesystem::remove(path.parent_path(), ec);
+}
 }
 
 void EditorEngine::ReportModuleFailure(const std::string& message) {
@@ -152,7 +162,10 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     }
     ++reloadAttempts_;
     if (!Prepare(builtDll_)) {
-        editor.ReportModuleFailure("Candidate unavailable or invalid (" + LastError() + "); keeping current module.");
+        if (!Owner()) {
+            editor.inactiveRejectedHash_ = candidateHash;
+            editor.ReportModuleFailure("Game module inactive: candidate unavailable or invalid (" + LastError() + "). Rebuild the game module to recover.");
+        } else editor.ReportModuleFailure("Candidate unavailable or invalid (" + LastError() + "); keeping current module.");
         return EReloadResult::LoadFailed;
     }
     attemptedStamp_ = preparedStamp_; attemptedSize_ = preparedSize_;
@@ -174,7 +187,8 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         editor.ReportModuleFailure("Could not retain previous module; reload cancelled.");
         return EReloadResult::BuildFailed;
     }
-    HMODULE candidateGuard = LoadLibraryW(preparedCopy_.c_str());
+    const auto candidateCopy = preparedCopy_;
+    HMODULE candidateGuard = LoadLibraryW(candidateCopy.c_str());
     if (!candidateGuard) {
         if (previousImage) FreeLibrary(previousImage);
         DiscardPrepared();
@@ -209,7 +223,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     bool loaded = false;
     UWorld* restored = nullptr;
     std::string restoreError;
-    try { loaded = ActivatePrepared(); }
+    try { loaded = ActivatePrepared(&editor.WidgetApp()); }
     catch (const std::exception& error) { restoreError = error.what(); Unload(); }
     catch (...) { restoreError = "unknown activation exception"; Unload(); }
     if (loaded) {
@@ -222,6 +236,9 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     if (!loaded) {
         const std::string reason = restoreError.empty() ? LastError() : "world restore: " + restoreError;
         editor.ReportModuleFailure("Reload failed (" + reason + "); attempting previous module.");
+        editor.WidgetApp().ClearViewport(); editor.WidgetApp() = FWidgetApplication{};
+        FreeLibrary(candidateGuard);
+        RemoveReloadCopy(candidateCopy);
         bool rolledBack = false;
         if (previousImage) {
             auto create = GetProcAddress(previousImage, "CreateGameModule");
@@ -230,12 +247,10 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
                 preparedLibrary_ = rollbackImage;
                 preparedCreate_ = reinterpret_cast<void*>(create);
                 preparedCopy_ = previousCopy; preparedStamp_ = previousStamp; preparedSize_ = previousSize;
-                try { rolledBack = ActivatePrepared(); }
+                try { rolledBack = ActivatePrepared(&editor.WidgetApp()); }
                 catch (...) { Unload(); }
             }
         }
-        editor.WidgetApp().ClearViewport(); editor.WidgetApp() = FWidgetApplication{};
-        FreeLibrary(candidateGuard);
         if (rolledBack) {
             try { restored = FWorldSerializer::LoadForReload(snapshot); }
             catch (...) { restored = nullptr; }
@@ -248,7 +263,9 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
         if (rolledBack) {
             if (previousImage) FreeLibrary(previousImage);
         } else {
+            editor.WidgetApp().ClearViewport(); editor.WidgetApp() = FWidgetApplication{};
             if (previousImage) FreeLibrary(previousImage);
+            RemoveReloadCopy(previousCopy);
             editor.inactiveRejectedHash_ = candidateHash;
             editor.ReportModuleFailure("Game module inactive: previous module restart failed. Rebuild the game module to recover; unknown game types are preserved in the recovery world.");
         }
@@ -259,13 +276,7 @@ FGameModuleHost::EReloadResult FGameModuleHost::ReloadIfChanged(EditorEngine& ed
     editor.camEye_ = eye; editor.camYaw_ = yaw; editor.camPitch_ = pitch;
     FreeLibrary(candidateGuard);
     if (previousImage) FreeLibrary(previousImage);
-    if (!previousCopy.empty()) {
-        std::error_code ec;
-        std::filesystem::remove(previousCopy, ec);
-        auto pdb = previousCopy; pdb.replace_extension(L".pdb");
-        std::filesystem::remove(pdb, ec);
-        std::filesystem::remove(previousCopy.parent_path(), ec);
-    }
+    RemoveReloadCopy(previousCopy);
     if (loaded) std::printf("[GameModule] Reloaded %s\n", dll.string().c_str());
     editor.inactiveRejectedHash_ = 0;
     editor.moduleStatus_.clear();
@@ -313,7 +324,7 @@ void EditorEngine::TickEditorObjects(float dt) {
         if (buildMgr_.Succeeded()) {
             const auto result = gameModule_->ReloadIfChanged(*this);
             RecordReloadAttempt(gameModule_->attemptedStamp_, gameModule_->attemptedSize_);
-            if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) { std::puts("[Editor] Play build succeeded; starting PIE"); BeginPIE(); }
+            if (result == FGameModuleHost::EReloadResult::Reloaded || result == FGameModuleHost::EReloadResult::Unchanged) { if (gameModule_->Owner()) moduleStatus_.clear(); std::puts("[Editor] Play build succeeded; starting PIE"); BeginPIE(); }
             else { showBuildLog_ = true; std::puts("[Editor] Play cancelled: game module reload failed"); if (autoPlay_) glfwSetWindowShouldClose(window_, GLFW_TRUE); }
         } else {
             showBuildLog_ = true; std::puts("[Editor] Play cancelled: Editor build failed");
@@ -1044,6 +1055,7 @@ void EditorEngine::OnStartup()
         if (arg.rfind("--auto-invalid-dll=",0)==0) testInvalidDll_ = arg.substr(19);
         if (arg.rfind("--auto-throw-startup=",0)==0) testThrowStartupDll_ = arg.substr(21);
         if (arg.rfind("--auto-throw-registration=",0)==0) testThrowRegistrationDll_ = arg.substr(26);
+        if (arg == "--auto-rollback-failure") testRollbackFailure_ = true;
         if (arg.rfind("--auto-world=",0)==0) LoadWorld(arg.substr(13));
         if (arg.rfind("--auto-add-game=",0)==0) {
             const std::string type = arg.substr(16);
@@ -1065,13 +1077,43 @@ void EditorEngine::OnStartup()
         if (arg == "--auto-retry-restore") retryRestoreFixture_ = true;
         if (arg == "--auto-retry-source-change") retrySourceChangeFixture_ = true;
     }
-    reloadTestPending_ = !testThrowDll_.empty() || (!testMissingDll_.empty() && !testInvalidDll_.empty());
+    reloadTestPending_ = !testThrowDll_.empty() || (!testMissingDll_.empty() && !testInvalidDll_.empty()) || (testRollbackFailure_ && !testThrowStartupDll_.empty());
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);
 }
 
 void EditorEngine::RunReloadTestHooks() {
+    if (gameModule_ && testRollbackFailure_ && !testThrowStartupDll_.empty()) {
+        const auto original = gameModule_->builtDll_;
+        auto& actors = editorWorld_->GetScene().Actors;
+        size_t index = 0; while (index < actors.size() && std::string(actors[index]->TypeName()) != "RotatingCube") ++index;
+        bool ok = index < actors.size();
+        if (ok) {
+            SetSelection(static_cast<int>(index)); actors[index]->SetActorLocation({3.25f,4.5f,5.75f});
+            gameModule_->builtDll_ = testThrowStartupDll_;
+            ok = gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed && !gameModule_->Owner();
+            const auto text = FWorldSerializer::Save(*editorWorld_);
+            ok = ok && text.find("Type = RotatingCube") != std::string::npos && text.find("Speed = 45") != std::string::npos &&
+                text.find("3.25 4.5 5.75") != std::string::npos && moduleStatus_.find("inactive") != std::string::npos && showBuildLog_;
+            const auto attempts = gameModule_->reloadAttempts_;
+            std::error_code stampError;
+            const auto priorStamp = std::filesystem::last_write_time(gameModule_->builtDll_, stampError);
+            if (!stampError) std::filesystem::last_write_time(gameModule_->builtDll_, priorStamp + std::chrono::seconds(2), stampError);
+            ok = ok && !stampError;
+            ok = ok && gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed && gameModule_->reloadAttempts_ == attempts;
+            BeginPIE(); ok = ok && !playing_;
+            std::unique_ptr<UWorld> roundtrip(FWorldSerializer::Load(text));
+            ok = ok && roundtrip && FWorldSerializer::Save(*roundtrip) == text;
+            gameModule_->builtDll_ = original;
+            ok = ok && gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::Reloaded && gameModule_->Owner();
+            ok = ok && FWorldSerializer::Save(*editorWorld_).find("Speed = 45") != std::string::npos && moduleStatus_.empty();
+        }
+        gameModule_->builtDll_ = original;
+        observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
+        std::printf("[GameModule] inactive recovery %s\n", ok ? "PASS" : "FAILED");
+        return;
+    }
     if (gameModule_ && !testMissingDll_.empty() && !testInvalidDll_.empty() && !testThrowStartupDll_.empty() && !testThrowRegistrationDll_.empty()) {
         const auto original = gameModule_->builtDll_;
         auto& actors = editorWorld_->GetScene().Actors;
@@ -1086,6 +1128,7 @@ void EditorEngine::RunReloadTestHooks() {
             const auto text = FWorldSerializer::Save(*editorWorld_);
             const auto owner = gameModule_->Owner();
             demoHUDEnabled_ = true;
+            WidgetApp().AddToViewport(std::make_shared<UButton>());
             for (const auto& path : {testInvalidDll_, testMissingDll_, testThrowStartupDll_, testThrowRegistrationDll_}) {
                 gameModule_->builtDll_ = path;
                 showBuildLog_ = false;
@@ -1093,17 +1136,18 @@ void EditorEngine::RunReloadTestHooks() {
                 const auto log = buildMgr_.Snapshot();
                 const bool intact = result == FGameModuleHost::EReloadResult::LoadFailed && gameModule_->Owner() == owner &&
                     editorWorld_ && selected_ == static_cast<int>(actorIndex) && FWorldSerializer::Save(*editorWorld_) == text &&
-                    demoHUDEnabled_ && !undoStack_.empty() &&
+                    demoHUDEnabled_ && WidgetApp().HasRoots() && !undoStack_.empty() &&
                     showBuildLog_ && !moduleStatus_.empty() && !log.empty() && log.back().find("[GameModule]") != std::string::npos;
                 std::printf("[GameModule] transaction %s %s\n", path.c_str(), intact ? "PASS" : "FAILED");
                 ok = ok && intact;
             }
             demoHUDEnabled_ = false;
+            WidgetApp().ClearViewport();
         }
         gameModule_->builtDll_ = original;
         observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         std::printf("[GameModule] transaction failures %s\n", ok ? "PASS" : "FAILED");
-        testMissingDll_.clear(); testInvalidDll_.clear();
+        testMissingDll_.clear(); testInvalidDll_.clear(); testThrowStartupDll_.clear(); testThrowRegistrationDll_.clear();
         return;
     }
     if (gameModule_ && !testThrowDll_.empty()) {
@@ -1120,11 +1164,13 @@ void EditorEngine::RunReloadTestHooks() {
             const auto previousSelection = selected_;
             const auto previousText = FWorldSerializer::Save(*editorWorld_);
             demoHUDEnabled_ = true;
+            WidgetApp().AddToViewport(std::make_shared<UButton>());
             gameModule_->builtDll_ = testThrowDll_;
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
-            ok = ok && editorWorld_ && gameModule_->Owner() == previousOwner && selected_ == previousSelection && demoHUDEnabled_ &&
+            ok = ok && editorWorld_ && gameModule_->Owner() == previousOwner && selected_ == previousSelection && demoHUDEnabled_ && WidgetApp().HasRoots() &&
                 FWorldSerializer::Save(*editorWorld_) == previousText;
             demoHUDEnabled_ = false;
+            WidgetApp().ClearViewport();
             gameModule_->builtDll_ = original;
             const auto retry = gameModule_->ReloadIfChanged(*this);
             ok = (retry == FGameModuleHost::EReloadResult::Reloaded || retry == FGameModuleHost::EReloadResult::Unchanged) && ok;

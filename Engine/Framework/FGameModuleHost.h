@@ -7,6 +7,7 @@
 class EditorEngine;
 class IGameModule;
 class FModuleRegistrar;
+class FWidgetApplication;
 
 // The caller must destroy every object created by the module before Unload.
 class ENGINE_API FGameModuleHost {
@@ -28,7 +29,7 @@ public:
 private:
     friend class EditorEngine;
     bool Prepare(const std::filesystem::path& builtDll);
-    bool ActivatePrepared();
+    bool ActivatePrepared(FWidgetApplication* editorViewport = nullptr);
     void DiscardPrepared();
     void* preparedLibrary_ = nullptr;
     void* preparedCreate_ = nullptr;

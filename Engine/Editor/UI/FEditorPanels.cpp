@@ -1374,6 +1374,7 @@ void EditorEngine::DrawBuildLog()
     ImGuiWindowClass panelClass; panelClass.DockNodeFlagsOverrideSet = ImGuiDockNodeFlags_NoWindowMenuButton | ImGuiDockNodeFlags_NoCloseButton;
     ImGui::SetNextWindowClass(&panelClass);
     const char* title = buildMgr_.IsRunning() ? u8"\ue20a Build Log [Running]###BuildLog" :
+        !moduleStatus_.empty() ? u8"\ue20a Build Log [FAIL]###BuildLog" :
         buildMgr_.Done() ? (buildMgr_.Succeeded() ? u8"\ue20a Build Log [OK]###BuildLog" : u8"\ue20a Build Log [FAIL]###BuildLog") : u8"\ue20a Build Log###BuildLog";
     if (ImGui::Begin(title, &showBuildLog_, ImGuiWindowFlags_NoFocusOnAppearing))
     {
@@ -1382,6 +1383,7 @@ void EditorEngine::DrawBuildLog()
                            : buildMgr_.Done() ? (buildMgr_.Succeeded() ? "Succeeded" : "Failed")
                            : "Idle";
         const ImVec4 col = buildMgr_.IsRunning() ? ImVec4(0.88f, 0.78f, 0.25f, 1)
+                         : !moduleStatus_.empty() ? ImVec4(0.90f, 0.35f, 0.30f, 1)
                          : (buildMgr_.Done() && buildMgr_.Succeeded()) ? ImVec4(0.30f, 0.78f, 0.42f, 1)
                          : (buildMgr_.Done()) ? ImVec4(0.90f, 0.35f, 0.30f, 1)
                                               : ImVec4(0.6f, 0.6f, 0.6f, 1);

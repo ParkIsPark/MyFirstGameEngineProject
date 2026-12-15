@@ -255,6 +255,7 @@ private:
     bool autoPieOpenTest_ = false, autoPieOpenAwait_ = false;
     std::string testMissingDll_, testInvalidDll_, testThrowDll_;
     std::string testThrowStartupDll_, testThrowRegistrationDll_;
+    bool testRollbackFailure_ = false;
     struct FGridDrag { ULandscapeComponent* owner = nullptr; int x = 0, z = 0; std::vector<float> heights; } gridDrag_;
     std::string pendingPlayExe_, pendingPlayArgs_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade

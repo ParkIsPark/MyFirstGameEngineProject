@@ -20,7 +20,8 @@ try {
     [IO.File]::WriteAllText($actorSource, $text)
     $text = [IO.File]::ReadAllText($subsystemHeader).Replace('void Tick(float dt) override;', 'bool ShouldCreateSubsystem(EWorldKind) const override { return true; } void Tick(float dt) override;')
     [IO.File]::WriteAllText($subsystemHeader, $text)
-    $text = [IO.File]::ReadAllText($moduleSource).Replace('#include "SampleRotator.h"', "#include <cstdio>`n#include `"SampleRotator.h`"").Replace('class FSampleGameModule : public IGameModule {', 'class FSampleGameModule : public IGameModule {').Replace('    void Startup(FModuleRegistrar& registrar) override {', '    void Shutdown() override { std::puts("[Fixture] module shutdown"); }' + "`n" + '    void Startup(FModuleRegistrar& registrar) override {')
+    $startupGuard = 'static int starts = 0; char flag[8] = {}; size_t len = 0; getenv_s(&len, flag, sizeof(flag), "RECOVERY_TEST_FAIL_RESTART"); if (len && ++starts == 2) throw std::runtime_error("previous module restart fixture");'
+    $text = [IO.File]::ReadAllText($moduleSource).Replace('#include "SampleRotator.h"', "#include <cstdio>`n#include <cstdlib>`n#include <stdexcept>`n#include <memory>`n#include `"../UI/FWidgetApplication.h`"`n#include `"../UI/UButton.h`"`n#include `"SampleRotator.h`"").Replace('    void Startup(FModuleRegistrar& registrar) override {', '    void Shutdown() override { std::puts("[Fixture] module shutdown"); }' + "`n" + '    void Startup(FModuleRegistrar& registrar) override { ' + $startupGuard + ' if (auto* viewport = registrar.EditorViewport()) viewport->AddToViewport(std::make_shared<UButton>());')
     [IO.File]::WriteAllText($moduleSource, $text)
     $env:_CL_ = '/FS'
     & $msbuild (Join-Path $project 'RecoveryGate.sln') /m:1 /nr:false /p:Configuration=Editor /p:Platform=Win32 /v:quiet
@@ -47,6 +48,7 @@ try {
     $body = (Get-Content -Raw -LiteralPath $out) + (Get-Content -Raw -LiteralPath $err)
     if ($process.ExitCode -ne 0 -or $body -notmatch '\[GameModule\] transaction failures PASS' -or
         [regex]::Matches($body, '(?m)^\[GameModule\] transaction .+ PASS\s*$').Count -ne 5 -or
+        $body -notmatch '\[Fixture\] candidate widget destroyed' -or
         $body.IndexOf('[Fixture] EndPlay subsystem alive') -lt 0 -or
         $body.IndexOf('[Fixture] module shutdown') -lt $body.IndexOf('[Fixture] EndPlay subsystem alive')) {
         Write-Host $body
@@ -64,6 +66,26 @@ try {
         throw "Editor restore exception test failed; exit $($restore.ExitCode)"
     }
     Write-Host 'Editor module recovery: throwing world restore preserves snapshot, selection and HUD configuration PASS'
+    $inactiveOut = Join-Path $work 'inactive.out.log'; $inactiveErr = Join-Path $work 'inactive.err.log'
+    $inactiveArgs = @('--rhi=vulkan', '--frames=90', '--auto-add-game=RotatingCube', '--auto-rollback-failure', "--auto-throw-startup=$project/bin/ThrowStartup.dll")
+    $oldFlag = $env:RECOVERY_TEST_FAIL_RESTART
+    try {
+        $env:RECOVERY_TEST_FAIL_RESTART = '1'
+        $inactive = Start-Process -FilePath (Join-Path $project 'bin/RecoveryGate-Editor.exe') -ArgumentList $inactiveArgs -WorkingDirectory $project -WindowStyle Hidden -RedirectStandardOutput $inactiveOut -RedirectStandardError $inactiveErr -PassThru
+        $null = $inactive.Handle
+        if (-not $inactive.WaitForExit(120000)) { $inactive.Kill(); $inactive.WaitForExit(); throw 'Inactive module test timed out' }
+    } finally { $env:RECOVERY_TEST_FAIL_RESTART = $oldFlag }
+    $inactiveBody = (Get-Content -Raw -LiteralPath $inactiveOut) + (Get-Content -Raw -LiteralPath $inactiveErr)
+    if ($inactive.ExitCode -ne 0 -or $inactiveBody -notmatch '\[GameModule\] inactive recovery PASS') {
+        Write-Host $inactiveBody
+        throw "Inactive module recovery test failed; exit $($inactive.ExitCode)"
+    }
+    Write-Host 'Editor module recovery: inactive module blocks identical retry and Play, preserves data and accepts changed DLL PASS'
+    $hotReload = Join-Path $project 'bin/HotReload'
+    if ((Test-Path -LiteralPath $hotReload) -and @(Get-ChildItem -LiteralPath $hotReload -File -Recurse -Force).Count) {
+        throw 'HotReload copies remain after the failure and recovery runs'
+    }
+    Write-Host 'Editor module recovery: failed and prior HotReload copies cleaned PASS'
 } finally {
     $resolved = (Resolve-Path -LiteralPath $work).Path
     $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

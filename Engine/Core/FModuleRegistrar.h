@@ -9,9 +9,10 @@
 #include "../Script/FLuaBindingRegistry.h"
 #include "../Framework/FWorldSubsystemCollection.h"
 class FClassInfo;
+class FWidgetApplication;
 class ENGINE_API FModuleRegistrar {
 public:
-    explicit FModuleRegistrar(FModuleHandle owner) : owner_(owner) {
+    explicit FModuleRegistrar(FModuleHandle owner, FWidgetApplication* editorViewport = nullptr) : owner_(owner), editorViewport_(editorViewport) {
         if (!owner) throw std::invalid_argument("module registrar owner must not be null");
     }
     template<class T> void RegisterActor(const char* type) {
@@ -32,6 +33,9 @@ public:
     void RegisterLuaWorldBinding(FLuaBindingRegistry& registry, std::string name, FLuaWorldBindingInstaller installer);
     void RegisterLuaWorldBinding(std::string name, FLuaWorldBindingInstaller installer);
     bool RegisterClassInfo(FClassInfo* info);
+    // Available during editor reload Startup; null during ordinary initial load
+    // and in standalone Game. A module can recreate editor-owned HUD roots.
+    FWidgetApplication* EditorViewport() const { return editorViewport_; }
     void UnregisterAll();
 private:
     template<class T> static void VerifyTypeName(const char* type) {
@@ -42,5 +46,6 @@ private:
         }
     }
     FModuleHandle owner_;
+    FWidgetApplication* editorViewport_ = nullptr;
     std::vector<FConsoleSinkHandle> sinks_;
 };

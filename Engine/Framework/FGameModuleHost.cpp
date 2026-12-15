@@ -71,7 +71,7 @@ void FGameModuleHost::DiscardPrepared() {
     RemoveCopy(preparedCopy_); preparedCopy_.clear();
 }
 
-bool FGameModuleHost::ActivatePrepared() {
+bool FGameModuleHost::ActivatePrepared(FWidgetApplication* editorViewport) {
     if (!preparedLibrary_ || library_) return false;
     library_ = preparedLibrary_; preparedLibrary_ = nullptr;
     auto create = reinterpret_cast<IGameModule* (*)()>(preparedCreate_); preparedCreate_ = nullptr;
@@ -79,7 +79,7 @@ bool FGameModuleHost::ActivatePrepared() {
     const auto stamp = preparedStamp_; const auto size = preparedSize_; preparedStamp_ = 0; preparedSize_ = 0;
     bool started = false;
     try {
-        registrar_ = std::make_unique<FModuleRegistrar>(library_);
+        registrar_ = std::make_unique<FModuleRegistrar>(library_, editorViewport);
         module_ = create();
         if (module_) { module_->Startup(*registrar_); started = true; }
     } catch (const std::exception& error) { lastError_ = std::string("Startup exception: ") + error.what(); }
