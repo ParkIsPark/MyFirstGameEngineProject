@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -75,6 +76,21 @@ namespace
 
 int main()
 {
+    {
+        auto rejects=[](const FLuaProperties& values) { try { (void)EncodeLuaProperties(values); return false; } catch(const std::runtime_error&) { return true; } };
+        FLuaProperties invalid;
+        invalid[""]=1.0; bool rejected=rejects(invalid); invalid.clear();
+        invalid[std::string(129,'k')]=1.0; rejected &= rejects(invalid); invalid.clear();
+        invalid[std::string("bad\0name",8)]=1.0; rejected &= rejects(invalid); invalid.clear();
+        invalid["Tick"]=1.0; rejected &= rejects(invalid); invalid.clear();
+        invalid["large"]=std::string(4097,'x'); rejected &= rejects(invalid); invalid.clear();
+        invalid["number"]=std::numeric_limits<double>::infinity(); rejected &= rejects(invalid); invalid.clear();
+        invalid["vector"]=glm::vec3(0.f,std::numeric_limits<float>::quiet_NaN(),0.f); rejected &= rejects(invalid); invalid.clear();
+        invalid["color"]=glm::vec4(0.f,0.f,0.f,std::numeric_limits<float>::infinity()); rejected &= rejects(invalid);
+        FLuaProperties boundary; const std::string key(128,'k'), value(4096,'x'); boundary[key]=value; boundary["finite"]=std::numeric_limits<double>::max();
+        const auto decoded=DecodeLuaProperties(EncodeLuaProperties(boundary));
+        Check("writer rejects invalid overrides and round trips name and string limits",rejected && decoded.size()==2 && std::get<std::string>(decoded.at(key))==value && std::get<double>(decoded.at("finite"))==std::numeric_limits<double>::max());
+    }
     {
         UWorld world; auto* actor=new AActor(); auto& script=actor->AddComponent<UScriptComponent>();
         for(int i=0;i<255;++i) script.EditProperties()["old"+std::to_string(i)]=double(i);

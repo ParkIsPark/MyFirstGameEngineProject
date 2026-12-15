@@ -13,6 +13,16 @@ std::string Hex(const std::string& input) { static const char* d="0123456789abcd
 std::string Unhex(const std::string& input) { if(input.size()%2) throw std::runtime_error("invalid script properties"); auto d=[](char c)->int { if(c>='0'&&c<='9') return c-'0'; if(c>='a'&&c<='f') return c-'a'+10; return -1; }; std::string result; result.reserve(input.size()/2); for(size_t i=0;i<input.size();i+=2) { int a=d(input[i]),b=d(input[i+1]); if(a<0||b<0) throw std::runtime_error("invalid script properties"); result+=static_cast<char>((a<<4)|b); } return result; }
 bool Finite(const glm::vec3& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z); }
 bool Finite(const glm::vec4& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&std::isfinite(v.w); }
+void ValidateName(std::string_view key) {
+    if (key.empty() || key.size()>128 || key.find('\0')!=std::string_view::npos) throw std::runtime_error("invalid property name");
+    if(key=="Actor" || key=="Properties" || key=="BeginPlay" || key=="Tick" || key=="EndPlay" || key=="OnHit" || key=="Initialize" || key=="Deinitialize" || key=="OnStart" || key=="OnLevelLoaded" || key=="OnActorSpawned" || key=="OnActorDestroyed") throw std::runtime_error("property name is reserved");
+}
+void ValidateValue(const FLuaPropertyValue& value) {
+    if (value.index()==0 && !std::isfinite(std::get<double>(value))) throw std::runtime_error("property number must be finite");
+    if (value.index()==2 && std::get<std::string>(value).size()>4096) throw std::runtime_error("property string too long");
+    if (value.index()==3 && !Finite(std::get<glm::vec3>(value))) throw std::runtime_error("property Vec3 must be finite");
+    if (value.index()==4 && !Finite(std::get<glm::vec4>(value))) throw std::runtime_error("property Color must be finite");
+}
 }
 bool LuaPropertyTypesMatch(const FLuaPropertyValue& a,const FLuaPropertyValue& b) noexcept {
     if(a.index()==b.index()) return true;
@@ -32,7 +42,7 @@ void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
         if(lua_type(s,-2)!=LUA_TSTRING) throw std::runtime_error("property names must be strings");
         size_t size=0; const char* name=lua_tolstring(s,-2,&size); if(!size || size>128 || out.size()>=LuaPropertyMaxEntries) throw std::runtime_error("invalid property name or count");
         const std::string_view key(name,size);
-        if(key.find('\0')!=std::string_view::npos || key=="Actor" || key=="Properties" || key=="BeginPlay" || key=="Tick" || key=="EndPlay" || key=="OnHit" || key=="Initialize" || key=="Deinitialize" || key=="OnStart" || key=="OnLevelLoaded" || key=="OnActorSpawned" || key=="OnActorDestroyed") throw std::runtime_error("property name is reserved");
+        ValidateName(key);
         lua_pushvalue(s,-2); lua_rawget(s,module); const bool occupied=!lua_isnil(s,-1); lua_pop(s,1);
         if(occupied) throw std::runtime_error("property name conflicts with a module member");
         const int type=lua_type(s,-1);
@@ -55,6 +65,7 @@ void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
         lua_pop(s,1);
     }
     lua_pop(s,1);
+    (void)EncodeLuaProperties(out);
 }
 void ApplyLuaProperties(lua_State* s,int self,const FLuaProperties& defaults,const FLuaProperties& overrides) {
     self=lua_absindex(s,self);
@@ -78,6 +89,7 @@ std::string EncodeLuaProperties(const FLuaProperties& values) {
     if (values.size()>LuaPropertyMaxEntries) throw std::runtime_error("script properties exceed the 256-entry limit");
     std::string result="v1;";
     for(const auto& entry:values) {
+        ValidateName(entry.first); ValidateValue(entry.second);
         std::ostringstream out; out<<std::setprecision(17); char type='n';
         switch(entry.second.index()) {
         case 0: out<<std::get<double>(entry.second); break;
