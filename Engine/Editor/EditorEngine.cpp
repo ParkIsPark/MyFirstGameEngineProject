@@ -67,6 +67,7 @@
 #include "../RHI/Vulkan/FVulkanDevice.h"
 #include "../Script/UScriptComponent.h"
 #include "../Script/UScriptSubsystem.h"
+#include "../UI/UButton.h"
 #include "../Script/UScriptWorldSubsystem.h"
 #include "UI/FReflectedDetails.h"
 #include "../Framework/FWorldSubsystemCollection.h"
@@ -1000,6 +1001,8 @@ void EditorEngine::OnStartup()
         if (arg.rfind("--auto-throw-restore=",0)==0) testThrowDll_ = arg.substr(21);
         if (arg.rfind("--auto-missing-entry=",0)==0) testMissingDll_ = arg.substr(21);
         if (arg.rfind("--auto-invalid-dll=",0)==0) testInvalidDll_ = arg.substr(19);
+        if (arg.rfind("--auto-throw-startup=",0)==0) testThrowStartupDll_ = arg.substr(21);
+        if (arg.rfind("--auto-throw-registration=",0)==0) testThrowRegistrationDll_ = arg.substr(26);
         if (arg.rfind("--auto-world=",0)==0) LoadWorld(arg.substr(13));
         if (arg.rfind("--auto-add-game=",0)==0) {
             const std::string type = arg.substr(16);
@@ -1028,6 +1031,38 @@ void EditorEngine::OnStartup()
 }
 
 void EditorEngine::RunReloadTestHooks() {
+    if (gameModule_ && !testMissingDll_.empty() && !testInvalidDll_.empty() && !testThrowStartupDll_.empty() && !testThrowRegistrationDll_.empty()) {
+        const auto original = gameModule_->builtDll_;
+        auto& actors = editorWorld_->GetScene().Actors;
+        size_t actorIndex = 0;
+        while (actorIndex < actors.size() && std::string(actors[actorIndex]->TypeName()) != "RotatingCube") ++actorIndex;
+        bool ok = actorIndex < actors.size();
+        if (ok) {
+            SetSelection(static_cast<int>(actorIndex));
+            actors[actorIndex]->SetActorLocation({3.25f, 4.5f, 5.75f});
+            PushUndo();
+            const auto text = FWorldSerializer::Save(*editorWorld_);
+            UWorld* const world = editorWorld_;
+            const auto owner = gameModule_->Owner();
+            auto hud = std::make_shared<UButton>();
+            WidgetApp().AddToViewport(hud);
+            for (const auto& path : {testInvalidDll_, testMissingDll_, testThrowStartupDll_, testThrowRegistrationDll_}) {
+                gameModule_->builtDll_ = path;
+                const auto result = gameModule_->ReloadIfChanged(*this);
+                const bool intact = result == FGameModuleHost::EReloadResult::LoadFailed && gameModule_->Owner() == owner &&
+                    editorWorld_ == world && selected_ == static_cast<int>(actorIndex) && FWorldSerializer::Save(*editorWorld_) == text &&
+                    WidgetApp().HasRoots() && hud.use_count() >= 2 && !undoStack_.empty();
+                std::printf("[GameModule] transaction %s %s\n", path.c_str(), intact ? "PASS" : "FAILED");
+                ok = ok && intact;
+            }
+            WidgetApp().RemoveFromViewport(hud.get());
+        }
+        gameModule_->builtDll_ = original;
+        observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
+        std::printf("[GameModule] transaction failures %s\n", ok ? "PASS" : "FAILED");
+        testMissingDll_.clear(); testInvalidDll_.clear();
+        return;
+    }
     if (gameModule_ && !testThrowDll_.empty()) {
         const auto original = gameModule_->builtDll_;
         std::string text = FWorldSerializer::Save(*editorWorld_);
