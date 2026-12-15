@@ -2115,6 +2115,7 @@ bool EditorEngine::RemoveEditorComponent(AActor& actor, UActorComponent* compone
 {
     if (playing_ || !component || component->GetOwner() != &actor) return false;
     FinalizeShapePreview();
+    if (!component->defaultSubobjectName.empty()) { cbStatus_ = "Constructor-created components are required by their actor."; return false; }
     const auto* light = dynamic_cast<ALight*>(&actor);
     if ((light && component == light->lightComp) ||
         (component == actor.RootComponent && component != actor.mesh && component != actor.physics)) {

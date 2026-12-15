@@ -661,7 +661,9 @@ void EditorEngine::DrawDetails()
         const bool open=ImGui::TreeNodeEx(label.c_str(),flags);
         if(ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) detailComp_=kind;
         if (!playing_ && ImGui::BeginPopupContextItem()) {
-            if (ImGui::MenuItem("Remove Component", nullptr, false, !isLight && (component!=a->RootComponent || component==a->mesh || component==a->physics))) removeComponent=component;
+            const bool removable=component->defaultSubobjectName.empty() && !isLight && (component!=a->RootComponent || component==a->mesh || component==a->physics);
+            if (ImGui::MenuItem("Remove Component", nullptr, false, removable)) removeComponent=component;
+            if (!removable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Required and constructor-created components cannot be removed.");
             ImGui::EndPopup();
         }
         if(open && children) { for(USceneComponent* child:component->children) drawComponent(child); ImGui::TreePop(); }
@@ -678,7 +680,7 @@ void EditorEngine::DrawDetails()
         auto* script=dynamic_cast<UScriptComponent*>(component);
         ImGui::PushID((int)i); const std::string label=std::string(u8"   \ue0c3 ")+(script ? (script->ScriptPath().empty()?"Unassigned":script->ScriptPath().filename().u8string()) : std::string(component->TypeName()));
         if(ImGui::Selectable(label.c_str(),detailComp_==DetailScriptBase+(int)i)) { detailComp_=DetailScriptBase+(int)i; scriptValidation_.clear(); }
-        if (!playing_ && ImGui::BeginPopupContextItem()) { if (ImGui::MenuItem("Remove Component")) removeComponent=component; ImGui::EndPopup(); }
+        if (!playing_ && ImGui::BeginPopupContextItem()) { const bool removable=component->defaultSubobjectName.empty(); if (ImGui::MenuItem("Remove Component",nullptr,false,removable)) removeComponent=component; if (!removable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Constructor-created components cannot be removed."); ImGui::EndPopup(); }
         ImGui::PopID();
     }
     ImGui::EndChild();
@@ -687,7 +689,7 @@ void EditorEngine::DrawDetails()
         detailComp_ == DetailCollision ? static_cast<UActorComponent*>(a->physics) :
         detailComp_ >= DetailScriptBase && static_cast<size_t>(detailComp_-DetailScriptBase) < a->Components().size()
             ? a->Components()[detailComp_-DetailScriptBase].get() : nullptr;
-    ImGui::BeginDisabled(playing_ || !selectedComponent);
+    ImGui::BeginDisabled(playing_ || !selectedComponent || !selectedComponent->defaultSubobjectName.empty());
     if (ImGui::SmallButton("Remove Selected Component")) RemoveEditorComponent(*a, selectedComponent);
     ImGui::EndDisabled();
     ImGui::SetNextItemWidth(-1);
@@ -1367,9 +1369,11 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
             if(!remove.empty()) RemoveScriptOverride(script,remove);
         }
     }
-    if (MatchesDetail("Remove Component") && ImGui::Button("Remove Component"))
-    {
-        RemoveEditorComponent(actor, &script);
+    if (MatchesDetail("Remove Component")) {
+        ImGui::BeginDisabled(!script.defaultSubobjectName.empty());
+        if (ImGui::Button("Remove Component")) RemoveEditorComponent(actor, &script);
+        ImGui::EndDisabled();
+        if (!script.defaultSubobjectName.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Constructor-created components cannot be removed.");
     }
 }
 

@@ -191,7 +191,7 @@ bool AActor::RemoveNonSpatialComponent(UActorComponent* component)
 bool AActor::RemoveEditableComponent(UActorComponent* component)
 {
     RequireComponentMutationAllowed();
-    if (!component || component->GetOwner() != this) return false;
+    if (!component || component->GetOwner() != this || !component->defaultSubobjectName.empty()) return false;
     const auto* light = dynamic_cast<ALight*>(this);
     if (light && component == light->lightComp) return false;
     if (component == mesh) { SetMesh(nullptr); return true; }

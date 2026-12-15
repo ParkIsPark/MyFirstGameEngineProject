@@ -147,6 +147,13 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            auto* actor=new ANamedDefaultMesh(); editor.editorWorld_->Spawn(actor);
+            assert(!editor.RemoveEditorComponent(*actor, actor->builtin));
+            assert(actor->mesh==actor->builtin && editor.undoStack_.empty());
+            assert(!actor->RemoveEditableComponent(actor->builtin));
+        }
+        {
             namespace fs = std::filesystem;
             const fs::path project = fs::temp_directory_path() / ("editor-recent-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(project / "Content");
