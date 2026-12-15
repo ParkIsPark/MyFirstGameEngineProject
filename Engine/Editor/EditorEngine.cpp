@@ -340,7 +340,7 @@ EditorEngine::EditorEngine() : Engine(Role::Editor)
 {
     if (auto* scripts = subsystems_.Get<UScriptSubsystem>())
         scripts->SetLogSink([this](std::string_view message) {
-            std::printf("[Lua] %.*s\n", static_cast<int>(message.size()), message.data());
+            std::cout << "[Lua] " << message << '\n';
             buildMgr_.Append(std::string("[Lua] ") + std::string(message));
         });
 }
