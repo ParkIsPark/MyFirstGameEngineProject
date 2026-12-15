@@ -170,6 +170,7 @@ private:
     void RenderViewport(FSceneRenderer& renderer);
     void DrawContentBrowser();
     void NavigateContentFolder(const std::string& folder);
+    void DuplicateContentAsset(const std::string& relative);
     void QueueContentMove(const std::filesystem::path& from, const std::filesystem::path& to);
     bool ApplyContentMove(const std::filesystem::path& from, const std::filesystem::path& to);
     std::vector<std::string> FindContentReferences(const std::filesystem::path& path);

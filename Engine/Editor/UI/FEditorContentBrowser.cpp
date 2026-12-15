@@ -39,6 +39,23 @@ void EditorEngine::NavigateContentFolder(const std::string& folder)
     cbBack_.push_back(cbFolder_); cbForward_.clear(); cbFolder_ = folder; cbRenamePath_.clear();
 }
 
+void EditorEngine::DuplicateContentAsset(const std::string& relative)
+{
+    namespace fs = std::filesystem;
+    try {
+        const fs::path source=fs::u8path(relative);
+        std::string ext=source.extension().u8string();
+        std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        if (ext!=".world" && ext!=".material" && ext!=".lua") { cbStatus_="Duplicate supports world, material and Lua files."; return; }
+        fs::path result;
+        if (CopyEditorContentEntry(contentDir_,source,source.parent_path(),result,cbStatus_)) {
+            NavigateContentFolder(result.parent_path().generic_u8string());
+            cbSelected_=cbRenamePath_=result.generic_u8string(); cbRenameFocus_=true; cbFilter_=0;
+            std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",result.filename().u8string().c_str()); cbRescan_=true;
+        }
+    } catch (const std::exception& e) { cbStatus_=e.what(); }
+}
+
 void EditorEngine::DrawContentBrowser()
 {
     namespace fs = std::filesystem;
@@ -263,6 +280,7 @@ void EditorEngine::DrawContentBrowser()
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
             if (ImGui::MenuItem("Cut", "Ctrl+X")) { cbSelected_ = name; cbClipboard_ = name; cbClipboardCut_ = true; }
             if (ImGui::MenuItem("Copy", "Ctrl+C")) { cbSelected_ = name; cbClipboard_ = name; cbClipboardCut_ = false; }
+            if ((cat == "World" || cat == "Material" || cat == "Script") && ImGui::MenuItem("Duplicate", "Ctrl+D")) DuplicateContentAsset(name);
             if (ImGui::MenuItem("Rename", "F2")) rename(name);
             if (ImGui::MenuItem("Delete", "Del")) { cbPendingDelete_ = name; }
             if (ImGui::MenuItem("Show in Explorer")) showExplorer(name);

@@ -2184,6 +2184,7 @@ void EditorEngine::DrawUI()
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_X, false)) { clipboard_.clear(); CopySelected(); if (!clipboard_.empty()) DeleteSelected(); }
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_V, false)) PasteClipboard();
             if (sceneFocus && ImGui::IsKeyPressed(ImGuiKey_D, false)) DuplicateSelected();
+            if (contentFocus && ImGui::IsKeyPressed(ImGuiKey_D, false) && !cbSelected_.empty()) DuplicateContentAsset(cbSelected_);
             if (contentFocus && (ImGui::IsKeyPressed(ImGuiKey_C, false) || ImGui::IsKeyPressed(ImGuiKey_X, false))) {
                 cbClipboard_ = cbSelected_; cbClipboardCut_ = ImGui::IsKeyPressed(ImGuiKey_X, false);
             }
