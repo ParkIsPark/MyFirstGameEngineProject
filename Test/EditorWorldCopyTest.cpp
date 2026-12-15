@@ -163,6 +163,8 @@ struct FEditorDeletionTestAccess {
             assert(editor.PickActorAt(camera,50,50,101,101,false,&hit) && hit==visible);
             editor.ApplyMaterialToComponent(*hit,"Content/chosen.material");
             assert(visible->materialRef=="Content/chosen.material" && hidden->materialRef.empty());
+            actor->SetActorRotation({0,90,0}); editor.viewportProjection_=1; editor.FocusActor(0);
+            assert(glm::length(editor.orthoCenter_-visible->GetWorldLocation())<.001f);
         }
         {
             int owner=0;

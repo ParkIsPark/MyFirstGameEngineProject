@@ -3957,13 +3957,15 @@ void EditorEngine::FocusActor(int idx)
 
     glm::vec3 target = a->GetActorLocation();
     float dist = 6.0f;
-    if (a->mesh && a->mesh->mesh && !a->mesh->mesh->vertices.empty())
-    {
-        glm::vec3 mn(1e30f), mx(-1e30f);
-        for (const Vertex& v : a->mesh->mesh->vertices) { mn = glm::min(mn, v.position); mx = glm::max(mx, v.position); }
-        const glm::vec3 s = a->GetActorScale();
-        target = a->GetActorLocation() + (mn + mx) * 0.5f * s;          // mesh centroid (no rotation)
-        const glm::vec3 ext = (mx - mn) * s;
+    glm::vec3 mn(1e30f), mx(-1e30f); bool hasBounds=false;
+    for (const auto& component:a->Components()) if (const auto* mesh=dynamic_cast<const UMeshComponent*>(component.get()); mesh && mesh->IsVisible() && mesh->mesh) {
+        auto snapshot=MakeRenderMeshSnapshot(*mesh); if (!snapshot.hasBounds) continue;
+        snapshot.modelTransform=mesh->GetWorldMatrix(); glm::vec3 lo,hi; GetRenderMeshWorldBounds(snapshot,lo,hi);
+        mn=glm::min(mn,lo); mx=glm::max(mx,hi); hasBounds=true;
+    }
+    if (hasBounds) {
+        target = (mn+mx)*.5f;
+        const glm::vec3 ext = mx-mn;
         dist = glm::max(4.0f, glm::max(ext.x, glm::max(ext.y, ext.z)) * 1.6f);
     }
 
