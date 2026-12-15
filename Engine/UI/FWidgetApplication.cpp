@@ -292,7 +292,12 @@ FInputSnapshot FWidgetApplication::RouteInput(const FInputSnapshot& raw) {
                 const auto liveRoots=roots_;
                 for (const auto& root : liveRoots) if (FindPath(Snapshot(root.widget),captured.get(),releasePath)) break;
             } else if (!consumed_[b]) releasePath=hit;
-            consumed_[b]=bubble(releasePath,[&](UWidget* w){return w->OnMouseUp({pos,b});}) || consumed_[b];
+            std::vector<bool> clipped; clipped.reserve(releasePath.size()); bool inside=true;
+            for(const auto& widget:releasePath) { inside=inside && InRect(widget.get(),pos); clipped.push_back(inside); }
+            for(size_t i=releasePath.size();i>0;--i) {
+                auto* widget=releasePath[i-1].get();
+                if(Contains(widget) && widget->OnMouseUp({pos,b,clipped[i-1]})) { consumed_[b]=true; break; }
+            }
         }
         if (consumed_[b]) { out.down[b]=out.pressed[b]=out.released[b]=false; out.world.ClearMouseButton(b); }
         if (raw.released[b] || !raw.down[b]) { ClearCapture(b); consumed_[b]=false; }

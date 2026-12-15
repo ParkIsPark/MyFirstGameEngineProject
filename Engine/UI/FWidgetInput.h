@@ -3,7 +3,7 @@
 #include <glm/glm.hpp>
 #include <vector>
 #include <algorithm>
-struct FPointerEvent { glm::vec2 pos{}; int button = -1; };
+struct FPointerEvent { glm::vec2 pos{}; int button = -1; bool insideClip = true; };
 struct FKeyEvent { int key = 0; int mods = 0; };
 struct FInputSnapshot {
     glm::vec2 cursor{}; bool down[3]{}, pressed[3]{}, released[3]{}; bool pointerCancelled = false, perEventPointer = false;

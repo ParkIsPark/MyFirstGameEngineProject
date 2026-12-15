@@ -77,6 +77,16 @@ struct BlurClose : Probe {
 };
 static void TestRound2() {
     {
+        FWidgetApplication app; app.SetViewportRect({0,0},{200,120});
+        auto root=std::make_shared<UCanvasPanel>(); auto clip=std::make_shared<UCanvasPanel>(); auto button=std::make_shared<UButton>(); auto check=std::make_shared<UCheckBox>();
+        FCanvasSlot slot; slot.offsets={0,0,50,100}; root->AddChild(clip,slot);
+        slot.offsets={0,0,100,40}; clip->AddChild(button,slot); slot.offsets={0,50,100,40}; clip->AddChild(check,slot); app.AddToViewport(root);
+        int clicks=0; button->OnClicked=[&]{++clicks;};
+        auto tap=[&](float downX,float upX,float y) { FInputSnapshot input; input.cursor={downX,y}; input.down[0]=input.pressed[0]=true; app.RouteInput(input); input={}; input.cursor={upX,y}; input.released[0]=true; app.RouteInput(input); };
+        tap(25,75,20); tap(25,75,70); assert(clicks==0 && !check->isChecked);
+        tap(25,25,20); tap(25,25,70); assert(clicks==1 && check->isChecked);
+    }
+    {
         FInputState world; std::vector<FInputEdge> edges={{true,0,true,0,{10,10}},{false,GLFW_KEY_A,true,0,{10,10}},
             {true,0,false,0,{10,10}},{false,GLFW_KEY_A,false,0,{10,10}}};
         FInputStateTestAccess::SetEdges(world,edges);
