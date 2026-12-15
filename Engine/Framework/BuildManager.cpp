@@ -13,7 +13,14 @@ BuildManager::~BuildManager()
 std::vector<std::string> BuildManager::Snapshot() const
 {
     std::lock_guard<std::mutex> lk(mtx_);
-    return {log_.begin(), log_.end()};
+    std::vector<std::string> lines; lines.reserve(log_.size());
+    for (const auto& entry:log_) lines.push_back(entry.text);
+    return lines;
+}
+
+std::vector<BuildManager::LogEntry> BuildManager::SnapshotEntries() const
+{
+    std::lock_guard<std::mutex> lk(mtx_); return {log_.begin(),log_.end()};
 }
 
 void BuildManager::Append(const std::string& text)
@@ -21,7 +28,19 @@ void BuildManager::Append(const std::string& text)
     std::lock_guard<std::mutex> lk(mtx_);
     constexpr std::size_t maxEntries = 4096, maxEntryBytes = 16384;
     if (log_.size() == maxEntries) log_.pop_front();
-    log_.push_back(text.size() <= maxEntryBytes ? text : text.substr(0, maxEntryBytes) + " [truncated]");
+    LogEntry entry; entry.text=text.size() <= maxEntryBytes ? text : text.substr(0, maxEntryBytes) + " [truncated]";
+    if (entry.text.rfind("[Lua]",0)==0) {
+        const auto start=entry.text.find("Content/Scripts/"), end=start==std::string::npos ? std::string::npos : entry.text.find(".lua",start);
+        if (end!=std::string::npos) {
+            entry.scriptPath=entry.text.substr(start,end+4-start);
+            const auto location=entry.text.find(entry.scriptPath+":",end+4);
+            const auto colon=location==std::string::npos ? end+4 : location+entry.scriptPath.size();
+            if (colon<entry.text.size() && entry.text[colon]==':') {
+                try { const int value=std::stoi(entry.text.substr(colon+1)); if (value>0) entry.line=value; } catch (...) {}
+            }
+        }
+    }
+    log_.push_back(std::move(entry));
 }
 
 void BuildManager::Clear()

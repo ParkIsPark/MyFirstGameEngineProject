@@ -22,6 +22,9 @@ int main(int argc, char** argv) {
     log = manager.Snapshot();
     assert(log.size() == 4096 && log.back().size() < 16400 && log.back().find("[truncated]") != std::string::npos);
     manager.Clear(); assert(manager.Snapshot().empty());
+    manager.Append("[Lua] Path=\"Content/Scripts/Bad.lua\" Content/Scripts/Bad.lua:42: failed");
+    const auto structured=manager.SnapshotEntries(); assert(structured.size()==1 && structured[0].scriptPath=="Content/Scripts/Bad.lua" && structured[0].line==42);
+    manager.Clear();
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path() / ("build-manager-discovery-"+std::to_string(GetCurrentProcessId()));
     const auto installer=root / "Microsoft Visual Studio/Installer"; fs::create_directories(installer);

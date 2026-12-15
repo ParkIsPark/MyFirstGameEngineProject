@@ -20,6 +20,7 @@
 class BuildManager
 {
 public:
+    struct LogEntry { std::string text, scriptPath; int line = 0; };
     ~BuildManager();
 
     // Kick off `msbuild <solution> /t:<target> /p:Configuration=<config> ...` in a
@@ -32,6 +33,7 @@ public:
     bool Done()      const { return done_; }
     bool Succeeded() const { return success_; }
     std::vector<std::string> Snapshot() const;   // thread-safe copy of the log
+    std::vector<LogEntry> SnapshotEntries() const;
     void Append(const std::string& text);
     void Clear();
 
@@ -40,7 +42,7 @@ private:
 
     std::thread              worker_;
     mutable std::mutex       mtx_;
-    std::deque<std::string> log_;
+    std::deque<LogEntry> log_;
     std::atomic<bool>        running_{ false };
     std::atomic<bool>        done_{ false };
     std::atomic<bool>        success_{ false };

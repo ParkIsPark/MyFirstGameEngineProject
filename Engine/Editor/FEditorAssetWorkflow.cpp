@@ -203,6 +203,19 @@ bool EditScriptWithShell(const fs::path& path, std::string& status) {
         status.clear(); return true;
     } catch (...) { status = "Could not open a script editor."; return false; }
 }
+bool EditScriptAtLine(const fs::path& path, int line, std::string& status) {
+#ifdef _WIN32
+    if (line>0 && fs::is_regular_file(path)) {
+        wchar_t executable[32768]{};
+        const DWORD count=SearchPathW(nullptr,L"code.exe",nullptr,static_cast<DWORD>(std::size(executable)),executable,nullptr);
+        if (count>0 && count<std::size(executable)) {
+            const std::wstring args=L"--goto \""+path.wstring()+L":"+std::to_wstring(line)+L"\"";
+            if (LaunchEditorFile(fs::path(executable),args)) { status.clear(); return true; }
+        }
+    }
+#endif
+    return EditScriptWithShell(path,status);
+}
 bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& status) {
     std::error_code ec;
     if (!fs::is_regular_file(sln, ec)) { status = "File does not exist: " + sln.u8string(); return false; }

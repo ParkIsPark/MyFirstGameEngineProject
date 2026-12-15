@@ -1560,7 +1560,7 @@ void EditorEngine::DrawOutputLog()
     if (ImGui::Begin("Output Log", &showOutputLog_)) {
         ImGui::Checkbox("Build", &build); ImGui::SameLine(); ImGui::Checkbox("Lua", &lua); ImGui::SameLine(); ImGui::Checkbox("Editor", &editor);
         ImGui::SameLine(); ImGui::Checkbox("Info", &info); ImGui::SameLine(); ImGui::Checkbox("Warning", &warning); ImGui::SameLine(); ImGui::Checkbox("Error", &error);
-        const auto entries = buildMgr_.Snapshot();
+        const auto entries = buildMgr_.SnapshotEntries();
         auto visible=[&](const std::string& line) {
             const bool isLua=line.rfind("[Lua]",0)==0, isEditor=line.rfind("[Editor]",0)==0;
             if ((isLua && !lua) || (isEditor && !editor) || (!isLua && !isEditor && !build)) return false;
@@ -1569,22 +1569,20 @@ void EditorEngine::DrawOutputLog()
             const bool isWarning=!isError && lower.find("warning")!=std::string::npos;
             return !((isError && !error) || (isWarning && !warning) || (!isError && !isWarning && !info));
         };
-        if (ImGui::Button("Copy")) { std::string text; for (const auto& entry : entries) if (visible(entry)) { text += entry; text += '\n'; } ImGui::SetClipboardText(text.c_str()); }
+        if (ImGui::Button("Copy")) { std::string text; for (const auto& entry : entries) if (visible(entry.text)) { text += entry.text; text += '\n'; } ImGui::SetClipboardText(text.c_str()); }
         ImGui::SameLine(); if (ImGui::Button("Clear")) buildMgr_.Clear();
         ImGui::BeginChild("##outputLines", ImVec2(0,0), true, ImGuiWindowFlags_HorizontalScrollbar);
         for (size_t i=0;i<entries.size();++i) {
-            const auto& line = entries[i];
+            const auto& entry=entries[i]; const auto& line = entry.text;
             if (!visible(line)) continue;
-            const bool isLua = line.rfind("[Lua]",0)==0;
-            const auto start=line.find("Content/Scripts/"); const auto end=start==std::string::npos?std::string::npos:line.find(".lua",start);
             ImGui::PushID(static_cast<int>(i));
-            if (isLua && end!=std::string::npos) {
+            if (!entry.scriptPath.empty()) {
                 if (ImGui::Selectable(line.c_str())) {
                     try {
-                        const auto projectPath=std::filesystem::u8path(line.substr(start,end+4-start));
+                        const auto projectPath=std::filesystem::u8path(entry.scriptPath);
                         const auto relative=projectPath.lexically_relative("Content");
                         const auto file=ResolveEditorContentEntryForShell(contentDir_,relative);
-                        if (!file.empty()) EditScriptWithShell(file,cbStatus_);
+                        if (!file.empty()) EditScriptAtLine(file,entry.line,cbStatus_);
                     } catch (const std::exception& e) { cbStatus_=std::string("Could not open Lua log path: ")+e.what(); }
                 }
             } else ImGui::TextUnformatted(line.c_str());

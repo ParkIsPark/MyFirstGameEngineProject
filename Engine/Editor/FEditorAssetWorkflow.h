@@ -22,6 +22,7 @@ bool StartVisualStudioDiscovery();
 bool OpenWithShell(const std::filesystem::path& path, std::string& status);
 std::filesystem::path ResolveEditorEngineRoot(const std::filesystem::path& projectRoot);
 bool EditScriptWithShell(const std::filesystem::path& path, std::string& status);
+bool EditScriptAtLine(const std::filesystem::path& path, int line, std::string& status);
 bool OpenInVisualStudio(const std::filesystem::path& sln, const std::filesystem::path* file, std::string& status);
 
 // Filesystem/editor operations kept independent from ImGui and OpenGL so the
