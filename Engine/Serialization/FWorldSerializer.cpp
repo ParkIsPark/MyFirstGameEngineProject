@@ -29,6 +29,11 @@
 #include <memory>
 #include <algorithm>
 #include <cctype>
+#include <atomic>
+#include <filesystem>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 namespace
 {
@@ -307,12 +312,25 @@ std::string FWorldSerializer::Save(UWorld& world)
 
 bool FWorldSerializer::SaveToFile(UWorld& world, const char* path)
 {
-    std::ofstream f(path);
-    if (!f) return false;
-    f << Save(world);
-    f.flush();
-    f.close();
-    return !f.fail();
+    try {
+        const auto text = Save(world);
+        const std::filesystem::path destination(path);
+        static std::atomic<unsigned> sequence{0};
+        const auto temp = destination.parent_path() / (destination.filename().wstring() + L".tmp-" +
+            std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(++sequence));
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+        f.close();
+        if (!f || !MoveFileExW(temp.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            std::error_code ec; std::filesystem::remove(temp, ec);
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "[World] Save failed: %s\n", e.what());
+        return false;
+    }
 }
 
 UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& defaults, bool deferLandscapeBuild)

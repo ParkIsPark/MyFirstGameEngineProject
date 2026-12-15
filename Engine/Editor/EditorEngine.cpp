@@ -460,7 +460,11 @@ void EditorEngine::SaveWorld()
 {
     FinalizeShapePreview();
     const std::filesystem::path path = PrepareEditorWorldSavePath(contentDir_, worldName_);
-    if (FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) savedRevision_ = revision_;
+    if (!FWorldSerializer::SaveToFile(*editorWorld_, path.string().c_str())) {
+        std::fprintf(stderr, "[Editor] Failed to save %s\n", path.string().c_str());
+        return;
+    }
+    savedRevision_ = revision_;
     content_.clear();          // refresh so the new .world shows in the browser
     ScanContent();
     std::printf("[Editor] Saved %s\n", path.string().c_str());

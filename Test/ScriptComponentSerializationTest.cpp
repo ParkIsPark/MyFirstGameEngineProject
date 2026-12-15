@@ -74,6 +74,19 @@ namespace
 
 int main()
 {
+    {
+        const auto path = std::filesystem::temp_directory_path() / "world-save-serialization-failure-test.world";
+        { std::ofstream out(path, std::ios::binary); out << "previous world"; }
+        UWorld world;
+        auto* actor = new AActor();
+        actor->AddComponent<UScriptComponent>().EditProperties()["large"] = std::string(1024 * 1024, 'x');
+        world.Spawn(actor);
+        const bool saved = FWorldSerializer::SaveToFile(world, path.string().c_str());
+        std::ifstream in(path, std::ios::binary);
+        const std::string contents{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        in.close(); std::filesystem::remove(path);
+        Check("failed world serialization preserves existing file", !saved && contents == "previous world");
+    }
     // Mutation caught: accepting an invalid spelling or mutating before reject.
     {
         UScriptComponent component;
