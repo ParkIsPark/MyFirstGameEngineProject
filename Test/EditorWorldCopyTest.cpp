@@ -25,6 +25,7 @@
 #define GLFW_DLL
 #include <GLFW/glfw3.h>
 #include <cassert>
+#include <crtdbg.h>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -219,7 +220,7 @@ struct FEditorDeletionTestAccess {
             std::ifstream original("Content/model.obj"); std::string originalText; std::getline(original,originalText); original.close();
             assert(originalText=="original" && fs::exists("Content/model_1.obj") && editor.editorWorld_->GetScene().Actors.size()==1);
             editor.ImportAsset(root/"PROJECT/CONTENT/model_1.obj");
-            assert(editor.editorWorld_->GetScene().Actors.size()==2 && !fs::exists("Content/model_1_1.obj") && editor.editorWorld_->GetScene().Actors.back()->mesh->meshRef=="Content/model_1.obj");
+            assert(editor.editorWorld_->GetScene().Actors.size()==2 && !fs::exists("Content/model_1_1.obj") && fs::path(editor.editorWorld_->GetScene().Actors.back()->mesh->meshRef)==fs::path("Content/model_1.obj"));
             const auto legacyCopy=editor.CopyToContent((root/"External/model.obj").string());
             assert(!legacyCopy.empty() && fs::exists("Content/model_2.obj"));
             std::ofstream("Content/shared.mtl") << "existing";
@@ -988,4 +989,4 @@ static void TestNamedSubobjectChanges() {
     }
     FActorFactory::UnregisterModule(&owner);
 }
-int main() { FEditorDeletionTestAccess::Run(); TestNamedSubobjectChanges(); }
+int main() { _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT); _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR); FEditorDeletionTestAccess::Run(); TestNamedSubobjectChanges(); }
