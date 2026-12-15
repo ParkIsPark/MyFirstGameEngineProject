@@ -5,6 +5,7 @@
 #include "UMaterial.h"
 #include "UMeshComponent.h"
 #include "../Render/RenderingThread.h"
+#include "../Core/Reflection/FClassInfo.h"
 
 #include <algorithm>
 #include <cctype>
@@ -19,6 +20,7 @@
 #include <stdexcept>
 #include <set>
 #include <iomanip>
+#include <regex>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -753,6 +755,30 @@ bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
             throw std::invalid_argument("Use a unique C++ identifier (letters, digits and underscore).");
         const fs::path root=fs::absolute(projectRoot).lexically_normal(), sourceDir=root / "Source";
         if (HasAnyReparsePoint(root) || HasAnyReparsePoint(sourceDir) || !fs::is_directory(sourceDir)) throw std::runtime_error("Project Source folder is unavailable or unsafe.");
+        const std::string cppType=(component?"U":"A")+name, parent=component?"UActorComponent":"AActor";
+        for (EClassKind kind : {EClassKind::Actor, EClassKind::Component, EClassKind::WorldSubsystem})
+            if (FindClassInfo(name,kind)) throw std::runtime_error("A reflected class already uses this name.");
+        fs::path engineRoot=root;
+        const fs::path props=root / "EngineRoot.props";
+        if (fs::is_regular_file(props)) {
+            const auto xml=read(props); const std::string open="<EngineRootDir>", close="</EngineRootDir>";
+            const auto start=xml.find(open), end=xml.find(close,start==std::string::npos?0:start+open.size());
+            if (start!=std::string::npos && end!=std::string::npos) {
+                const auto value=xml.substr(start+open.size(),end-start-open.size());
+                if (value!="$(SolutionDir)") engineRoot=fs::u8path(value);
+            }
+        } else if (fs::is_directory(fs::current_path()/"Engine")) engineRoot=fs::current_path();
+        const std::regex declaration("\\b(?:class|struct)\\s+(?:(?:ENGINE_API|ENGINE_DLL)\\s+)?"+cppType+"\\b");
+        const auto checkHeaders=[&](const fs::path& dir) {
+            if (!fs::is_directory(dir)) return;
+            for (fs::recursive_directory_iterator it(dir), end; it!=end; ++it) {
+                if (it->is_symlink()) { if (it->is_directory()) it.disable_recursion_pending(); continue; }
+                if (it->is_regular_file() && (it->path().extension()==".h" || it->path().extension()==".hpp") &&
+                    std::regex_search(read(it->path()),declaration))
+                    throw std::runtime_error("C++ type "+cppType+" already appears in "+it->path().u8string());
+            }
+        };
+        checkHeaders(sourceDir); checkHeaders(engineRoot/"Engine");
         moduleFile=sourceDir / "GameModule.cpp"; registration=sourceDir / "GeneratedRegistration.cpp";
         if (HasAnyReparsePoint(moduleFile) || HasAnyReparsePoint(registration)) throw std::runtime_error("Generated registration crosses a reparse point.");
         std::string module=read(moduleFile), updatedModule=module;
@@ -773,7 +799,6 @@ bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
         newRegistration.insert(where, "RegisterGenerated" + name + "(registrar);\n    ");
         newRegistration.insert(decl, "void RegisterGenerated" + name + "(FModuleRegistrar&);\n");
         header=sourceDir / (name + ".h"); sourceFile=sourceDir / (name + ".cpp");
-        const std::string cppType=(component?"U":"A")+name, parent=component?"UActorComponent":"AActor";
         const std::string typeMethod=component ? "std::string_view TypeName() const override" : "const char* TypeName() const override";
         const std::string h="#pragma once\n#include \""+parent+".h\"\n#include \"Reflection/FClassInfo.h\"\nclass "+cppType+" : public "+parent+" {\npublic:\n    "+typeMethod+" { return \""+name+"\"; }\n    static FClassInfo* StaticClassInfo();\n};\n";
         const std::string c="#include \""+name+".h\"\n#include \"Reflection/ReflectMacros.h\"\n#include \"FModuleRegistrar.h\"\nREFLECT_BEGIN("+cppType+", "+parent+", \""+name+"\")\nREFLECT_END()\nvoid RegisterGenerated"+name+"(FModuleRegistrar& registrar) {\n    registrar."+(component?"RegisterComponent":"RegisterActor")+"<"+cppType+">(\""+name+"\");\n    registrar.RegisterClassInfo("+cppType+"::StaticClassInfo());\n}\n";
