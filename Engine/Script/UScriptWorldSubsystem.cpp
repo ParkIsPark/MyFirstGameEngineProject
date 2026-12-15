@@ -116,7 +116,7 @@ void UScriptWorldSubsystem::Tick(float dt) {
             entry.reloadPoll=0;
             auto* scripts=world->GetScriptSubsystem();
             if(scripts) {
-                const auto epoch=scripts->RefreshRequireWorld(world->RenderHistoryId);
+                const auto epoch=scripts->RequireEpoch(world->RenderHistoryId);
                 auto asset=scripts->RefreshScriptAsset(entry.path);
                 if(asset && (!entry.instance || asset!=entry.instance->Asset() || epoch!=entry.requireEpoch) && (asset->contentHash!=entry.failedReloadHash || epoch!=entry.failedReloadEpoch)) {
                     auto replacement=scripts->CreateWorldScriptInstance(asset->projectRelativePath,world->RenderHistoryId);

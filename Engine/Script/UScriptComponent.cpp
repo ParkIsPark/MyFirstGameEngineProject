@@ -67,7 +67,7 @@ void UScriptComponent::TryHotReload() noexcept
 {
     try {
         auto* actor=GetOwner(); if(!subsystem_ || !actor) return;
-        const auto epoch=subsystem_->RefreshRequireWorld(actor->GetWorld()->RenderHistoryId);
+        const auto epoch=subsystem_->RequireEpoch(actor->GetWorld()->RenderHistoryId);
         auto asset=subsystem_->RefreshScriptAsset(scriptPath_);
         if(!asset || (instance_ && asset==instance_->Asset() && epoch==requireEpoch_) || (asset->contentHash==failedReloadHash_ && epoch==failedReloadEpoch_)) return;
         size_t index=0; for(const auto& component:actor->Components()) { if(component.get()==this) break; ++index; }

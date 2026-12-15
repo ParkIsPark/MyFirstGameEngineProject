@@ -1,5 +1,6 @@
 #include "FLuaEventBus.h"
 #include "LuaInclude.h"
+#include "FLuaScriptInstance.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -44,9 +45,9 @@ void FLuaEventBus::Reset() noexcept {
     while (!handlers_.empty()) RemoveHandler(handlers_.begin()->first);
     owners_.clear(); state_ = nullptr; registry_ = nullptr;
 }
-std::uint64_t FLuaEventBus::AddOwner(std::uint64_t world, std::string context, Sink sink) {
+std::uint64_t FLuaEventBus::AddOwner(std::uint64_t world, std::string context, Sink sink, std::uint64_t scriptOwner) {
     CheckThread(); if (!state_) throw std::logic_error("event VM is unavailable");
-    const auto id = nextOwner_++; owners_.emplace(id, Owner{world, std::move(context), std::move(sink)}); return id;
+    const auto id = nextOwner_++; owners_.emplace(id, Owner{world, std::move(context), std::move(sink), scriptOwner}); return id;
 }
 void FLuaEventBus::PushTable(lua_State* state, std::uint64_t owner) {
     CheckThread(); if (state != state_ || !owners_.count(owner)) throw std::logic_error("invalid event owner");
@@ -113,6 +114,7 @@ int FLuaEventBus::Emit(lua_State* state) {
         lua_pushcfunction(state, Traceback); const int errorHandler = lua_gettop(state);
         lua_rawgeti(state, LUA_REGISTRYINDEX, handler->second.reference);
         for (int i = 0; i < argumentCount; ++i) lua_pushvalue(state, i + 2);
+        FLuaExecutionScope execution(target->second.scriptOwner);
         if (lua_pcall(state, argumentCount, 0, errorHandler) != LUA_OK) {
             const char* message = lua_type(state, -1) == LUA_TSTRING ? lua_tostring(state, -1) : "non-string Lua error";
             try { sink(context + " Phase=Events." + event + ": " + message); } catch (...) {}

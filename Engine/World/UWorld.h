@@ -157,6 +157,7 @@ private:
     std::vector<AActor*> deferredDestroy_;
     AActor* deletingActor_ = nullptr;
     std::vector<std::unique_ptr<UWorldSubsystem>> subsystems_;
+    float luaReloadPoll_ = 0.f;
     EWorldKind worldKind_ = EWorldKind::Game;
     FWorldSubsystemCollection subsystemCollection_{*this};
     std::vector<UActorComponent*> endOfFrameUpdates_;

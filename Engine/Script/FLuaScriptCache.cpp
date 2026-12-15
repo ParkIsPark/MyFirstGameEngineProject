@@ -231,6 +231,7 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::FindCached(const std::fi
 void FLuaScriptCache::Clear() { assets_.clear(); failed_.clear(); }
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Refresh(const std::filesystem::path& path)
 {
+    ++refreshCount_;
     const auto normalized=path.lexically_normal();
     auto current=assets_.find(normalized);
     if(current==assets_.end()) {

@@ -1,5 +1,6 @@
 #include "../FLuaActorHandle.h"
 #include "../LuaInclude.h"
+#include "../FLuaScriptInstance.h"
 #include "../../World/UWorld.h"
 #include "../../Render/RenderingThread.h"
 #include "../../UI/FWidgetApplication.h"
@@ -49,6 +50,7 @@ void Click(std::uint64_t id,std::uint64_t widget) noexcept {
         lua_State* state=owner.state; auto sink=owner.sink; auto context=owner.context; const int reference=it->second.callback;
         const int top=lua_gettop(state); if(!lua_checkstack(state,3)) { sink(context+" Phase=UI.OnClicked: cannot grow Lua stack"); return; }
         lua_pushcfunction(state,Traceback); const int handler=lua_gettop(state); lua_rawgeti(state,LUA_REGISTRYINDEX,reference);
+        FLuaExecutionScope execution(id);
         if(lua_pcall(state,0,0,handler)!=LUA_OK) { const char* error=lua_type(state,-1)==LUA_TSTRING?lua_tostring(state,-1):"non-string Lua error"; try { sink(context+" Phase=UI.OnClicked: "+error); } catch (...) {} }
         lua_settop(state,top);
     } catch (...) { /* isolate callbacks from input routing */ }

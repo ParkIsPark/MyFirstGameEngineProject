@@ -264,7 +264,7 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
         instances_.insert(instance.get());
         instance->worldId_ = worldId; instance->inspection_ = inspection;
         instance->eventOwner_ = events_.AddOwner(worldId, "Lua " + diagnosticOwner + " Path=\"" +
-            instance->asset_->projectRelativePath.generic_string() + "\"", logSink_);
+            instance->asset_->projectRelativePath.generic_string() + "\"", logSink_, instance->schedulerId_);
         if (!instance->Initialize(safeGlobals_)) return {};
         return instance;
     }

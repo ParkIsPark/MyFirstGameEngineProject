@@ -275,7 +275,7 @@ same handle operations then safely do nothing. Voices stop with their world.
 ## Current limitations
 
 - Actor attachments and configured world script subsystems; no Project scripts.
-- PIE hot reload polls file modification time and size; a replacement preserving both may not be detected. Game runs load source at session start. A module edit restarts scripts in that world.
+- PIE hot reload polls file modification time and size; a replacement preserving both may not be detected. Game runs load source at session start. Module dependencies are checked once per world interval, with duplicate paths coalesced; a module edit restarts scripts in that world.
 - one VM per engine process, not one VM per Actor; state isolation is per-component environments/references.
 - Windows/Visual Studio Win32 is the integrated target; UCRT64 tests are standalone GL-free acceptance binaries.
 - no click-to-place behavior.
@@ -284,7 +284,7 @@ same handle operations then safely do nothing. Voices stop with their world.
 
 A returned actor table may declare `Properties = { Speed = 90, Enabled = true, Name = "spin", Offset = Vec3(0,0,0), Tint = Color(1,1,1,1) }`. Details discovers these defaults and edits number, boolean, string, Vec3, and Color fields. Values are stored in the world and copied to `self` before BeginPlay. Unmatched saved values stay in the world and appear as stale in Details until explicitly removed. Renaming a property or changing its type falls back to its new default; only returned tables declare Properties. Reserved callback names and `Actor` cannot be properties.
 
-`require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Each script gets its own module instance and environment, cached until that script ends; compiled bytecode is shared. A nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
+`require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Each script gets its own cached module instance; compiled bytecode is shared. A module has a neutral global environment: it cannot see `self` or overwrite the calling script's globals, and looks up core APIs and registered services from the script currently calling it. Service tables are read-only from modules. A nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
 
 ```lua
 local label = UI.AddText("Score: 0", {x=16, y=16, width=180, height=30})

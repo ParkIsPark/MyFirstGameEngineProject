@@ -21,13 +21,13 @@ public:
     FLuaEventBus& operator=(const FLuaEventBus&) = delete;
     void Bind(lua_State* state, lua_State* registry);
     void Reset() noexcept;
-    std::uint64_t AddOwner(std::uint64_t world, std::string context, Sink sink);
+    std::uint64_t AddOwner(std::uint64_t world, std::string context, Sink sink, std::uint64_t scriptOwner = 0);
     void RemoveOwner(std::uint64_t owner) noexcept;
     // Pushes an owner-bound Events table inside an existing protected Lua call.
     void PushTable(lua_State* state, std::uint64_t owner);
     void SetThreadCheck(std::function<bool()> check) { threadCheck_ = std::move(check); }
 private:
-    struct Owner { std::uint64_t world; std::string context; Sink sink; };
+    struct Owner { std::uint64_t world; std::string context; Sink sink; std::uint64_t scriptOwner; };
     struct Handler { std::uint64_t owner; std::string name; int reference; };
     static int On(lua_State* state);
     static int Off(lua_State* state);

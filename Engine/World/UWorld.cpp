@@ -330,6 +330,7 @@ void UWorld::BeginPlay()
     if (playing_ || dispatching_ || ticking_) return;
     RegisterLuaWorld(*this);
     if (scripts_) scripts_->ResetTime();
+    luaReloadPoll_=0.f;
     // Clear before world subsystems create Lua instances.
     if (!subsystemCollection_.IsInitialized() && scripts_) scripts_->ClearScriptCache();
     // Standalone worlds default to Game; an explicitly assigned kind survives EndPlay.
@@ -357,7 +358,10 @@ void UWorld::Tick(float dt)
     try {
         if (!scriptCamera_) spectator_.Tick(camera_, input_, dt);
         const float worldDelta = dt * TimeDilation;
-        if (scripts_) scripts_->AdvanceTime(paused_ ? 0.f : worldDelta);
+        if (scripts_) {
+            scripts_->AdvanceTime(paused_ ? 0.f : worldDelta);
+            if(IsPIE() && !paused_ && (luaReloadPoll_+=worldDelta)>=.25f) { luaReloadPoll_=0.f; scripts_->RefreshRequireWorld(RenderHistoryId); }
+        }
         const ELevelTick tickType = paused_ ? LEVELTICK_PauseTick : LEVELTICK_All;
         SetupPhysicsTickFunctions(worldDelta);
         tickTaskManager_.StartFrame(worldDelta, tickType, paused_);

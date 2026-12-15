@@ -18,6 +18,7 @@ namespace
     std::unordered_map<std::uint64_t, FLuaScriptInstance*>& Schedulers() { static std::unordered_map<std::uint64_t, FLuaScriptInstance*> map; return map; }
     struct FRunning { FLuaScriptInstance* owner; bool canWait; };
     thread_local std::vector<lua_State*> runningStack;
+    thread_local std::vector<std::uint64_t> executionOwners;
     std::unordered_map<lua_State*,std::uint64_t>& ManagedThreads() { static std::unordered_map<lua_State*,std::uint64_t> value; return value; }
     int GuardCoroutineOperation(lua_State* state) {
         auto* thread=lua_tothread(state,1);
@@ -76,6 +77,10 @@ namespace
     }
 }
 
+std::uint64_t CurrentLuaExecutionOwner() noexcept { return executionOwners.empty()?0:executionOwners.back(); }
+FLuaExecutionScope::FLuaExecutionScope(std::uint64_t owner) { executionOwners.push_back(owner); }
+FLuaExecutionScope::~FLuaExecutionScope() { executionOwners.pop_back(); }
+
 void InstallLuaCoroutineGuard(lua_State* state) {
     lua_getglobal(state,"coroutine");
     for(const char* name : {"resume","close"}) { lua_getfield(state,-1,name); lua_pushcclosure(state,GuardCoroutineOperation,1); lua_setfield(state,-2,name); }
@@ -107,7 +112,9 @@ bool FLuaScriptInstance::Initialize(int safeGlobals)
     lua_pushcfunction(state_, InitializeProtected);
     lua_pushlightuserdata(state_, this);
     lua_rawgeti(state_, LUA_REGISTRYINDEX, safeGlobals);
-    const int result = lua_pcall(state_, 2, 0, errorHandler);
+    int result=LUA_ERRRUN;
+    try { FLuaExecutionScope scope(schedulerId_); result=lua_pcall(state_, 2, 0, errorHandler); }
+    catch (...) { lua_settop(state_,top); Report("top-level","cannot set script execution context"); return false; }
     if (result != LUA_OK)
     {
         const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
@@ -370,7 +377,9 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     lua_State* from=state_;
     if(!runningStack.empty()) { const auto it=RunningCoroutines().find(runningStack.back()); if(it!=RunningCoroutines().end() && it->second.owner->state_==state_) from=runningStack.back(); }
     try { runningStack.push_back(thread); } catch (...) { RunningCoroutines().erase(thread); ReleaseThread(registry,reference); Report(phase,"cannot schedule coroutine"); return false; }
-    int results = 0; const int status = lua_resume(thread, from, args, &results);
+    int results=0, status=LUA_ERRRUN;
+    try { FLuaExecutionScope scope(schedulerId_); status=lua_resume(thread,from,args,&results); }
+    catch (...) { runningStack.pop_back(); RunningCoroutines().erase(thread); ReleaseThread(registry,reference); Report(phase,"cannot set script execution context"); return false; }
     runningStack.pop_back(); RunningCoroutines().erase(thread);
     if (status == LUA_YIELD) {
         const bool valid = results == 1 && lua_type(thread, -1) == LUA_TNUMBER;
