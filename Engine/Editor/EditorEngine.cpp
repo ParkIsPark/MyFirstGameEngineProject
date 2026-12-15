@@ -548,8 +548,8 @@ void EditorEngine::DrawWorldPathDialog()
                 if (worldPathNew_) {
                     auto world = std::make_unique<UWorld>();
                     if (FWorldSerializer::SaveToFile(*world, target.string().c_str())) {
-                        SetEditorWorld(world.release(), relative.generic_u8string()); hasWorldPath_ = true; ClearHistory();
-                        revision_ = nextRevision_++; savedRevision_ = revision_; ScanContent(); ok = true;
+                        ok = NewWorld(std::move(world), relative.generic_u8string());
+                        if (ok) ScanContent();
                     }
                 } else ok = WriteWorldTo(relative);
                 if (ok) {
@@ -796,14 +796,14 @@ void EditorEngine::Redo()
     camEye_ = eye; camYaw_ = yaw; camPitch_ = pit;
 }
 
-void EditorEngine::NewWorld()
+bool EditorEngine::NewWorld(std::unique_ptr<UWorld> world, const std::string& name)
 {
-    if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
-    UWorld* world = new UWorld();
-    SetEditorWorld(world, "Untitled");
-    hasWorldPath_ = false;
+    if (!world || !CanReplaceWorld()) return false;
+    SetEditorWorld(world.release(), name);
+    hasWorldPath_ = true;
     ClearHistory();
     revision_ = nextRevision_++; savedRevision_ = revision_;
+    return true;
 }
 
 void EditorEngine::LoadWorld(const std::string& path)

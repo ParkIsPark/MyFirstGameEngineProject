@@ -95,7 +95,7 @@ private:
     char worldPathFolder_[512] = {}, worldPathLeaf_[256] = {};
     EWorldRequest pendingWorldRequest_ = EWorldRequest::None;
     std::string pendingWorldPath_;
-    void NewWorld();                     // replace editor world with an empty one
+    bool NewWorld(std::unique_ptr<UWorld> world, const std::string& name);
     void NewMaterial();                  // write a fresh Content/Material_N.material
     void ApplyMaterialToSelected(const std::string& path);  // assign a material asset to the selection
     // Save a material to a native .material (a .mtl source is written as <stem>.material,

@@ -578,7 +578,7 @@ struct FEditorDeletionTestAccess {
             guarded.reloadDeferred_ = true;
             UWorld* original = guarded.editorWorld_;
             guarded.LoadWorld("missing-world.world");
-            guarded.Undo(); guarded.Redo(); guarded.NewWorld();
+            guarded.Undo(); guarded.Redo(); assert(!guarded.NewWorld(std::make_unique<UWorld>(), "Guarded"));
             assert(guarded.editorWorld_ == original && guarded.playing_);
             guarded.OnStop();
             assert(!guarded.playing_ && guarded.reloadDeferred_ && guarded.editorWorld_ == original);
