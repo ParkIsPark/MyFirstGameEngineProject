@@ -51,7 +51,8 @@ bool LaunchEditorFile(const fs::path& target, const std::wstring& args, const wc
     SHELLEXECUTEINFOW launch{};
     launch.cbSize = sizeof(launch); launch.fMask = SEE_MASK_FLAG_NO_UI;
     launch.lpVerb = verb; launch.lpFile = target.c_str();
-    launch.lpParameters = args.empty() ? nullptr : args.c_str(); launch.nShow = SW_SHOWNORMAL;
+    launch.lpParameters = args.empty() ? nullptr : args.c_str();
+    launch.nShow = target.extension() == L".cmd" ? SW_HIDE : SW_SHOWNORMAL;
     return ShellExecuteExW(&launch) != FALSE;
 #else
     return false;
