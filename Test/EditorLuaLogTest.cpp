@@ -1,0 +1,40 @@
+#include "EditorEngine.h"
+#include "UScriptSubsystem.h"
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <crtdbg.h>
+
+struct FEditorDeletionTestAccess {
+    static void Run() {
+        const auto root = std::filesystem::temp_directory_path() /
+            ("editor-lua-log-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(root / "Content/Scripts");
+        { std::ofstream out(root / "Content/Scripts/Bad.lua"); out << "function BeginPlay() error('bad actor') end"; }
+        { std::ofstream out(root / "Content/Scripts/Good.lua"); out << "function BeginPlay() Engine.Log('healthy actor') end"; }
+        {
+            EditorEngine editor;
+            auto* scripts = editor.subsystems_.Get<UScriptSubsystem>();
+            assert(scripts); scripts->SetProjectRoot(root); scripts->Init();
+            auto bad = scripts->CreateScriptInstance("Content/Scripts/Bad.lua", "Actor=\"Broken\"");
+            auto good = scripts->CreateScriptInstance("Content/Scripts/Good.lua", "Actor=\"Healthy\"");
+            if (!bad || !good) { std::fprintf(stderr, "instances: bad=%d good=%d\n", !!bad, !!good); std::exit(1); }
+            const bool badResult = bad->BeginPlay(), goodResult = good->BeginPlay();
+            if (badResult || !goodResult) { std::fprintf(stderr, "callbacks: bad=%d good=%d\n", badResult, goodResult); std::exit(1); }
+            const auto log = editor.buildMgr_.Snapshot();
+            bool failure = false, healthy = false;
+            for (const auto& line : log) {
+                failure |= line.find("Actor=\"Broken\"") != std::string::npos && line.find("Path=\"Content/Scripts/Bad.lua\"") != std::string::npos && line.find("Phase=BeginPlay") != std::string::npos && line.find("stack traceback") != std::string::npos;
+                healthy |= line.find("healthy actor") != std::string::npos;
+            }
+            assert(failure && healthy);
+        }
+        std::filesystem::remove(root / "Content/Scripts/Bad.lua");
+        std::filesystem::remove(root / "Content/Scripts/Good.lua");
+        std::filesystem::remove(root / "Content/Scripts");
+        std::filesystem::remove(root / "Content");
+        std::filesystem::remove(root);
+    }
+};
+int main() { _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR); FEditorDeletionTestAccess::Run(); }

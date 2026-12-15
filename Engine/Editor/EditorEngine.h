@@ -43,7 +43,7 @@ class EditorEngine : public Engine
 {
 public:
     static FPlayTarget ResolvePlayTarget(const std::filesystem::path& editorExe);
-    EditorEngine() : Engine(Role::Editor) {}
+    EditorEngine();
     ~EditorEngine() override;
     void ConfigureGameModule(FGameModuleHost& host);
     FWorldRendererStats RendererStats() const { return worldRenderer_.Stats(); }

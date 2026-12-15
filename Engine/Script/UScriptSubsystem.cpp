@@ -145,6 +145,12 @@ UScriptSubsystem::UScriptSubsystem(FLuaLogSink logSink) : logSink_(std::move(log
 
 UScriptSubsystem::~UScriptSubsystem() { Shutdown(); }
 
+void UScriptSubsystem::SetLogSink(FLuaLogSink sink)
+{
+    logSink_ = sink ? std::move(sink) : FLuaLogSink([](std::string_view message) { std::cout << "[Lua] " << message << '\n'; });
+    coreState_->log = logSink_;
+}
+
 void UScriptSubsystem::Init()
 {
     if (state_) return;

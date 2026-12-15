@@ -33,6 +33,7 @@ public:
     FLuaBindingRegistry& Bindings();
     lua_State* State() const noexcept;
     void SetProjectRoot(std::filesystem::path projectRoot);
+    void SetLogSink(FLuaLogSink sink);
     std::shared_ptr<const FLuaScriptAsset> LoadScriptAsset(const std::filesystem::path& path);
     std::unique_ptr<FLuaScriptInstance> CreateScriptInstance(
         const std::filesystem::path& path, std::string diagnosticOwner,

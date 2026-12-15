@@ -336,6 +336,15 @@ namespace {
     }
 }
 
+EditorEngine::EditorEngine() : Engine(Role::Editor)
+{
+    if (auto* scripts = subsystems_.Get<UScriptSubsystem>())
+        scripts->SetLogSink([this](std::string_view message) {
+            std::printf("[Lua] %.*s\n", static_cast<int>(message.size()), message.data());
+            buildMgr_.Append(std::string("[Lua] ") + std::string(message));
+        });
+}
+
 EditorEngine::~EditorEngine()
 {
     subsystemSettings_.clear();
@@ -356,6 +365,7 @@ EditorEngine::~EditorEngine()
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
     DetachRenderScene();                     // before the active world is destroyed
     delete editorWorld_;
+    if (auto* scripts = subsystems_.Get<UScriptSubsystem>()) scripts->SetLogSink({});
 }
 
 // ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ public:
     bool Done()      const { return done_; }
     bool Succeeded() const { return success_; }
     std::vector<std::string> Snapshot() const;   // thread-safe copy of the log
+    void Append(const std::string& text);
 
 private:
     void run(std::string cmd);

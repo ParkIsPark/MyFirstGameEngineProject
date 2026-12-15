@@ -16,6 +16,12 @@ std::vector<std::string> BuildManager::Snapshot() const
     return log_;
 }
 
+void BuildManager::Append(const std::string& text)
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    log_.push_back(text);
+}
+
 void BuildManager::Start(const std::string& solution, const std::string& config,
                          const std::string& target, const std::string& iniPath, bool projectOnly)
 {
