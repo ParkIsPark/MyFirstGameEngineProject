@@ -2105,6 +2105,12 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
             change.component->MarkRenderStateDirty();
         }
         if (worldChanged) { fs::path stem=fs::u8path(world); stem.replace_extension(); worldName_=stem.generic_u8string(); }
+        bool recentChanged=false;
+        for (auto& recent : recentWorlds_) {
+            std::string path=recent+".world";
+            if (RemapEditorContentReference(contentDir_,from,to,path)) { fs::path stem=fs::u8path(path); stem.replace_extension(); recent=stem.generic_u8string(); recentChanged=true; }
+        }
+        if (recentChanged) SaveRecentWorlds();
         if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
         if (subsystemsChanged) refreshMovedScriptSettings_=true;
         ClearHistory();

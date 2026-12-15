@@ -242,9 +242,11 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (project / "Content").string();
             assert(editor.ApplyContentMove("Scripts/Old.lua", "Scripts/New.lua"));
             assert(UScriptWorldSubsystem::LoadSettings() == std::vector<std::string>{"Scripts/New.lua"});
+            editor.recentWorlds_={"Worlds/Old"};
             const bool renamedWorld=editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world");
             if (!renamedWorld) std::cerr << "world remap failed: " << editor.cbStatus_ << '\n';
             assert(renamedWorld);
+            assert(editor.recentWorlds_==std::vector<std::string>{"Worlds/New"});
             FIniFile settings; assert(settings.LoadFromFile("Setting/DefaultEngine.ini"));
             assert(settings.GetString("Startup", "DefaultWorld", "") == "Worlds/New");
             assert(settings.GetString("Render", "RayTracingBackend", "") == "KeepThis" && settings.GetString("Render", "CustomKey", "") == "Untouched");
@@ -263,7 +265,7 @@ struct FEditorDeletionTestAccess {
             fs::remove(project / "Content/Worlds/New.world"); fs::remove(project / "Content/Worlds/Folder/Fail.world");
             fs::remove(project / "Content/Worlds/Folder"); fs::remove(project / "Content/Worlds/Destination"); fs::remove(project / "Content/Worlds"); fs::remove(project / "Content");
             fs::remove(project / "Setting/DefaultEngine.ini"); fs::remove(project / "Setting");
-            fs::remove(project / "Config/GameSettings.ini"); fs::remove(project / "Config"); fs::remove(project);
+            fs::remove(project / "Config/GameSettings.ini"); fs::remove(project / "Config/EditorRecentWorlds.txt"); fs::remove(project / "Config"); fs::remove(project);
         }
         {
             namespace fs = std::filesystem;

@@ -182,9 +182,12 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Find World...", "Ctrl+O", false, CanReplaceWorld())) worldPickerRequested_=true;
         std::filesystem::path recentChoice;
         if (ImGui::BeginMenu("Recent Worlds", CanReplaceWorld())) {
-            const auto count=recentWorlds_.size();
-            recentWorlds_.erase(std::remove_if(recentWorlds_.begin(),recentWorlds_.end(),[&](const std::string& name) { std::string error; return !ValidateEditorStartupWorld(contentDir_,name,error); }),recentWorlds_.end());
-            if (recentWorlds_.size()!=count) SaveRecentWorlds();
+            if (!recentMenuOpen_) {
+                const auto count=recentWorlds_.size();
+                recentWorlds_.erase(std::remove_if(recentWorlds_.begin(),recentWorlds_.end(),[&](const std::string& name) { std::string error; return !ValidateEditorStartupWorld(contentDir_,name,error); }),recentWorlds_.end());
+                if (recentWorlds_.size()!=count) SaveRecentWorlds();
+            }
+            recentMenuOpen_=true;
             for (const auto& name : recentWorlds_) {
                 if (ImGui::MenuItem(name.c_str())) {
                     const auto file=std::filesystem::absolute(std::filesystem::u8path(contentDir_)) / std::filesystem::u8path(name + ".world");
@@ -194,6 +197,7 @@ void EditorEngine::DrawMenuBar()
             if (recentWorlds_.empty()) ImGui::TextDisabled("(no recent worlds)");
             ImGui::EndMenu();
         }
+        else recentMenuOpen_=false;
         if (!recentChoice.empty()) RequestWorldAction(EWorldRequest::Open,recentChoice);
         if (ImGui::BeginMenu("Open World", !playing_ && !reloadDeferred_ && !pendingPlayBuild_))
         {
@@ -226,7 +230,7 @@ void EditorEngine::DrawMenuBar()
         if (ImGui::MenuItem("Quit")) RequestWorldAction(EWorldRequest::Quit);
         ImGui::EndMenu();
     }
-    else fileMenuOpen_ = false;
+    else { fileMenuOpen_ = false; recentMenuOpen_=false; }
     if (ImGui::BeginMenu("Edit"))
     {
         const bool canEdit = !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_;

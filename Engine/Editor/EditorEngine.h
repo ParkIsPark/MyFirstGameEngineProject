@@ -264,6 +264,7 @@ private:
     bool subsystemTabWasOpen_ = false;
     FPlayTarget menuPlayTarget_;
     bool fileMenuOpen_ = false;
+    bool recentMenuOpen_ = false;
     FPlayTarget buildMenuTarget_;
     bool buildMenuOpen_ = false;
     bool autoScriptSettings_ = false;
