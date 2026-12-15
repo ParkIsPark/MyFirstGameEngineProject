@@ -212,9 +212,10 @@ void EditorEngine::DrawMenuBar()
     else fileMenuOpen_ = false;
     if (ImGui::BeginMenu("Edit"))
     {
-        if (ImGui::MenuItem("Copy", "Ctrl+C", false, !playing_ && selected_ >= 0)) CopySelected();
-        if (ImGui::MenuItem("Paste", "Ctrl+V", false, !playing_ && !clipboard_.empty())) PasteClipboard();
-        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !playing_ && selected_ >= 0)) DuplicateSelected();
+        const bool canEdit = !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_;
+        if (ImGui::MenuItem("Copy", "Ctrl+C", false, canEdit && selected_ >= 0)) CopySelected();
+        if (ImGui::MenuItem("Paste", "Ctrl+V", false, canEdit && !clipboard_.empty())) PasteClipboard();
+        if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, canEdit && selected_ >= 0)) DuplicateSelected();
         ImGui::Separator();
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !undoStack_.empty())) Undo();
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !redoStack_.empty())) Redo();
