@@ -128,6 +128,8 @@ Script = Content/Scripts/Referenced.lua
     Write-GameFixture (Join-Path $projectDir 'bin/Fixture-Game.exe')
     Write-Spv (Join-Path $projectDir 'bin/Shaders/TestCube.p0.vert.spv') 'GAME'
     Write-ShaderDigest $projectDir
+    Write-Utf8 (Join-Path $projectDir 'bin/Shaders/.build/tool.exe') 'build helper'
+    Write-Utf8 (Join-Path $projectDir 'bin/Shaders/Unused.p0.vert.spv') 'unvalidated shader'
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Editor.exe') 'editor executable'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture.dll') 'game module'
@@ -145,6 +147,7 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/extra.dll')) -and (Test-Path -LiteralPath (Join-Path $delivery 'bin/delayed.dll'))) 'recursive direct and delay imports are packaged'
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/vcruntime140.dll')) -and -not (Test-Path -LiteralPath (Join-Path $delivery 'bin/winhttp.dll'))) 'system WinHTTP is accepted and app-local VC runtime is packaged'
     Assert-True ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $delivery 'bin/Shaders/TestCube.p0.vert.spv')),8,4) -ceq 'GAME') 'delivery uses Game build shader bytes rather than engine cache'
+    Assert-True (-not (Test-Path (Join-Path $delivery 'bin/Shaders/.build')) -and -not (Test-Path (Join-Path $delivery 'bin/Shaders/Unused.p0.vert.spv'))) 'delivery contains only validated published shaders'
     $junctionProject = Join-Path $tempRoot 'Ancestor Junction Project'
     $junctionTarget = Join-Path $tempRoot 'External Engine'
     Write-Utf8 (Join-Path $junctionProject 'EngineRoot.props') '<Project><PropertyGroup><EngineRootDir>$(SolutionDir)</EngineRootDir></PropertyGroup></Project>'

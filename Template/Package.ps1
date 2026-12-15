@@ -171,6 +171,7 @@ function Assert-GameShaders([string]$Root) {
     if(-not (Test-Path -LiteralPath $digestFile -PathType Leaf) -or (Test-PathContainsReparsePoint $digestFile $Root)) { throw 'Vulkan shader build digests missing or unsafe.' }
     $digests=Get-Content -LiteralPath $digestFile -Raw | ConvertFrom-Json
     $byName=@{}; foreach($digest in $digests) { if($byName.ContainsKey($digest.name)) { throw 'Duplicate Vulkan shader digest.' }; $byName[$digest.name]=$digest.sha256 }
+    $validated = [Collections.Generic.List[string]]::new()
     foreach($shader in $data.shaders) {
         if($shader.name -eq 'EditorGrid') { continue }
         if($shader.name -notmatch '^[A-Za-z0-9_]+$' -or -not $shader.permutations) { throw 'Invalid Vulkan shader manifest.' }
@@ -181,8 +182,10 @@ function Assert-GameShaders([string]$Root) {
             if(-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-PathContainsReparsePoint $file $Root)) { throw "Required Vulkan shader missing or unsafe: $name" }
             $bytes=[IO.File]::ReadAllBytes($file)
             if($bytes.Length -lt 20 -or $bytes.Length%4 -ne 0 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203 -or !$byName.ContainsKey($name) -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $byName[$name]) { throw "Invalid Vulkan shader or build digest: $name" }
+            $validated.Add($file)
         } }
     }
+    return $validated.ToArray()
 }
 
 function Publish-GamePackage([string]$Root) {
@@ -193,14 +196,16 @@ function Publish-GamePackage([string]$Root) {
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { Write-Host '  Game package skipped: build Game first.'; return }
     if ((Test-PathContainsReparsePoint $game $Root) -or (Test-PathContainsReparsePoint $manifests[0].FullName $Root)) { throw 'Game package input contains a reparse point.' }
     $runtimeDlls=@(Get-GameRuntimeClosure $game $Root)
-    Assert-GameShaders $Root
+    $validatedShaders=@(Assert-GameShaders $Root)
     # A fresh directory avoids deleting or mixing any earlier delivery or user files.
     $output = Join-Path $Root ('GamePackage-' + [Guid]::NewGuid().ToString('N'))
     $bin = Join-Path $output 'bin'
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
     Copy-Item -LiteralPath $game -Destination $bin
     foreach ($dll in $runtimeDlls) { Copy-Item -LiteralPath $dll -Destination $bin }
-    Copy-SafePackageTree (Join-Path $Root 'bin/Shaders') (Join-Path $bin 'Shaders') $Root $true
+    $shaderDestination=Join-Path $bin 'Shaders'
+    New-Item -ItemType Directory -Path $shaderDestination -Force | Out-Null
+    foreach($shaderFile in $validatedShaders) { Copy-Item -LiteralPath $shaderFile -Destination $shaderDestination }
     Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content') $Root
     Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content') $Root
     Copy-SafePackageTree (Join-Path $Root 'Setting') (Join-Path $output 'Setting') $Root
