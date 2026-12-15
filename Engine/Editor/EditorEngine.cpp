@@ -1191,6 +1191,39 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
     return result;
 }
 
+bool EditorEngine::BuildProject(bool standalone)
+{
+    if (buildMgr_.IsRunning() || pendingPlayLaunch_ || pendingPlayBuild_ || playing_) return false;
+    const auto target = ResolvePlayTarget(FProcess::ExecutablePathWide());
+    if (!target.buildFirst || target.sln.empty() || target.project.empty()) {
+        cbStatus_ = "Build unavailable: no generated project solution."; return false;
+    }
+    const auto project = (target.solutionPath.parent_path() / (target.project + ".vcxproj")).string();
+    if (!std::filesystem::is_regular_file(project)) { cbStatus_ = "Build unavailable: project file missing."; return false; }
+    showBuildLog_ = true; cbStatus_.clear();
+    if (standalone) buildMgr_.Start(target.sln, "Game", target.project);
+    else buildMgr_.Start(project, "Editor", "", "Config/Engine.ini", true);
+    return true;
+}
+
+bool EditorEngine::BuildEngine()
+{
+    namespace fs = std::filesystem;
+    if (buildMgr_.IsRunning() || pendingPlayLaunch_ || pendingPlayBuild_) return false;
+    fs::path root = FProcess::ExecutablePathWide().parent_path().parent_path();
+    std::ifstream input(root / "EngineRoot.props");
+    const std::string xml((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const std::string open = "<EngineRootDir>", close = "</EngineRootDir>";
+    const auto begin = xml.find(open), end = xml.find(close, begin == std::string::npos ? 0 : begin + open.size());
+    if (begin != std::string::npos && end != std::string::npos) {
+        const auto value = xml.substr(begin + open.size(), end - begin - open.size());
+        if (value != "$(SolutionDir)") root = fs::u8path(value);
+    }
+    const fs::path solution = root / "Engine.sln";
+    if (!fs::is_regular_file(solution)) { cbStatus_ = "Build unavailable: linked engine solution not found."; return false; }
+    showBuildLog_ = true; cbStatus_.clear(); buildMgr_.Start(solution.string(), "Debug", "Engine"); return true;
+}
+
 void EditorEngine::LaunchGameProcess()
 {
     if (pendingPlayLaunch_ || pendingPlayBuild_ || buildMgr_.IsRunning()) return;

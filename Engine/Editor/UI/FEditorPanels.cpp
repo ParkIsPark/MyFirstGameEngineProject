@@ -233,7 +233,12 @@ void EditorEngine::DrawMenuBar()
     if (ImGui::BeginMenu("Build"))
     {
         if (ImGui::MenuItem("Build Engine", nullptr, false, !buildMgr_.IsRunning() && !pendingPlayLaunch_))
-        { buildMgr_.Start("Engine.sln", "Debug", "Engine"); showBuildLog_ = true; }
+            BuildEngine();
+        const auto target = ResolvePlayTarget(FProcess::ExecutablePathWide());
+        const bool projectAvailable = target.buildFirst && !playing_ && !buildMgr_.IsRunning() && !pendingPlayLaunch_ && !pendingPlayBuild_;
+        if (ImGui::MenuItem("Build Game Module", nullptr, false, projectAvailable)) BuildProject(false);
+        if (ImGui::MenuItem("Build Standalone", nullptr, false, projectAvailable)) BuildProject(true);
+        if (!projectAvailable) ImGui::TextDisabled("Project build unavailable while playing/building or without a generated solution.");
         ImGui::TextDisabled("Restart the editor to apply engine changes");
         if (ImGui::MenuItem("Build Log", nullptr, showBuildLog_)) showBuildLog_ = !showBuildLog_;
         ImGui::EndMenu();
@@ -1450,7 +1455,7 @@ void EditorEngine::DrawBuildLog()
         ImGui::TextColored(col, "Status: %s", status);
         ImGui::SameLine();
         ImGui::BeginDisabled(buildMgr_.IsRunning() || pendingPlayLaunch_);
-        if (ImGui::SmallButton("Rebuild Engine")) buildMgr_.Start("Engine.sln", "Debug", "Engine");
+        if (ImGui::SmallButton("Rebuild Engine")) BuildEngine();
         ImGui::EndDisabled();
         ImGui::Separator();
 

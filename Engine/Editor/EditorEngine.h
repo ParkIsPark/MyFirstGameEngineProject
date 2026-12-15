@@ -134,6 +134,8 @@ private:
     void OnPlay();                       // Editor -> PIE: deep-copy + BeginPlay (in-window)
     void OnStop();                       // PIE -> Editor
     void LaunchGameProcess();            // save world -> spawn argv0 --game (new window)
+    bool BuildProject(bool standalone);
+    bool BuildEngine();
     // Lossless deep copy (name + transform + mesh[shared] + material + physics +
     // lights + camera + shadingModel). resetPhysics zeroes velocity (for PIE).
 protected:
