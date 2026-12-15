@@ -487,6 +487,11 @@ int main(int argc, char** argv)
       for(int i=0;i<3;++i) { body->SetActorLocation(glm::vec3(.75f,0,0)); world.Tick(.01f); }
       assert(logs.size()==start+2 && logs[start]=="wall hit" && logs[start+1]=="body hit"); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/TimerAfterError.lua"); file << "return { BeginPlay=function(self) Timer.After(.1,function() Engine.Log('timer survived') end) end, Tick=function(self) error('tick failed') end, EndPlay=function(self) Wait(0) end }"; }
+    { std::ofstream file(root / "Content/Scripts/DelayedTickError.lua"); file << "return {BeginPlay=function() Timer.After(.2,function() Engine.Log('delayed timer survived') end) end, Tick=function() Engine.Log('delayed tick started'); Wait(.1); error('delayed tick failed') end}"; }
+    { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/DelayedTickError.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      const auto start=logs.size(); world.Tick(.01f); world.Tick(.05f); world.Tick(.06f); world.Tick(.15f); world.Tick(.2f);
+      int started=0, failures=0, timers=0; for(size_t i=start;i<logs.size();++i) { started+=logs[i]=="delayed tick started"; failures+=logs[i].find("delayed tick failed")!=std::string::npos; timers+=logs[i]=="delayed timer survived"; }
+      assert(started==2 && failures==1 && timers==1); world.EndPlay(); }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/TimerAfterError.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.05f); world.Tick(.1f); world.EndPlay();
       assert(logs.size()==start+3 && logs[start].find("tick failed")!=std::string::npos && logs[start+1]=="timer survived" && logs[start+2].find("Wait is not available during EndPlay")!=std::string::npos); }
     { std::ofstream file(root / "Content/Scripts/ThreadReuse.lua"); file << "local prior; return { Tick=function() local now=coroutine.running(); if prior then assert(prior==now); Engine.Log('thread reused') end; prior=now end }"; }

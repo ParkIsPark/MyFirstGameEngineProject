@@ -316,7 +316,7 @@ bool FLuaScriptInstance::Call(int callback, const char* phase, bool hasDelta, fl
 }
 
 bool FLuaScriptInstance::BeginPlay() noexcept { return Call(callbacks_[0], worldSubsystem_ ? "Initialize" : "BeginPlay", false, 0); }
-bool FLuaScriptInstance::Tick(float delta) noexcept { TickCoroutines(delta); return Call(callbacks_[1], "Tick", true, delta); }
+bool FLuaScriptInstance::Tick(float delta) noexcept { if(!TickCoroutines(delta)) return false; return Call(callbacks_[1], "Tick", true, delta); }
 void FLuaScriptInstance::EndPlay() noexcept {
     CancelCoroutines();
     Call(callbacks_[2], worldSubsystem_ ? "Deinitialize" : "EndPlay", false, 0);
@@ -409,18 +409,27 @@ bool FLuaScriptInstance::ResumeCoroutine(int reference, int args, const char* ph
     ReleaseThread(registry,reference);
     return status == LUA_OK;
 }
-void FLuaScriptInstance::TickCoroutines(float delta) noexcept
+bool FLuaScriptInstance::TickCoroutines(float delta) noexcept
 {
-    if (!state_ || delta < 0) return;
+    if (!state_ || delta < 0) return true;
+    bool tickSucceeded=true;
     std::vector<FCoroutine> due; due.swap(coroutines_);
     for (auto& task : due) {
+        if (!tickSucceeded && task.phase=="Tick") { ReleaseThread(owner_->registryState_,task.reference); continue; }
         task.remaining -= delta;
-        if (task.remaining <= 0) ResumeCoroutine(task.reference, 0, task.phase.c_str());
+        if (task.remaining <= 0) { if(!ResumeCoroutine(task.reference, 0, task.phase.c_str()) && task.phase=="Tick") tickSucceeded=false; }
         else {
             try { coroutines_.push_back(std::move(task)); }
             catch (...) { ReleaseThread(owner_->registryState_,task.reference); Report("Timer", "cannot schedule coroutine"); }
         }
     }
+    if(!tickSucceeded) {
+        for(auto i=coroutines_.begin();i!=coroutines_.end();) {
+            if(i->phase=="Tick") { ReleaseThread(owner_->registryState_,i->reference); i=coroutines_.erase(i); }
+            else ++i;
+        }
+    }
+    return tickSucceeded;
 }
 void FLuaScriptInstance::CancelCoroutines() noexcept
 {
