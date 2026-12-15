@@ -910,7 +910,7 @@ void EditorEngine::PasteClipboard()
         pending->SetActorLocation(pending->GetActorLocation()+glm::vec3(1.f,0.f,0.f));
         editorWorld_->Spawn(pending.get());
         try { PushUndoSnapshot(std::move(snapshot)); }
-        catch (...) { editorWorld_->ReleaseActor(pending.get()); throw; }
+        catch (...) { editorWorld_->Destroy(pending.release()); throw; }
         actorNames_.push_back(std::move(name)); pending.release();
         if(landscapeDrag_) { CancelPendingPick(); selected_=static_cast<int>(editorWorld_->GetScene().Actors.size()-1); }
         else SetSelection((int)editorWorld_->GetScene().Actors.size()-1);
