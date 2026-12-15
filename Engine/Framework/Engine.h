@@ -68,6 +68,13 @@ public:
     std::uint64_t ContextGeneration() const { return contextGeneration_; }
 
 protected:
+    struct FStagedRenderScene {
+        UWorld* world = nullptr;
+        std::unique_ptr<FScene> scene;
+        ~FStagedRenderScene();
+    };
+    std::unique_ptr<FStagedRenderScene> PrepareRenderScene(UWorld* world);
+    void CommitRenderScene(std::unique_ptr<FStagedRenderScene> staged);
     void BootWorld(const std::string& projectRoot);
     void AttachRenderScene(UWorld* world);
     void DetachRenderScene();

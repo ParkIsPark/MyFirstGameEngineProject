@@ -104,14 +104,31 @@ Engine::~Engine()
     cleanupGraphics();
 }
 
+Engine::FStagedRenderScene::~FStagedRenderScene()
+{
+    if (world) world->SetRenderScene(nullptr);
+}
+std::unique_ptr<Engine::FStagedRenderScene> Engine::PrepareRenderScene(UWorld* world)
+{
+    auto staged=std::make_unique<FStagedRenderScene>();
+    if (world) {
+        staged->scene=std::make_unique<FScene>();
+        staged->world=world;
+        world->SetRenderScene(staged->scene.get());
+    }
+    return staged;
+}
+void Engine::CommitRenderScene(std::unique_ptr<FStagedRenderScene> staged)
+{
+    DetachRenderScene();
+    renderSceneWorld_=staged->world;
+    renderScene_=std::move(staged->scene);
+    staged->world=nullptr;
+}
 void Engine::AttachRenderScene(UWorld* world)
 {
     if (renderSceneWorld_ == world) return;
-    DetachRenderScene();
-    if (!world) return;
-    renderScene_ = std::make_unique<FScene>();
-    renderSceneWorld_ = world;
-    world->SetRenderScene(renderScene_.get());
+    CommitRenderScene(PrepareRenderScene(world));
 }
 void Engine::DetachRenderScene()
 {

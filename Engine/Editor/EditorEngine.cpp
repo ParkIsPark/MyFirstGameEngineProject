@@ -486,12 +486,6 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
 {
     if (!w) return;
     std::unique_ptr<UWorld> prepared(w);
-    CancelPendingPick();
-    if (ImGui::GetCurrentContext()) ImGui::ClearDragDrop();
-    gridDrag_ = {};
-    if (landscapeDrag_) EndLandscapeDrag(false);
-    FlushRenderingCommands();
-    FinalizeShapePreview();
     // Undo worlds have only weak mesh references until they become active.
     // Restore before deleting the current world so an unchanged mesh can be reused.
     const auto& incoming=w->GetScene().Actors;
@@ -502,10 +496,17 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
         AActor* prior=current && i<current->size() && (*current)[i]->name==actor->name ? (*current)[i] : nullptr;
         for (size_t j=0;j<components.size();++j) if (auto* landscape=dynamic_cast<ULandscapeComponent*>(components[j].get())) {
             auto* old=prior && j<prior->Components().size() ? dynamic_cast<ULandscapeComponent*>(prior->Components()[j].get()) : nullptr;
-            landscape->RestoreUndoSnapshot(old);
+            landscape->RestoreUndoSnapshot(old, true);
         }
     }
     prepared->InitializeSubsystems(EWorldKind::Editor);
+    auto stagedScene=PrepareRenderScene(prepared.get());
+    CancelPendingPick();
+    if (ImGui::GetCurrentContext()) ImGui::ClearDragDrop();
+    gridDrag_ = {};
+    if (landscapeDrag_) EndLandscapeDrag(false);
+    FlushRenderingCommands();
+    FinalizeShapePreview();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
@@ -513,11 +514,10 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     // Viewport roots may retain actors from the editor world. Release them
     // while that world is still alive before installing the replacement.
     if (editorWorld_) WidgetApp().ClearViewport();
-    DetachRenderScene();
+    CommitRenderScene(std::move(stagedScene));
     FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;
     editorWorld_ = prepared.release();
-    AttachRenderScene(editorWorld_);
     renderedWorld_ = nullptr;
     worldName_   = name;
     RebuildActorNames();
@@ -608,7 +608,6 @@ void EditorEngine::PushUndoSnapshot(std::string snapshot)
 void EditorEngine::Undo()
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
-    FinalizeShapePreview();
     if (undoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
@@ -628,7 +627,6 @@ void EditorEngine::Undo()
 void EditorEngine::Redo()
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_) return;
-    FinalizeShapePreview();
     if (redoStack_.empty() || !editorWorld_) return;
     const glm::vec3 eye = camEye_; const float yaw = camYaw_, pit = camPitch_;
     const auto selection = RememberSelection();
@@ -938,10 +936,8 @@ void EditorEngine::BeginPIE()
         ReportModuleFailure("Game module inactive. Rebuild the game module to recover before Play.");
         return;
     }
-    if (landscapeDrag_) EndLandscapeDrag(false);
     if (playing_ || !editorWorld_) return;
     FlushRenderingCommands();
-    FinalizeShapePreview();
     std::unique_ptr<UWorld> candidate;
     try { candidate.reset(CopyWorld(*editorWorld_, /*resetPhysics=*/true)); }
     catch (const std::exception& e) { ReportSnapshotFailure("Play",e.what()); return; }
@@ -949,16 +945,20 @@ void EditorEngine::BeginPIE()
     if (!candidate) { ReportSnapshotFailure("Play","could not prepare play world"); return; }
     // No forced floor: bodies fall freely unless the world enables one (a Plane
     // actor with a Box collider can serve as ground).
+    std::unique_ptr<FStagedRenderScene> stagedScene;
     try {
         candidate->SetScriptSubsystem(subsystems_.Get<UScriptSubsystem>());
         candidate->SetAudioSubsystem(subsystems_.Get<UAudioSubsystem>());
         candidate->SetWidgetApp(&WidgetApp());
         candidate->InitializeSubsystems(EWorldKind::PIE);
         candidate->BeginPlay();
+        stagedScene=PrepareRenderScene(candidate.get());
     } catch (const std::exception& e) { ReportSnapshotFailure("Play",e.what()); return; }
     catch (...) { ReportSnapshotFailure("Play","unknown error"); return; }
+    if (landscapeDrag_) EndLandscapeDrag(false);
+    FinalizeShapePreview();
+    CommitRenderScene(std::move(stagedScene));
     pieWorld_ = candidate.release();
-    AttachRenderScene(pieWorld_);
     renderedWorld_ = nullptr;
     if (gQualityEditor == this) gameRS_ = FRenderQualityCVars::Read("Game");
     playing_ = true;
@@ -2586,6 +2586,7 @@ void EditorEngine::EndLandscapeDrag(bool cancel)
                 auto* saved=dynamic_cast<ULandscapeComponent*>(actor->Components()[landscapeDragComponentIndex_].get());
                 if(!saved || landscapeDragX_>=saved->NumX || landscapeDragZ_>=saved->NumZ) continue;
                 saved->Heights[landscapeDragZ_*saved->NumX+landscapeDragX_]=landscapeDragStartHeight_;
+                auto stagedScene=PrepareRenderScene(snapshot.get());
                 staged.emplace_back(i,FWorldSerializer::Save(*snapshot));
             } } catch(const std::exception& e) { ReportSnapshotFailure("Cancel landscape",e.what()); return; }
               catch(...) { ReportSnapshotFailure("Cancel landscape","unknown error"); return; }

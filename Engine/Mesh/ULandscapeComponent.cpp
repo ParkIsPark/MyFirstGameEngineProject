@@ -54,7 +54,7 @@ void ULandscapeComponent::ShareMeshFrom(const ULandscapeComponent& other) {
         isUndoSnapshot_ = false; snapshotMesh_.reset();
     }
 }
-void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
+void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active, bool preserveActive) {
     if (!isUndoSnapshot_) return;
     auto candidate=snapshotMesh_.lock();
     isUndoSnapshot_=false; snapshotMesh_.reset();
@@ -70,7 +70,8 @@ void ULandscapeComponent::RestoreUndoSnapshot(ULandscapeComponent* active) {
         if(compatible && count==0) { ownedMesh_=active->ownedMesh_; mesh=ownedMesh_.get(); MarkRenderStateDirty(); }
         else if(compatible && count==1) {
             const float target=Heights[changed]; Heights[changed]=active->Heights[changed];
-            if(active->ownedMesh_.use_count()==1) { ownedMesh_=std::move(active->ownedMesh_); active->mesh=nullptr; }
+            if(preserveActive) ownedMesh_=UMesh::CloneFinalizedGeometry(*active->ownedMesh_);
+            else if(active->ownedMesh_.use_count()==1) { ownedMesh_=std::move(active->ownedMesh_); active->mesh=nullptr; }
             else ownedMesh_=active->ownedMesh_;
             mesh=ownedMesh_.get();
             SetHeight(changed%NumX,changed/NumX,target);

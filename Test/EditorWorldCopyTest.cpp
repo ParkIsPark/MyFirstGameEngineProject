@@ -89,6 +89,13 @@ public:
     std::string_view TypeName() const override { return "LoadThrowComponent"; }
     void Serialize(FArchive& ar) override { if(ar.IsLoading()) throw std::runtime_error("load-only failure"); UActorComponent::Serialize(ar); }
 };
+class FProxyThrowComponent : public UPrimitiveComponent {
+public:
+    static bool fail;
+    std::string_view TypeName() const override { return "ProxyThrowComponent"; }
+    FPrimitiveSceneProxy* CreateSceneProxy() override { if (fail) throw std::runtime_error("proxy failure"); return nullptr; }
+};
+bool FProxyThrowComponent::fail=false;
 class FUnknownComponent : public UActorComponent {
 public:
     std::string_view TypeName() const override { return "UnknownBeforeLandscapes"; }
@@ -155,6 +162,35 @@ struct FEditorDeletionTestAccess {
             editor.WidgetApp().Tick(); assert(destroyedAlive && ticks==0);
         }
         int owner = 0;
+        FComponentFactory::Register("ProxyThrowComponent", []() -> UActorComponent* { return new FProxyThrowComponent; }, &owner);
+        {
+            EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor();
+            actor->AddComponent<FProxyThrowComponent>(); editor.editorWorld_->Spawn(actor);
+            editor.AttachRenderScene(editor.editorWorld_);
+            auto* original=editor.editorWorld_; auto* scene=original->GetRenderScene();
+            const auto snapshot=FWorldSerializer::Save(*original);
+            editor.undoStack_={snapshot}; editor.undoRevisions_={10};
+            editor.redoStack_={snapshot}; editor.redoRevisions_={20}; editor.revision_=30;
+            FProxyThrowComponent::fail=true;
+            editor.Undo(); editor.Redo(); editor.BeginPIE();
+            assert(editor.editorWorld_==original && original->GetRenderScene()==scene && !editor.playing_);
+            assert(editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==30);
+            FProxyThrowComponent::fail=false;
+        }
+        {
+            EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor(); actor->name="Landscape";
+            auto* landscape=new ULandscapeComponent(); landscape->Resize(4,4); actor->SetMesh(landscape);
+            actor->AddComponent<FProxyThrowComponent>(); editor.editorWorld_->Spawn(actor); landscape->SetHeight(0,0,5.f);
+            const auto snapshot=FWorldSerializer::Save(*editor.editorWorld_);
+            editor.undoStack_={snapshot,snapshot}; editor.undoRevisions_={10,11}; editor.revision_=12;
+            editor.landscapeDrag_=landscape; editor.landscapeDragUndo_=true; editor.landscapeDragUndoRevision_=10;
+            editor.landscapeDragActorIndex_=0; editor.landscapeDragActorName_="Landscape";
+            for(size_t i=0;i<actor->Components().size();++i) if(actor->Components()[i].get()==landscape) editor.landscapeDragComponentIndex_=i;
+            editor.landscapeDragX_=0; editor.landscapeDragZ_=0; editor.landscapeDragStartHeight_=0;
+            FProxyThrowComponent::fail=true; editor.EndLandscapeDrag(true); FProxyThrowComponent::fail=false;
+            assert(landscape->Heights[0]==5.f && editor.undoStack_.size()==2 && editor.undoStack_[1]==snapshot && editor.revision_==12 && editor.landscapeDrag_==landscape);
+            editor.EndLandscapeDrag(false);
+        }
         FComponentFactory::Register("LoadThrowComponent", []() -> UActorComponent* { return new FLoadThrowComponent; }, &owner);
         {
             EditorEngine editor; editor.editorWorld_=new UWorld(); auto* actor=new AActor();
