@@ -3,9 +3,26 @@
 #include <glm/glm.hpp>
 #include "../Physics/UPrimitiveComponent.h"
 #include "Material.h"          // per-instance material override
+#include "UMesh.h"
 
-class UMesh;
 struct URay;
+
+class FMeshAssetRef {
+public:
+    FMeshAssetRef() = default;
+    FMeshAssetRef& operator=(UMesh* value) {
+        auto owner = UMesh::PinResolved(value);
+        value_ = value;
+        owner_ = std::move(owner);
+        return *this;
+    }
+    operator UMesh*() const { return value_; }
+    UMesh* operator->() const { return value_; }
+    const std::shared_ptr<UMesh>& Owner() const { return owner_; }
+private:
+    UMesh* value_ = nullptr;
+    std::shared_ptr<UMesh> owner_;
+};
 
 // ---------------------------------------------------------------------------
 // UMeshComponent — per-actor mesh instance (Unreal StaticMeshComponent analogue).
@@ -22,7 +39,7 @@ public:
     bool IsVisible() const noexcept { return visible_; }
     void SetVisible(bool visible);
     FPrimitiveSceneProxy* CreateSceneProxy() override;
-    UMesh* mesh = nullptr;             // shared asset (resolved from meshRef on load)
+    FMeshAssetRef mesh;                // pins resolved assets; other meshes remain externally owned
     std::string meshRef;               // descriptor ("Sphere 2 32 16") or "Content/x.mesh"
 
     // per-instance material override (applied over mesh->material)

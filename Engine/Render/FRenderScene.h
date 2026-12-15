@@ -81,6 +81,7 @@ enum class ERenderMaterialOverrideKind
 
 struct FRenderMeshInstance
 {
+    std::shared_ptr<UMesh> meshOwner;
     const UMesh* mesh = nullptr;
     const FMeshSection* sections = nullptr;
     std::uint32_t sectionCount = 0;

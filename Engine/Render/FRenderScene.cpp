@@ -310,6 +310,7 @@ FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component)
     FRenderMeshInstance instance;
     instance.componentIdentity = reinterpret_cast<std::uintptr_t>(&component);
     instance.mesh = component.mesh;
+    instance.meshOwner = component.mesh.Owner();
     instance.maxDrawDistance = component.MaxDrawDistance;
     instance.castShadow = component.bCastShadow;
     if (!component.mesh) return instance;

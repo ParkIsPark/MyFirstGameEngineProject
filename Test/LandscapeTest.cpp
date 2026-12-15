@@ -24,7 +24,7 @@ struct FEditorDeletionTestAccess {
    EditorEngine editor; editor.editorWorld_=new UWorld;
    auto* oldActor=new AActor; oldActor->name="Terrain"; oldActor->SetMesh(new ULandscapeComponent); editor.editorWorld_->Spawn(oldActor);
    auto* incoming=new UWorld; auto* newActor=new AActor; newActor->name="Terrain"; auto* terrain=new ULandscapeComponent;
-   newActor->SetMesh(terrain); incoming->Spawn(newActor); auto* loadedMesh=terrain->mesh;
+   newActor->SetMesh(terrain); incoming->Spawn(newActor); UMesh* loadedMesh=terrain->mesh;
    editor.SetEditorWorld(incoming, "Opened");
    return terrain->mesh==loadedMesh;
  }
@@ -33,7 +33,7 @@ struct FEditorDeletionTestAccess {
    EditorEngine editor; editor.editorWorld_=new UWorld;
    auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->SamplesPerSpan=16; landscape->Resize(64,64); actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
    auto* cube=new AActor; cube->SetMesh(new UMeshComponent); editor.editorWorld_->Spawn(cube);
-   auto* shared=landscape->mesh;
+   UMesh* shared=landscape->mesh;
    for(int i=0;i<64;++i) { editor.PushUndo(); cube->SetActorLocation(glm::vec3(float(i),0,0)); }
    if(editor.undoStack_.size()!=64 || landscape->mesh!=shared) return false;
    if(UWorld::LiveWorldCount()!=existingWorlds+1) return false;
@@ -49,7 +49,7 @@ struct FEditorDeletionTestAccess {
    const auto existingWorlds=UWorld::LiveWorldCount();
    EditorEngine editor; editor.editorWorld_=new UWorld;
    auto* actor=new AActor; auto* landscape=new ULandscapeComponent; landscape->Resize(12,12); landscape->SelectedX=4; landscape->SelectedZ=6; actor->SetMesh(landscape); editor.editorWorld_->Spawn(actor);
-   auto* liveMesh=landscape->mesh;
+   UMesh* liveMesh=landscape->mesh;
    for(int i=1;i<=64;++i) { editor.PushUndo(); landscape->SetHeight(1,1,float(i)); }
    if (editor.undoStack_.size()!=64 || landscape->mesh!=liveMesh) return false;
    if(UWorld::LiveWorldCount()!=existingWorlds+1) return false;

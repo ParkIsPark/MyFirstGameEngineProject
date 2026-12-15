@@ -523,7 +523,11 @@ const Material& UMesh::materialForTri(int tri) const
 
 namespace
 {
-std::unordered_map<std::string, UMesh*> resolvedMeshes;
+// The renderer's thread queue can already be gone during static destruction.
+// Keep the cache itself alive until process exit; invalidated assets are still
+// reclaimed as soon as their last component or render snapshot releases them.
+auto& resolvedMeshes = *new std::unordered_map<std::string, std::shared_ptr<UMesh>>;
+auto& resolvedMeshOwners = *new std::unordered_map<UMesh*, std::weak_ptr<UMesh>>;
 std::string MeshKey(const std::string& ref)
 {
     std::string key = ref;
@@ -552,6 +556,12 @@ void UMesh::InvalidateResolved(const std::string& ref)
     resolvedMeshes.erase(MeshKey(ref));
 }
 
+std::shared_ptr<UMesh> UMesh::PinResolved(UMesh* mesh)
+{
+    auto it = resolvedMeshOwners.find(mesh);
+    return it == resolvedMeshOwners.end() ? std::shared_ptr<UMesh>() : it->second.lock();
+}
+
 UMesh* UMesh::Resolve(const std::string& ref)
 {
     if (ref.empty()) return nullptr;
@@ -560,7 +570,7 @@ UMesh* UMesh::Resolve(const std::string& ref)
     const bool descriptor = kind == "Sphere" || kind == "Cube" || kind == "Plane";
     const std::string key = descriptor ? ref : MeshKey(ref);
     auto it = resolvedMeshes.find(key);
-    if (it != resolvedMeshes.end()) return it->second;
+    if (it != resolvedMeshes.end()) return it->second.get();
 
     UMesh* m = nullptr;
     if (kind == "Sphere")
@@ -608,7 +618,11 @@ UMesh* UMesh::Resolve(const std::string& ref)
     {
         LoadMeshTexture(m->material);
         for (Material& slot : m->materials) LoadMeshTexture(slot);
-        resolvedMeshes[key] = m;
+        for (auto owner = resolvedMeshOwners.begin(); owner != resolvedMeshOwners.end(); )
+            if (owner->second.expired()) owner = resolvedMeshOwners.erase(owner); else ++owner;
+        auto owner = std::shared_ptr<UMesh>(m);
+        resolvedMeshOwners[m] = owner;
+        resolvedMeshes[key] = std::move(owner);
     }
     return m;
 }

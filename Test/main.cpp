@@ -7033,7 +7033,7 @@ static FRenderThreadTestRun RunRenderThreadTest(bool threaded, const std::filesy
             auto* cube = FEditorDeletionTestAccess::Cube(editor);
             auto* scene = FEditorDeletionTestAccess::PIE(editor)->GetRenderScene();
             const auto owner = reinterpret_cast<std::uintptr_t>(cube->GetOwner());
-            const auto* mesh = cube->mesh;
+            const UMesh* mesh = cube->mesh;
             const auto revision = mesh->material.RuntimeRevision();
             SubmitRenderingCommand("SelfTestEditedProxy", [results, scene, owner, mesh, revision, frame] {
                 for (auto* primitive : scene->Proxies) {

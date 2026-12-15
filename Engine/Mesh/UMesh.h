@@ -132,6 +132,8 @@ public:
     // unresolvable. (The cache owns these; do not delete the result.)
     static UMesh* Resolve(const std::string& ref);
     static void InvalidateResolved(const std::string& ref);
+    // Empty for meshes owned elsewhere (for example landscape and previews).
+    static std::shared_ptr<UMesh> PinResolved(UMesh* mesh);
 
 private:
     void MarkGeometryDirtyAfterFlush();
