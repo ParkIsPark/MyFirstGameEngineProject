@@ -411,8 +411,8 @@ struct FEditorDeletionTestAccess {
     static UWorld& Prepare(EditorEngine& editor) { editor.editorWorld_=new UWorld(); return *editor.editorWorld_; }
     static void SetPending(EditorEngine& editor, const std::shared_ptr<FViewportPickRequest>& pick) { editor.viewportPick_=pick; }
     static void Select(EditorEngine& editor, int index) { editor.SetSelection(index); }
-    static void Pick(EditorEngine& editor, const ACamera& camera, int x, int y, int width, int height, bool preserve = false) {
-        editor.PickActorAt(camera, x, y, width, height, preserve);
+    static bool Pick(EditorEngine& editor, const ACamera& camera, int x, int y, int width, int height, bool preserve = false) {
+        return editor.PickActorAt(camera, x, y, width, height, preserve);
     }
     static void SetPickLocation(EditorEngine& editor, const ACamera& camera, int x, int y, int width, int height) {
         editor.pickCamera_ = camera; editor.pickX_ = x; editor.pickY_ = y;
@@ -572,10 +572,10 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     assert(FEditorDeletionTestAccess::Selected(editor)==0);
     pane->SetActorLocation(camera.eye+(glm::vec3(0)-camera.eye)*.6f);
     paneMesh->MaxDrawDistance = .1f;
-    FEditorDeletionTestAccess::Pick(editor,camera,wallPixel.x,wallPixel.y,width,height);
+    assert(FEditorDeletionTestAccess::Pick(editor,camera,wallPixel.x,wallPixel.y,width,height));
     assert(FEditorDeletionTestAccess::Selected(editor)==0);
     FEditorDeletionTestAccess::Select(editor,1);
-    FEditorDeletionTestAccess::Pick(editor,camera,0,height-1,width,height,true);
+    assert(!FEditorDeletionTestAccess::Pick(editor,camera,0,height-1,width,height,true));
     assert(FEditorDeletionTestAccess::Selected(editor)==1);
     std::cout << "Alpha pane over sky and wall, distance and empty material drop PASS\n";
     // The identity buffer must follow a landscape's geometry revision.

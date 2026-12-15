@@ -2967,7 +2967,7 @@ void EditorEngine::DrawViewport()
             std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) ImportAsset(path);
         }
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MAT"))
-        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { PickActor(w, h, true); ApplyMaterialToSelected(path); } }
+        { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path) && PickActor(w, h, true)) ApplyMaterialToSelected(path); }
         ImGui::EndDragDropTarget();
     }
 
@@ -3205,7 +3205,7 @@ void EditorEngine::UpdateEditorCamera(int /*w*/, int /*h*/)
     if (ImGui::IsKeyDown(ImGuiKey_Q)) camEye_ -= up    * speed;
 }
 
-void EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
+bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
 {
     const ImVec2 mn(viewportImageX_, viewportImageY_);
     const ImVec2 mp = ImGui::GetIO().MousePos;
@@ -3214,10 +3214,10 @@ void EditorEngine::PickActor(int w, int h, bool preserveOnMiss)
     const int px = (int)(fx * w);
     const int py = h - 1 - (int)(fy * h);               // FBO/ray origin = bottom-left
 
-    PickActorAt(renderedCamera_,px,py,w,h,preserveOnMiss);
+    return PickActorAt(renderedCamera_,px,py,w,h,preserveOnMiss);
 }
 
-void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss)
+bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss)
 {
     // SetFOV already includes aspect in l/r; generateRay applies it again.
     URay ray;
@@ -3244,6 +3244,7 @@ void EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
     }
     if (bestIdx >= 0 || !preserveOnMiss) SetSelection(bestIdx);
     else CancelPendingPick();
+    return bestIdx >= 0;
 }
 
 void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)

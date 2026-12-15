@@ -176,8 +176,8 @@ private:
     // world position; parent==nullptr detaches to the world root. Rejects cycles.
     void SetActorParent(AActor* child, AActor* parent);
     void UpdateEditorCamera(int w, int h);   // RMB-fly + WASD (when viewport active)
-    void PickActor(int w, int h, bool preserveOnMiss = false);
-    void PickActorAt(const ACamera& camera, int px, int py, int w, int h, bool preserveOnMiss = false);
+    bool PickActor(int w, int h, bool preserveOnMiss = false);
+    bool PickActorAt(const ACamera& camera, int px, int py, int w, int h, bool preserveOnMiss = false);
     void SetSelection(int index);
     void CancelPendingPick();
     void ApplyViewportPick();
