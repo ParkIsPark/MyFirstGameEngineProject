@@ -976,12 +976,14 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
     }
     const fs::path solution = root / (project + ".sln");
     std::error_code ec;
-    if (!fs::is_regular_file(solution, ec)) return result;
-    result.buildFirst = true;
-    result.solutionPath = solution;
-    try { result.sln = solution.string(); } catch (...) { result.sln.clear(); }
+    const bool hasSolution=fs::is_regular_file(solution, ec);
+    const auto game=editorExe.parent_path() / (project + "-Game.exe");
+    ec.clear();
+    if (!hasSolution && !fs::is_regular_file(game,ec)) return result;
+    result.buildFirst = hasSolution;
+    if (hasSolution) { result.solutionPath = solution; try { result.sln = solution.string(); } catch (...) { result.sln.clear(); } }
     result.project = project;
-    try { result.gameExe = (editorExe.parent_path() / (project + "-Game.exe")).string(); } catch (...) { result.gameExe.clear(); }
+    try { result.gameExe = game.string(); } catch (...) { result.gameExe.clear(); }
     return result;
 }
 
@@ -1008,8 +1010,12 @@ void EditorEngine::LaunchGameProcess()
         buildMgr_.Start(target.sln, "Game", target.project);
         return;
     }
-    std::printf("[Editor] Game build skipped: no separate Game target\n");
-    const bool ok = FProcess::LaunchDetached(exe, args);
+    if (target.gameExe.empty()) {
+        cbStatus_ = "Play (Window) failed: no Game executable or solution was found.";
+        buildMgr_.Append("[Editor] " + cbStatus_); showBuildLog_ = true;
+        std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); return;
+    }
+    const bool ok = FProcess::LaunchDetached(target.gameExe, args);
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
 }
 

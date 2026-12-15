@@ -13,6 +13,11 @@ int main() {
     assert(target.buildFirst && target.project == "Foo" && fs::path(target.gameExe) == root / "bin/Foo-Game.exe");
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Test.exe").buildFirst);
     assert(!EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe").buildFirst);
+    assert(EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe").gameExe.empty());
+    std::ofstream(root / "bin/Missing-Game.exe") << "existing game";
+    auto standalone=EditorEngine::ResolvePlayTarget(root / "bin/Missing-Editor.exe");
+    assert(!standalone.buildFirst && standalone.project=="Missing" && fs::path(standalone.gameExe)==root / "bin/Missing-Game.exe");
+    fs::remove(root / "bin/Missing-Game.exe");
     std::ofstream(root / "Project.ini") << "[Project]\nName = Foo\n";
     auto renamed = EditorEngine::ResolvePlayTarget(root / "bin/RenamedLauncher.exe");
     assert(renamed.buildFirst && renamed.project == "Foo" && fs::path(renamed.gameExe) == root / "bin/Foo-Game.exe");
