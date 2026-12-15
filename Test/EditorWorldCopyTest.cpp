@@ -30,6 +30,10 @@
 #include <memory>
 #include <limits>
 #include <chrono>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #ifdef NDEBUG
 #error EditorWorldCopyTest requires assertions enabled
 #endif
@@ -230,9 +234,20 @@ struct FEditorDeletionTestAccess {
             FIniFile settings; assert(settings.LoadFromFile("Setting/DefaultEngine.ini"));
             assert(settings.GetString("Startup", "DefaultWorld", "") == "Worlds/New");
             assert(settings.GetString("Render", "RayTracingBackend", "") == "KeepThis" && settings.GetString("Render", "CustomKey", "") == "Untouched");
+            fs::create_directories(project / "Content/Worlds/Folder"); fs::create_directories(project / "Content/Worlds/Destination");
+            std::ofstream(project / "Content/Worlds/Folder/Fail.world") << "world";
+            std::string settingError;
+            assert(SaveEditorStartupWorldOnly(project / "Setting/DefaultEngine.ini","Worlds/Folder/Fail",settingError));
+            const auto ini=project / "Setting/DefaultEngine.ini";
+            const DWORD attributes=GetFileAttributesW(ini.c_str()); assert(attributes!=INVALID_FILE_ATTRIBUTES);
+            assert(SetFileAttributesW(ini.c_str(),attributes | FILE_ATTRIBUTE_READONLY));
+            const bool moved=editor.ApplyContentMove("Worlds/Folder","Worlds/Destination/Folder");
+            assert(SetFileAttributesW(ini.c_str(),attributes));
+            assert(!moved && fs::exists(project / "Content/Worlds/Folder/Fail.world") && !fs::exists(project / "Content/Worlds/Destination/Folder"));
             fs::current_path(previous);
             fs::remove(project / "Content/Scripts/New.lua"); fs::remove(project / "Content/Scripts");
-            fs::remove(project / "Content/Worlds/New.world"); fs::remove(project / "Content/Worlds"); fs::remove(project / "Content");
+            fs::remove(project / "Content/Worlds/New.world"); fs::remove(project / "Content/Worlds/Folder/Fail.world");
+            fs::remove(project / "Content/Worlds/Folder"); fs::remove(project / "Content/Worlds/Destination"); fs::remove(project / "Content/Worlds"); fs::remove(project / "Content");
             fs::remove(project / "Setting/DefaultEngine.ini"); fs::remove(project / "Setting");
             fs::remove(project / "Config/GameSettings.ini"); fs::remove(project / "Config"); fs::remove(project);
         }
