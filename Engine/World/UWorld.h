@@ -137,6 +137,7 @@ private:
     ACamera       camera_;
     FInputState input_;
     std::vector<AActor*> luaSpawnQueue_;
+    std::vector<AActor*>* activeLuaSpawns_ = nullptr;
     std::vector<FLuaActorHandle> luaDestroyQueue_;
     std::filesystem::path pendingLuaLevel_;
     FLuaActorHandle followActor_{};

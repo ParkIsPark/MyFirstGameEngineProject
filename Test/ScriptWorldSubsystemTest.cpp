@@ -153,6 +153,13 @@ int main() {
       world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f);
       check(count("stop during deferred spawn")==1 && count("deferred stop deinit")==1 && world.GetScene().Actors.size()==2 && !world.GetSubsystem<UScriptWorldSubsystem>(),"stop during deferred spawn cancels the remaining queued actors");
       current=nullptr; scripts.Shutdown(); }
+    logs.clear();
+    { UWorld* current=nullptr; FLuaActorHandle second{}; bool cancelled=false;
+      UScriptSubsystem scripts([&](std::string_view s){ logs.emplace_back(s); if(s=="stop during deferred spawn" && current && !cancelled) { cancelled=true; current->QueueLuaDestroy(second); } });
+      scripts.SetProjectRoot(root); scripts.Init(); UWorld world; current=&world; world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      world.QueueLuaSpawn(new AActor()); second=world.QueueLuaSpawn(new AActor()); world.Tick(.01f);
+      check(cancelled && world.GetScene().Actors.size()==1 && count("stop during deferred spawn")==1,"spawn callback can cancel another actor in the active batch");
+      current=nullptr; world.EndPlay(); scripts.Shutdown(); }
     write("NestedWorld.lua", "return { OnActorDestroyed=function(self, actor) assert(coroutine.running()); Engine.Log('nested callback '..actor.Name) end }");
     write("NestedActor.lua", "return { Tick=function(self) if not self.done then self.done=true; NestedDestroy() end end }");
     check(UScriptWorldSubsystem::SaveSettings({"Scripts/NestedWorld.lua"},false,error),"nested callback fixture saved"); logs.clear();

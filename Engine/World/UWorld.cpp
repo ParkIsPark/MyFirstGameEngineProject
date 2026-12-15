@@ -42,7 +42,7 @@ UWorld::~UWorld() {
     --liveWorldCount;
     EndPlay();
     subsystemCollection_.Clear();
-    for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
+    for (AActor* actor : luaSpawnQueue_) if(actor) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear();
     if (audio_) audio_->StopWorld(RenderHistoryId);
     if (scripts_) scripts_->ClearRequireWorld(RenderHistoryId);
@@ -65,10 +65,14 @@ void UWorld::QueueLuaDestroy(FLuaActorHandle handle)
 {
     AActor* actor = FindLuaActor(handle);
     if (!actor) {
-        for(auto it=luaSpawnQueue_.begin();it!=luaSpawnQueue_.end();++it) {
-            const auto pending=MakeLuaActorHandle(**it);
-            if(pending.id==handle.id && pending.generation==handle.generation) { auto* cancelled=*it; luaSpawnQueue_.erase(it); UnregisterLuaActor(*cancelled); delete cancelled; return; }
-        }
+        auto cancel=[&](std::vector<AActor*>& queue) {
+            for(auto& pendingActor:queue) if(pendingActor) {
+                const auto pending=MakeLuaActorHandle(*pendingActor);
+                if(pending.id==handle.id && pending.generation==handle.generation) { auto* cancelled=pendingActor; pendingActor=nullptr; UnregisterLuaActor(*cancelled); delete cancelled; return true; }
+            }
+            return false;
+        };
+        if(cancel(luaSpawnQueue_) || (activeLuaSpawns_ && cancel(*activeLuaSpawns_))) return;
         throw std::runtime_error("destroyed actor");
     }
     if (actor->GetWorld() != this) throw std::runtime_error("destroyed actor");
@@ -76,9 +80,14 @@ void UWorld::QueueLuaDestroy(FLuaActorHandle handle)
 }
 void UWorld::FlushLuaMutations()
 {
+    if (activeLuaSpawns_) return;
     std::vector<AActor*> spawns; spawns.swap(luaSpawnQueue_);
+    activeLuaSpawns_=&spawns;
+    struct ResetActive { std::vector<AActor*>*& active; ~ResetActive() { active=nullptr; } } reset{activeLuaSpawns_};
     std::vector<FLuaActorHandle> destroys; destroys.swap(luaDestroyQueue_);
-    for (AActor* actor : spawns) {
+    for (AActor*& slot : spawns) {
+        AActor* actor=slot; slot=nullptr;
+        if (!actor) continue;
         if (!playing_) { UnregisterLuaActor(*actor); delete actor; continue; }
         try { Spawn(actor); }
         catch (...) {
@@ -487,7 +496,7 @@ void UWorld::EndPlay() noexcept
     if (!playing_) return;
     if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
-    for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
+    for (AActor* actor : luaSpawnQueue_) if(actor) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); followActor_ = {}; scriptCamera_ = false; previousContacts_.clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
@@ -495,7 +504,7 @@ void UWorld::EndPlay() noexcept
     for (AActor* a : scene_.Actors) EndActor(a);
     timerManager_.ClearAllTimers();
     subsystemCollection_.Clear();
-    for (AActor* actor : luaSpawnQueue_) { UnregisterLuaActor(*actor); delete actor; }
+    for (AActor* actor : luaSpawnQueue_) if(actor) { UnregisterLuaActor(*actor); delete actor; }
     luaSpawnQueue_.clear(); luaDestroyQueue_.clear();
     scriptCamera_ = false; followActor_ = {};
     if (audio_) audio_->StopWorld(RenderHistoryId);
