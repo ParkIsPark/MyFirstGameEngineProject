@@ -733,7 +733,9 @@ UWorld* FWorldSerializer::LoadEditorFile(const std::filesystem::path& path, cons
         Guard() { g_strictRuntime=true; g_strictReload=true; }
         ~Guard() { g_strictRuntime=runtime; g_strictReload=reload; }
     } guard;
-    return Load(stream.str(),defaults);
+    std::string text = stream.str();
+    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+    return Load(text,defaults);
 }
 
 UWorld* FWorldSerializer::LoadContainedFile(const std::filesystem::path& path, const std::filesystem::path& root, const FRenderFeatures& defaults)
