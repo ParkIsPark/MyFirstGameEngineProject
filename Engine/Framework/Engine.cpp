@@ -591,44 +591,7 @@ extern "C" ENGINE_API int RunEditor(int argc, char** argv, const char* projectDi
     std::error_code ec;
     fs::current_path(root, ec);
     if (ec) { std::cerr << "[GameModule] Cannot enter project directory\n"; return 1; }
-    const fs::path hot = root / "bin" / "HotReload";
-    if (fs::is_directory(hot, ec)) {
-        std::vector<fs::path> copies;
-        for (fs::directory_iterator it(hot, ec), end; !ec && it != end; it.increment(ec)) {
-            const auto& entry = *it;
-            const auto file = entry.path().filename().string();
-            if (file.rfind(name + "-", 0) == 0 && !entry.is_symlink(ec) && entry.is_regular_file(ec))
-                copies.push_back(entry.path());
-        }
-        for (const auto& copy : copies) if (copy.extension() == ".dll") {
-            // Do not remove the PDB of a copy still loaded by another editor.
-            std::error_code ignored;
-            if (fs::remove(copy, ignored) && !ignored) {
-                auto pdb = copy; pdb.replace_extension(".pdb");
-                fs::remove(pdb, ignored);
-            }
-        }
-        for (const auto& copy : copies) if (copy.extension() == ".pdb") {
-            auto dll = copy; dll.replace_extension(".dll");
-            std::error_code ignored;
-            if (!fs::exists(dll, ignored) && !ignored) fs::remove(copy, ignored);
-        }
-        // New copies live in numeric directories so their PDB keeps the build name.
-        ec.clear();
-        for (fs::directory_iterator it(hot, ec), end; !ec && it != end; it.increment(ec)) {
-            const auto& entry = *it;
-            const auto directory = entry.path().filename().string();
-            if (directory.empty() || !std::all_of(directory.begin(), directory.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) ||
-                entry.is_symlink(ec) || !entry.is_directory(ec)) continue;
-            const auto dll = entry.path() / (name + ".dll");
-            std::error_code ignored;
-            const bool exists = fs::exists(dll, ignored);
-            if (!ignored && (!exists || (fs::remove(dll, ignored) && !ignored))) {
-                fs::remove(entry.path() / (name + ".pdb"), ignored);
-                fs::remove(entry.path(), ignored);
-            }
-        }
-    }
+    FGameModuleHost::ScavengeCopies(root / "bin" / (name + ".dll"));
     FGameModuleHost host;
     if (!host.Load(root / "bin" / (name + ".dll")))
         std::cerr << "[GameModule] Failed to load game module (" << host.LastError() << "); unknown types will be preserved\n";

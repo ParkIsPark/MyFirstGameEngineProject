@@ -9,8 +9,31 @@
 #include <atomic>
 #include <cstdio>
 #include <exception>
+#include <cwctype>
 
 namespace {
+struct ProjectLock {
+    HANDLE mutex = nullptr;
+    bool acquired = false;
+    explicit ProjectLock(const std::filesystem::path& base) {
+        std::error_code ec;
+        auto path = std::filesystem::absolute(base, ec).lexically_normal().wstring();
+        if (ec) return;
+        uint64_t hash = 14695981039346656037ull;
+        for (wchar_t c : path) { hash ^= static_cast<uint64_t>(std::towlower(c)); hash *= 1099511628211ull; }
+        const auto name = L"Global\\GameEngineHotReload-" + std::to_wstring(hash);
+        mutex = CreateMutexW(nullptr, FALSE, name.c_str());
+        if (mutex) { const auto wait = WaitForSingleObject(mutex, INFINITE); acquired = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED; }
+    }
+    ~ProjectLock() { if (acquired) ReleaseMutex(mutex); if (mutex) CloseHandle(mutex); }
+};
+bool OwnerIsDead(DWORD pid) {
+    if (!pid) return false;
+    HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!process) return GetLastError() == ERROR_INVALID_PARAMETER;
+    const bool dead = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+    CloseHandle(process); return dead;
+}
 void RemoveCopy(const std::filesystem::path& copy) {
     if (copy.empty()) return;
     std::error_code ec;
@@ -21,6 +44,27 @@ void RemoveCopy(const std::filesystem::path& copy) {
         std::filesystem::remove(copy.parent_path(), ec);
     }
 }
+}
+void FGameModuleHost::ScavengeCopies(const std::filesystem::path& builtDll) {
+    namespace fs = std::filesystem;
+    const auto base = builtDll.parent_path() / L"HotReload";
+    ProjectLock lock(base); if (!lock.acquired) return;
+    std::error_code ec;
+    for (fs::directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
+        if (entry.is_symlink(ec) || !entry.is_directory(ec)) continue;
+        const auto name = entry.path().filename().wstring();
+        if (name.empty() || name.find_first_not_of(L"0123456789") != std::wstring::npos) continue;
+        uint64_t number;
+        try { number = std::stoull(name); } catch (...) { continue; }
+        if (!OwnerIsDead(static_cast<DWORD>(number >> 32))) continue;
+        const auto dll = entry.path() / builtDll.filename();
+        std::error_code ignored;
+        if (fs::exists(dll, ignored) && !fs::remove(dll, ignored)) continue;
+        if (ignored) continue;
+        auto pdb = dll; pdb.replace_extension(L".pdb");
+        fs::remove(pdb, ignored); fs::remove(entry.path(), ignored);
+    }
 }
 FGameModuleHost::FGameModuleHost() = default;
 FGameModuleHost::~FGameModuleHost() { Unload(); DiscardPrepared(); }
@@ -40,6 +84,8 @@ bool FGameModuleHost::Prepare(const std::filesystem::path& builtDll) {
     const fs::path base = (builtDll_.empty() ? builtDll.parent_path() : builtDll_.parent_path()) / L"HotReload";
     fs::create_directories(base, ec);
     if (ec) { lastError_ = "creating HotReload directory: " + ec.message(); return false; }
+    ProjectLock lock(base);
+    if (!lock.acquired) { lastError_ = "locking HotReload directory failed"; return false; }
     static std::atomic<unsigned long> sequence{0};
     fs::path dir;
     do {

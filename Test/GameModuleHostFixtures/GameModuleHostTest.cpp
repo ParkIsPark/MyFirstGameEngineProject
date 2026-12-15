@@ -12,6 +12,9 @@
 #include <sstream>
 #include <algorithm>
 #include <crtdbg.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 #include "../../Engine/Core/Reflection/FClassInfo.h"
 #include "../../Engine/Script/UScriptWorldSubsystem.h"
 #include "../../Engine/Script/UScriptSubsystem.h"
@@ -20,6 +23,26 @@ int main(int argc, char** argv) {
     _CrtSetReportMode(_CRT_ASSERT,_CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT,_CRTDBG_FILE_STDERR);
     assert(argc == 5);
     namespace fs = std::filesystem;
+    {
+        const fs::path built = fs::absolute("ScavengeTest/Game.dll");
+        const auto base = built.parent_path() / "HotReload";
+        DWORD deadPid = 0;
+        for (DWORD pid = 0xfffffffc; pid > 0xffff0000; --pid) {
+            HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+            if (process) CloseHandle(process);
+            else if (GetLastError() == ERROR_INVALID_PARAMETER) { deadPid = pid; break; }
+        }
+        assert(deadPid);
+        const auto live = base / std::to_wstring((uint64_t(GetCurrentProcessId()) << 32) | 1);
+        const auto dead = base / std::to_wstring((uint64_t(deadPid) << 32) | 1);
+        fs::create_directories(live); fs::create_directories(dead);
+        { std::ofstream(live / "Game.dll") << "live"; std::ofstream(dead / "Game.dll") << "dead"; }
+        FGameModuleHost::ScavengeCopies(built);
+        assert(fs::exists(live / "Game.dll") && !fs::exists(dead));
+        fs::remove(live / "Game.dll");
+        FGameModuleHost::ScavengeCopies(built);
+        assert(fs::exists(live)); // A live owner may still be copying its DLL.
+    }
     FActorFactory::Register("UnownedExternal", []() -> AActor* { return new AActor(); });
     assert(!FActorFactory::Has("UnownedExternal"));
     FGameModuleHost host;

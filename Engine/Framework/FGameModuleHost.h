@@ -17,6 +17,7 @@ public:
     FGameModuleHost(const FGameModuleHost&) = delete;
     FGameModuleHost& operator=(const FGameModuleHost&) = delete;
     bool Load(const std::filesystem::path& builtDll);
+    static void ScavengeCopies(const std::filesystem::path& builtDll);
     void Unload();
     enum class EReloadResult { Unchanged, Reloaded, BuildFailed, LoadFailed };
 #ifndef GAME_BUILD
