@@ -708,7 +708,7 @@ void EditorEngine::DrawDetails()
     static bool transformOpen=true, physicsOpen=true, lightOpen=true;
     EditorWidgets::SectionHeader(u8"\ue1db Transform",a->RootComponent->attachParent?"local":"",&transformOpen);
     if(transformOpen) { ImGui::BeginDisabled(playing_); ImGui::PushID("actorTransform"); DrawActorTransformDetails(*a); ImGui::PopID(); ImGui::EndDisabled(); }
-    if(a->mesh) { ImGui::PushID("mesh"); DrawMeshDetails(*a->mesh); ImGui::PopID(); if(shapePreviewTarget_) detailComp_=DetailMesh; }
+    if(a->mesh) { ImGui::PushID("mesh"); DrawMeshDetails(*a->mesh); ImGui::PopID(); if(shapePreviewTarget_) { detailComp_=DetailMesh; detailSelectedComponent_=a->mesh; } }
     if(a->physics) {
         const char* info=a->physics->bSimulate?"Simulating":a->physics->GetShape()==EShape::Sphere?"Sphere":"Box";
         EditorWidgets::SectionHeader(u8"\ue1cb Physics",info,&physicsOpen);
@@ -1276,6 +1276,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     auto assign = [&](const std::filesystem::path& selected)
     {
         detailComp_ = DetailScriptBase + gCurrentScriptIndex;
+        detailSelectedComponent_ = &script;
         const auto result = AssignEditorLuaScript(script, selected, contentDir_, [&] { PushUndo(); });
         scriptValidation_ = result.validationMessage;
         if (result.succeeded) { content_.clear(); ScanContent(); }
@@ -1466,10 +1467,10 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
     if (ImGui::Button("+ Add Component")) ImGui::OpenPopup("AddComponent");
     if (ImGui::BeginPopup("AddComponent"))
     {
-        if (!actor.physics && ImGui::MenuItem("Sphere Collision"))
-        { PushUndo(); auto* s = new USphereComponent(&actor); s->radius = 1.0f; actor.SetPhysics(s); detailComp_ = DetailCollision; }
-        if (!actor.physics && ImGui::MenuItem("Box Collision"))
-        { PushUndo(); auto* b = new UBoxComponent(&actor); b->halfExtents = glm::vec3(1.0f); actor.SetPhysics(b); detailComp_ = DetailCollision; }
+        if (!actor.physics && ImGui::MenuItem("Sphere Collision") && TryPushUndo())
+        { auto* s = new USphereComponent(&actor); s->radius = 1.0f; actor.SetPhysics(s); detailComp_ = DetailCollision; detailSelectedComponent_=s; }
+        if (!actor.physics && ImGui::MenuItem("Box Collision") && TryPushUndo())
+        { auto* b = new UBoxComponent(&actor); b->halfExtents = glm::vec3(1.0f); actor.SetPhysics(b); detailComp_ = DetailCollision; detailSelectedComponent_=b; }
         if (actor.physics) ImGui::TextDisabled("(already has a collider)");
         if (ImGui::MenuItem("Post Process Component")) { PushUndo(); auto& c = actor.AddComponent<UPostProcessComponent>(); c.AttachTo(actor.physics ? static_cast<USceneComponent*>(actor.physics) : actor.RootComponent); }
         if (ImGui::MenuItem("Script Component"))
@@ -1477,6 +1478,7 @@ void EditorEngine::DrawAddComponentDetails(AActor& actor)
             PushUndo();
             actor.AddComponent<UScriptComponent>();
             detailComp_ = static_cast<int>(DetailScriptBase + actor.Components().size() - 1);
+            detailSelectedComponent_ = actor.Components().back().get();
             scriptValidation_.clear();
         }
         ImGui::Separator(); ImGui::TextDisabled("Game");
