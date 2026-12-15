@@ -123,13 +123,12 @@ bool OpenInVisualStudio(const fs::path& sln, const fs::path* file, std::string& 
     { auto& state = VisualStudioDiscovery(); std::lock_guard<std::mutex> lock(state.mutex); devenv = state.executable; }
     const bool missingSource=file && !file->empty() && !fs::is_regular_file(*file, ec);
     if (!devenv.empty()) {
-        std::wstring args = L"\"" + sln.wstring() + L"\"";
+        if (!LaunchEditorFile(devenv, L"\"" + sln.wstring() + L"\"")) { status = "Could not launch Visual Studio."; return false; }
         if (file && !file->empty() && !missingSource) {
-            args += L" /Command \"File.OpenFile \\\"" + file->wstring() + L"\\\"\"";
+            if (!LaunchEditorFile(devenv, L"/Edit \"" + file->wstring() + L"\"")) { status = "Could not open source in Visual Studio."; return false; }
             fs::path header = *file; header.replace_extension(".h");
-            if (fs::is_regular_file(header, ec)) args += L" /Command \"File.OpenFile \\\"" + header.wstring() + L"\\\"\"";
+            if (fs::is_regular_file(header, ec) && !LaunchEditorFile(devenv, L"/Edit \"" + header.wstring() + L"\"")) { status = "Could not open header in Visual Studio."; return false; }
         }
-        if (!LaunchEditorFile(devenv, args)) { status = "Could not launch Visual Studio."; return false; }
         status = missingSource ? "Source file not found; opened the solution." : ""; return true;
     }
     if (!OpenWithShell(sln, status)) return false;

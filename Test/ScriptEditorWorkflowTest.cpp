@@ -161,14 +161,10 @@ int main()
         SetEditorShellLauncherForTest([&](const fs::path& target, const std::wstring& args) { opened.emplace_back(target,args); return true; });
         const fs::path source=korean / "source with space.cpp";
         const bool openedProject=OpenInVisualStudio(korean / "project.sln", &source, status);
-        bool argumentsValid=!opened.empty();
-        if (argumentsValid && opened.front().first.extension()==L".exe") {
-            const auto& args=opened.front().second;
-            argumentsValid=args.find(L"/Edit")==std::wstring::npos && args.find(L"/Command")!=std::wstring::npos &&
-                args.find((korean / "project.sln").wstring())!=std::wstring::npos && args.find(source.wstring())!=std::wstring::npos &&
-                args.find((korean / "source with space.h").wstring())!=std::wstring::npos &&
-                args.find(L"\\\"" + source.wstring() + L"\\\"")!=std::wstring::npos;
-        } else argumentsValid=opened.size()==3;
+        const bool argumentsValid = opened.size()==3 &&
+            opened[0].first == fakeVisualStudio && opened[0].second == L"\"" + (korean / "project.sln").wstring() + L"\"" &&
+            opened[1].second == L"/Edit \"" + source.wstring() + L"\"" &&
+            opened[2].second == L"/Edit \"" + (korean / "source with space.h").wstring() + L"\"";
         Check(openedProject && argumentsValid, "solution and both source files use a project-opening launch");
         SetEditorShellLauncherForTest({});
         SetVisualStudioDiscoveryForTest({}, false);
