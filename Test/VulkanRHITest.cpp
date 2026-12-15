@@ -41,6 +41,7 @@
 #include <fstream>
 #include <type_traits>
 #include <iostream>
+#include <chrono>
 
 static_assert(std::is_base_of<FRHIDevice, FVulkanDevice>::value, "Vulkan device implements FRHIDevice");
 static bool ReadAsync(FRHIDevice& device, FRHITexture& texture, std::vector<std::uint8_t>& bytes, std::string& error) {
@@ -627,6 +628,56 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
     assert(after.regionRequests-before.regionRequests==(threaded ? 41u : 38u) && after.fullTextureRequests==before.fullTextureRequests);
+    if (vk && !threaded) {
+        // Exercise actual rendering across repeated replacements of one disk path.
+        while (!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
+        const auto path = std::filesystem::temp_directory_path() / ("vulkan-reimport-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".mesh");
+        auto source = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
+        assert(source && source->SaveBinary(path.string().c_str()));
+        const std::string ref = path.string();
+        auto* oldActor = new AActor(); auto* oldComponent = new UMeshComponent();
+        oldComponent->mesh = UMesh::Resolve(ref); oldActor->SetMesh(oldComponent); world.Spawn(oldActor);
+        std::weak_ptr<UMesh> oldMesh = oldComponent->mesh.Owner();
+        auto* changingActor = new AActor(); auto* changing = new UMeshComponent();
+        changing->mesh = oldComponent->mesh; changingActor->SetMesh(changing);
+        changingActor->SetActorLocation({1.6f, 0.f, 0.f}); world.Spawn(changingActor);
+        camera.eye={0,0,5}; camera.SetOrientation(0,0); camera.SetFOV(60.f,float(width)/height);
+        std::vector<std::weak_ptr<UMesh>> retired;
+        const auto releasesBefore = vk->RetiredBufferReleaseCount();
+        for (int i=0; i<12; ++i) {
+            UMesh::InvalidateResolved(ref);
+            changing->mesh = UMesh::Resolve(ref); assert(changing->mesh);
+            retired.emplace_back(changing->mesh.Owner());
+            auto pick=std::make_shared<FViewportPickRequest>();
+            pick->x=32.5f/width; pick->y=24.5f/height; pick->worldId=world.RenderHistoryId;
+            frame(pick,true);
+            assert(pick->ready && pick->ok && pick->owner == reinterpret_cast<std::uintptr_t>(oldActor));
+            assert(!oldMesh.expired());
+            size_t live = 0; for (const auto& item : retired) if (!item.expired()) ++live;
+            assert(live <= 2);
+        }
+        world.Destroy(oldActor); world.Destroy(changingActor); UMesh::InvalidateResolved(ref);
+        assert(oldMesh.expired());
+        // Drain the mesh queue in an active frame: buffer destruction must not
+        // happen while that frame's retire serial is still incomplete.
+        assert(vk->BeginFrame());
+        const auto submitted = vk->CurrentFrameRetireSerial();
+        const auto beforeFence = vk->RetiredBufferReleaseCount();
+        assert(submitted > vk->CompletedFrameSerial());
+        assert(renderer.Render(world,camera,target,features,quality,backend,0,nullptr,2));
+        assert(vk->RetiredBufferReleaseCount() == beforeFence);
+        vk->PresentRendered();
+        for (int i=0; i<3; ++i) {
+            auto pick=std::make_shared<FViewportPickRequest>(); pick->worldId=world.RenderHistoryId;
+            frame(pick,true);
+        }
+        vk->WaitIdle();
+        assert(vk->CompletedFrameSerial() >= submitted && vk->RetiredBufferReleaseCount() > releasesBefore);
+        for (const auto& item : retired) assert(item.expired());
+        std::filesystem::remove(path);
+        std::cout << "Vulkan repeated mesh reimport and fenced retirement PASS\n";
+    }
     target.Release(); renderer.Shutdown();
     std::cerr << "[PickingTest] released " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;
     if (threaded) { StopRenderingThread(); threadVar->Set("0"); }
