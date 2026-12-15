@@ -14,6 +14,9 @@
 #include <mutex>
 #include <thread>
 #include <chrono>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -615,6 +618,66 @@ fs::path ResolveEditorContentEntryForShell(const fs::path& root, const fs::path&
     const fs::path path = ResolveSafeContentEntry(root, entry);
     std::error_code ec;
     return !path.empty() && fs::exists(path, ec) && !ec ? path : fs::path{};
+}
+
+bool CopyEditorContentEntry(const fs::path& root, const fs::path& entry,
+    const fs::path& destination, fs::path& out, std::string& error)
+{
+    out.clear(); error.clear();
+    try {
+        const fs::path source = ResolveEditorContentEntryForShell(root, entry);
+        const fs::path folder = ResolveEditorContentFolder(root, destination);
+        if (source.empty() || folder.empty() || !fs::is_regular_file(source)) throw std::runtime_error("Choose a safe file and destination folder.");
+        fs::path leaf = source.filename();
+        for (int index = 1; fs::exists(folder / leaf); ++index)
+            leaf = source.stem().u8string() + "_" + std::to_string(index) + source.extension().u8string();
+        std::vector<fs::path> refs;
+        auto addRef = [&](const fs::path& base, const std::string& text) {
+            const fs::path ref = fs::u8path(text);
+            if (!IsSafeRelative(ref)) throw std::runtime_error("OBJ sidecar path is unsafe.");
+            const fs::path relative = (base / ref).lexically_normal();
+            if (ResolveEditorContentEntryForShell(root, relative).empty()) throw std::runtime_error("OBJ sidecar is missing or unsafe.");
+            if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
+        };
+        if (Lower(source.extension().u8string()) == ".obj" && entry.parent_path() != destination) {
+            std::ifstream obj(source); if (!obj) throw std::runtime_error("Could not read OBJ.");
+            std::string line;
+            while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value; in >> key;
+                if (key == "mtllib") while (in >> value) addRef(entry.parent_path(), value);
+            }
+            const auto materialRefs = refs;
+            for (const auto& material : materialRefs) {
+                std::ifstream in(ResolveEditorContentEntryForShell(root, material));
+                while (std::getline(in, line)) { std::istringstream fields(line); std::string key, value, last; fields >> key;
+                    if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") continue;
+                    while (fields >> value) last = value;
+                    if (!last.empty()) addRef(material.parent_path(), last);
+                }
+            }
+        }
+        std::vector<fs::path> created;
+        try {
+            for (const auto& ref : refs) {
+                const fs::path relative = ref.lexically_relative(entry.parent_path());
+                if (!IsSafeRelative(relative)) throw std::runtime_error("OBJ sidecar is outside its folder.");
+                fs::path relFolder = destination;
+                for (const auto& part : relative.parent_path()) {
+                    const fs::path next = relFolder / part;
+                    if (ResolveEditorContentFolder(root, next).empty()) { fs::path made; if (!CreateEditorContentFolder(root, relFolder, part, made, error)) throw std::runtime_error(error); }
+                    relFolder = next;
+                }
+                const fs::path destFolder = ResolveEditorContentFolder(root, relFolder);
+                const fs::path from = ResolveEditorContentEntryForShell(root, ref), to = destFolder / relative.filename();
+                if (fs::exists(to)) {
+                    if (ResolveEditorContentEntryForShell(root, relFolder / relative.filename()).empty()) throw std::runtime_error("Unsafe sidecar collision.");
+                    std::ifstream a(from, std::ios::binary), b(to, std::ios::binary);
+                    if (!a || !b || !std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(), std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
+                } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
+            }
+            fs::copy_file(source, folder / leaf, fs::copy_options::none);
+        } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); throw; }
+        out = destination / leaf; return true;
+    } catch (const std::exception& e) { error = e.what(); return false; }
 }
 
 bool CreateEditorContentFolder(const fs::path& root, const fs::path& parent, const fs::path& leaf,

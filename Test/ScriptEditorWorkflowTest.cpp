@@ -326,6 +326,16 @@ int main()
     Check(EditorWorldIsContentAsset(content, content / "Root.world") &&
           !EditorWorldIsContentAsset(content, root / "Root.world"),
           "only in-Content worlds retain their save path");
+    Write(content / "CopySource/model.obj", "mtllib model.mtl\nv 0 0 0\n");
+    Write(content / "CopySource/model.mtl", "newmtl sample\nmap_Kd texture.png\n");
+    Write(content / "CopySource/texture.png", "image");
+    fs::create_directories(content / "CopyDestination");
+    fs::path copiedEntry; std::string copyEntryError;
+    Check(CopyEditorContentEntry(content, "CopySource/model.obj", "CopySource", copiedEntry, copyEntryError) &&
+          copiedEntry == fs::path("CopySource/model_1.obj"), "copy in same folder picks an unused name");
+    Check(CopyEditorContentEntry(content, "CopySource/model.obj", "CopyDestination", copiedEntry, copyEntryError) &&
+          fs::exists(content / "CopyDestination/model.mtl") && fs::exists(content / "CopyDestination/texture.png"),
+          "copy OBJ carries material and texture sidecars");
     const fs::path nestedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/NewNested");
     const fs::path dottedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/New.Version");
     Check(nestedWorldSave == content / "Worlds/NewNested.world" &&

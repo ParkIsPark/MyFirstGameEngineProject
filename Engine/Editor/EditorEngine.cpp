@@ -2014,15 +2014,23 @@ void EditorEngine::DrawUI()
                     if (source.empty() || folder.empty()) cbStatus_ = "Invalid source or destination.";
                     else if (cbClipboardCut_) {
                         fs::path moved;
+                        const fs::path sourceRelative = fs::u8path(cbClipboard_);
                         if (MoveEditorContentEntry(contentDir_, fs::u8path(cbClipboard_), fs::u8path(cbFolder_), moved, cbStatus_)) {
+                            if (hasWorldPath_) {
+                                const fs::path world = fs::u8path(worldName_ + ".world");
+                                const fs::path rest = world.lexically_relative(sourceRelative);
+                                fs::path replacement;
+                                if (world == sourceRelative) replacement = moved;
+                                else if (!rest.empty() && *rest.begin() != "..") replacement = moved / rest;
+                                if (!replacement.empty()) { replacement.replace_extension(); worldName_ = replacement.generic_u8string(); }
+                            }
                             cbSelected_ = moved.generic_u8string(); cbClipboard_.clear(); cbRescan_ = true;
                         }
                     } else if (!fs::is_regular_file(source)) cbStatus_ = "Only files can be copied.";
                     else {
-                        std::error_code ec;
-                        if (!fs::copy_file(source, folder / source.filename(), fs::copy_options::none, ec))
-                            cbStatus_ = "Could not copy asset: " + ec.message();
-                        else { cbSelected_ = (fs::u8path(cbFolder_) / source.filename()).generic_u8string(); cbRescan_ = true; }
+                        fs::path copied;
+                        if (CopyEditorContentEntry(contentDir_, fs::u8path(cbClipboard_), fs::u8path(cbFolder_), copied, cbStatus_))
+                            { cbSelected_ = copied.generic_u8string(); cbRescan_ = true; }
                     }
                 } catch (const std::exception& e) { cbStatus_ = e.what(); }
             }
