@@ -230,3 +230,9 @@ FEditorScriptAssignment AssignEditorLuaScript(
     }
     return result;
 }
+
+FEditorScriptAssignment ImportEditorLuaScript(const fs::path& selectedFile, const fs::path& contentRoot)
+{
+    UScriptComponent temporary;
+    return AssignEditorLuaScript(temporary, selectedFile, contentRoot, {});
+}

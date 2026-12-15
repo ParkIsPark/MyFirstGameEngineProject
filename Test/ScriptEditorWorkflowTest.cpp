@@ -336,6 +336,14 @@ int main()
             return asset.relativePath.generic_string() == "Scripts/Top.lua";
         })));
     const fs::path stableSelection = SelectEditorScriptAsset(content, pickerModel, pickerIndex);
+    Write(content / "Elsewhere.lua", "return {}\n");
+    pickerModel = DiscoverEditorContent(content);
+    const auto outsideIndex = static_cast<size_t>(std::distance(pickerModel.begin(),
+        std::find_if(pickerModel.begin(), pickerModel.end(), [](const auto& asset) {
+            return asset.relativePath.generic_string() == "Elsewhere.lua";
+        })));
+    Check(SelectEditorScriptAsset(content, pickerModel, outsideIndex).empty(),
+        "script picker rejects Lua files outside Scripts");
     pickerModel.clear();
     Check(stableSelection == fs::absolute(content / "Scripts/Top.lua").lexically_normal(),
         "script picker returns a stable path value before its model is refreshed");

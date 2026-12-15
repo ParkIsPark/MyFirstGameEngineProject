@@ -1232,7 +1232,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         for (size_t assetIndex = 0; assetIndex < content_.size(); ++assetIndex)
         {
             const FEditorContentAsset& entry = content_[assetIndex];
-            if (entry.category == "Script")
+            if (entry.category == "Script" && !SelectEditorScriptAsset(contentDir_, content_, assetIndex).empty())
             {
                 any = true;
                 const std::string label = entry.relativePath.generic_u8string();

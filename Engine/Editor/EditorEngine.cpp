@@ -2616,7 +2616,7 @@ void EditorEngine::DrawProjectSettings()
             if (ImGui::BeginPopup("PickSubsystemScript")) {
                 for (size_t i = 0; i < content_.size(); ++i) {
                     const auto& asset = content_[i];
-                    if (asset.category != "Script") continue;
+                    if (asset.category != "Script" || SelectEditorScriptAsset(contentDir_, content_, i).empty()) continue;
                     const auto label = asset.relativePath.generic_u8string();
                     if (ImGui::MenuItem(label.c_str(), nullptr, false, asset.codePageSupported))
                         picked = SelectEditorScriptAsset(contentDir_, content_, i);

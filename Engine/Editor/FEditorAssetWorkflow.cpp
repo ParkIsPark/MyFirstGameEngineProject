@@ -703,6 +703,9 @@ fs::path SelectEditorScriptAsset(
     size_t assetIndex)
 {
     if (assetIndex >= assets.size() || assets[assetIndex].category != "Script" || !assets[assetIndex].codePageSupported) return {};
+    const auto& relative = assets[assetIndex].relativePath;
+    auto first = relative.begin();
+    if (first == relative.end() || !SamePathPart(*first, fs::path("Scripts")) || ++first == relative.end()) return {};
     const fs::path selected = ResolveSafeContentEntry(contentRoot, assets[assetIndex].relativePath);
     if (selected.empty() || Lower(selected.extension().generic_u8string()) != ".lua") return {};
     return selected;

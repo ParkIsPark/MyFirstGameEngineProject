@@ -229,8 +229,9 @@ void EditorEngine::DrawContentBrowser()
         if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_None))
         {
             std::string full = ResolveEditorContentPath(contentDir_, e).generic_u8string();
+            const bool eligibleScript = cat == "Script" && !SelectEditorScriptAsset(contentDir_, content_, static_cast<size_t>(i)).empty();
             const char* pl = !e.codePageSupported ? "CONTENT_FILE" : cat == "Mesh" ? "ASSET_MESH" : cat == "Material" ? "ASSET_MAT" :
-                cat == "Script" ? "ASSET_LUA" : (cat == "Texture" || cat == "HDRI") ? "ASSET_TEX" : "CONTENT_FILE";
+                eligibleScript ? "ASSET_LUA" : (cat == "Texture" || cat == "HDRI") ? "ASSET_TEX" : "CONTENT_FILE";
             ImGui::SetDragDropPayload(pl, full.c_str(), full.size() + 1);
             ImGui::Text("%s %s", e.icon.c_str(), name.c_str());
             ImGui::EndDragDropSource();
@@ -256,6 +257,11 @@ void EditorEngine::DrawContentBrowser()
             if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) { matEditPath_ = full; showMatEditor_ = true; }
             if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_ && e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ApplyMaterialToSelected(full);
             if (cat == "Script" && ImGui::MenuItem("Open")) { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
+            if (cat == "Script" && SelectEditorScriptAsset(contentDir_, content_, static_cast<size_t>(i)).empty() && ImGui::MenuItem("Import into Scripts")) {
+                const auto result = ImportEditorLuaScript(ResolveEditorContentPath(contentDir_, e), contentDir_);
+                cbStatus_ = result.validationMessage;
+                if (result.succeeded) { cbSelected_ = result.projectRelativePath.lexically_relative("Content").generic_u8string(); cbRescan_ = true; }
+            }
             if (cat == "HDRI") ImGui::TextDisabled("Drag onto an Env Light's Sky Image");
             if (cat == "Script") ImGui::TextDisabled("Drag onto a Script Component");
             if (ImGui::MenuItem("Rename", "F2")) rename(name);

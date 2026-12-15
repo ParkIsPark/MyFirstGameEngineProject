@@ -94,6 +94,8 @@ FEditorScriptAssignment AssignEditorLuaScript(
     const std::filesystem::path& selectedFile,
     const std::filesystem::path& contentRoot,
     const std::function<void()>& beforeChange);
+FEditorScriptAssignment ImportEditorLuaScript(const std::filesystem::path& selectedFile,
+    const std::filesystem::path& contentRoot);
 
 // Payload-free authoring state used by the inspector. Material owns potentially
 // large decoded texture pixels, which must not be copied simply to draw widgets.
