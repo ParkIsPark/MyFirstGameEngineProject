@@ -1217,6 +1217,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         if (!launchStatus.empty()) scriptValidation_ += (scriptValidation_.empty() ? "" : "\n") + launchStatus;
         cbRescan_ = true;
         cbSelected_ = createdScript.lexically_relative(std::filesystem::absolute(std::filesystem::u8path(contentDir_))).generic_u8string();
+        NavigateContentFolder(std::filesystem::u8path(cbSelected_).parent_path().generic_u8string());
     }
     ImGui::Button(script.ScriptPath().empty()
         ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));

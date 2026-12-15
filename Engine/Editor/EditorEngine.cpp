@@ -2664,6 +2664,7 @@ void EditorEngine::DrawProjectSettings()
             if (DrawEditorLuaScriptDialog("NewSubsystemScript", contentDir_, fs::u8path(cbFolder_), true, createdScript, scriptStatus)) {
                 const std::string launchStatus = scriptStatus;
                 cbRescan_ = true; cbSelected_ = createdScript.lexically_relative(fs::absolute(fs::u8path(contentDir_))).generic_u8string();
+                NavigateContentFolder(fs::u8path(cbSelected_).parent_path().generic_u8string());
                 add(createdScript);
                 if (!scriptStatus.empty() && scriptStatus != launchStatus) scriptStatus = "Adding subsystem failed: " + scriptStatus;
                 if (!launchStatus.empty() && scriptStatus != launchStatus) scriptStatus += (scriptStatus.empty() ? "" : "\n") + launchStatus;
