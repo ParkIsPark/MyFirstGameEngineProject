@@ -72,6 +72,7 @@ public:
     bool DeferLandscapeBuild() const { return deferLandscapeBuild_; }
     bool IsLoading() const override { return true; }
     bool HasField(const char* key) const override { return kv_.find(key) != kv_.end(); }
+    bool PeekInt(const char* key, int& value) const;
     void Field(const char* key, float& v)       override;
     void Field(const char* key, int& v)         override;
     void Field(const char* key, bool& v)        override;

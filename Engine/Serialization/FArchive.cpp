@@ -101,6 +101,10 @@ void FSaveArchive::Field(const char* key, std::string& v)
 }
 
 // ---- FLoadArchive ---------------------------------------------------------
+bool FLoadArchive::PeekInt(const char* key, int& value) const {
+    auto it=kv_.find(key); if(it==kv_.end()) return false;
+    std::istringstream input(it->second); return bool(input>>value);
+}
 FLoadArchive::FLoadArchive(const std::string& block, bool deferLandscapeBuild) : deferLandscapeBuild_(deferLandscapeBuild)
 {
     std::istringstream in(block);

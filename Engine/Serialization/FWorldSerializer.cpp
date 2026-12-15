@@ -107,13 +107,15 @@ namespace
             case EPropType::String: {
                 auto& target=*static_cast<std::string*>(address);
                 int encoding=0;
+                const std::string marker="__ReflectedStringV1_"+EncodeReflectedString(p->name);
                 if (ar.IsLoading()) {
-                    if (ar.HasField("__ReflectedStringEncoding")) ar.Field("__ReflectedStringEncoding",encoding);
+                    if (ar.HasField(marker.c_str())) ar.Field(marker.c_str(),encoding);
+                    else if (auto* load=dynamic_cast<FLoadArchive*>(&ar)) load->PeekInt("__ReflectedStringEncoding",encoding);
                     std::string value; ar.Field(p->name,value);
                     if (encoding==1) { if(!DecodeReflectedString(value,target)) Warn("invalid encoded reflected string"); }
                     else target=std::move(value);
                 } else {
-                    if (!ar.HasField("__ReflectedStringEncoding")) { encoding=1; ar.Field("__ReflectedStringEncoding",encoding); }
+                    encoding=1; ar.Field(marker.c_str(),encoding);
                     auto value=EncodeReflectedString(target); ar.Field(p->name,value);
                 }
                 break;

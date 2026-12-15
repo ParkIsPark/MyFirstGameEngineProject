@@ -253,8 +253,9 @@ struct FEditorDeletionTestAccess {
             std::unique_ptr<UWorld> copy(FWorldSerializer::Load(text));
             auto* result=dynamic_cast<ATestSpinner*>(copy->GetScene().Actors[0]);
             assert(result && result->Label==actor->Label && copy->GetScene().Actors.size()==1);
-            const auto marker=text.find("__ReflectedStringEncoding = 1\n"); assert(marker!=std::string::npos);
-            text.erase(marker,std::string("__ReflectedStringEncoding = 1\n").size());
+            const std::string markerLine="__ReflectedStringV1_4c6162656c = 1\n";
+            const auto marker=text.find(markerLine); assert(marker!=std::string::npos);
+            text.erase(marker,markerLine.size());
             const auto label=text.find("Label = "); assert(label!=std::string::npos);
             text.replace(label,text.find('\n',label)-label,"Label = @str1:beef");
             std::unique_ptr<UWorld> legacy(FWorldSerializer::Load(text));

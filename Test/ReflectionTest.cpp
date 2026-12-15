@@ -46,8 +46,40 @@ struct BadIdentityActor : AActor { int Subobject=0; static FClassInfo* StaticCla
 REFLECT_BEGIN(BadIdentityActor, AActor, "BadIdentity") PROP(Subobject, PF_Saved) REFLECT_END()
 struct GameAttachment : UActorComponent { int Strength=7; std::string_view TypeName() const override { return "GameAttachment"; } static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(GameAttachment, UActorComponent, "GameAttachment") PROP(Strength, PF_Editable | PF_Saved) REFLECT_END()
+struct StringsFull : AActor { std::string Keep, Removed; const char* TypeName() const override { return "StringsVersion"; } static FClassInfo* StaticClassInfo(); };
+struct StringsPartial : AActor { std::string Keep; const char* TypeName() const override { return "StringsVersion"; } static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(StringsFull, AActor, "StringsVersion") PROP(Keep, PF_Saved) PROP(Removed, PF_Saved) REFLECT_END()
+REFLECT_BEGIN(StringsPartial, AActor, "StringsVersion") PROP(Keep, PF_Saved) REFLECT_END()
 struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AActor& actor, const char* type) { return editor.AttachGameComponent(actor, type); } };
 int main() {
+ {
+   int versionOwner=0;
+   assert(RegisterClassInfo(StringsFull::StaticClassInfo(),&versionOwner));
+   FActorFactory::Register("StringsVersion",[]()->AActor* { return new StringsFull; },&versionOwner);
+   const std::string legacy="WorldFormat = 3\n[Actor]\nType = StringsVersion\nKeep = plain\nRemoved = legacy text\n";
+   std::unique_ptr<UWorld> first(FWorldSerializer::Load(legacy));
+   assert(dynamic_cast<StringsFull*>(first->GetScene().Actors[0])->Removed=="legacy text"); first.reset();
+   FActorFactory::UnregisterModule(&versionOwner); UnregisterClassInfoModule(&versionOwner);
+   assert(RegisterClassInfo(StringsPartial::StaticClassInfo(),&versionOwner));
+   FActorFactory::Register("StringsVersion",[]()->AActor* { return new StringsPartial; },&versionOwner);
+   std::unique_ptr<UWorld> partial(FWorldSerializer::Load(legacy)); const auto intermediate=FWorldSerializer::Save(*partial); partial.reset();
+   FActorFactory::UnregisterModule(&versionOwner); UnregisterClassInfoModule(&versionOwner);
+   assert(RegisterClassInfo(StringsFull::StaticClassInfo(),&versionOwner));
+   FActorFactory::Register("StringsVersion",[]()->AActor* { return new StringsFull; },&versionOwner);
+   std::unique_ptr<UWorld> restored(FWorldSerializer::Load(intermediate)); auto* actor=dynamic_cast<StringsFull*>(restored->GetScene().Actors[0]);
+   assert(actor && actor->Keep=="plain" && actor->Removed=="legacy text");
+   actor->Removed="  encoded\n[Actor]\n "; const auto encoded=FWorldSerializer::Save(*restored); restored.reset();
+   FActorFactory::UnregisterModule(&versionOwner); UnregisterClassInfoModule(&versionOwner);
+   assert(RegisterClassInfo(StringsPartial::StaticClassInfo(),&versionOwner));
+   FActorFactory::Register("StringsVersion",[]()->AActor* { return new StringsPartial; },&versionOwner);
+   partial.reset(FWorldSerializer::Load(encoded)); const auto preserved=FWorldSerializer::Save(*partial); partial.reset();
+   FActorFactory::UnregisterModule(&versionOwner); UnregisterClassInfoModule(&versionOwner);
+   assert(RegisterClassInfo(StringsFull::StaticClassInfo(),&versionOwner));
+   FActorFactory::Register("StringsVersion",[]()->AActor* { return new StringsFull; },&versionOwner);
+   restored.reset(FWorldSerializer::Load(preserved)); actor=dynamic_cast<StringsFull*>(restored->GetScene().Actors[0]);
+   assert(actor && actor->Removed=="  encoded\n[Actor]\n "); restored.reset();
+   FActorFactory::UnregisterModule(&versionOwner); UnregisterClassInfoModule(&versionOwner);
+ }
  assert(Base::StaticClassInfo()->sourceFile && std::string(Base::StaticClassInfo()->sourceFile).find("ReflectionTest.cpp") != std::string::npos);
  int owner;
  FModuleRegistrar reg(&owner);
