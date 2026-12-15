@@ -369,7 +369,7 @@ void EditorEngine::DrawContentBrowser()
         if (!pendingContentReferences_.empty()) {
             ImGui::TextUnformatted("References found:");
             for (const auto& reference : pendingContentReferences_) ImGui::BulletText("%s", reference.c_str());
-            ImGui::TextWrapped("Other world files are listed for review and are not rewritten.");
+            ImGui::TextWrapped("Script, mesh/material asset paths and project settings are updated. Texture/HDRI references and other files require manual review. Undo history is cleared.");
         }
         if (ImGui::Button("Move")) {
             if (ApplyContentMove(pendingContentFrom_, pendingContentTo_)) {

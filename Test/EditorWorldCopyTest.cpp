@@ -185,7 +185,7 @@ struct FEditorDeletionTestAccess {
             fs::create_directories(project / "Setting"); fs::create_directories(project / "Config");
             std::ofstream(project / "Content/Scripts/Old.lua") << "return {}";
             std::ofstream(project / "Content/Worlds/Old.world") << "world";
-            std::ofstream(project / "Setting/DefaultEngine.ini") << "[Startup]\nDefaultWorld=Worlds/Old\n";
+            std::ofstream(project / "Setting/DefaultEngine.ini") << "[Startup]\nDefaultWorld=Worlds/Old\n[Render]\nRayTracingBackend=KeepThis\nCustomKey=Untouched\n";
             std::ofstream(project / "Config/GameSettings.ini") << "[ScriptSubsystems]\nScripts=Scripts/Old.lua\n";
             fs::current_path(project);
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = (project / "Content").string();
@@ -194,6 +194,7 @@ struct FEditorDeletionTestAccess {
             assert(editor.ApplyContentMove("Worlds/Old.world", "Worlds/New.world"));
             FIniFile settings; assert(settings.LoadFromFile("Setting/DefaultEngine.ini"));
             assert(settings.GetString("Startup", "DefaultWorld", "") == "Worlds/New");
+            assert(settings.GetString("Render", "RayTracingBackend", "") == "KeepThis" && settings.GetString("Render", "CustomKey", "") == "Untouched");
             fs::current_path(previous);
             fs::remove(project / "Content/Scripts/New.lua"); fs::remove(project / "Content/Scripts");
             fs::remove(project / "Content/Worlds/New.world"); fs::remove(project / "Content/Worlds"); fs::remove(project / "Content");

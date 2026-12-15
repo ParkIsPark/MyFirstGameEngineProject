@@ -1976,6 +1976,20 @@ std::vector<std::string> EditorEngine::FindContentReferences(const std::filesyst
     auto references=[&](const std::string& text) { return normalize(text).find(needle)!=std::string::npos; };
     try {
         if (editorWorld_ && references(FWorldSerializer::Save(*editorWorld_))) result.push_back("Open world (including unsaved changes)");
+        size_t textureReferences=0;
+        auto countTexture=[&](const std::string& legacy) {
+            if (legacy.empty()) return;
+            try { std::string value=fs::path(legacy).generic_u8string(); if (RemapEditorContentReference(contentDir_,path,path,value)) ++textureReferences; } catch (...) {}
+        };
+        if (editorWorld_) for (AActor* actor : editorWorld_->GetScene().Actors) if (actor) {
+            if (auto* light=dynamic_cast<ALight*>(actor)) if (auto* env=dynamic_cast<EnvironmentLightComponent*>(light->lightComp)) countTexture(env->skyTexPath);
+            for (const auto& owned : actor->Components()) if (auto* mesh=dynamic_cast<UMeshComponent*>(owned.get())) if (mesh->hasMaterialOverride) {
+                const auto& material=mesh->materialOverride;
+                countTexture(material.diffuseTexPath); countTexture(material.normalTexPath); countTexture(material.ormTexPath);
+                countTexture(material.emissiveTexPath); countTexture(material.displacementTexPath);
+            }
+        }
+        if (textureReferences) result.push_back("Open world: " + std::to_string(textureReferences) + " texture/HDRI references need manual updates");
         std::string current=worldName_ + ".world";
         if (hasWorldPath_ && RemapEditorContentReference(contentDir_,path,path,current)) result.push_back("Open world file");
         FIniFile ini;
@@ -1986,12 +2000,12 @@ std::vector<std::string> EditorEngine::FindContentReferences(const std::filesyst
         for (auto entry : UScriptWorldSubsystem::LoadSettings())
             if (RemapEditorContentReference(contentDir_,path,path,entry)) { result.push_back("Project Settings: script subsystems"); break; }
         for (const auto& asset : DiscoverEditorContent(contentDir_)) {
-            if (asset.category != "World") continue;
-            if (hasWorldPath_ && normalize(asset.relativePath.generic_u8string()) == normalize(worldName_ + ".world")) continue;
+            if (asset.category != "World" && asset.category != "Material") continue;
+            if (asset.category=="World" && hasWorldPath_ && normalize(asset.relativePath.generic_u8string()) == normalize(worldName_ + ".world")) continue;
             std::ifstream input(ResolveEditorContentPath(contentDir_,asset),std::ios::binary);
-            if (!input) { result.push_back("Unreadable world: " + asset.relativePath.generic_u8string()); continue; }
+            if (!input) { result.push_back("Unreadable asset: " + asset.relativePath.generic_u8string()); continue; }
             const std::string text((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
-            if (references(text)) result.push_back("World: " + asset.relativePath.generic_u8string());
+            if (references(text)) result.push_back((asset.category=="World" ? "World: " : "Material texture reference: ") + asset.relativePath.generic_u8string());
         }
     } catch (const std::exception& e) { result.push_back(std::string("Reference scan incomplete: ") + e.what()); }
     return result;
@@ -2022,15 +2036,15 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
     struct FMeshChange { UMeshComponent* component; std::string mesh, material; };
     std::vector<FScriptChange> scripts; std::vector<FMeshChange> meshes;
     std::string oldStartup; std::vector<std::string> oldSubsystems;
-    bool startupWritten=false, subsystemsWritten=false, fileMoved=false;
+    bool startupWritten=false, subsystemsWritten=false, fileMoved=false, referenceUpdateStarted=false;
     auto rollbackSettings = [&] {
         std::string error;
-        if (startupWritten && !FProjectDescriptor::SaveProjectSettings("Setting/DefaultEngine.ini",oldStartup,proj_.defaultRenderFeatures)) cbStatus_ += " Startup settings rollback failed.";
+        if (startupWritten && !SaveEditorStartupWorldOnly("Setting/DefaultEngine.ini",oldStartup,error)) cbStatus_ += " Startup settings rollback failed: " + error;
         if (subsystemsWritten && !UScriptWorldSubsystem::SaveSettings(oldSubsystems,false,error)) cbStatus_ += " Script settings rollback failed: " + error;
         startupWritten=false; subsystemsWritten=false;
     };
     try {
-        if (playing_) { cbStatus_ = "Stop Play before moving Content."; return false; }
+        if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_) { cbStatus_ = "Wait for Play or reload to finish before moving Content."; return false; }
         for (AActor* actor : editorWorld_->GetScene().Actors) if (actor) for (const auto& owned : actor->Components()) {
             if (auto* script=dynamic_cast<UScriptComponent*>(owned.get())) {
                 std::string path=script->ScriptPath().generic_u8string();
@@ -2061,22 +2075,20 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
             path=normalized; subsystemsChanged=true;
         }
         std::string settingError;
+        fs::path moved; bool ok=false;
+        if (from.parent_path()==to.parent_path()) ok=RenameEditorContentEntry(contentDir_,from,to.filename(),cbStatus_);
+        else if (from.filename()==to.filename()) ok=MoveEditorContentEntry(contentDir_,from,to.parent_path(),moved,cbStatus_);
+        if (!ok) return false;
+        fileMoved=true;
         if (subsystemsChanged) {
             if (!UScriptWorldSubsystem::SaveSettings(newSubsystems,false,settingError)) throw std::runtime_error(settingError);
             subsystemsWritten=true;
         }
-        if (startupChanged && !FProjectDescriptor::SaveProjectSettings("Setting/DefaultEngine.ini",newStartup,proj_.defaultRenderFeatures)) {
-            throw std::runtime_error("Could not update the startup world setting.");
+        if (startupChanged && !SaveEditorStartupWorldOnly("Setting/DefaultEngine.ini",newStartup,settingError)) {
+            throw std::runtime_error("Could not update the startup world setting: " + settingError);
         }
         startupWritten=startupChanged;
-        fs::path moved; bool ok=false;
-        if (from.parent_path()==to.parent_path()) ok=RenameEditorContentEntry(contentDir_,from,to.filename(),cbStatus_);
-        else if (from.filename()==to.filename()) ok=MoveEditorContentEntry(contentDir_,from,to.parent_path(),moved,cbStatus_);
-        if (!ok) {
-            rollbackSettings();
-            return false;
-        }
-        fileMoved=true;
+        referenceUpdateStarted=true;
         FlushRenderingCommands();
         for (const auto& change : scripts) { change.component->SetScriptPath(change.path); change.component->EditProperties()=change.properties; }
         for (const auto& change : meshes) {
@@ -2087,14 +2099,21 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
         if (worldChanged) { fs::path stem=fs::u8path(world); stem.replace_extension(); worldName_=stem.generic_u8string(); }
         if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
         if (subsystemsChanged) refreshMovedScriptSettings_=true;
-        if (!scripts.empty() || !meshes.empty()) { ClearHistory(); revision_=nextRevision_++; }
+        ClearHistory();
+        if (!scripts.empty() || !meshes.empty()) revision_=nextRevision_++;
         const fs::path current=fs::u8path(cbFolder_), rest=current.lexically_relative(from);
         if (current==from) cbFolder_=to.generic_u8string();
         else if (!rest.empty() && *rest.begin()!="..") cbFolder_=(to/rest).generic_u8string();
         cbSelected_=to.generic_u8string(); cbRescan_=true; cbStatus_.clear(); return true;
     } catch (const std::exception& e) {
-        cbStatus_=std::string(fileMoved ? "Content moved, but reference update failed: " : "Could not move Content: ")+e.what();
-        if (!fileMoved) rollbackSettings();
+        cbStatus_=std::string(fileMoved && referenceUpdateStarted ? "Content moved, but reference update failed: " : "Could not move Content: ")+e.what();
+        if (fileMoved && !referenceUpdateStarted) {
+            std::string rollbackError; fs::path restored; bool restoredFile=false;
+            if (from.parent_path()==to.parent_path()) restoredFile=RenameEditorContentEntry(contentDir_,to,from.filename(),rollbackError);
+            else if (from.filename()==to.filename()) restoredFile=MoveEditorContentEntry(contentDir_,to,from.parent_path(),restored,rollbackError);
+            if (!restoredFile) cbStatus_ += " Asset rollback failed: " + rollbackError;
+            else rollbackSettings();
+        } else if (!fileMoved) rollbackSettings();
         return false;
     }
 }

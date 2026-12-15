@@ -161,6 +161,11 @@ int main()
         Check(!ValidateEditorStartupWorld(content, "Maps/Start.world", error), "startup world extension rejected");
         Check(!ValidateEditorStartupWorld(content, "Maps/Missing", error), "missing startup world rejected");
         Check(!ValidateEditorStartupWorld(content, "../Outside", error), "outside startup world rejected");
+        const fs::path ini=root / "StartupProject/DefaultEngine.ini";
+        Write(ini,"[Startup]\nDefaultWorld=Old\n[Render]\nRayTracingBackend=Keep\nCustom=Value\n");
+        Check(SaveEditorStartupWorldOnly(ini,"New",error) && Read(ini).find("DefaultWorld= New")!=std::string::npos &&
+              Read(ini).find("RayTracingBackend=Keep")!=std::string::npos && Read(ini).find("Custom=Value")!=std::string::npos,
+              "startup remap preserves unrelated render settings");
     }
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {

@@ -969,3 +969,36 @@ bool RemapEditorContentReference(const fs::path& contentRoot, const fs::path& fr
         reference = replacement.lexically_normal().generic_u8string(); return true;
     } catch (...) { return false; }
 }
+
+bool SaveEditorStartupWorldOnly(const fs::path& iniFile, const std::string& value, std::string& error)
+{
+    error.clear();
+    try {
+        if (value.find_first_of("\r\n#")!=std::string::npos || HasAnyReparsePoint(fs::absolute(iniFile))) throw std::runtime_error("Unsafe startup setting path or value.");
+        std::ifstream input(iniFile,std::ios::binary); if (!input) throw std::runtime_error("Could not read startup settings.");
+        std::string line, output, section; bool found=false;
+        auto trimmed=[](std::string text) { const auto a=text.find_first_not_of(" \t\r"), b=text.find_last_not_of(" \t\r"); return a==std::string::npos ? std::string() : text.substr(a,b-a+1); };
+        while (std::getline(input,line)) {
+            const auto stripped=trimmed(line);
+            if (stripped.size()>1 && stripped.front()=='[' && stripped.back()==']') section=Lower(trimmed(stripped.substr(1,stripped.size()-2)));
+            const auto eq=line.find('=');
+            if (section=="startup" && eq!=std::string::npos && Lower(trimmed(line.substr(0,eq)))=="defaultworld") {
+                const auto comment=line.find('#',eq+1); const bool cr=!line.empty() && line.back()=='\r';
+                line=line.substr(0,eq+1)+" "+value+(comment==std::string::npos ? (cr?"\r":"") : line.substr(comment)); found=true;
+            }
+            output+=line; output+='\n';
+        }
+        if (input.bad() || !found) throw std::runtime_error("Startup world setting is missing or unreadable.");
+        fs::path temp=iniFile; temp += ".editor-startup-tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+#ifdef _WIN32
+        HANDLE file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if (file==INVALID_HANDLE_VALUE) throw std::runtime_error("Could not stage startup settings.");
+        DWORD written=0; const bool wrote=WriteFile(file,output.data(),static_cast<DWORD>(output.size()),&written,nullptr) && written==output.size(); CloseHandle(file);
+        const bool ok=wrote && MoveFileExW(temp.c_str(),iniFile.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
+#else
+        std::ofstream stream(temp,std::ios::binary|std::ios::trunc); stream << output; stream.close(); std::error_code ec; if (stream) fs::rename(temp,iniFile,ec); const bool ok=stream && !ec;
+#endif
+        if (!ok) { std::error_code ec; fs::remove(temp,ec); throw std::runtime_error("Could not replace startup settings."); }
+        return true;
+    } catch (const std::exception& e) { error=e.what(); return false; }
+}
