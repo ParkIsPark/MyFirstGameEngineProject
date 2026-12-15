@@ -41,6 +41,7 @@ struct LuaFixtureActor : AActor {
 struct FAudioSubsystemTestAccess { static void FailVoice(UAudioSubsystem& audio,long result) { audio.HandleVoiceCreationFailure(result); } };
 struct FInputStateTestAccess {
     static FInputState PressSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; input.pressed_[GLFW_KEY_SPACE] = true; input.buttons_[0] = true; input.mousePressed_[0] = true; input.mouseX_ = 12; input.mouseY_ = 34; return input; }
+    static FInputState HoldSpace() { FInputState input; input.keys_[GLFW_KEY_SPACE] = true; return input; }
     static FInputState HoldW() { FInputState input; input.keys_[GLFW_KEY_W] = true; return input; }
 };
 struct TestLevelEngine : Engine {
@@ -210,6 +211,22 @@ int main()
       if (luaL_dostring(state, "assert(not pcall(function() heldActor:AddForce(Vec3(1,0,0)) end))") != LUA_OK) { std::cerr << lua_tostring(state, -1) << '\n'; return 1; }
       world.EndPlay(); }
     FActorFactory::Register("LuaSpawnFixture", []() -> AActor* { auto* a = new AActor(); a->name = "spawned"; return a; });
+    {
+      fs::create_directories(root / "Content/Scripts/Samples");
+      fs::copy_file("Content/Scripts/Samples/Spinner.lua", root / "Content/Scripts/Samples/Spinner.lua");
+      FWidgetApplication app; UWorld world; auto* actor = new AActor();
+      auto& light = actor->AddComponent<PointLightComponent>();
+      auto& script = actor->AddComponent<UScriptComponent>(); script.SetScriptPath("Content/Scripts/Samples/Spinner.lua");
+      world.Spawn(actor); world.SetWidgetApp(&app); world.SetScriptSubsystem(&scripts); world.BeginPlay();
+      world.SetInput(FInputStateTestAccess::PressSpace()); world.Tick(.01f);
+      assert(world.GetScene().Actors.size() == 2 && light.LightIntensity.x == 5.f);
+      world.SetInput(FInputStateTestAccess::HoldSpace());
+      for (int i=0; i<4; ++i) world.Tick(.1f);
+      world.Tick(.09f); assert(world.GetScene().Actors.size() == 7 && light.LightIntensity.x == 5.f);
+      world.SetInput(FInputState{}); world.Tick(.02f); assert(light.LightIntensity.x == 1.f);
+      world.EndPlay();
+      std::cout << "Spinner held input and half-second flash: PASS\n";
+    }
     { std::ofstream file(root / "Content/Scripts/World.lua"); file << R"lua(
       local spawned, following
       return { Tick = function(self, dt)
