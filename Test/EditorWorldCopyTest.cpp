@@ -657,6 +657,24 @@ struct FEditorDeletionTestAccess {
             ImGui::EndFrame(); ImGui::DestroyContext();
         }
         {
+            namespace fs = std::filesystem;
+            const auto root=fs::temp_directory_path()/("editor-delete-route-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(root); std::ofstream(root/"asset.lua") << "return {}";
+            ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={800,600}; io.DeltaTime=1.f/60.f;
+            unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+            {
+                EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_=root.u8string();
+                ImGui::NewFrame(); ImGui::Begin("Content test"); editor.DrawContentBrowser(); ImGui::End(); ImGui::EndFrame();
+                ImGuiWindow* child=nullptr;
+                for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) if (std::string(window->Name).find("##assetBrowser")!=std::string::npos) child=window;
+                assert(child); ImGui::FocusWindow(child); editor.cbSelected_="asset.lua";
+                io.AddKeyEvent(ImGuiKey_Delete,true); ImGui::NewFrame(); ImGui::Begin("Content test"); editor.DrawContentBrowser();
+                assert(editor.cbPendingDelete_=="asset.lua" && ImGui::IsPopupOpen("Delete?"));
+                ImGui::End(); ImGui::EndFrame();
+            }
+            ImGui::DestroyContext(); fs::remove(root/"asset.lua"); fs::remove(root);
+        }
+        {
             UWorld world; auto* root=new AActor(); root->name="Duplicate"; world.Spawn(root);
             auto* duplicate=new AActor(); duplicate->name="Duplicate"; world.Spawn(duplicate);
             for(int i=0;i<1200;++i) { auto* child=new AActor(); child->name="child"+std::to_string(i); world.Spawn(child); child->RootComponent->AttachTo(root->RootComponent); }

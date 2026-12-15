@@ -59,6 +59,15 @@ void EditorEngine::DuplicateContentAsset(const std::string& relative)
 
 void EditorEngine::DrawContentBrowser()
 {
+    // Route Delete while the browser window is current. Its asset tiles live in
+    // a child window, so a global NavWindow check can miss keyboard focus.
+    ImGuiIO& io = ImGui::GetIO();
+    if (!playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !pendingPlayLaunch_ &&
+        !landscapeDrag_ && !gizmoWasUsing_ && !flying_ && !io.MouseDown[ImGuiMouseButton_Right] &&
+        !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId) &&
+        ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) &&
+        ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !cbSelected_.empty())
+        cbPendingDelete_ = cbSelected_;
     namespace fs = std::filesystem;
     bool newScriptClicked = false;
     const char* tabs[] = { "All", "World", "Mesh", "Material", "Texture", "Script" };
