@@ -657,7 +657,14 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
             size_t live = 0; for (const auto& item : retired) if (!item.expired()) ++live;
             assert(live <= 2);
         }
+        auto pending=std::make_shared<FViewportPickRequest>();
+        pending->x=32.5f/width; pending->y=24.5f/height; pending->worldId=world.RenderHistoryId;
+        frame(pending,false);
+        const auto inFlight = vk->CurrentFrameRetireSerial();
+        const auto releasesAtDetach = vk->RetiredBufferReleaseCount();
+        assert(inFlight > vk->CompletedFrameSerial());
         world.Destroy(oldActor); world.Destroy(changingActor); UMesh::InvalidateResolved(ref);
+        assert(vk->RetiredBufferReleaseCount() == releasesAtDetach);
         assert(oldMesh.expired());
         // Drain the mesh queue in an active frame: buffer destruction must not
         // happen while that frame's retire serial is still incomplete.
@@ -673,7 +680,8 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
             frame(pick,true);
         }
         vk->WaitIdle();
-        assert(vk->CompletedFrameSerial() >= submitted && vk->RetiredBufferReleaseCount() > releasesBefore);
+        assert(vk->CompletedFrameSerial() >= submitted && vk->CompletedFrameSerial() >= inFlight &&
+               vk->RetiredBufferReleaseCount() > releasesBefore);
         for (const auto& item : retired) assert(item.expired());
         std::filesystem::remove(path);
         std::cout << "Vulkan repeated mesh reimport and fenced retirement PASS\n";
