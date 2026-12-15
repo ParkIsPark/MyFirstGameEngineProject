@@ -153,7 +153,9 @@ int RequireImpl(lua_State* L, char* error, size_t errorSize) noexcept {
             const char* detail=lua_tostring(L,-1); std::snprintf(error,errorSize,"require '%s': %s",name.c_str(),detail?detail:"module error");
             lua_pop(L,1); session.modules.erase(name); (*session.watches)[path]=asset; return -1;
         }
-        auto& entry=session.modules.at(name); entry.reference=call.reference; entry.loading=false; entry.asset=std::move(asset); return 1;
+        auto& entry=session.modules.at(name); entry.reference=call.reference; entry.loading=false; entry.asset=std::move(asset);
+        (*session.watches)[path]=entry.asset;
+        return 1;
     } catch(const std::exception& e) { std::snprintf(error,errorSize,"require: %s",e.what()); }
       catch(...) { std::snprintf(error,errorSize,"require: unknown error"); }
     return -1;
@@ -215,5 +217,4 @@ void FLuaRequire::ClearOwner(std::uint64_t owner) noexcept {
     for(auto i=impl_->owners.begin();i!=impl_->owners.end();) {
         if(i->first.second==owner) { auto doomed=i++; impl_->Erase(doomed); } else ++i;
     }
-    if(impl_->owners.lower_bound({0,0})==impl_->owners.end() || impl_->owners.lower_bound({0,0})->first.first!=0) impl_->watches.erase(0);
 }

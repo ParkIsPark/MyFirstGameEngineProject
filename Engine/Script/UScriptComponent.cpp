@@ -142,8 +142,9 @@ bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
     if(scriptPath_.empty()) { propertiesAttempted_=true; return propertiesValid_=true; }
     const auto asset=subsystem.RefreshScriptAsset(scriptPath_);
     if(!asset) return propertiesAttempted_ && propertiesValid_;
-    if(propertiesAttempted_ && attemptedHash_==asset->contentHash) return propertiesValid_;
-    propertiesAttempted_=true; attemptedHash_=asset->contentHash; FLuaProperties defaults;
+    const auto epoch=subsystem.RefreshRequireWorld(0);
+    if(propertiesAttempted_ && attemptedHash_==asset->contentHash && attemptedInspectionEpoch_==epoch) return propertiesValid_;
+    propertiesAttempted_=true; attemptedHash_=asset->contentHash; attemptedInspectionEpoch_=epoch; FLuaProperties defaults;
     try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return propertiesValid_; } catch (...) { return propertiesValid_; }
     propertyDefaults_=std::move(defaults); return propertiesValid_=true;
 }

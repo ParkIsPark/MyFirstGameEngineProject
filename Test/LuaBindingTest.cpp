@@ -536,6 +536,14 @@ int main(int argc, char** argv)
       std::ofstream(root / "Content/Scripts/SchemaRevision.lua") << "return {Properties={Speed=90.5,Added=true}}";
       assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts)); assert(first.PropertyDefaults().count("Added") && second.PropertyDefaults().count("Added") && std::get<double>(first.Properties().at("Speed"))==90.5);
       first.SetScriptPath("Content/Scripts/Properties.lua"); assert(first.Properties().empty()); }
+    { std::ofstream(root / "Content/Scripts/InspectionModule.lua") << "return {Speed=12}";
+      std::ofstream(root / "Content/Scripts/InspectionConsumer.lua") << "local m=require('InspectionModule'); return {Properties={Speed=m.Speed}}";
+      UScriptComponent first,second; first.SetScriptPath("Content/Scripts/InspectionConsumer.lua"); second.SetScriptPath("Content/Scripts/InspectionConsumer.lua");
+      assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts));
+      assert(std::get<double>(first.PropertyDefaults().at("Speed"))==12);
+      std::ofstream(root / "Content/Scripts/InspectionModule.lua") << "return {Speed=12345}";
+      assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts));
+      assert(std::get<double>(first.PropertyDefaults().at("Speed"))==12345 && std::get<double>(second.PropertyDefaults().at("Speed"))==12345); }
     { std::ofstream(root / "Content/Scripts/InspectRetry.lua") << "error('inspection fails once')";
       UScriptComponent component; component.SetScriptPath("Content/Scripts/InspectRetry.lua"); const auto start=logs.size();
       assert(!component.RefreshEditorProperties(scripts)); const auto afterFailure=logs.size(); assert(afterFailure==start+1);
