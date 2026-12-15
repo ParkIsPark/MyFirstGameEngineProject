@@ -527,6 +527,17 @@ int main(int argc, char** argv)
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ModuleWaitActor.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.01f); assert(logs.size()==start); world.Tick(.01f); assert(logs.size()==start+1 && logs.back()=="module wait resumed"); world.EndPlay(); }
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"),fs::canonical(root));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/Checked.world";
+      for(const auto& bad: {std::string(),std::string("garbage"),std::string("WorldFormat = 3\n[World]\n[Actor]\nType = Actor\nLoc = 1 2\n")}) {
+          std::ofstream(path,std::ios::binary|std::ios::trunc) << bad; before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply();
+          assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old");
+      }
+      UWorld empty; std::ofstream(path,std::ios::binary|std::ios::trunc) << FWorldSerializer::Save(empty);
+      before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors.empty());
+    }
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); const auto path=root/"Content/LegacyActor.world";
+      std::ofstream(path) << "WorldFormat = 3\n[Actor]\nType = Actor\nName = legacy\n";
+      before->QueueLuaLevel(fs::canonical(path),fs::canonical(root)); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="legacy"); }
     {
       const auto inside=root / "Content/LevelSwap", backup=root / "Content/LevelSwapBackup", outside=root / "ExternalLevel";
       fs::create_directories(inside); fs::create_directories(outside);

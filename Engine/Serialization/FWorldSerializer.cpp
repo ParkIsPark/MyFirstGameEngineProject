@@ -1,5 +1,6 @@
 #include "../Mesh/ULandscapeComponent.h"
 #include "FWorldSerializer.h"
+#include <cmath>
 #include "FArchive.h"
 #include "../Core/Reflection/FClassInfo.h"
 #include <iomanip>
@@ -697,5 +698,34 @@ UWorld* FWorldSerializer::LoadContainedFile(const std::filesystem::path& path, c
     if(resolvedRoot!=root.lexically_normal() || !within(resolvedContent,resolvedRoot) || !within(resolvedFile,resolvedContent)) throw std::runtime_error("level path escapes Content");
     std::string text; char buffer[8192]; DWORD count=0;
     while(true) { if(!ReadFile(fileHandle.value,buffer,sizeof(buffer),&count,nullptr)) throw std::runtime_error("cannot read level file"); if(!count) break; text.append(buffer,count); }
+    // Runtime transitions must not turn an unreadable or partial file into an
+    // apparently valid empty world. The ordinary editor loader remains tolerant.
+    bool format=false, worldSection=false, actorSection=false, typeRequired=false, hasType=false;
+    std::string section, line; std::istringstream lines(text);
+    while(std::getline(lines,line)) {
+        const auto t=trim(line); if(t.empty() || t[0]=='#' || t[0]==';') continue;
+        if(t.front()=='[') {
+            if(t.size()<3 || t.back()!=']' || t.find(']')!=t.size()-1) throw std::runtime_error("malformed level section");
+            if(typeRequired && !hasType) throw std::runtime_error("incomplete level record");
+            section=trim(t.substr(1,t.size()-2)); if(section.empty()) throw std::runtime_error("empty level section");
+            if(section=="World") worldSection=true;
+            if(section=="Component" && !actorSection) throw std::runtime_error("component without actor");
+            if(section=="Actor") actorSection=true;
+            typeRequired=section=="Actor" || section=="Component"; hasType=false;
+            continue;
+        }
+        const auto equals=t.find('='); if(equals==std::string::npos || trim(t.substr(0,equals)).empty()) throw std::runtime_error("malformed level field");
+        const auto key=trim(t.substr(0,equals)), value=trim(t.substr(equals+1));
+        if(section.empty() && key=="WorldFormat") {
+            if(value!="1" && value!="2" && value!="3") throw std::runtime_error("invalid level format");
+            format=true;
+        }
+        if(typeRequired && key=="Type") { if(value.empty()) throw std::runtime_error("missing level record type"); hasType=true; }
+        if(key=="Loc" || key=="Rot" || key=="Scale" || (section=="Camera" && key=="Position")) {
+            std::istringstream values(value); double x,y,z; if(!(values>>x>>y>>z) || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) throw std::runtime_error("invalid level vector");
+            values>>std::ws; if(!values.eof()) throw std::runtime_error("invalid level vector");
+        }
+    }
+    if(!format || (!worldSection && !actorSection) || (typeRequired && !hasType)) throw std::runtime_error("incomplete level file");
     return Load(text,defaults);
 }
