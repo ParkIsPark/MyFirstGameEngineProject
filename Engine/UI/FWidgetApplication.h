@@ -3,6 +3,7 @@
 #include "UWidget.h"
 #include <functional>
 #include <unordered_set>
+#include <unordered_map>
 class ENGINE_API FWidgetApplication {
 public:
     void SetViewportRect(glm::vec2 origin, glm::vec2 size);
@@ -31,6 +32,8 @@ private:
     std::function<double()> clock_; double lastTime_ = 0; bool hasTime_ = false;
     std::shared_ptr<const FWidgetDrawList> drawList_;
     std::unordered_set<UWidget*> rootWidgets_;
+    struct Membership { std::uint64_t version=0; bool visible=false; };
+    mutable std::unordered_map<UWidget*,Membership> membership_;
     std::size_t* containsVisits_ = nullptr;
     void Layout(); void ClearCapture(int button); void PruneCaptures(); bool Contains(UWidget*) const;
 };

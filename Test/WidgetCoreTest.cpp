@@ -342,6 +342,18 @@ int main() {
     assert(capturedChild->ups==1 && oldParent->ups==0 && newParent->ups==1);
 
     // Traversals retain shared ownership and skip detached nodes.
+    {
+        FWidgetApplication deep; deep.SetViewportRect({0,0},{100,100});
+        auto root=std::make_shared<UCanvasPanel>(); auto parent=root;
+        constexpr int depth=300;
+        for(int i=0;i<depth;++i) { auto child=std::make_shared<UCanvasPanel>(); parent->AddChild(child,full); parent=std::move(child); }
+        auto leaf=std::make_shared<CaptureProbe>(); parent->AddChild(leaf,full);
+        deep.AddToViewport(root); std::size_t visits=0; deep.SetContainsVisitCounterForTest(&visits);
+        deep.Tick(); assert(visits < 8u*depth);
+        FInputSnapshot press; press.cursor={10,10}; press.down[0]=press.pressed[0]=true; deep.RouteInput(press);
+        visits=0; deep.NeedsInputRouting(); assert(visits < 3u*depth);
+        deep.SetContainsVisitCounterForTest(nullptr);
+    }
     FWidgetApplication mutations; mutations.SetViewportRect({0,0},{200,200});
     auto parent=std::make_shared<UCanvasPanel>(); auto first=std::make_shared<Probe>(); auto sibling=std::make_shared<Probe>();
     auto added=std::make_shared<Probe>(); parent->AddChild(first,full); parent->AddChild(sibling,full); mutations.AddToViewport(parent);

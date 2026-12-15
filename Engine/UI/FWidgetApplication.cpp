@@ -68,6 +68,7 @@ void FWidgetApplication::AddToViewport(std::shared_ptr<UWidget> root, int z) {
     if (auto* user=dynamic_cast<UUserWidget*>(root.get())) user->EnsureConstructed();
     roots_.push_back({std::move(root),z});
     rootWidgets_.insert(roots_.back().widget.get());
+    membership_.clear();
     std::stable_sort(roots_.begin(), roots_.end(), [](const Root& a, const Root& b) { return a.z < b.z; });
     Layout();
 }
@@ -77,6 +78,7 @@ void FWidgetApplication::RemoveFromViewport(UWidget* root) {
     auto removed = it->widget;
     roots_.erase(it);
     rootWidgets_.erase(root);
+    membership_.clear();
     if (auto focused = focused_.lock()) {
         for (UWidget* p=focused.get(); p; p=p->Parent()) if (p==root) { SetFocus(nullptr); break; }
     }
@@ -98,12 +100,11 @@ void FWidgetApplication::ClearViewport() {
 }
 bool FWidgetApplication::Contains(UWidget* w) const {
     if (!w) return false;
-    for (auto* current=w; current; current=current->Parent()) {
-        if (containsVisits_) ++*containsVisits_;
-        if (!Visible(current)) return false;
-        if (rootWidgets_.count(current)) return true;
-    }
-    return false;
+    if (containsVisits_) ++*containsVisits_;
+    const auto cached=membership_.find(w);
+    if(cached!=membership_.end() && cached->second.version==w->MembershipVersion()) return cached->second.visible;
+    const bool visible=Visible(w) && (rootWidgets_.count(w)!=0 || Contains(w->Parent()));
+    membership_[w]={w->MembershipVersion(),visible}; return visible;
 }
 UWidget* FWidgetApplication::FocusedWidget() const {
     const auto focused=focused_.lock();
@@ -134,13 +135,9 @@ void FWidgetApplication::PruneCaptures() {
     for (int b=0; b<3; ++b) {
         auto widget=captured_[b].lock();
         bool invalid=!widget || widget->AttachmentVersion()!=capturedVersion_[b] || !Contains(widget.get());
-        for (const auto& item : capturedVisibility_[b]) {
-            auto ancestor=item.widget.lock();
-            if (!ancestor || !widget) continue;
-            bool stillAncestor=false;
-            for (UWidget* p=widget.get(); p; p=p->Parent()) if (p==ancestor.get()) { stillAncestor=true; break; }
-            if (stillAncestor && ancestor->visibility.HiddenVersion()!=item.hiddenVersion) invalid=true;
-        }
+        std::unordered_map<UWidget*,std::uint64_t> observed;
+        for (const auto& item : capturedVisibility_[b]) if (auto ancestor=item.widget.lock()) observed.emplace(ancestor.get(),item.hiddenVersion);
+        for (UWidget* p=widget.get(); p; p=p->Parent()) { if(containsVisits_) ++*containsVisits_; auto i=observed.find(p); if(i!=observed.end() && p->visibility.HiddenVersion()!=i->second) invalid=true; }
         if (invalid) ClearCapture(b);
     }
 }
