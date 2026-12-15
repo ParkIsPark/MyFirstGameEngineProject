@@ -39,6 +39,7 @@ void EditorEngine::NavigateContentFolder(const std::string& folder)
 void EditorEngine::DrawContentBrowser()
 {
     namespace fs = std::filesystem;
+    bool newScriptClicked = false;
     const char* tabs[] = { "All", "World", "Mesh", "Material", "Texture", "Script" };
     if (cbWatchDir_ != contentDir_ || !cbWatch_) {
         if (cbWatch_) FindCloseChangeNotification(static_cast<HANDLE>(cbWatch_));
@@ -152,6 +153,7 @@ void EditorEngine::DrawContentBrowser()
         if (ImGui::MenuItem("New Folder")) createFolder();
         if (ImGui::MenuItem("New World")) newWorldClicked = true;
         if (ImGui::MenuItem("New Material")) newMaterialClicked = true;
+        if (ImGui::MenuItem("Lua Script")) newScriptClicked = true;
         ImGui::EndPopup();
     }
     ImGui::SameLine(); importClicked=ImGui::Button(u8"\ue0b2 Import");
@@ -285,11 +287,18 @@ void EditorEngine::DrawContentBrowser()
         if (ImGui::MenuItem("New Folder"))        createFolder();
         if (ImGui::MenuItem("New World"))         newWorldClicked = true;
         if (ImGui::MenuItem("New Material"))      newMaterialClicked = true;
+        if (ImGui::MenuItem("Lua Script")) newScriptClicked = true;
         if (ImGui::MenuItem("Import OBJ/FBX...")) importClicked = true;
         if (ImGui::MenuItem("Refresh"))           { cbRescan_ = true; }
         ImGui::EndPopup();
     }
 
+    fs::path createdScript;
+    if (newScriptClicked) { cbStatus_.clear(); ImGui::OpenPopup("CreateLuaScript"); }
+    if (DrawEditorLuaScriptDialog("CreateLuaScript", contentDir_, fs::u8path(cbFolder_), false, createdScript, cbStatus_)) {
+        cbRescan_ = true; cbSelected_ = createdScript.lexically_relative(fs::absolute(fs::u8path(contentDir_))).generic_u8string();
+        NavigateContentFolder(fs::u8path(cbSelected_).parent_path().generic_u8string());
+    }
     if (!cbStatus_.empty()) { ImGui::TextColored(ImVec4(.75f,.35f,.35f,1), "%s", cbStatus_.c_str()); ImGui::SameLine(); if (ImGui::SmallButton("x")) cbStatus_.clear(); }
     ImGui::EndChild();
 

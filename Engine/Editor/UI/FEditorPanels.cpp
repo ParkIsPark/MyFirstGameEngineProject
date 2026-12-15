@@ -1179,6 +1179,15 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         if (result.succeeded) { content_.clear(); ScanContent(); }
     };
 
+    if (ImGui::Button("Create & Assign")) { scriptValidation_.clear(); ImGui::OpenPopup("NewActorScript"); }
+    std::filesystem::path createdScript;
+    if (DrawEditorLuaScriptDialog("NewActorScript", contentDir_, std::filesystem::u8path(cbFolder_), false, createdScript, scriptValidation_)) {
+        const std::string launchStatus = scriptValidation_;
+        assign(createdScript);
+        if (scriptValidation_.empty()) scriptValidation_ = launchStatus;
+        cbRescan_ = true;
+        cbSelected_ = createdScript.lexically_relative(std::filesystem::absolute(std::filesystem::u8path(contentDir_))).generic_u8string();
+    }
     ImGui::Button(script.ScriptPath().empty()
         ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));
     if (ImGui::BeginDragDropTarget())

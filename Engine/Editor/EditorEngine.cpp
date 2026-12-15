@@ -2163,6 +2163,33 @@ void EditorEngine::ApplyMaterialToSelected(const std::string& path)
 // Project Settings: choose the DefaultWorld loaded on editor startup (and by a
 // packaged game). Persisted to Setting/DefaultEngine.ini [Startup] DefaultWorld,
 // preserving all unrelated settings in the existing INI file.
+bool DrawEditorLuaScriptDialog(const char* popup, const std::filesystem::path& contentRoot,
+    const std::filesystem::path& folder, bool subsystem, std::filesystem::path& created,
+    std::string& error)
+{
+    static char name[256] = "NewScript.lua";
+    static bool openAfter = false;
+    bool done = false;
+    if (ImGui::BeginPopupModal(popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::TextUnformatted("Create a Lua script in Content/Scripts");
+        ImGui::InputText("File name", name, sizeof(name));
+        ImGui::Checkbox("Open after creation", &openAfter);
+        if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+        if (ImGui::Button("Create")) {
+            auto target = folder;
+            if (target.empty() || *target.begin() != std::filesystem::path("Scripts")) target = "Scripts";
+            if (CreateEditorLuaScript(contentRoot, target, name, subsystem, created, error)) {
+                if (openAfter && !EditScriptWithShell(created, error)) error = "Script created; opening failed: " + error;
+                done = true; ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) { error.clear(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    }
+    return done;
+}
+
 void EditorEngine::DrawProjectSettings()
 {
     namespace fs = std::filesystem;
@@ -2311,6 +2338,14 @@ void EditorEngine::DrawProjectSettings()
                 } catch (const std::exception& e) { scriptStatus = e.what(); }
                 catch (...) { scriptStatus = "Could not add the script."; }
             };
+            if (ImGui::Button("New script")) { scriptStatus.clear(); ImGui::OpenPopup("NewSubsystemScript"); }
+            fs::path createdScript;
+            if (DrawEditorLuaScriptDialog("NewSubsystemScript", contentDir_, fs::u8path(cbFolder_), true, createdScript, scriptStatus)) {
+                const std::string launchStatus = scriptStatus;
+                cbRescan_ = true; cbSelected_ = createdScript.lexically_relative(fs::absolute(fs::u8path(contentDir_))).generic_u8string();
+                add(createdScript);
+                if (scriptStatus.empty()) scriptStatus = launchStatus;
+            }
             ImGui::Button("Add script (choose / drop)", ImVec2(-1, 0));
             if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickSubsystemScript");
             if (ImGui::BeginDragDropTarget()) {

@@ -41,6 +41,15 @@ struct FEditorScriptAssignment
     std::string validationMessage;
 };
 
+// Creates a script exclusively in an existing safe folder under Content/Scripts.
+bool CreateEditorLuaScript(const std::filesystem::path& contentRoot,
+    const std::filesystem::path& folder, const std::string& leaf, bool subsystem,
+    std::filesystem::path& created, std::string& error);
+// Call after opening the named popup in the current ImGui window.
+bool DrawEditorLuaScriptDialog(const char* popup, const std::filesystem::path& contentRoot,
+    const std::filesystem::path& folder, bool subsystem, std::filesystem::path& created,
+    std::string& error);
+
 std::vector<FEditorContentAsset> DiscoverEditorContent(const std::filesystem::path& contentRoot);
 // Legacy mesh/material/texture loaders consume paths in the Windows code page.
 bool EditorLegacyPathFromUtf8(const std::string& utf8Path, std::string& legacyPath);

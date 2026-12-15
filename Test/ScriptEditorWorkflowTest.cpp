@@ -132,6 +132,26 @@ int main()
 
     const fs::path root = fs::temp_directory_path() / ("Lua editor workflow " + std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count()));
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+    {
+        const fs::path content = root / "CreateProject" / "Content";
+        fs::create_directories(content / "Scripts" / "Nested");
+        fs::create_directories(content / "Other");
+        fs::path created; std::string error;
+        Check(CreateEditorLuaScript(content, "Scripts/Nested", "Actor", false, created, error) &&
+              created.filename() == "Actor.lua" && Read(created).find("BeginPlay") != std::string::npos,
+              "create actor Lua template in scripts folder");
+        Check(!CreateEditorLuaScript(content, "Scripts/Nested", "Actor.lua", false, created, error) &&
+              Read(content / "Scripts/Nested/Actor.lua").find("BeginPlay") != std::string::npos,
+              "create Lua never overwrites existing file");
+        Check(!CreateEditorLuaScript(content, "Other", "Bad.lua", false, created, error) &&
+              !CreateEditorLuaScript(content, "Scripts", "../Bad.lua", false, created, error),
+              "create Lua rejects outside folder and path traversal");
+        Check(CreateEditorLuaScript(content, "Scripts", "Service.lua", true, created, error) &&
+              Read(created).find("Initialize") != std::string::npos,
+              "create subsystem Lua template");
+    }
+#endif
     {
         int launches = 0; std::string status;
         SetEditorShellLauncherForTest([&](const fs::path&, const std::wstring&) { ++launches; return true; });

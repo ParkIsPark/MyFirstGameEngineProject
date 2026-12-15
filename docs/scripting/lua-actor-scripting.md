@@ -166,6 +166,8 @@ An unassigned Script Component is valid and omits the `Script` field. The VM, Lu
 
 The Content Browser categorizes safe `.lua` files beneath `Content/Scripts` as Script assets. Assigning an external `.lua` copies it into that directory after validation. Generated projects receive the template `Content/Scripts` tree. Packaging treats scripts as data, preserves nested relative paths, and writes every safe in-root `.lua` file to `ScriptManifest.txt`; inclusion is not limited to scripts referenced by the current world.
 
+Create an Actor script from **Content Browser → New → Lua Script**, its empty-space context menu, or **Create & Assign** in Script Component details. Project Settings → Script Subsystems has **New script** for the subsystem template. The dialog creates a new file under `Content/Scripts`, never overwrites an existing file, and can open the result in an editor.
+
 Editor workflow:
 
 1. Select an Actor in the World Outliner.
