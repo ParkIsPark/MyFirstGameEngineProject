@@ -310,6 +310,10 @@ private:
     bool viewportMaximized_ = false;
     bool showViewportGrid_ = true, showViewportLights_ = true, showViewportColliders_ = true;
     bool translationSnap_ = false, rotationSnap_ = false;
+    bool scaleSnap_ = false;
+    float translationSnapStep_ = .5f, rotationSnapStep_ = 15.f, scaleSnapStep_ = .1f;
+    void LoadSnapSettings();
+    void SaveSnapSettings();
     float viewportImageX_ = 0.f, viewportImageY_ = 0.f;
     int  gizmoOp_    = 0;        // ImGuizmo op: 0=Translate 1=Rotate 2=Scale
     bool gizmoLocal_ = false;    // gizmo space: false=World, true=Local

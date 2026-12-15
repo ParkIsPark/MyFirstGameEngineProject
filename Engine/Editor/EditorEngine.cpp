@@ -1316,6 +1316,7 @@ void EditorEngine::LaunchGameProcess()
 
 void EditorEngine::OnStartup()
 {
+    LoadSnapSettings();
     uiFrame_.Init(window_, VulkanDevice());
     imguiReady_ = true;
 
@@ -1395,6 +1396,25 @@ void EditorEngine::OnStartup()
 
     // OS drag-drop of .obj/.fbx/.world files -> import into the editor world.
     glfwSetDropCallback(window_, &EditorEngine::dropTrampoline);
+}
+
+void EditorEngine::LoadSnapSettings()
+{
+    FIniFile ini; if (!ini.LoadFromFile("Config/EditorSnap.ini")) return;
+    translationSnap_=ini.GetBool("Snap","Translation",false); rotationSnap_=ini.GetBool("Snap","Rotation",false); scaleSnap_=ini.GetBool("Snap","Scale",false);
+    auto step=[&](const char* key,float fallback) { const float value=ini.GetFloat("Snap",key,fallback); return std::isfinite(value) && value>0.f && value<=10000.f ? value : fallback; };
+    translationSnapStep_=step("TranslationStep",.5f); rotationSnapStep_=step("RotationStep",15.f); scaleSnapStep_=step("ScaleStep",.1f);
+}
+
+void EditorEngine::SaveSnapSettings()
+{
+    std::error_code ec; std::filesystem::create_directories("Config",ec);
+    if (ec) { cbStatus_="Could not save snap settings."; return; }
+    std::ofstream out("Config/EditorSnap.ini",std::ios::trunc);
+    if (!out) { cbStatus_="Could not save snap settings."; return; }
+    out << "[Snap]\nTranslation=" << translationSnap_ << "\nRotation=" << rotationSnap_ << "\nScale=" << scaleSnap_
+        << "\nTranslationStep=" << translationSnapStep_ << "\nRotationStep=" << rotationSnapStep_ << "\nScaleStep=" << scaleSnapStep_ << '\n';
+    if (!out) cbStatus_="Could not save snap settings.";
 }
 
 void EditorEngine::RunReloadTestHooks() {
@@ -3353,9 +3373,19 @@ void EditorEngine::DrawViewport()
         if (!gridAvailable) ImGui::SetItemTooltip("The viewport grid requires the hardware renderer.");
         ImGui::EndPopup();
     }
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), barW-170.f));
-    if (ImGui::Selectable(u8"\ue0e9 0.5", translationSnap_, 0, ImVec2(57,22))) translationSnap_ = !translationSnap_;
-    ImGui::SameLine(); if (ImGui::Selectable(u8"\ue527 15\u00b0", rotationSnap_, 0, ImVec2(55,22))) rotationSnap_ = !rotationSnap_;
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), barW-120.f));
+    if (ImGui::Button("Snap")) ImGui::OpenPopup("SnapSettings");
+    if (ImGui::BeginPopup("SnapSettings")) {
+        bool changed=false;
+        changed |= ImGui::MenuItem("Translation",nullptr,&translationSnap_);
+        if (ImGui::BeginMenu("Translation increment")) { for (float value : { .1f,.5f,1.f,5.f,10.f }) { char label[32]; std::snprintf(label,sizeof(label),"%g",value); if (ImGui::MenuItem(label,nullptr,translationSnapStep_==value)) { translationSnapStep_=value; changed=true; } } ImGui::EndMenu(); }
+        changed |= ImGui::MenuItem("Rotation",nullptr,&rotationSnap_);
+        if (ImGui::BeginMenu("Rotation increment")) { for (float value : { 5.f,10.f,15.f,30.f,45.f,90.f }) { char label[32]; std::snprintf(label,sizeof(label),"%g degrees",value); if (ImGui::MenuItem(label,nullptr,rotationSnapStep_==value)) { rotationSnapStep_=value; changed=true; } } ImGui::EndMenu(); }
+        changed |= ImGui::MenuItem("Scale",nullptr,&scaleSnap_);
+        if (ImGui::BeginMenu("Scale increment")) { for (float value : { .01f,.05f,.1f,.25f,.5f,1.f }) { char label[32]; std::snprintf(label,sizeof(label),"%g",value); if (ImGui::MenuItem(label,nullptr,scaleSnapStep_==value)) { scaleSnapStep_=value; changed=true; } } ImGui::EndMenu(); }
+        if (changed) SaveSnapSettings();
+        ImGui::EndPopup();
+    }
     ImGui::SameLine(); if (ImGui::Button(viewportMaximized_ ? u8"\ue11a" : u8"\ue112")) viewportMaximized_ = !viewportMaximized_;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(viewportMaximized_ ? "Restore viewport" : "Maximize viewport");
     barHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows);
@@ -3420,9 +3450,10 @@ void EditorEngine::DrawViewport()
 
             AActor* a = actors[selected_];
             glm::mat4 model = a->RootComponent->GetWorldMatrix();
-            const float translation[3] = { .5f, .5f, .5f };
-            const float rotation[3] = { 15.f, 15.f, 15.f };
-            const float* snap = gizmoOp_ == 0 && translationSnap_ ? translation : gizmoOp_ == 1 && rotationSnap_ ? rotation : nullptr;
+            const float translation[3] = { translationSnapStep_, translationSnapStep_, translationSnapStep_ };
+            const float rotation[3] = { rotationSnapStep_, rotationSnapStep_, rotationSnapStep_ };
+            const float scale[3] = { scaleSnapStep_, scaleSnapStep_, scaleSnapStep_ };
+            const float* snap = gizmoOp_ == 0 && translationSnap_ ? translation : gizmoOp_ == 1 && rotationSnap_ ? rotation : gizmoOp_ == 2 && scaleSnap_ ? scale : nullptr;
             ImGuizmo::Enable(!landscapeDrag_ && pointUnderMouse<0 && (!overlayBlocked || (!popupOpen && ImGuizmo::IsUsing())));
             const bool changed = ImGuizmo::Manipulate(glm::value_ptr(view), glm::value_ptr(proj),
                                                       op, mode, glm::value_ptr(model), nullptr, snap);
