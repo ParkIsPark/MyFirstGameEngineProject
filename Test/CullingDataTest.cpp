@@ -93,6 +93,7 @@ int main()
         check(IsRenderMeshWithinDistance(view,box), "orthographic view ignores synthetic eye for max draw distance");
         box.maxDrawDistance=0.f;
     }
+    camera.orthographic=false; camera.SetFOV(60.f,1.f);
     auto cubeUnit = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.0f)));
     auto plane = std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(5.0f)));
     auto bakedCube = std::unique_ptr<UMesh>(UMesh::LoadBinary("Engine/Content/BasicShapes/Cube.mesh"));
