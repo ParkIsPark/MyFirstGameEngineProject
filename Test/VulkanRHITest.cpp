@@ -15,12 +15,14 @@
 #include "FEnvironmentIBL.h"
 #include "FRenderScene.h"
 #include "FSceneRenderer.h"
+#include "FScene.h"
 #include "UWorld.h"
 #include "UScene.h"
 #include "AActor.h"
 #include "ACamera.h"
 #include "UMesh.h"
 #include "UMeshComponent.h"
+#include "FMeshRenderData.h"
 #include "ULandscapeComponent.h"
 #include "URay.h"
 #include "EditorEngine.h"
@@ -628,9 +630,10 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
     assert(after.regionRequests-before.regionRequests==(threaded ? 41u : 38u) && after.fullTextureRequests==before.fullTextureRequests);
-    if (vk && !threaded) {
+    if (vk) {
         // Exercise actual rendering across repeated replacements of one disk path.
         while (!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
+        FScene scene; world.SetRenderScene(&scene);
         const auto path = std::filesystem::temp_directory_path() / ("vulkan-reimport-" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".mesh");
         auto source = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
@@ -648,6 +651,7 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         for (int i=0; i<12; ++i) {
             UMesh::InvalidateResolved(ref);
             changing->mesh = UMesh::Resolve(ref); assert(changing->mesh);
+            changing->MarkRenderStateDirty(); world.SendAllEndOfFrameUpdates();
             retired.emplace_back(changing->mesh.Owner());
             auto pick=std::make_shared<FViewportPickRequest>();
             pick->x=32.5f/width; pick->y=24.5f/height; pick->worldId=world.RenderHistoryId;
@@ -660,31 +664,46 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
         auto pending=std::make_shared<FViewportPickRequest>();
         pending->x=32.5f/width; pending->y=24.5f/height; pending->worldId=world.RenderHistoryId;
         frame(pending,false);
-        const auto inFlight = vk->CurrentFrameRetireSerial();
-        const auto releasesAtDetach = vk->RetiredBufferReleaseCount();
-        assert(inFlight > vk->CompletedFrameSerial());
+        VkBuffer oldVertex = VK_NULL_HANDLE, oldIndex = VK_NULL_HANDLE;
+        std::uint64_t inFlight = 0;
+        SubmitRenderingCommand("InspectOldMesh", [&] {
+            auto* data = oldComponent->mesh->RenderData(); assert(data && data->vertexBuffer && data->indexBuffer);
+            oldVertex = vk->BufferHandleForTesting(*data->vertexBuffer);
+            oldIndex = vk->BufferHandleForTesting(*data->indexBuffer);
+            inFlight = vk->CurrentFrameRetireSerial();
+            assert(oldVertex && oldIndex && inFlight > vk->CompletedFrameSerial());
+        });
+        FlushRenderingCommands();
         world.Destroy(oldActor); world.Destroy(changingActor); UMesh::InvalidateResolved(ref);
-        assert(vk->RetiredBufferReleaseCount() == releasesAtDetach);
+        FlushRenderingCommands(); // Last mesh owner can be released by RemovePrimitive.
         assert(oldMesh.expired());
-        // Drain the mesh queue in an active frame: buffer destruction must not
-        // happen while that frame's retire serial is still incomplete.
-        assert(vk->BeginFrame());
-        const auto submitted = vk->CurrentFrameRetireSerial();
-        const auto beforeFence = vk->RetiredBufferReleaseCount();
-        assert(submitted > vk->CompletedFrameSerial());
+        std::uint64_t submitted = 0;
+        SubmitRenderingCommand("RetirementFrameBegin", [&] { assert(vk->BeginFrame()); submitted = vk->CurrentFrameRetireSerial(); });
+        FlushRenderingCommands();
         assert(renderer.Render(world,camera,target,features,quality,backend,0,nullptr,2));
-        assert(vk->RetiredBufferReleaseCount() == beforeFence);
-        vk->PresentRendered();
+        SubmitRenderingCommand("RetirementCollectBeforeFence", [&] {
+            assert(submitted > vk->CompletedFrameSerial());
+            assert(vk->BufferPendingRetirementForTesting(oldVertex) && vk->BufferPendingRetirementForTesting(oldIndex));
+            vk->CollectRetiredBuffers();
+            assert(vk->BufferPendingRetirementForTesting(oldVertex) && vk->BufferPendingRetirementForTesting(oldIndex));
+            vk->PresentRendered();
+        });
+        FlushRenderingCommands();
         for (int i=0; i<3; ++i) {
             auto pick=std::make_shared<FViewportPickRequest>(); pick->worldId=world.RenderHistoryId;
             frame(pick,true);
         }
-        vk->WaitIdle();
-        assert(vk->CompletedFrameSerial() >= submitted && vk->CompletedFrameSerial() >= inFlight &&
-               vk->RetiredBufferReleaseCount() > releasesBefore);
+        SubmitRenderingCommand("RetirementCollectAfterFence", [&] {
+            vk->WaitIdle(); vk->CollectRetiredBuffers();
+            assert(vk->CompletedFrameSerial() >= submitted && vk->CompletedFrameSerial() >= inFlight &&
+                   vk->RetiredBufferReleaseCount() > releasesBefore);
+            assert(!vk->BufferPendingRetirementForTesting(oldVertex) && !vk->BufferPendingRetirementForTesting(oldIndex));
+        });
+        FlushRenderingCommands();
         for (const auto& item : retired) assert(item.expired());
         std::filesystem::remove(path);
-        std::cout << "Vulkan repeated mesh reimport and fenced retirement PASS\n";
+        world.SetRenderScene(nullptr); FlushRenderingCommands();
+        std::cout << "Vulkan repeated mesh reimport and fenced retirement thread=" << (threaded ? 1 : 0) << " PASS\n";
     }
     target.Release(); renderer.Shutdown();
     std::cerr << "[PickingTest] released " << (vk ? "Vulkan" : "GL") << " threaded=" << threaded << std::endl;

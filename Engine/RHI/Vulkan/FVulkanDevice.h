@@ -74,6 +74,11 @@ public:
     std::uint32_t ValidationMessageCount() const;
     std::uint32_t MinimizedFrameCount() const;
     std::uint64_t RetiredBufferReleaseCount() const;
+    // Render-thread diagnostics: inspect and collect native retirements without
+    // advancing the completed fence serial.
+    VkBuffer BufferHandleForTesting(const FRHIBuffer& buffer) const;
+    bool BufferPendingRetirementForTesting(VkBuffer buffer) const;
+    void CollectRetiredBuffers();
     std::uint64_t RetiredTextureReleaseCount() const;
 private:
     void UpdateCompletedSerial(bool queueIdle = false);

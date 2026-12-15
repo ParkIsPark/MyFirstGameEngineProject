@@ -1167,6 +1167,22 @@ std::uint64_t FVulkanDevice::CurrentFrameRetireSerial() const {
     return state_->bufferOwner->submittedSerial + (state_->begun ? 1u : 0u);
 }
 std::uint64_t FVulkanDevice::CompletedFrameSerial() const { return state_->completedSerial; }
+VkBuffer FVulkanDevice::BufferHandleForTesting(const FRHIBuffer& buffer) const {
+    auto* vk = dynamic_cast<const FVulkanBuffer*>(&buffer);
+    return vk ? vk->Handle() : VK_NULL_HANDLE;
+}
+bool FVulkanDevice::BufferPendingRetirementForTesting(VkBuffer buffer) const {
+    const auto& retired = state_->bufferOwner->retired;
+    return std::any_of(retired.begin(), retired.end(), [buffer](const auto& item) { return item.handles.buffer == buffer; });
+}
+void FVulkanDevice::CollectRetiredBuffers() {
+    auto& s = *state_;
+    auto& retired = s.bufferOwner->retired;
+    retired.erase(std::remove_if(retired.begin(), retired.end(), [&](const FBufferOwner::FRetired& entry) {
+        if (entry.afterSerial > s.completedSerial) return false;
+        DestroyBuffer(s.device, entry.handles); ++s.bufferOwner->releaseCount; return true;
+    }), retired.end());
+}
 FVulkanNativeInfo FVulkanDevice::NativeInfo() const {
     const auto& s = *state_;
     FVulkanNativeInfo result;
@@ -1265,11 +1281,7 @@ bool FVulkanDevice::BeginFrame() {
     PumpReadbacks();
     for (auto handles : slot.staged) DestroyBuffer(s.device, handles);
     slot.staged.clear();
-    auto& retired = s.bufferOwner->retired;
-    retired.erase(std::remove_if(retired.begin(), retired.end(), [&](const FBufferOwner::FRetired& entry) {
-        if (entry.afterSerial > s.completedSerial) return false;
-        DestroyBuffer(s.device, entry.handles); ++s.bufferOwner->releaseCount; return true;
-    }), retired.end());
+    CollectRetiredBuffers();
     auto& retiredImages = s.bufferOwner->retiredImages;
     retiredImages.erase(std::remove_if(retiredImages.begin(), retiredImages.end(), [&](const FBufferOwner::FRetiredImage& entry) {
         if (entry.afterSerial > s.completedSerial) return false;
