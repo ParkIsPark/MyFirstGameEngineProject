@@ -20,6 +20,10 @@
 #include <optional>
 #include <unordered_map>
 
+inline std::string MakePlayWindowArguments(const std::string& world, bool vulkan, bool demoHUD) {
+    return "--game \"" + world + "\" --rhi=" + (vulkan ? "vulkan" : "gl") + (demoHUD ? " --demo-hud" : "");
+}
+
 struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; std::filesystem::path solutionPath; };
 struct FEditorSelectionMemo { std::vector<std::string> selectedNames, hiddenNames; std::vector<int> hiddenIndices; std::string detailsTarget; int selectedIndex = -1, detailsIndex = -1; bool detailsLocked = false; };
 

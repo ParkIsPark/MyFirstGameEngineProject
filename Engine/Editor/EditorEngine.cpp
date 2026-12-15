@@ -991,8 +991,7 @@ void EditorEngine::LaunchGameProcess()
     }
     const std::string exe = FProcess::ExecutablePath();
     if (exe.empty()) { std::printf("[Editor] cannot resolve exe path\n"); return; }
-    const std::string args = "--game \"" + tmp + "\" --rhi=" +
-        (RHIBackend() == ERHIBackend::Vulkan ? "vulkan" : "gl");
+    const std::string args = MakePlayWindowArguments(tmp, RHIBackend() == ERHIBackend::Vulkan, demoHUDEnabled_);
     const FPlayTarget target = ResolvePlayTarget(exe);
     if (target.buildFirst) {
         pendingPlayExe_ = target.gameExe;

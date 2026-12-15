@@ -6854,7 +6854,11 @@ static int RunRenderPerformanceGates()
 struct FEditorDeletionTestAccess {
     static void FilterWidget(EditorEngine& e, FInputSnapshot& in) { e.FilterWidgetInput(in); }
     static void FocusViewport(EditorEngine& e) { e.viewportFocused_=true; }
-    static void StartDemoPIE(EditorEngine& e) { e.demoHUDEnabled_=true; e.BeginPIE(); }
+    static void TestPlayWindowArguments() {
+        assert(MakePlayWindowArguments("Content/my world.world", false, true) == "--game \"Content/my world.world\" --rhi=gl --demo-hud");
+        assert(MakePlayWindowArguments("Content/world.world", true, false) == "--game \"Content/world.world\" --rhi=vulkan");
+    }
+    static void StartDemoPIE(EditorEngine& e) { TestPlayWindowArguments(); e.demoHUDEnabled_=true; e.BeginPIE(); }
     static std::shared_ptr<UCanvasPanel> DemoRoot(EditorEngine& e) { return std::dynamic_pointer_cast<UCanvasPanel>(e.demoHUDRoot_); }
     static bool IsPlaying(const EditorEngine& e) { return e.playing_; }
 
