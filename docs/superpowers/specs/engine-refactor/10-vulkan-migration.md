@@ -1,6 +1,6 @@
 # 계획 2-E. Vulkan 마이그레이션 (GL → Vulkan, 무엇을 어떤 순서로)
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 저장소 루트 기준.
+Status: **Implemented**. Vulkan is the default backend; OpenGL remains a diagnostic path. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 결정: 사용자 "Vulkan 마이그레이션 계획도 있어야 하긴 해"(2026-12-04, 고컴그 공부 스레드). 이 문서는 [07-rhi.md](07-rhi.md) ③과 결정 기록에 흩어진 Vulkan 내용을 한곳에 모은 이전 계획이다. **이미 확정된 결정의 원문은 07에 있고, 여기서는 순서와 빈 항목을 채운다.** 표시가 없는 새 항목은 제안이다.
 

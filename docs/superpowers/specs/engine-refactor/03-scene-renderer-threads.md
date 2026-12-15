@@ -1,6 +1,6 @@
 # 계획 2-B. FScene·렌더러·인스턴싱·스레드 (R5~R8)
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 모두 저장소 루트 기준(`Engine/...`).
+Status: **Implemented**. Scene proxies, render threading and instancing are implemented; parallel command recording remains future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 ## 단계 R5~R8
 | 단계 | 내용 | 확인 |

@@ -1,6 +1,6 @@
 # 계획 11. PBR 재질
 
-상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-08·2026-12-12 "계획 11" 줄.
+Status: **Implemented**. PBR materials and lighting are implemented; see the renderer guide for limits. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 출처: 2026-12-08 초안(저장소 밖 `3-2/Advanced_Computer_Graphics/docs/2026-12-08-pbr-material-plan-draft.md`)을 고컴그 C15(Physically based rendering) 공부 중 사용자 결정(2026-12-12)으로 확정해 옮겼다. 사용자 지시: "강의 자료에 맞게 + 우리가 얘기한 내용에 맞게 계획 등록". 강의 식과 언리얼 관례가 다르면 **강의 식**을 따른다.
 
 표기: **확정** = 사용자가 정함. **제 판단** = 제가 정한 기본값(바꾸라고 하면 바꿈). **제안** = 사용자 답을 기다림.

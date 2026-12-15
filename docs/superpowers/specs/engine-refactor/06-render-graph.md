@@ -1,6 +1,6 @@
 # 계획 2-C. 렌더러 패스 분할·렌더 그래프·래스터 기능 (R6a~R6c)
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 모두 저장소 루트 기준(`Engine/...`). 언리얼 참조는 사용자의 UE 5.9 소스 기준이다.
+Status: **Implemented**. Passes and the texture render graph are implemented; general buffer and view APIs remain future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 선행: R5(지속 `FScene`·프록시), R6(`FViewportClient` → 하나의 `FSceneRenderer`). R6b는 R6r(RHI 층, [07-rhi.md](07-rhi.md)) 위에 올린다. 그래프·람다는 `gl*`/`vk*`를 직접 부르지 않는다. 자세한 순서는 [03-scene-renderer-threads.md](03-scene-renderer-threads.md).
 

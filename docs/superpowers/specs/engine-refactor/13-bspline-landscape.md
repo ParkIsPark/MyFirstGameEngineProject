@@ -1,6 +1,6 @@
 # 계획 8: B-스플라인 높이 곡면 랜드스케이프 (`ULandscapeComponent`)
 
-상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 줄.
+Status: **Implemented**. B-spline landscapes and editing are implemented; landscape collision remains future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 출처: 고컴그 C11 공부 중 사용자 아이디어(2026-12-12): "랜드스케이프 기능을 넣어서, 베지어 커브 만드는 함수를 이용해서 컴포넌트에서 그 값들을 조정해서 랜드스케이프를 만든다". 이어서 "B-spline 높이 곡면"으로 넣기로 함(사용자 "ㅇㅇ 그렇게 넣고"). 강의 근거: `ACG_C11_Surfaces (1).pdf` p.4–5(텐서곱 패치), p.6(패치 연속성), p.10–11(텐서곱 B-spline 곡면).
 

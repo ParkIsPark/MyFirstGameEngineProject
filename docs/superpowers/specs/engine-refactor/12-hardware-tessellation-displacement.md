@@ -1,6 +1,6 @@
 # 계획 7. 하드웨어 테셀레이션·displacement, BVH 교체, GPU 클릭 선택, 포워드 반투명, 컬링
 
-상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md). 고컴그 C10(테셀레이션) 공부 중 사용자와 정리한 종합안(2026-12-12)이다. 강의 매핑은 [04-lecture-roadmap.md](04-lecture-roadmap.md)의 C10 줄.
+Status: **Implemented**. Vulkan tessellation, displacement, picking and translucency are implemented; see the audit for remaining checks. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 결론: 이 엔진에는 Nanite식 구조가 필요 없다. 테셀레이션은 displacement 맵까지만 구현한다.
 

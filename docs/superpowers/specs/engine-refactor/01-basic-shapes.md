@@ -1,6 +1,6 @@
 # 계획 1. 기본 도형을 구운 `.mesh` 공유 에셋으로
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 모두 저장소 루트 기준(`Engine/...`).
+Status: **Implemented**. Shared basic-shape assets and mesh resolution are implemented. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 ### 의도
 언리얼 `/Engine/BasicShapes/*.uasset`처럼 기본 도형을 파일 에셋 하나로 두고, 스폰은 그 공유 에셋을 컴포넌트에 꽂기만 한다. 생성·임포트·월드 로드가 모두 "ref → 공유 에셋 → 컴포넌트" 한 경로를 탄다.

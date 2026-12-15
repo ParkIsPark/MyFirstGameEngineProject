@@ -12,7 +12,7 @@ Lua만으로 작은 게임 하나를 만들 수 있게 한다. 예: 공을 굴�
 - 게임 규칙을 한곳에 둔다.
 - 엔진 서비스(입력, 물리, 오디오, 카메라, UI, 레벨)를 부른다.
 
-## 2. 지금 상태
+## 2. Historical baseline (current API linked above)
 
 - `UScriptSubsystem`이 Lua 5.4.9 VM 하나를 가진다. 안전 라이브러리(base, coroutine, table, string, math, utf8)만 연다.
 - `FLuaBindingRegistry`는 이름별 설치 함수를 받아 Lua C API로 등록한다. 지금 바인딩은 `Engine.Log` 하나다.

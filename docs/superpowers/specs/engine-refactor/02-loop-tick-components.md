@@ -1,6 +1,6 @@
 # 계획 2-A. 루프·틱·입력·CVar·컴포넌트 (R0~R4.5)
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 모두 저장소 루트 기준(`Engine/...`).
+Status: **Implemented**. The loop, ticks, input, CVar and component hierarchy are implemented. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 ## 목표 구조 (사용자 합의 방향, 검토·결정 반영)
 ```

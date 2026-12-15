@@ -1,6 +1,6 @@
 # 계획 5. 게임 UI (`FWidgetApplication`, UMG/Slate를 작게 줄인 것)
 
-상태: **런타임 구현, 검증 중**, 2026-12-14 사용자 "게임 UI도 만들자". 구현 계획은 `docs/superpowers/plans/2026-12-14-engine-plan12-game-ui.md`. 위젯 편집기·위젯 에셋 저장·Lua 연결은 이번 범위 밖. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 언리얼 근거 경로는 `Engine/` 기준(UE 5.9).
+Status: **Implemented**. Runtime widgets and Lua UI bindings are implemented; the widget editor and asset serialization remain future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 결정: 사용자 승인(2026-12-04, 고컴그 공부 스레드). C05(원·음함수)를 SDF UI로 녹이자는 사용자 아이디어에서 나왔다.
 

@@ -1,6 +1,6 @@
 # 계획 2-D. RHI 층 (R6r, 그리고 Vulkan 백엔드)
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 코드 경로는 모두 저장소 루트 기준(`Engine/...`). 언리얼 참조는 사용자의 UE 5.9 소스 기준이다.
+Status: **Implemented**. The RHI and Vulkan backend are implemented; additional resource management and shader reload remain future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 결정: 사용자가 RHI 층을 계획에 넣기로 했다(2026-12-03, 고컴그 공부 스레드에서 "넘겨.").
 

@@ -1,6 +1,6 @@
 # 계획 9: GPU 포스트프로세스 패스 체인 (언리얼 PostProcessing 방식)
 
-상태: **계획만**. 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 결정 기록은 [00-index.md](00-index.md)의 2026-12-12 "계획 9" 줄.
+Status: **Implemented**. The post-processing chain and volumes are implemented. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 출처: 고컴그 C13·C14 공부 중 사용자 요청(2026-12-12): "우리 쪽도 포스트 프로세스 계획에 대해서, 이것처럼 postpass를 바꾸는 계획(언리얼처럼, 포스트 프로세스 볼륨의 속성이나 필터에 따라서 화면 픽셀을 gpu 병렬처리하는거) 넣어줄 수 있어?". 강의 근거: `ACG_C13_Image Processing with Shader.pdf` p.7–8(풀스크린 쿼드 + 프래그먼트 셰이더 = 픽셀마다 커널), p.16–21(이웃 텍셀 읽기), p.22–27(네거티브·가우시안·박스 필터), p.33–34(리드백 없이 화면에 바로), `ACG_C14_ImageProcessingII.pdf` p.3–7(히스토그램), p.8–9(점 연산), p.14–18(지역 연산: 저역·메디안·고역, Sobel·Laplacian), p.23(큰 커널은 FFT), `ACG_C14-2_FBO.pdf` p.2–16(텍스처에 그리기 = 패스 출력을 다음 패스 입력으로).
 

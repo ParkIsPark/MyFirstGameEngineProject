@@ -1,6 +1,6 @@
 # 계획 6. 수학 유틸리티 `FMath`
 
-상태: **계획만**. 사용자가 시작하라고 하기 전에는 구현하지 않는다. 결정 기록·단계 순서는 [00-index.md](00-index.md). 기준 커밋 `main` `ebc249d`. 언리얼 근거 경로는 `Engine/` 기준(UE 5.9).
+Status: **Implemented**. Basic math utilities are implemented; curve editing and general splines remain future work. The plan below is historical; see [00-index.md](00-index.md) and the audit for current scope and outstanding verification.
 
 결정: 사용자 "우리도 매스 유틸리티 만드는게 낫겠다. UMathUtility 이렇게 해서."(2026-12-04, 고컴그 공부 스레드).
 

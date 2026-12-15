@@ -1,8 +1,16 @@
 # 엔진 리팩토링 계획: 목차·결정 기록·단계 순서
 
-상태: **계획만** (2026-12-03 기준). 사용자가 "시작"이라고 하기 전에는 구현하지 않는다. 기준 커밋 `main` `ebc249d`. 코드 경로는 저장소 루트 기준(`Engine/...`).
+Status: **Implementation and verification in progress** (2026-12-15). The stage table and decisions below are historical; use the current stage map and audit for outstanding work.
 
 이 폴더는 원래 한 파일이던 `../2026-12-03-engine-refactor-plans.md`를 주제별로 나눈 것이다. 그 파일은 이제 이 목차를 가리키기만 한다. 계획이 바뀌면 **이 파일의 결정 기록을 먼저 고치고**, 그다음 해당 주제 파일을 고친다.
+
+## Current stage map
+
+- Plans 1-10: basic shapes, loop/components, RHI/Vulkan, render graph, tessellation, landscapes, post-processing and lighting are implemented. General splines and graph buffer/view APIs remain future work.
+- [Plan 11: PBR](../../plans/2026-12-13-engine-batch2-plan11-pbr.md): materials and lighting implemented; visual checks and limits remain in the audit.
+- [Plan 12: Game UI](../../plans/2026-12-14-engine-plan12-game-ui.md): runtime widgets implemented; authoring and asset serialization remain future work.
+- [Plan 13: Game module](../../plans/2026-12-14-engine-plan13-game-module.md): build, DLL reload and reflection implemented; see the [current contract](18-game-module-hot-reload.md).
+- [Plan 14: Editor hooks and subsystems](../../plans/2026-12-15-engine-plan14-editor-hooks-subsystems.md) and [Plan 15: Lua](../../plans/2026-12-15-engine-plan15-lua-bindings.md): runtime paths implemented; interactive editor and device verification remain separate. See the [Lua API](17-lua-scripting.md).
 
 ## 읽는 순서
 
