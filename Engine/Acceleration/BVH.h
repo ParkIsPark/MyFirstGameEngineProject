@@ -48,6 +48,8 @@ public:
     // + barycentric (u,v). Same result as a brute-force loop.
     bool Intersect(const URay& ray, const UMesh& mesh,
                    float& outT, int& outTri, float& outU, float& outV) const;
+    bool IntersectInRange(const URay& ray, const UMesh& mesh, float minT, float maxT,
+                          float& outT, int& outTri, float& outU, float& outV) const;
 
     int  Depth() const;
     bool empty() const { return nodes.empty(); }

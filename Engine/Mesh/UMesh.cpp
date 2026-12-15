@@ -484,10 +484,10 @@ bool UMesh::intersectInRange(const URay& ray, const glm::mat4& worldMat, float m
     const glm::vec3 rd  = glm::vec3(inv * glm::vec4(ray.direction, 0.0f));
 
     // Accelerated path: traverse the BVH (mesh-local space) when built.
-    if (minT <= 0.f && maxT == std::numeric_limits<float>::max() && bvh && !bvh->empty())
+    if (bvh && !bvh->empty())
     {
         const URay localRay(ro, rd);
-        return bvh->Intersect(localRay, *this, outT, outTri, outU, outV);
+        return bvh->IntersectInRange(localRay, *this, minT, maxT, outT, outTri, outU, outV);
     }
 
     float closest = maxT;

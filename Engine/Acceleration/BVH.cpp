@@ -40,9 +40,9 @@ namespace
     // Slab test: does the ray meet the AABB within [0, tMax]? Per-axis so an
     // axis-parallel ray (direction component 0) is handled without 0*inf = NaN.
     bool rayAABB(const glm::vec3& ro, const glm::vec3& rd,
-                 const glm::vec3& mn, const glm::vec3& mx, float tMax)
+                 const glm::vec3& mn, const glm::vec3& mx, float tMin, float tMax)
     {
-        float tmin = 0.0f, tmax = tMax;
+        float tmin = tMin, tmax = tMax;
         for (int i = 0; i < 3; ++i)
         {
             if (std::fabs(rd[i]) < 1e-9f)
@@ -289,25 +289,25 @@ void BVH::BuildSAHFromBounds(const glm::vec3* minima, const glm::vec3* maxima,
 }
 
 template<class VertexAt>
-static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex,
+static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex, float minT, float maxT,
                      float& outT, int& outTri, float& outU, float& outV)
 {
     const auto& nodes = tree.nodes;
     const auto& triIndices = tree.triIndices;
-    if (nodes.empty()) return false;
+    if (nodes.empty() || minT > maxT) return false;
 
     int stack[64];
     int sp = 0;
     stack[sp++] = 0;
 
-    float closest = FLT_MAX;
+    float closest = maxT;
     int   hitTri  = -1;
     float hu = 0.0f, hv = 0.0f;
 
     while (sp > 0)
     {
         const BVHNode& n = nodes[stack[--sp]];
-        if (!rayAABB(ray.origin, ray.direction, n.bbMin, n.bbMax, closest)) continue;
+        if (!rayAABB(ray.origin, ray.direction, n.bbMin, n.bbMax, minT, closest)) continue;
 
         if (n.rightOrTriCount > 0)                        // leaf
         {
@@ -316,7 +316,7 @@ static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex,
                 const int tri = static_cast<int>(triIndices[n.leftOrTriStart + i]);
                 float t, u, v;
                 if (BVH::RayTriangle(ray.origin, ray.direction, vertex(tri, 0), vertex(tri, 1), vertex(tri, 2), t, u, v)
-                    && t < closest)
+                    && t >= minT && t <= closest)
                 { closest = t; hitTri = tri; hu = u; hv = v; }
             }
         }
@@ -335,13 +335,19 @@ static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex,
 bool BVH::Intersect(const URay& ray, const UMesh& mesh,
                     float& outT, int& outTri, float& outU, float& outV) const
 {
-    return Traverse(*this, ray, [&](int t, int k){ return triV(mesh,t,k); }, outT,outTri,outU,outV);
+    return IntersectInRange(ray, mesh, 0.f, FLT_MAX, outT,outTri,outU,outV);
+}
+
+bool BVH::IntersectInRange(const URay& ray, const UMesh& mesh, float minT, float maxT,
+                           float& outT, int& outTri, float& outU, float& outV) const
+{
+    return Traverse(*this, ray, [&](int t, int k){ return triV(mesh,t,k); }, minT,maxT,outT,outTri,outU,outV);
 }
 
 bool BVH::Intersect(const URay& ray, const glm::vec3* positions, const uint32_t* indices,
                     float& outT, int& outTri, float& outU, float& outV) const
 {
-    return Traverse(*this, ray, [&](int t, int k){ return positions[indices[3*t+k]]; },
+    return Traverse(*this, ray, [&](int t, int k){ return positions[indices[3*t+k]]; }, 0.f, FLT_MAX,
                     outT,outTri,outU,outV);
 }
 
