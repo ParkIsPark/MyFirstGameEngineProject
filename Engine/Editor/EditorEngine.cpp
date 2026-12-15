@@ -507,6 +507,9 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
     scriptValidation_.clear();
     if (playing_) OnStop();                  // leave PIE before swapping worlds
+    // Viewport roots may retain actors from the editor world. Release them
+    // while that world is still alive before installing the replacement.
+    WidgetApp().ClearViewport();
     DetachRenderScene();
     FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;

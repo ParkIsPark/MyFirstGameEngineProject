@@ -103,6 +103,20 @@ struct FEditorDeletionTestAccess {
             editor->WidgetApp().AddToViewport(widget); editor->WidgetApp().SetFocus(widget.get());
             editor.reset(); assert(observed);
         }
+        {
+            struct BoundWidget : UWidget {
+                AActor* actor = nullptr; int* ticks = nullptr; bool* destroyedAlive = nullptr;
+                ~BoundWidget() override { *destroyedAlive = actor->name == "Old world"; }
+                void Tick(float) override { ++*ticks; assert(actor->name == "Old world"); }
+            };
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            auto* actor=new AActor(); actor->name="Old world"; editor.editorWorld_->Spawn(actor);
+            int ticks=0; bool destroyedAlive=false;
+            auto root=std::make_shared<BoundWidget>(); root->actor=actor; root->ticks=&ticks; root->destroyedAlive=&destroyedAlive;
+            editor.WidgetApp().AddToViewport(root); root.reset();
+            editor.SetEditorWorld(new UWorld(), "Replacement");
+            editor.WidgetApp().Tick(); assert(destroyedAlive && ticks==0);
+        }
         int owner = 0;
         FActorFactory::Register("ThrowingActor", []() -> AActor* { return new AThrowingActor; }, &owner);
         const auto beforeWorlds = UWorld::LiveWorldCount();
