@@ -1722,12 +1722,29 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
     bool& locked=found->second; bool changed=false;
     ImGui::PushID(label); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(label); ImGui::SameLine(120.f);
     const float width=std::max(18.f,(ImGui::GetContentRegionAvail().x-(color ? 72.f : 44.f)-4.f*(count-1))/count);
+    struct Gesture { float original[4]; };
+    static std::unordered_map<ImGuiID, Gesture> gestures;
     ImGuiLastItemData selected{}; bool haveSelected=false;
     for (int axis=0;axis<count;++axis) {
         if (axis) ImGui::SameLine(0,4); ImGui::PushID(axis); ImGui::SetNextItemWidth(width);
-        const float previous=values[axis]; const bool part=ImGui::DragFloat("##value",&values[axis],speed,min,max,"%.3f");
-        if (part && locked) ApplyProportionalValues(values,count,axis,previous,values[axis]);
-        changed|=part; const bool active=ImGui::IsItemActive(), activated=ImGui::IsItemActivated(), deactivated=ImGui::IsItemDeactivatedAfterEdit();
+        float before[4]={}; for (int i=0;i<count;++i) before[i]=values[i];
+        const bool part=ImGui::DragFloat("##value",&values[axis],speed,min,max,"%.3f", ImGuiSliderFlags_AlwaysClamp);
+        const bool active=ImGui::IsItemActive(), activated=ImGui::IsItemActivated(), deactivated=ImGui::IsItemDeactivatedAfterEdit();
+        const ImGuiID itemId=ImGui::GetItemID();
+        if (activated) { Gesture gesture{}; for (int i=0;i<count;++i) gesture.original[i]=before[i]; gestures[itemId]=gesture; }
+        if (part && locked) {
+            auto gesture=gestures.find(itemId);
+            const float next=values[axis];
+            if (gesture!=gestures.end()) {
+                for (int i=0;i<count;++i) values[i]=gesture->second.original[i];
+                ApplyProportionalValues(values,count,axis,gesture->second.original[axis],next);
+            } else ApplyProportionalValues(values,count,axis,before[axis],next);
+        }
+        if (part && (min<max || color)) for (int i=0;i<count;++i) {
+            values[i]=std::max(min,values[i]); if (min<max) values[i]=std::min(max,values[i]);
+        }
+        if (!active) gestures.erase(itemId);
+        changed|=part;
         vec3Active|=active; vec3Activated|=activated; vec3Deactivated|=deactivated;
         if (active || activated || deactivated || part) { selected=ImGui::GetCurrentContext()->LastItemData; haveSelected=true; vec3GestureId=ImGui::GetItemID(); }
         ImGui::PopID();
@@ -1744,8 +1761,7 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
             vec3Active|=active; vec3Activated|=activated; vec3Deactivated|=deactivated;
             if (active || activated || deactivated || part) { selected=ImGui::GetCurrentContext()->LastItemData; haveSelected=true; vec3GestureId=ImGui::GetItemID(); }
             if (part) {
-                if (locked) { for (int axis=0;axis<count;++axis) if (picked[axis]!=values[axis]) { ApplyProportionalValues(values,count,axis,values[axis],picked[axis]); break; } }
-                else for (int axis=0;axis<count;++axis) values[axis]=picked[axis];
+                for (int axis=0;axis<count;++axis) values[axis]=min<max ? std::clamp(picked[axis],min,max) : std::max(min,picked[axis]);
                 changed=true;
             }
             ImGui::EndPopup();
