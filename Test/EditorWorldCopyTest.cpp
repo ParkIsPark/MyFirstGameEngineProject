@@ -156,9 +156,9 @@ struct FEditorDeletionTestAccess {
         {
             auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
             EditorEngine editor; editor.editorWorld_=new UWorld();
-            auto* actor=new AActor(); auto* hidden=actor->AddComponent<UMeshComponent>(); hidden->mesh=mesh.get(); hidden->SetRelativeLocation({0,0,-2}); hidden->SetVisible(false);
-            auto* visible=actor->AddComponent<UMeshComponent>(); visible->mesh=mesh.get(); visible->SetRelativeLocation({0,0,-4}); editor.editorWorld_->Spawn(actor);
-            auto* nearActor=new AActor(); auto* nearMesh=nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->SetRelativeLocation({0,0,-.05f}); nearMesh->SetRelativeScale(glm::vec3(.01f)); editor.editorWorld_->Spawn(nearActor);
+            auto* actor=new AActor(); auto* hidden=&actor->AddComponent<UMeshComponent>(); hidden->mesh=mesh.get(); hidden->SetRelativeLocation({0,0,-2}); hidden->SetVisible(false);
+            auto* visible=&actor->AddComponent<UMeshComponent>(); visible->mesh=mesh.get(); visible->SetRelativeLocation({0,0,-4}); editor.editorWorld_->Spawn(actor);
+            auto* nearActor=new AActor(); auto* nearMesh=&nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->SetRelativeLocation({0,0,-.05f}); nearMesh->SetRelativeScale(glm::vec3(.01f)); editor.editorWorld_->Spawn(nearActor);
             ACamera camera; camera.SetFOV(60.f,1.f); UMeshComponent* hit=nullptr;
             assert(editor.PickActorAt(camera,50,50,101,101,false,&hit) && hit==visible);
             editor.ApplyMaterialToComponent(*hit,"Content/chosen.material");
@@ -267,7 +267,7 @@ struct FEditorDeletionTestAccess {
         {
             auto mesh=std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
             EditorEngine editor; editor.editorWorld_=new UWorld(); editor.viewportProjection_=1;
-            auto* nearActor=new AActor(); auto* nearMesh=nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->MaxDrawDistance=2.f;
+            auto* nearActor=new AActor(); auto* nearMesh=&nearActor->AddComponent<UMeshComponent>(); nearMesh->mesh=mesh.get(); nearMesh->MaxDrawDistance=2.f;
             nearMesh->hasMaterialOverride=true; nearMesh->materialOverride.bTessellation=true; nearMesh->materialOverride.displacementMagnitude=40.f; editor.editorWorld_->Spawn(nearActor);
             const ACamera fitted=editor.PrepareViewportCamera(*editor.editorWorld_,101,101);
             assert(fitted.eye.y>40.f && fitted.eye.y-fitted.farDistance < -40.f && fitted.d>.1f);
