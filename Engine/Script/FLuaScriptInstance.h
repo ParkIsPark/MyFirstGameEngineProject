@@ -68,6 +68,7 @@ private:
     std::vector<FCoroutine> coroutines_;
     std::vector<int> idleThreads_;
     FLuaProperties defaultProperties_, propertyOverrides_;
+    bool inspection_ = false;
     bool worldSubsystem_ = false;
     bool actorTable_ = false;
     std::function<void(lua_State*)> actorPusher_;

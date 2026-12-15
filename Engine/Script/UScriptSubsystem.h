@@ -57,7 +57,7 @@ private:
     friend class FLuaScriptInstance;
     static int Log(lua_State* state);
     void ReportInitFailure(std::string_view detail) noexcept;
-    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {});
+    std::unique_ptr<FLuaScriptInstance> CreateInstance(const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher = {}, std::uint64_t worldId = 0, const FLuaProperties& properties = {}, bool inspection = false);
 
     FLuaBindingRegistry bindings_;
     std::function<std::uint64_t(std::uint64_t)> worldTokenResolver_;

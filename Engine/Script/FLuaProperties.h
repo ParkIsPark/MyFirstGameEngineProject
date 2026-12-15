@@ -1,13 +1,16 @@
 #pragma once
 #include "../Core/EngineAPI.h"
 #include <glm/glm.hpp>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <variant>
 
 struct lua_State;
-using FLuaPropertyValue = std::variant<double, bool, std::string, glm::vec3, glm::vec4>;
+using FLuaPropertyValue = std::variant<double, bool, std::string, glm::vec3, glm::vec4, std::int64_t>;
 using FLuaProperties = std::map<std::string, FLuaPropertyValue>;
+
+ENGINE_API bool LuaPropertyTypesMatch(const FLuaPropertyValue& a, const FLuaPropertyValue& b) noexcept;
 
 // These run inside a Lua protected frame. Only scalar, Vec3 and Color values
 // are accepted, and values are copied rather than retaining Lua references.

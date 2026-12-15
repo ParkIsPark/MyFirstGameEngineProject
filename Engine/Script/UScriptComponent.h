@@ -31,6 +31,7 @@ public:
     void ClearScriptPath() noexcept;
     const FLuaProperties& Properties() const noexcept { return properties_; }
     FLuaProperties& EditProperties() noexcept { return properties_; }
+    const FLuaProperties& PropertyDefaults() const noexcept { return propertyDefaults_; }
     bool RefreshEditorProperties(UScriptSubsystem& subsystem);
     void Serialize(FArchive& ar) override;
     void BeginPlay() noexcept override;
@@ -44,7 +45,7 @@ private:
     void OnHit(AActor& other) noexcept;
     void TryHotReload() noexcept;
     std::filesystem::path scriptPath_;
-    FLuaProperties properties_;
+    FLuaProperties properties_, propertyDefaults_;
     bool propertiesAttempted_ = false;
     bool propertiesValid_ = false;
     UScriptSubsystem* subsystem_ = nullptr;

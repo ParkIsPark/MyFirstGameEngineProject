@@ -1225,15 +1225,21 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         { PushUndo(); script.ClearScriptPath(); scriptValidation_.clear(); }
     }
     }
-    if (!script.ScriptPath().empty()) {
+    if (!script.ScriptPath().empty() || !script.Properties().empty()) {
         auto* service=subsystems_.Get<UScriptSubsystem>();
-        if (!service || !script.RefreshEditorProperties(*service)) ImGui::TextDisabled("Could not inspect script Properties.");
-        else if (!script.Properties().empty()) {
+        const bool inspected=script.ScriptPath().empty() ? false : (playing_ ? !script.PropertyDefaults().empty() : service && script.RefreshEditorProperties(*service));
+        if (!inspected && !playing_ && !script.ScriptPath().empty()) ImGui::TextDisabled("Could not inspect script Properties.");
+        if (playing_ && !inspected) ImGui::TextDisabled("Stored Properties (read-only during Play)");
+        const auto& defaults=(!inspected && playing_) ? script.Properties() : script.PropertyDefaults(); auto& values=script.EditProperties();
+        if (!defaults.empty() || !values.empty()) {
             ImGui::SeparatorText("Properties");
-            for (auto& entry : script.EditProperties()) {
+            for (const auto& entry : defaults) {
                 if (!MatchesDetail(entry.first.c_str())) continue;
-                ImGui::PushID(entry.first.c_str()); auto next=entry.second; bool changed=false;
+                auto saved=values.find(entry.first); const bool matching=saved!=values.end() && LuaPropertyTypesMatch(saved->second,entry.second);
+                if(saved!=values.end() && !matching) continue; // shown as stale below
+                ImGui::PushID(entry.first.c_str()); auto next=matching?saved->second:entry.second; bool changed=false;
                 if (auto* value=std::get_if<double>(&next)) changed=ImGui::InputDouble(entry.first.c_str(),value);
+                else if (auto* value=std::get_if<std::int64_t>(&next)) changed=ImGui::InputScalar(entry.first.c_str(),ImGuiDataType_S64,value);
                 else if (auto* value=std::get_if<bool>(&next)) changed=ImGui::Checkbox(entry.first.c_str(),value);
                 else if (auto* value=std::get_if<std::string>(&next)) {
                     char buffer[4097]={}; const auto length=(std::min)(value->size(),sizeof(buffer)-1); std::memcpy(buffer,value->data(),length);
@@ -1241,9 +1247,17 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                 }
                 else if (auto* value=std::get_if<glm::vec3>(&next)) changed=ImGui::DragFloat3(entry.first.c_str(),&value->x,.1f);
                 else if (auto* value=std::get_if<glm::vec4>(&next)) changed=ImGui::ColorEdit4(entry.first.c_str(),&value->x);
-                if(changed) { PushUndo(); entry.second=std::move(next); }
+                if(ImGui::IsItemActivated()) PushUndo();
+                if(changed) values[entry.first]=std::move(next);
                 ImGui::PopID();
             }
+            std::string remove;
+            for(const auto& entry:values) {
+                auto def=defaults.find(entry.first); if(inspected && def!=defaults.end() && LuaPropertyTypesMatch(entry.second,def->second)) continue;
+                ImGui::PushID(entry.first.c_str()); ImGui::TextDisabled("%s (stale)",entry.first.c_str()); ImGui::SameLine();
+                if(ImGui::SmallButton("Remove")) { PushUndo(); remove=entry.first; } ImGui::PopID();
+            }
+            if(!remove.empty()) values.erase(remove);
         }
     }
     if (MatchesDetail("Remove Component") && ImGui::Button("Remove Component"))

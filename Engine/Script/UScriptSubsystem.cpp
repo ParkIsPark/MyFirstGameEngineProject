@@ -238,7 +238,7 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateWorldScriptInstance(
 }
 
 std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
-    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId, const FLuaProperties& properties)
+    const std::filesystem::path& path, std::string diagnosticOwner, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, std::uint64_t worldId, const FLuaProperties& properties, bool inspection)
 {
     try
     {
@@ -246,7 +246,7 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
         auto instance = std::unique_ptr<FLuaScriptInstance>(new FLuaScriptInstance(
             this, state_, cache_->Load(path), diagnosticOwner, logSink_, worldSubsystem, std::move(actorPusher), properties));
         instances_.insert(instance.get());
-        instance->worldId_ = worldId;
+        instance->worldId_ = worldId; instance->inspection_ = inspection;
         instance->eventOwner_ = events_.AddOwner(worldId, "Lua " + diagnosticOwner + " Path=\"" +
             instance->asset_->projectRelativePath.generic_string() + "\"", logSink_);
         if (!instance->Initialize(safeGlobals_)) return {};
@@ -295,7 +295,7 @@ bool UScriptSubsystem::InspectProperties(const std::filesystem::path& path, FLua
     const auto hook=lua_gethook(state_); const int mask=lua_gethookmask(state_), count=lua_gethookcount(state_);
     struct HookRestore { lua_State* state; lua_Hook hook; int mask,count; ~HookRestore() { lua_sethook(state,hook,mask,count); } } restore{state_,hook,mask,count};
     lua_sethook(state_,PropertyInspectionLimit,LUA_MASKCOUNT,100000);
-    auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0);
+    auto instance=CreateInstance(path,"Property inspection",false,[](lua_State* s){lua_pushnil(s);},0,{},true);
     if(!instance) return false;
     defaults=instance->DefaultProperties(); return true;
 }

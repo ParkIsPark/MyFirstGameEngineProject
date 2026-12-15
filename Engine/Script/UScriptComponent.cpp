@@ -6,11 +6,12 @@
 #include "FLuaActorHandle.h"
 #include "../World/AActor.h"
 #include "../World/UWorld.h"
+#include <cstdio>
 
 UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
 UScriptComponent::~UScriptComponent() { EndPlay(); }
 UScriptComponent::UScriptComponent(const UScriptComponent& other)
-    : UActorComponent(other), scriptPath_(other.scriptPath_), properties_(other.properties_) {}
+    : UActorComponent(other), scriptPath_(other.scriptPath_), properties_(other.properties_), propertyDefaults_(other.propertyDefaults_), propertiesValid_(other.propertiesValid_) {}
 
 void UScriptComponent::ConfigureRuntime(UScriptSubsystem* subsystem) noexcept
 {
@@ -126,14 +127,14 @@ void RegisterScriptComponentType()
 void UScriptComponent::SetScriptPath(std::filesystem::path projectRelativePath)
 {
     const std::filesystem::path normalized = NormalizeScriptProjectPath(projectRelativePath);
-    if (normalized != scriptPath_) { properties_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; }
+    if (normalized != scriptPath_) { propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; }
     scriptPath_ = normalized;
 }
 
 void UScriptComponent::ClearScriptPath() noexcept
 {
     scriptPath_.clear();
-    properties_.clear(); propertiesAttempted_ = false; propertiesValid_ = false;
+    propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false;
 }
 
 bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
@@ -146,8 +147,7 @@ bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
     }
     propertiesAttempted_ = true; if(scriptPath_.empty()) return propertiesValid_=true;
     FLuaProperties defaults; try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return false; } catch (...) { return false; }
-    for(auto& entry:defaults) { auto saved=properties_.find(entry.first); if(saved!=properties_.end() && saved->second.index()==entry.second.index()) entry.second=saved->second; }
-    properties_=std::move(defaults); return propertiesValid_=true;
+    propertyDefaults_=std::move(defaults); return propertiesValid_=true;
 }
 
 void UScriptComponent::Serialize(FArchive& ar)
@@ -165,19 +165,11 @@ void UScriptComponent::Serialize(FArchive& ar)
         return;
     }
 
-    if (!ar.HasField("Script"))
-    {
-        ClearScriptPath();
-        return;
+    if (!ar.HasField("Script")) ClearScriptPath();
+    else {
+        std::string serialized; ar.Field("Script", serialized);
+        try { SetScriptPath(serialized); }
+        catch (...) { SetEnabled(priorEnabled); throw; }
     }
-
-    std::string serialized;
-    ar.Field("Script", serialized);
-    try { SetScriptPath(serialized); } // validates before replacing the prior path
-    catch (...)
-    {
-        SetEnabled(priorEnabled);
-        throw;
-    }
-    std::string encoded; ar.Field("Properties",encoded); properties_=DecodeLuaProperties(encoded); propertiesAttempted_=false; propertiesValid_=false;
+    std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false;
 }

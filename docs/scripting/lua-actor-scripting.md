@@ -66,7 +66,7 @@ return {
 
 ## Execution modes and lifecycle
 
-Lua executes in Editor Play-in-Editor and standalone Game only. Loading, inspecting, assigning, saving, or ticking the editor's edit world never runs scripts. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or top-level error leaves the old running instance in place. A failed BeginPlay stops that instance; editing the script again retries it during PIE. Game builds do not poll for hot reload.
+Lua executes in Editor Play-in-Editor and standalone Game only. Assigning, saving, or ticking the editor world never runs gameplay callbacks. Details inspection executes the script top level with an instruction limit and only safe libraries and core types; World, UI, Save, Audio, Events, Camera, Wait and Timer are unavailable. In PIE, source and required-module changes are detected during play. Changed scripts restart their callbacks and keep their configured Properties; their other Lua state, widgets, event handlers, and pending coroutines are replaced. A syntax or top-level error leaves the old running instance in place. A failed BeginPlay stops that instance; editing the script again retries it during PIE. Game builds do not poll for hot reload.
 
 Editor PIE call stack:
 
@@ -282,7 +282,7 @@ same handle operations then safely do nothing. Voices stop with their world.
 
 ## Properties, modules, UI, levels, and saves
 
-A returned actor table may declare `Properties = { Speed = 90, Enabled = true, Name = "spin", Offset = Vec3(0,0,0), Tint = Color(1,1,1,1) }`. Details discovers these defaults and edits number, boolean, string, Vec3, and Color fields. Values are stored in the world and copied to `self` before BeginPlay. Renaming a property or changing its type falls back to its new default. Reserved callback names and `Actor` cannot be properties.
+A returned actor table may declare `Properties = { Speed = 90, Enabled = true, Name = "spin", Offset = Vec3(0,0,0), Tint = Color(1,1,1,1) }`. Details discovers these defaults and edits number, boolean, string, Vec3, and Color fields. Values are stored in the world and copied to `self` before BeginPlay. Unmatched saved values stay in the world and appear as stale in Details until explicitly removed. Renaming a property or changing its type falls back to its new default; only returned tables declare Properties. Reserved callback names and `Actor` cannot be properties.
 
 `require("Folder.Module")` reads `Content/Scripts/Folder/Module.lua` through the same physical containment checks as script assets. Each script gets its own module instance and environment, cached until that script ends; compiled bytecode is shared. A nil module result becomes true. Missing files, cycles, absolute paths, separators and traversal attempts raise errors. `package`, `io`, and `os` remain unavailable.
 

@@ -32,6 +32,11 @@ namespace
 
     // All functions called inside Lua's protected frame use only trivial local
     // values; Lua allocation errors may longjmp, never bypass C++ destructors.
+    bool InspectionTable(const char* key) {
+        if(!key) return false;
+        for(const char* allowed : {"math","string","table","coroutine","utf8","Vec3","Quat","Color","Log","Engine"}) if(std::strcmp(key,allowed)==0) return true;
+        return false;
+    }
     void CloneTable(lua_State* state, int source, int copies)
     {
         if (!lua_checkstack(state, 8)) luaL_error(state, "library table nesting exceeds Lua stack");
@@ -119,7 +124,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     while (lua_next(state, globals))
     {
         const char* key = lua_type(state, -2) == LUA_TSTRING ? lua_tostring(state, -2) : nullptr;
-        if (lua_istable(state, -1) && (!key || std::strncmp(key, "sol.", 4) != 0) && !lua_rawequal(state, -1, globals))
+        if (lua_istable(state, -1) && (!instance->inspection_ || InspectionTable(key)) && (!key || std::strncmp(key, "sol.", 4) != 0) && !lua_rawequal(state, -1, globals))
         {
             lua_pushvalue(state, -2);
             CloneTable(state, -2, copies);
@@ -132,11 +137,17 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     // sol2's internal storage are never inherited by a script environment.
     lua_getglobal(state, "Time"); lua_setfield(state, environment, "Time");
     lua_newtable(state);
-    lua_pushvalue(state, 2);
+    if(instance->inspection_) {
+        lua_newtable(state);
+        for(const char* key : {"assert","error","ipairs","next","pairs","pcall","select","tonumber","tostring","type","xpcall","rawequal","rawget","rawlen","rawset","getmetatable","setmetatable","_VERSION","Vec3","Quat","Color"}) {
+            lua_getfield(state,2,key); lua_setfield(state,-2,key);
+        }
+    } else lua_pushvalue(state, 2);
     lua_setfield(state, -2, "__index");
     lua_pushboolean(state, 0);
     lua_setfield(state, -2, "__metatable");
     lua_setmetatable(state, environment);
+    if (!instance->inspection_) {
     char eventError[1024]={};
     try { instance->owner_->events_.PushTable(state, instance->eventOwner_); }
     catch (const std::exception& e) { std::snprintf(eventError,sizeof(eventError),"%s",e.what()); }
@@ -148,6 +159,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
     lua_pushinteger(state, static_cast<lua_Integer>(instance->schedulerId_));
     lua_pushcclosure(state, TimerAfter, 1); lua_setfield(state, -2, "After");
     lua_setfield(state, environment, "Timer");
+    }
     if (instance->owner_->worldTokenResolver_ && instance->worldId_) {
         char error[1024]={};
         try { const auto token=instance->owner_->worldTokenResolver_(instance->worldId_); instance->owner_->bindings_.InstallWorld(state,environment,token); }
