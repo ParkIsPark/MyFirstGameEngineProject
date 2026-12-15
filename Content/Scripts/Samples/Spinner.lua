@@ -18,10 +18,10 @@ function Spinner:Flash()
     end
     if not self.light then return end
     self.light.Intensity = 5
-    Log.Info("Spinner light off")
+    Log.Info("Spinner light flash")
     Wait(0.5)
     self.light.Intensity = 1
-    Log.Info("Spinner light on")
+    Log.Info("Spinner light restored")
 end
 
 function Spinner:Tick(dt)

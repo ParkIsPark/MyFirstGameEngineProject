@@ -139,7 +139,7 @@ namespace
         return true;
     }
 
-    void SerializePostProcessImpl(FArchive& a, FPostProcessSettings& pp, bool worldDefault)
+    void SerializePostProcessImpl(FArchive& a, FPostProcessSettings& pp)
     {
         int method = static_cast<int>(pp.ExposureMethod);
         a.Field("ExposureMethod", method);
@@ -191,7 +191,7 @@ namespace
     }
 }
 
-void FWorldSerializer::SerializePostProcess(FArchive& ar, FPostProcessSettings& settings, bool worldDefault) { SerializePostProcessImpl(ar, settings, worldDefault); }
+void FWorldSerializer::SerializePostProcess(FArchive& ar, FPostProcessSettings& settings) { SerializePostProcessImpl(ar, settings); }
 
 std::string FWorldSerializer::Save(UWorld& world)
 {
@@ -227,7 +227,7 @@ std::string FWorldSerializer::Save(UWorld& world)
     out += "\n";
 
     out += "[PostProcess]\n";
-    { FSaveArchive a; SerializePostProcess(a, world.PostProcessSettings, true); out += a.str(); }
+    { FSaveArchive a; SerializePostProcess(a, world.PostProcessSettings); out += a.str(); }
     out += "\n";
 
     out += "[Camera]\n";
@@ -387,7 +387,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
         }
         else if (hdr == "PostProcess")
         {
-            SerializePostProcess(a, world->PostProcessSettings, true);
+            SerializePostProcess(a, world->PostProcessSettings);
         }
         else if (hdr == "Camera")
         {

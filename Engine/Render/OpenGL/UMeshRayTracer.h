@@ -5,6 +5,8 @@
 #include <glm/glm.hpp>
 #include <vector>
 #include <unordered_map>
+#include <map>
+#include <cstdint>
 #include "FFeatureLifecycle.h"
 #include "Material.h"
 
@@ -95,6 +97,8 @@ private:
         glm::vec3 bbMin = glm::vec3(0.0f), bbMax = glm::vec3(0.0f);
     };
     struct MeshOff { int nodeOff = 0, triOff = 0, idxOff = 0; };  // bases into the concat buffers
+    using MeshKey = std::pair<std::uint64_t, std::uint64_t>;
+    static MeshKey Key(const UMesh& mesh);
     const MeshBlas& ensureBlas(const UMesh& mesh);                // build/cache one mesh's BLAS
 
     unsigned int prog_  = 0;
@@ -114,8 +118,8 @@ private:
     // Two-level caches. blas_ is per-mesh (built once). The concatenated BLAS upload
     // + texture array is rebuilt only when blasSig_ (the mesh set + textures) changes;
     // the small instance buffer is rebuilt every call (cheap) so moving objects is fast.
-    std::unordered_map<const UMesh*, MeshBlas> blas_;
-    std::unordered_map<const UMesh*, MeshOff>  meshOff_;
+    std::map<MeshKey, MeshBlas> blas_;
+    std::map<MeshKey, MeshOff>  meshOff_;
     size_t           blasSig_ = 0;
     bool             blasUploaded_ = false;
     std::vector<int> instLayer_;     // per-instance diffuse-texture layer (-1 = none)

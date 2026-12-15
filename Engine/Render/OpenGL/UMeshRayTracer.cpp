@@ -447,12 +447,15 @@ void UMeshRayTracer::uploadBufferTex(unsigned int& tbo, unsigned int& tex, unsig
     glBindTexture(GL_TEXTURE_BUFFER, 0);
 }
 
-// Build (once) and cache a mesh's BLAS: a mesh-LOCAL BVH plus the GPU texel arrays
-// (6 texels/triangle, 2/node, leaf->local-tri index) and the local AABB. Shared by
-// every instance of the mesh; never rebuilt while the mesh exists.
+UMeshRayTracer::MeshKey UMeshRayTracer::Key(const UMesh& mesh) {
+    return {mesh.AssetId(), mesh.GeometryRevision()};
+}
+
+// Cache each mesh identity and geometry revision independently of its address.
 const UMeshRayTracer::MeshBlas& UMeshRayTracer::ensureBlas(const UMesh& mesh)
 {
-    auto it = blas_.find(&mesh);
+    const auto key = Key(mesh);
+    auto it = blas_.find(key);
     if (it != blas_.end()) return it->second;
 
     MeshBlas mb;
@@ -488,7 +491,7 @@ const UMeshRayTracer::MeshBlas& UMeshRayTracer::ensureBlas(const UMesh& mesh)
     if (mesh.vertices.empty()) { mn = glm::vec3(0.0f); mx = glm::vec3(0.0f); }
     mb.bbMin = mn; mb.bbMax = mx;
 
-    return blas_.emplace(&mesh, std::move(mb)).first->second;
+    return blas_.emplace(key, std::move(mb)).first->second;
 }
 
 void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
@@ -508,7 +511,11 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
     auto mix = [&](size_t v) { sig ^= v; sig *= 1099511628211ull; };
     for (size_t i = 0; i < meshes.size(); ++i)
     {
-        mix((size_t)meshes[i]);
+        if (meshes[i]) {
+            const auto key = Key(*meshes[i]);
+            mix(static_cast<size_t>(key.first)); mix(static_cast<size_t>(key.first >> 32));
+            mix(static_cast<size_t>(key.second)); mix(static_cast<size_t>(key.second >> 32));
+        } else mix(0);
         const Material* mt = (i < mats.size()) ? mats[i] : nullptr;
         mix(mt ? mt->texData.size() : 0);
         mix(mt ? (size_t)(mt->texWidth * 73856093 ^ mt->texHeight * 19349663) : 0);
@@ -556,16 +563,20 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
         // ---- Concatenate every unique mesh's cached BLAS, recording offsets. ----
         std::vector<glm::vec4> nodeAll, triAll;
         std::vector<float>     idxAll;
+        for (auto it = blas_.begin(); it != blas_.end();) {
+            const bool used = std::any_of(meshes.begin(), meshes.end(), [&](const UMesh* mesh) { return mesh && Key(*mesh) == it->first; });
+            if (!used) it = blas_.erase(it); else ++it;
+        }
         meshOff_.clear();
         for (size_t i = 0; i < meshes.size(); ++i)
         {
-            if (!meshes[i] || meshOff_.count(meshes[i])) continue;     // unique meshes only
+            if (!meshes[i] || meshOff_.count(Key(*meshes[i]))) continue; // unique mesh revisions
             const MeshBlas& mb = ensureBlas(*meshes[i]);
             MeshOff off;
             off.nodeOff = (int)(nodeAll.size() / 2);
             off.triOff  = (int)(triAll.size()  / TEXELS_PER_TRI);
             off.idxOff  = (int)idxAll.size();
-            meshOff_[meshes[i]] = off;
+            meshOff_[Key(*meshes[i])] = off;
             nodeAll.insert(nodeAll.end(), mb.nodeTexels.begin(), mb.nodeTexels.end());
             triAll.insert (triAll.end(),  mb.triTexels.begin(),  mb.triTexels.end());
             idxAll.insert (idxAll.end(),  mb.triIdx.begin(),      mb.triIdx.end());
@@ -588,7 +599,7 @@ void UMeshRayTracer::UploadWorld(const std::vector<const UMesh*>& meshes,
     for (size_t i = 0; i < meshes.size(); ++i)
     {
         if (!meshes[i]) continue;
-        const MeshOff& off = meshOff_[meshes[i]];
+        const MeshOff& off = meshOff_[Key(*meshes[i])];
         const MeshBlas& mb = ensureBlas(*meshes[i]);
         const glm::mat4 invM = glm::inverse(models[i]);
         // rows of invM (point/vector world->local): localP = row . worldP (+ row.w)

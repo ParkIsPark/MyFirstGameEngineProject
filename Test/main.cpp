@@ -34,6 +34,7 @@
 #include <vector>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <limits>
 #include <filesystem>
 #include <chrono>
@@ -5942,6 +5943,25 @@ public:
               allNonZero(uploaded.sceneBuffers) &&
               allNonZero(uploaded.sceneTextures) &&
               uploaded.skyTexture == externalSky);
+
+        alignas(UMesh) unsigned char storage[sizeof(UMesh)];
+        auto* reused = new (storage) UMesh();
+        reused->vertices = cube->vertices; reused->indices = cube->indices; reused->FinalizeGeometry();
+        rayTracer.UploadMesh(*reused, model);
+        const auto firstAddress = rayTracer.ResourceState();
+        reused->~UMesh();
+        reused = new (storage) UMesh(); // Same address, distinct asset identity.
+        reused->vertices = cube->vertices; reused->indices.assign(cube->indices.begin(), cube->indices.begin() + 3); reused->FinalizeGeometry();
+        rayTracer.UploadMesh(*reused, model);
+        const auto secondAddress = rayTracer.ResourceState();
+        check("deprecated ray tracer rebuilds when a mesh address is reused",
+              secondAddress.blasSignature != firstAddress.blasSignature && secondAddress.triangleCount == 1 && secondAddress.cachedBLAS == 1);
+        reused->vertices[0].position.x += .25f; reused->FinalizeGeometry();
+        rayTracer.UploadMesh(*reused, model);
+        const auto revised = rayTracer.ResourceState();
+        check("deprecated ray tracer rebuilds when mesh geometry changes",
+              revised.blasSignature != secondAddress.blasSignature && revised.cachedBLAS == 1);
+        reused->~UMesh();
 
         rayTracer.Cleanup();
         const auto cleaned = rayTracer.ResourceState();

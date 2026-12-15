@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <deque>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -38,7 +39,7 @@ private:
 
     std::thread              worker_;
     mutable std::mutex       mtx_;
-    std::vector<std::string> log_;
+    std::deque<std::string> log_;
     std::atomic<bool>        running_{ false };
     std::atomic<bool>        done_{ false };
     std::atomic<bool>        success_{ false };

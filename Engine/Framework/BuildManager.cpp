@@ -13,13 +13,15 @@ BuildManager::~BuildManager()
 std::vector<std::string> BuildManager::Snapshot() const
 {
     std::lock_guard<std::mutex> lk(mtx_);
-    return log_;
+    return {log_.begin(), log_.end()};
 }
 
 void BuildManager::Append(const std::string& text)
 {
     std::lock_guard<std::mutex> lk(mtx_);
-    log_.push_back(text);
+    constexpr std::size_t maxEntries = 4096, maxEntryBytes = 16384;
+    if (log_.size() == maxEntries) log_.pop_front();
+    log_.push_back(text.size() <= maxEntryBytes ? text : text.substr(0, maxEntryBytes) + " [truncated]");
 }
 
 void BuildManager::Start(const std::string& solution, const std::string& config,
@@ -80,8 +82,7 @@ void BuildManager::Start(const std::string& solution, const std::string& config,
 
 void BuildManager::run(std::string cmd)
 {
-    auto push = [this](const std::string& s)
-    { std::lock_guard<std::mutex> lk(mtx_); log_.push_back(s); };
+    auto push = [this](const std::string& s) { Append(s); };
 
     push("> " + cmd);
 
