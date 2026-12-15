@@ -30,7 +30,22 @@
 #define NOMINMAX
 #endif
 #include <objbase.h>
+#include <winioctl.h>
+#include <algorithm>
 #include <vector>
+
+static bool CreateLevelJunction(const std::filesystem::path& target,const std::filesystem::path& link) {
+    namespace fs=std::filesystem; fs::create_directory(link);
+    HANDLE handle=CreateFileW(link.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr);
+    if(handle==INVALID_HANDLE_VALUE) return false;
+    const auto printable=fs::path(target).make_preferred().native(); const auto substitute=L"\\??\\"+printable;
+    struct Junction { DWORD tag; WORD length,reserved,substituteOffset,substituteLength,printOffset,printLength; wchar_t buffer[4096]; } data{};
+    assert(substitute.size()+printable.size()+2<4096); data.tag=IO_REPARSE_TAG_MOUNT_POINT;
+    data.substituteLength=WORD(substitute.size()*sizeof(wchar_t)); data.printOffset=data.substituteLength+sizeof(wchar_t);
+    data.printLength=WORD(printable.size()*sizeof(wchar_t)); data.length=8+data.printOffset+data.printLength+sizeof(wchar_t);
+    std::copy(substitute.begin(),substitute.end(),data.buffer); std::copy(printable.begin(),printable.end(),data.buffer+substitute.size()+1);
+    DWORD returned=0; const bool ok=DeviceIoControl(handle,FSCTL_SET_REPARSE_POINT,&data,data.length+8,nullptr,0,&returned,nullptr)!=0; CloseHandle(handle); return ok;
+}
 
 struct LuaFixtureActor : AActor {
     float Speed = 3.f;
@@ -510,8 +525,20 @@ int main(int argc, char** argv)
     { UWorld world; for(int i=0;i<8;++i) { auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/CountedActor.lua"); world.Spawn(actor); } world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay(); const auto before=scripts.ScriptRefreshCount(); world.Tick(.3f); const auto checks=scripts.ScriptRefreshCount()-before; assert(checks==9); world.EndPlay(); }
     { std::ofstream(root / "Content/Scripts/ModuleWait.lua") << "local delay=Wait; return {run=function() delay(0); Engine.Log('module wait resumed') end}"; std::ofstream(root / "Content/Scripts/ModuleWaitActor.lua") << "local m=require('ModuleWait'); return {Tick=function(self) if not self.done then self.done=true; m.run() end end}"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ModuleWaitActor.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); world.BeginPlay(); const auto start=logs.size(); world.Tick(.01f); assert(logs.size()==start); world.Tick(.01f); assert(logs.size()==start+1 && logs.back()=="module wait resumed"); world.EndPlay(); }
-    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
+    { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"),fs::canonical(root));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
+    {
+      const auto inside=root / "Content/LevelSwap", backup=root / "Content/LevelSwapBackup", outside=root / "ExternalLevel";
+      fs::create_directories(inside); fs::create_directories(outside);
+      { UWorld safe; auto* actor=new AActor(); actor->name="safe"; safe.Spawn(actor); std::ofstream(inside / "next.world") << FWorldSerializer::Save(safe); }
+      { UWorld escaped; auto* actor=new AActor(); actor->name="escaped"; escaped.Spawn(actor); std::ofstream(outside / "next.world") << FWorldSerializer::Save(escaped); }
+      TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current();
+      before->QueueLuaLevel(fs::canonical(inside / "next.world"),fs::canonical(root)); fs::rename(inside,backup); assert(CreateLevelJunction(outside,inside));
+      engine.Apply(); assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old");
+      assert(RemoveDirectoryW(inside.c_str())); fs::rename(backup,inside);
+      before->QueueLuaLevel(fs::canonical(inside / "next.world"),fs::canonical(root)); engine.Apply();
+      assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="safe");
+    }
     { std::ofstream file(root / "Content/Scripts/Properties.lua"); file << R"lua(
       local M={Properties={Speed=90,Count={Type='int',Default=3},Enabled=true,Title='default',Offset=Vec3(1,2,3),Tint=Color(.1,.2,.3,1)}}
       function M:BeginPlay()

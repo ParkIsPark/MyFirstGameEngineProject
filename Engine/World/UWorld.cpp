@@ -497,7 +497,7 @@ void UWorld::EndPlay() noexcept
     if (startingSubsystems_ || dispatching_ || ticking_) { pendingEndPlay_ = true; return; }
     playing_ = false;
     for (AActor* actor : luaSpawnQueue_) if(actor) { UnregisterLuaActor(*actor); delete actor; }
-    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); followActor_ = {}; scriptCamera_ = false; previousContacts_.clear();
+    luaSpawnQueue_.clear(); luaDestroyQueue_.clear(); pendingLuaLevel_.clear(); pendingLuaLevelRoot_.clear(); followActor_ = {}; scriptCamera_ = false; previousContacts_.clear();
     StartPhysicsTickFunction.UnRegisterTickFunction();
     EndPhysicsTickFunction.UnRegisterTickFunction();
     DispatchScope scope(dispatching_);

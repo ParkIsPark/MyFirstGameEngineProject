@@ -64,7 +64,8 @@ public:
     const FInputState& GetInput() const { return input_; }
     FLuaActorHandle QueueLuaSpawn(AActor* actor);
     void QueueLuaDestroy(FLuaActorHandle actor);
-    void QueueLuaLevel(std::filesystem::path path) { pendingLuaLevel_ = std::move(path); }
+    void QueueLuaLevel(std::filesystem::path path, std::filesystem::path root) { pendingLuaLevel_ = std::move(path); pendingLuaLevelRoot_ = std::move(root); }
+    const std::filesystem::path& PendingLuaLevelRoot() const { return pendingLuaLevelRoot_; }
     std::filesystem::path TakeLuaLevel() { auto path=std::move(pendingLuaLevel_); pendingLuaLevel_.clear(); return path; }
     void FollowLuaActor(FLuaActorHandle actor, glm::vec3 offset) { followActor_ = actor; followOffset_ = offset; }
     void UseScriptCamera() noexcept { scriptCamera_ = true; }
@@ -140,6 +141,7 @@ private:
     std::vector<AActor*>* activeLuaSpawns_ = nullptr;
     std::vector<FLuaActorHandle> luaDestroyQueue_;
     std::filesystem::path pendingLuaLevel_;
+    std::filesystem::path pendingLuaLevelRoot_;
     FLuaActorHandle followActor_{};
     glm::vec3 followOffset_{};
     ASpectatorCamera spectator_;

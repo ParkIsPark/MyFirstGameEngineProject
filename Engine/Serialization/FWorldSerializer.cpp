@@ -644,3 +644,34 @@ UWorld* FWorldSerializer::LoadFromFile(const char* path, const FRenderFeatures& 
     std::stringstream ss; ss << f.rdbuf();
     return Load(ss.str(), defaults);
 }
+
+UWorld* FWorldSerializer::LoadContainedFile(const std::filesystem::path& path, const std::filesystem::path& root, const FRenderFeatures& defaults)
+{
+    struct Handle { HANDLE value; ~Handle() { if(value!=INVALID_HANDLE_VALUE) CloseHandle(value); } };
+    auto open=[](const std::filesystem::path& file, DWORD access, DWORD flags) {
+        return CreateFileW(file.c_str(),access,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,flags,nullptr);
+    };
+    auto finalPath=[](HANDLE handle) {
+        const DWORD n=GetFinalPathNameByHandleW(handle,nullptr,0,FILE_NAME_NORMALIZED);
+        if(!n) throw std::runtime_error("cannot resolve level path");
+        std::wstring value(n,L'\0'); const DWORD used=GetFinalPathNameByHandleW(handle,value.data(),n,FILE_NAME_NORMALIZED);
+        if(!used || used>=n) throw std::runtime_error("cannot resolve level path"); value.resize(used);
+        if(value.compare(0,8,L"\\\\?\\UNC\\")==0) value.replace(0,8,L"\\\\");
+        else if(value.compare(0,4,L"\\\\?\\")==0) value.erase(0,4);
+        return std::filesystem::path(value).lexically_normal();
+    };
+    auto within=[](const std::filesystem::path& child,const std::filesystem::path& parent) {
+        auto it=child.begin(); for(const auto& part:parent) { if(it==child.end() || *it!=part) return false; ++it; } return it!=child.end();
+    };
+    Handle rootHandle{open(root,FILE_READ_ATTRIBUTES,FILE_FLAG_BACKUP_SEMANTICS)};
+    Handle contentHandle{open(root / "Content",FILE_READ_ATTRIBUTES,FILE_FLAG_BACKUP_SEMANTICS)};
+    Handle fileHandle{open(path,GENERIC_READ,FILE_FLAG_SEQUENTIAL_SCAN)};
+    if(rootHandle.value==INVALID_HANDLE_VALUE || contentHandle.value==INVALID_HANDLE_VALUE || fileHandle.value==INVALID_HANDLE_VALUE) throw std::runtime_error("cannot open level file");
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(GetFileType(fileHandle.value)!=FILE_TYPE_DISK || !GetFileInformationByHandle(fileHandle.value,&info) || (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)) throw std::runtime_error("level is not a regular file");
+    const auto resolvedRoot=finalPath(rootHandle.value), resolvedContent=finalPath(contentHandle.value), resolvedFile=finalPath(fileHandle.value);
+    if(resolvedRoot!=root.lexically_normal() || !within(resolvedContent,resolvedRoot) || !within(resolvedFile,resolvedContent)) throw std::runtime_error("level path escapes Content");
+    std::string text; char buffer[8192]; DWORD count=0;
+    while(true) { if(!ReadFile(fileHandle.value,buffer,sizeof(buffer),&count,nullptr)) throw std::runtime_error("cannot read level file"); if(!count) break; text.append(buffer,count); }
+    return Load(text,defaults);
+}

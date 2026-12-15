@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <filesystem>
 #include "../Render/FRenderFeatures.h"
 
 class UWorld;
@@ -31,6 +32,7 @@ namespace FWorldSerializer
     // Build a recovery world while the outgoing module is still loaded.
     ENGINE_API UWorld*     LoadWithoutModule(const std::string& text, FModuleHandle owner);
     ENGINE_API UWorld*     LoadFromFile(const char* path, const FRenderFeatures& defaults = FRenderFeatures{});
+    ENGINE_API UWorld*     LoadContainedFile(const std::filesystem::path& path, const std::filesystem::path& root, const FRenderFeatures& defaults = FRenderFeatures{});
     // Empty restores the default stderr diagnostic behavior.
     ENGINE_API void        SetWarningSink(FWarningSink sink);
 }

@@ -31,7 +31,7 @@ std::filesystem::path LevelPath(const Context& ctx,const char* text) {
     if(!Within(content,std::filesystem::canonical(ctx.root)) || !Within(target,content) || !std::filesystem::is_regular_file(target)) throw std::invalid_argument("level path escapes Content");
     return target;
 }
-int LoadLevel(lua_State* s) { auto& ctx=Get(s); const char* text=luaL_checkstring(s,1); auto path=LevelPath(ctx,text); FindLuaWorld(ctx.world)->QueueLuaLevel(std::move(path)); return 0; }
+int LoadLevel(lua_State* s) { auto& ctx=Get(s); const char* text=luaL_checkstring(s,1); auto path=LevelPath(ctx,text); FindLuaWorld(ctx.world)->QueueLuaLevel(std::move(path),std::filesystem::canonical(ctx.root)); return 0; }
 std::string Hex(const std::string& value) { static const char* digits="0123456789abcdef"; std::string out; out.reserve(value.size()*2); for(unsigned char c:value) { out+=digits[c>>4]; out+=digits[c&15]; } return out; }
 std::string Unhex(const std::string& value) { if(value.size()%2) throw std::runtime_error("invalid save data"); auto digit=[](char c)->int { if(c>='0'&&c<='9') return c-'0'; if(c>='a'&&c<='f') return c-'a'+10; return -1; }; std::string out; out.reserve(value.size()/2); for(size_t i=0;i<value.size();i+=2) { int a=digit(value[i]), b=digit(value[i+1]); if(a<0||b<0) throw std::runtime_error("invalid save data"); out+=static_cast<char>((a<<4)|b); } return out; }
 struct Value { char type='s'; std::string text; };

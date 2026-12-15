@@ -306,9 +306,9 @@ void Engine::Tick(float dt)
 bool Engine::SwitchRequestedLevel(UWorld*& world, EWorldKind kind)
 {
     if (!world) return false;
-    const auto path=world->TakeLuaLevel(); if (path.empty()) return false;
+    const auto root=world->PendingLuaLevelRoot(); const auto path=world->TakeLuaLevel(); if (path.empty()) return false;
     std::unique_ptr<UWorld> next;
-    try { next.reset(FWorldSerializer::LoadFromFile(path.string().c_str(),proj_.defaultRenderFeatures)); }
+    try { next.reset(FWorldSerializer::LoadContainedFile(path,root,proj_.defaultRenderFeatures)); }
     catch (const std::exception& error) { std::cerr << "[Game] Level load failed: " << error.what() << '\n'; return false; }
     if (!next) { std::cerr << "[Game] Level load failed: " << path.string() << '\n'; return false; }
     FlushRenderingCommands(); world->EndPlay(); DetachRenderScene(); delete world; world=nullptr;
