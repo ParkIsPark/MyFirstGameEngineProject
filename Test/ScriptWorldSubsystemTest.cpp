@@ -163,28 +163,10 @@ int main() {
     check(UScriptWorldSubsystem::SaveSettings({"Scripts/RecoverWorld.lua"},false,error),"world reload fixture saved"); logs.clear();
     { UScriptSubsystem scripts([&](std::string_view s){logs.emplace_back(s);}); scripts.SetProjectRoot(root); scripts.Init();
       { UWorld world; world.SetScriptSubsystem(&scripts); world.InitializeSubsystems(EWorldKind::PIE); world.BeginPlay();
-        write("NestedWorld.lua", "return { OnActorDestroyed=function(self, actor) assert(coroutine.running()); Engine.Log('nested callback '..actor.Name) end }");
-    write("NestedActor.lua", "return { Tick=function(self) if not self.done then self.done=true; NestedDestroy() end end }");
-    check(UScriptWorldSubsystem::SaveSettings({"Scripts/NestedWorld.lua"},false,error),"nested callback fixture saved"); logs.clear();
-    { UScriptSubsystem scripts([&](std::string_view s){logs.emplace_back(s);});
-      scripts.Bindings().Register("NestedDestroy",[](lua_State* L){ lua_pushcfunction(L,[](lua_State*)->int { auto* world=FindLuaWorld(nestedWorldId); if(world && world->GetScene().Actors.size()>1) world->Destroy(world->GetScene().Actors.back()); return 0; }); lua_setglobal(L,"NestedDestroy"); });
-      scripts.SetProjectRoot(root); scripts.Init(); { UWorld world; nestedWorldId=world.RenderHistoryId; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/NestedActor.lua"); world.Spawn(actor); auto* target=new AActor(); target->name="nested target"; world.Spawn(target); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f); check(count("nested callback nested target")==1,"nested coroutine callback executes during Lua resume"); world.EndPlay(); } scripts.Shutdown(); nestedWorldId=0; }
-    write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered startup') end, Tick=function() Engine.Log('world recovered tick') end }");
+        write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered startup') end, Tick=function() Engine.Log('world recovered tick') end }");
         world.Tick(.3f); check(count("world recovered startup")==1 && count("world recovered tick")==1,"world script retries failed startup after edit");
-        write("NestedWorld.lua", "return { OnActorDestroyed=function(self, actor) assert(coroutine.running()); Engine.Log('nested callback '..actor.Name) end }");
-    write("NestedActor.lua", "return { Tick=function(self) if not self.done then self.done=true; NestedDestroy() end end }");
-    check(UScriptWorldSubsystem::SaveSettings({"Scripts/NestedWorld.lua"},false,error),"nested callback fixture saved"); logs.clear();
-    { UScriptSubsystem scripts([&](std::string_view s){logs.emplace_back(s);});
-      scripts.Bindings().Register("NestedDestroy",[](lua_State* L){ lua_pushcfunction(L,[](lua_State*)->int { auto* world=FindLuaWorld(nestedWorldId); if(world && world->GetScene().Actors.size()>1) world->Destroy(world->GetScene().Actors.back()); return 0; }); lua_setglobal(L,"NestedDestroy"); });
-      scripts.SetProjectRoot(root); scripts.Init(); { UWorld world; nestedWorldId=world.RenderHistoryId; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/NestedActor.lua"); world.Spawn(actor); auto* target=new AActor(); target->name="nested target"; world.Spawn(target); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f); check(count("nested callback nested target")==1,"nested coroutine callback executes during Lua resume"); world.EndPlay(); } scripts.Shutdown(); nestedWorldId=0; }
-    write("RecoverWorld.lua", "return { Initialize=function() error('bad world reload again') end }"); world.Tick(.3f);
-        write("NestedWorld.lua", "return { OnActorDestroyed=function(self, actor) assert(coroutine.running()); Engine.Log('nested callback '..actor.Name) end }");
-    write("NestedActor.lua", "return { Tick=function(self) if not self.done then self.done=true; NestedDestroy() end end }");
-    check(UScriptWorldSubsystem::SaveSettings({"Scripts/NestedWorld.lua"},false,error),"nested callback fixture saved"); logs.clear();
-    { UScriptSubsystem scripts([&](std::string_view s){logs.emplace_back(s);});
-      scripts.Bindings().Register("NestedDestroy",[](lua_State* L){ lua_pushcfunction(L,[](lua_State*)->int { auto* world=FindLuaWorld(nestedWorldId); if(world && world->GetScene().Actors.size()>1) world->Destroy(world->GetScene().Actors.back()); return 0; }); lua_setglobal(L,"NestedDestroy"); });
-      scripts.SetProjectRoot(root); scripts.Init(); { UWorld world; nestedWorldId=world.RenderHistoryId; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/NestedActor.lua"); world.Spawn(actor); auto* target=new AActor(); target->name="nested target"; world.Spawn(target); world.SetScriptSubsystem(&scripts); world.BeginPlay(); world.Tick(.01f); check(count("nested callback nested target")==1,"nested coroutine callback executes during Lua resume"); world.EndPlay(); } scripts.Shutdown(); nestedWorldId=0; }
-    write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered again') end, Tick=function() Engine.Log('world second tick') end }"); world.Tick(.3f);
+        write("RecoverWorld.lua", "return { Initialize=function() error('bad world reload again') end }"); world.Tick(.3f);
+        write("RecoverWorld.lua", "return { Initialize=function() Engine.Log('world recovered again') end, Tick=function() Engine.Log('world second tick') end }"); world.Tick(.3f);
         check(count("world recovered again")==1 && count("world second tick")==1,"world script retries failed reload after edit"); world.EndPlay(); } scripts.Shutdown(); }
     bool saved=UScriptWorldSubsystem::SaveSettings({"Scripts/B.lua","Scripts/A.lua"},false,error);
     if (!saved) std::cout << "Save error: " << error << '\n';
