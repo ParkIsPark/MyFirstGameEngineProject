@@ -4,6 +4,7 @@
 #include <functional>
 #include <map>
 #include <cstdio>
+#include <string_view>
 namespace {
 struct Entry { FClassInfo* info; FModuleHandle owner; };
 using Key = std::pair<EClassKind, std::string>;
@@ -12,7 +13,9 @@ auto& Table() { static std::map<Key, Entry> t; return t; }
 bool RegisterClassInfo(FClassInfo* info, FModuleHandle owner) {
     if (!info || !info->name || !*info->name || (info->kind == EClassKind::Actor ? !info->fromActor : info->kind == EClassKind::Component ? !info->fromComponent : !info->fromWorldSubsystem)) return false;
     static const std::unordered_set<std::string> reserved={"Type","Name","Subobject","Loc","Rot","Scale","Root","Parent","ParentComponent","ParentActorIndex","MeshSlot","PhysicsSlot","LightSlot","Enabled","TickGroup","TickInterval","CustomTimeDilation"};
-    for (const auto& prop : info->props) if (!prop.name || reserved.count(prop.name)) {
+    for (const auto& prop : info->props) if (!prop.name || reserved.count(prop.name) ||
+        std::string_view(prop.name).find("__ReflectedStringV1_")==0 ||
+        std::string_view(prop.name).find("__ReflectedStringEncoding")==0) {
         std::fprintf(stderr,"[Reflection] Class %s has reserved property %s\n", info->name, prop.name ? prop.name : "<null>"); return false;
     }
     auto conflicts=[&](const FClassInfo* start) {

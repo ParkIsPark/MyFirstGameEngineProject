@@ -46,6 +46,12 @@ struct BadNameActor : AActor { int Type=0; static FClassInfo* StaticClassInfo();
 REFLECT_BEGIN(BadNameActor, AActor, "BadName") PROP(Type, PF_Saved) REFLECT_END()
 struct BadIdentityActor : AActor { int Subobject=0; static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(BadIdentityActor, AActor, "BadIdentity") PROP(Subobject, PF_Saved) REFLECT_END()
+struct MarkerFirst : AActor { int __ReflectedStringV1_4b656570=0; std::string Keep; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(MarkerFirst, AActor, "MarkerFirst") PROP(__ReflectedStringV1_4b656570, PF_Saved) PROP(Keep, PF_Saved) REFLECT_END()
+struct MarkerLast : AActor { std::string Keep; int __ReflectedStringV1_4b656570=0; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(MarkerLast, AActor, "MarkerLast") PROP(Keep, PF_Saved) PROP(__ReflectedStringV1_4b656570, PF_Saved) REFLECT_END()
+struct LegacyMarker : AActor { int __ReflectedStringEncoding=0; static FClassInfo* StaticClassInfo(); };
+REFLECT_BEGIN(LegacyMarker, AActor, "LegacyMarker") PROP(__ReflectedStringEncoding, PF_Saved) REFLECT_END()
 struct GameAttachment : UActorComponent { int Strength=7; std::string_view TypeName() const override { return "GameAttachment"; } static FClassInfo* StaticClassInfo(); };
 REFLECT_BEGIN(GameAttachment, UActorComponent, "GameAttachment") PROP(Strength, PF_Editable | PF_Saved) REFLECT_END()
 struct StringsFull : AActor { std::string Keep, Removed; const char* TypeName() const override { return "StringsVersion"; } static FClassInfo* StaticClassInfo(); };
@@ -56,6 +62,9 @@ struct FEditorDeletionTestAccess { static bool AddGame(EditorEngine& editor, AAc
 int main() {
  {
    int owner=0;
+   assert(!RegisterClassInfo(MarkerFirst::StaticClassInfo(),&owner));
+   assert(!RegisterClassInfo(MarkerLast::StaticClassInfo(),&owner));
+   assert(!RegisterClassInfo(LegacyMarker::StaticClassInfo(),&owner));
    assert(RegisterClassInfo(Base::StaticClassInfo(),&owner));
    assert(!RegisterClassInfo(DuplicateSpeed::StaticClassInfo(),&owner));
    UnregisterClassInfoModule(&owner);
