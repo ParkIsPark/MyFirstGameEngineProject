@@ -700,11 +700,14 @@ void EditorEngine::DrawDetails()
 void EditorEngine::DrawActorTransformDetails(AActor& actor)
 {
     glm::vec3 loc=actor.RootComponent->relLocation;
-    if(MatchesDetail("Location Position")) { const bool changed=EditorWidgets::Vec3Row("Location",&loc.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorLocation(loc); }
+    if(MatchesDetail("Location Position")) { const bool changed=EditorWidgets::Vec3Row("Location",&loc.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorLocation(loc);
+        ImGui::BeginDisabled(glm::all(glm::equal(loc, glm::vec3(0)))); if (ImGui::SmallButton("Reset Location")) { PushUndo(); actor.SetActorLocation(glm::vec3(0)); } ImGui::EndDisabled(); }
     glm::vec3 rot=actor.GetActorRotation();
-    if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorRotation(rot); }
+    if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorRotation(rot);
+        ImGui::BeginDisabled(glm::all(glm::equal(rot, glm::vec3(0)))); if (ImGui::SmallButton("Reset Rotation")) { PushUndo(); actor.SetActorRotation(glm::vec3(0)); } ImGui::EndDisabled(); }
     glm::vec3 scl=actor.GetActorScale();
-    if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorScale(scl); }
+    if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorScale(scl);
+        ImGui::BeginDisabled(glm::all(glm::equal(scl, glm::vec3(1)))); if (ImGui::SmallButton("Reset Scale")) { PushUndo(); actor.SetActorScale(glm::vec3(1)); } ImGui::EndDisabled(); }
 }
 
 bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarget)
@@ -1284,6 +1287,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                 const auto gesture=ImGui::GetItemID();
                 if(changed) SetScriptOverride(script,entry.first,std::move(next),gesture);
                 if(!ImGui::IsItemActive() && scriptGestureId_==gesture) { scriptGestureId_=0; scriptGestureScript_=nullptr; }
+                if (matching) { ImGui::SameLine(); if (ImGui::SmallButton("Reset")) RemoveScriptOverride(script, entry.first); }
                 ImGui::PopID();
             }
             std::string remove;
