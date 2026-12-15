@@ -76,8 +76,9 @@ function Get-GameImports([string]$Path) {
     $pe = [int](Read32 0x3c); if ((Read32 $pe) -ne 0x4550) { throw 'Invalid Game executable.' }
     $sections = Read16 ($pe+6); $optionalSize = Read16 ($pe+20); $optional = $pe+24
     $magic = Read16 $optional
-    $directory = if ($magic -eq 0x10b) { $optional+104 } elseif ($magic -eq 0x20b) { $optional+120 } else { throw 'Invalid Game executable.' }
-    $importRva = Read32 $directory; if (!$importRva) { return @() }
+    $directory = if ($magic -eq 0x10b) { $optional+96 } elseif ($magic -eq 0x20b) { $optional+112 } else { throw 'Invalid Game executable.' }
+    $importRva = Read32 ($directory+8)
+    $delayRva = if ($optionalSize -ge ($directory-$optional+14*8)) { Read32 ($directory+13*8) } else { 0 }
     $sectionOffset=$optional+$optionalSize
     function ResolveRva([uint32]$Rva) {
         for($i=0;$i -lt $sections;$i++) {
@@ -88,15 +89,50 @@ function Get-GameImports([string]$Path) {
         }
         throw 'Invalid Game import table.'
     }
-    $offset=ResolveRva $importRva; $imports=[Collections.Generic.List[string]]::new()
-    while($true) {
-        $nameRva=Read32 ($offset+12); if(!$nameRva) { break }
+    $imports=[Collections.Generic.List[string]]::new()
+    function ReadImportName([uint32]$nameRva) {
         $nameOffset=ResolveRva $nameRva; $end=$nameOffset
         while($end -lt $bytes.Length -and $bytes[$end] -ne 0) { $end++ }
         if($end -eq $bytes.Length) { throw 'Invalid Game import name.' }
-        $imports.Add([Text.Encoding]::ASCII.GetString($bytes,$nameOffset,$end-$nameOffset)); $offset+=20
+        $name=[Text.Encoding]::ASCII.GetString($bytes,$nameOffset,$end-$nameOffset)
+        if ($name -notmatch '^[A-Za-z0-9_.-]+\.dll$') { throw 'Invalid Game import name.' }
+        $imports.Add($name)
+    }
+    if ($importRva) {
+        $offset=ResolveRva $importRva
+        while($true) { $nameRva=Read32 ($offset+12); if(!$nameRva) { break }; ReadImportName $nameRva; $offset+=20 }
+    }
+    if ($delayRva) {
+        $offset=ResolveRva $delayRva
+        while($true) {
+            $attributes=Read32 $offset; $nameRva=Read32 ($offset+4)
+            if (!$attributes -and !$nameRva) { break }
+            if (($attributes -band 1) -eq 0 -or !$nameRva) { throw 'Invalid Game delay import table.' }
+            ReadImportName $nameRva; $offset+=32
+        }
     }
     return $imports.ToArray()
+}
+
+function Test-SystemImport([string]$Name) {
+    $system=@('kernel32.dll','kernelbase.dll','user32.dll','gdi32.dll','gdi32full.dll','advapi32.dll','shell32.dll','ole32.dll','oleaut32.dll','comdlg32.dll','comctl32.dll','winmm.dll','ws2_32.dll','imm32.dll','version.dll','setupapi.dll','cfgmgr32.dll','shlwapi.dll','ntdll.dll','rpcrt4.dll','bcrypt.dll','crypt32.dll','secur32.dll','opengl32.dll','glu32.dll','ucrtbase.dll','ucrtbased.dll','msvcrt.dll','dwmapi.dll','dxgi.dll','d3d11.dll','vulkan-1.dll')
+    return $system -contains $Name -or $Name -match '^(api-ms-win-|ext-ms-win-)' -or $Name -match '^(msvcp|vcruntime)\d+(_\d+)?d?\.dll$'
+}
+function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
+    $pending=[Collections.Generic.Queue[string]]::new(); $pending.Enqueue($Game)
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $result=[Collections.Generic.List[string]]::new()
+    while($pending.Count) {
+        $image=$pending.Dequeue()
+        foreach($name in @(Get-GameImports $image)) {
+            if(Test-SystemImport $name) { continue }
+            if(-not $seen.Add($name)) { continue }
+            $dll=Join-Path $Root "bin/$name"
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Test-PathContainsReparsePoint $dll $Root)) { throw "Required Game runtime DLL missing or unsafe: $name" }
+            $result.Add($dll); $pending.Enqueue($dll)
+        }
+    }
+    return $result.ToArray()
 }
 
 function Publish-GamePackage([string]$Root) {
@@ -106,22 +142,13 @@ function Publish-GamePackage([string]$Root) {
     $game = Join-Path $Root "bin/$projectName-Game.exe"
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { Write-Host '  Game package skipped: build Game first.'; return }
     if ((Test-PathContainsReparsePoint $game $Root) -or (Test-PathContainsReparsePoint $manifests[0].FullName $Root)) { throw 'Game package input contains a reparse point.' }
-    $runtimeNames=@('glfw3.dll','glew32.dll','freeglut.dll','assimp-vc143-mt.dll')
-    $imports=@(Get-GameImports $game)
-    foreach($name in $runtimeNames) {
-        if($imports -notcontains $name) { continue }
-        $dll=Join-Path $Root "bin/$name"
-        if (-not (Test-Path -LiteralPath $dll -PathType Leaf) -or (Test-PathContainsReparsePoint $dll $Root)) { throw "Required Game runtime DLL missing or unsafe: $name" }
-    }
+    $runtimeDlls=@(Get-GameRuntimeClosure $game $Root)
     # A fresh directory avoids deleting or mixing any earlier delivery or user files.
     $output = Join-Path $Root ('GamePackage-' + [Guid]::NewGuid().ToString('N'))
     $bin = Join-Path $output 'bin'
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
     Copy-Item -LiteralPath $game -Destination $bin
-    foreach ($name in $runtimeNames) {
-        $dll = Join-Path $Root "bin/$name"
-        if ((Test-Path -LiteralPath $dll -PathType Leaf) -and -not (Test-PathContainsReparsePoint $dll $Root)) { Copy-Item -LiteralPath $dll -Destination $bin }
-    }
+    foreach ($dll in $runtimeDlls) { Copy-Item -LiteralPath $dll -Destination $bin }
     Copy-SafePackageTree (Join-Path $Root 'bin/Shaders') (Join-Path $bin 'Shaders') $Root $true
     Copy-SafePackageTree (Join-Path $Root 'Engine/Content') (Join-Path $output 'Engine/Content') $Root
     Copy-SafePackageTree (Join-Path $Root 'Content') (Join-Path $output 'Content') $Root
