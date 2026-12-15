@@ -2474,6 +2474,14 @@ bool DrawEditorLuaScriptDialog(const char* popup, const std::filesystem::path& c
     static bool openAfter = false;
     bool done = false;
     if (ImGui::BeginPopupModal(popup, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (ImGui::IsWindowAppearing()) {
+            auto target = folder;
+            if (target.empty() || *target.begin() != std::filesystem::path("Scripts")) target = "Scripts";
+            std::error_code ec; std::string candidate = "NewScript.lua";
+            for (int i = 1; std::filesystem::exists(contentRoot / target / candidate, ec) && !ec; ++i)
+                candidate = "NewScript_" + std::to_string(i) + ".lua";
+            std::snprintf(name, sizeof(name), "%s", candidate.c_str());
+        }
         ImGui::TextUnformatted("Create a Lua script in Content/Scripts");
         ImGui::InputText("File name", name, sizeof(name));
         ImGui::Checkbox("Open after creation", &openAfter);
