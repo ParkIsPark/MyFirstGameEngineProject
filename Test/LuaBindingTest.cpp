@@ -65,6 +65,12 @@ int main()
         assert(ExtensionValue() == 42)
         local a, b = Vec3(1, 2, 3), Vec3(4, 5, 6)
         assert(getmetatable(a) == false and getmetatable(Time) == false)
+        assert(Vec3.__gc==nil and Color.__gc==nil and Quat.__gc==nil)
+        for _,v in ipairs({a, Color(1,1,1,1), Quat.FromEuler(Vec3(0,0,0)), Time}) do
+          assert(getmetatable(v)==false and v.__gc==nil and v.__close==nil and v.__index==nil, tostring(v).." gc="..tostring(v.__gc).." close="..tostring(v.__close).." index="..tostring(v.__index))
+          assert(not pcall(function() v.__gc(v) end))
+        end
+        assert(not pcall(a.Dot, Color(1,1,1,1), a))
         assert(not pcall(function() Time.Delta = 1 end))
         assert(not pcall(function() Time.unexpected = 1 end))
         assert(a + b == Vec3(5, 7, 9) and b - a == Vec3(3, 3, 3))

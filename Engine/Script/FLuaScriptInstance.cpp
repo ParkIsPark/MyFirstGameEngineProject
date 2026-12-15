@@ -129,6 +129,7 @@ int FLuaScriptInstance::InitializeProtected(lua_State* state)
         {
             lua_pushvalue(state, -2);
             CloneTable(state, -2, copies);
+            if(key && (!std::strcmp(key,"Vec3") || !std::strcmp(key,"Color")) && lua_getmetatable(state,-3)) lua_setmetatable(state,-2);
             lua_rawset(state, environment);
         }
         lua_pop(state, 1);

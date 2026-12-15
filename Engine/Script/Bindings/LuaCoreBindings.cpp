@@ -50,9 +50,34 @@ template<class T, int First> void InstallStorageFinalizer(lua_State* state) {
     lua_pushboolean(state, 0); lua_setfield(state, -2, "__metatable");
     lua_pop(state, 2);
 }
+int SafeUsertypeIndex(lua_State* state) {
+    const char* key=lua_type(state,2)==LUA_TSTRING?lua_tostring(state,2):nullptr;
+    if(key && key[0]=='_' && key[1]=='_') { lua_pushnil(state); return 1; }
+    lua_pushvalue(state,lua_upvalueindex(1)); if(lua_istable(state,-1)) { lua_pushvalue(state,2); lua_gettable(state,-2); return 1; } lua_pushvalue(state,1); lua_pushvalue(state,2); lua_call(state,2,1); return 1;
+}
+int SafeUsertypeNewIndex(lua_State* state) {
+    const char* key=lua_type(state,2)==LUA_TSTRING?lua_tostring(state,2):nullptr;
+    if(key && key[0]=='_' && key[1]=='_') return luaL_error(state,"reserved userdata key");
+    lua_pushvalue(state,lua_upvalueindex(1)); lua_pushvalue(state,1); lua_pushvalue(state,2); lua_pushvalue(state,3); lua_call(state,3,0); return 0;
+}
+int ReadOnlyConstructor(lua_State* state) { return luaL_error(state,"constructor is read-only"); }
+int CallConstructor(lua_State* state) {
+    const int n=lua_gettop(state); lua_pushvalue(state,lua_upvalueindex(1)); lua_insert(state,1); lua_remove(state,2); lua_call(state,n-1,1); return 1;
+}
+void SealConstructor(lua_State* state,const char* name) {
+    lua_getglobal(state,name); lua_newtable(state); lua_newtable(state);
+    lua_pushvalue(state,-3); lua_pushcclosure(state,CallConstructor,1); lua_setfield(state,-2,"__call");
+    lua_pushcfunction(state,ReadOnlyConstructor); lua_setfield(state,-2,"__newindex");
+    lua_pushboolean(state,0); lua_setfield(state,-2,"__metatable"); lua_pushboolean(state,1); lua_setfield(state,-2,"__rawset_locked");
+    lua_setmetatable(state,-2); lua_setglobal(state,name); lua_pop(state,1);
+}
 template<class T> void ProtectMetatable(lua_State* state, const T& value) {
     sol::stack::push(state, value);
     if (lua_getmetatable(state, -1)) {
+        lua_getfield(state,-1,"__index");
+        if(lua_isfunction(state,-1) || lua_istable(state,-1)) { lua_pushcclosure(state,SafeUsertypeIndex,1); lua_setfield(state,-2,"__index"); } else lua_pop(state,1);
+        lua_getfield(state,-1,"__newindex");
+        if(lua_isfunction(state,-1)) { lua_pushcclosure(state,SafeUsertypeNewIndex,1); lua_setfield(state,-2,"__newindex"); } else lua_pop(state,1);
         lua_pushboolean(state, 0);
         lua_setfield(state, -2, "__metatable");
         lua_pop(state, 1);
@@ -99,6 +124,7 @@ void InstallLuaCoreBindings(lua_State* state, UScriptSubsystem& scripts)
     const auto core = scripts.CoreState();
     lua["Time"] = FTimeView{core};
     lua["__Time"] = sol::nil;
+    SealConstructor(state,"Vec3"); SealConstructor(state,"Color");
     ProtectMetatable(state, glm::vec3(0.f));
     ProtectMetatable(state, glm::quat(1.f, 0.f, 0.f, 0.f));
     ProtectMetatable(state, glm::vec4(0.f));
