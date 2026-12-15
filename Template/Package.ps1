@@ -134,6 +134,24 @@ function Get-GameRuntimeClosure([string]$Game,[string]$Root) {
     }
     return $result.ToArray()
 }
+function Assert-GameShaders([string]$Root) {
+    $manifest=Join-Path $Root 'Shaders/Vulkan/manifest.json'
+    if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or (Test-PathContainsReparsePoint $manifest $Root)) { throw 'Vulkan shader manifest missing or unsafe.' }
+    $data=Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+    if (-not $data.shaders) { throw 'Vulkan shader manifest is empty.' }
+    foreach($shader in $data.shaders) {
+        if($shader.name -eq 'EditorGrid') { continue }
+        if($shader.name -notmatch '^[A-Za-z0-9_]+$' -or -not $shader.permutations) { throw 'Invalid Vulkan shader manifest.' }
+        $stages=@(if($shader.stages) { $shader.stages } else { 'vert'; 'frag' })
+        foreach($permutation in $shader.permutations) { foreach($stage in $stages) {
+            if($stage -notmatch '^(vert|frag|geom|tesc|tese|comp)$' -or "$($permutation.id)" -notmatch '^\d+$') { throw 'Invalid Vulkan shader manifest.' }
+            $name="$($shader.name).p$($permutation.id).$stage.spv"; $file=Join-Path $Root "bin/Shaders/$name"
+            if(-not (Test-Path -LiteralPath $file -PathType Leaf) -or (Test-PathContainsReparsePoint $file $Root)) { throw "Required Vulkan shader missing or unsafe: $name" }
+            $bytes=[IO.File]::ReadAllBytes($file)
+            if($bytes.Length -lt 4 -or $bytes.Length%4 -ne 0 -or [BitConverter]::ToUInt32($bytes,0) -ne 0x07230203) { throw "Invalid Vulkan shader: $name" }
+        } }
+    }
+}
 
 function Publish-GamePackage([string]$Root) {
     $manifests = @(Get-ChildItem -LiteralPath $Root -Filter '*.proj' -File)
@@ -143,6 +161,7 @@ function Publish-GamePackage([string]$Root) {
     if (-not (Test-Path -LiteralPath $game -PathType Leaf)) { Write-Host '  Game package skipped: build Game first.'; return }
     if ((Test-PathContainsReparsePoint $game $Root) -or (Test-PathContainsReparsePoint $manifests[0].FullName $Root)) { throw 'Game package input contains a reparse point.' }
     $runtimeDlls=@(Get-GameRuntimeClosure $game $Root)
+    Assert-GameShaders $Root
     # A fresh directory avoids deleting or mixing any earlier delivery or user files.
     $output = Join-Path $Root ('GamePackage-' + [Guid]::NewGuid().ToString('N'))
     $bin = Join-Path $output 'bin'
@@ -264,15 +283,6 @@ foreach ($script in @('CompileVulkanShaders.ps1', 'RemapVulkanBindings.cpp')) {
     $source = Join-Path $EngineRoot "Scripts/$script"
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $scriptsDst -Force }
 }
-$compiledShaders = Join-Path $EngineRoot 'bin/Shaders'
-if (Test-Path -LiteralPath $compiledShaders) {
-    $shaderDst = Join-Path $ProjectDir 'bin/Shaders'
-    New-Item -ItemType Directory -Path $shaderDst -Force | Out-Null
-    Get-ChildItem -LiteralPath $compiledShaders -Filter '*.spv' -File | ForEach-Object {
-        Copy-Item -LiteralPath $_.FullName -Destination $shaderDst -Force
-    }
-}
-
 # Runtime DLLs - refresh in case the engine added new ones since generation.
 $binSrc = Join-Path $EngineRoot 'bin'
 if (Test-Path -LiteralPath $binSrc) {

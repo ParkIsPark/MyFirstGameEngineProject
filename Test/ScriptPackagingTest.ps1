@@ -15,6 +15,11 @@ function Write-Utf8([string]$Path, [string]$Text) {
     }
     [System.IO.File]::WriteAllText($Path, $Text, [System.Text.UTF8Encoding]::new($false))
 }
+function Write-Spv([string]$Path, [string]$Tag) {
+    $parent=Split-Path -Parent $Path; New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    $bytes=New-Object byte[] 8; [BitConverter]::GetBytes([uint32]0x07230203).CopyTo($bytes,0)
+    [Text.Encoding]::ASCII.GetBytes($Tag).CopyTo($bytes,4); [IO.File]::WriteAllBytes($Path,$bytes)
+}
 
 function Write-GameFixture([string]$Path, [string[]]$Imports=@('glfw3.dll','glew32.dll','assimp-vc143-mt.dll'), [string[]]$DelayImports=@()) {
     $parent=Split-Path -Parent $Path; New-Item -ItemType Directory -Force -Path $parent | Out-Null
@@ -99,7 +104,8 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $fakeEngine 'Shaders\Vulkan\Include\BRDF.glsl') 'shader include marker'
     Write-Utf8 (Join-Path $fakeEngine 'Scripts\CompileVulkanShaders.ps1') 'shader build marker'
     Write-Utf8 (Join-Path $fakeEngine 'Scripts\RemapVulkanBindings.cpp') 'shader remap marker'
-    Write-Utf8 (Join-Path $fakeEngine 'bin\Shaders\TestCube.p0.vert.spv') 'shader binary marker'
+    Write-Spv (Join-Path $fakeEngine 'bin\Shaders\TestCube.p0.vert.spv') 'ENGN'
+    Write-Utf8 (Join-Path $fakeEngine 'Shaders\Vulkan\manifest.json') '{"shaders":[{"name":"TestCube","stages":["vert"],"permutations":[{"id":0}]}]}'
     Write-Utf8 (Join-Path $fakeEngine 'bin\Shaders\EditorGrid.p0.vert.spv') 'editor shader'
     $engineForProps = $fakeEngine
     if (-not $engineForProps.EndsWith('\')) { $engineForProps += '\' }
@@ -113,6 +119,7 @@ Script = Content/Scripts/Referenced.lua
     Write-Utf8 (Join-Path $projectDir 'Config/GameSettings.ini') "[Render]`nShadows=0`n[ScriptSubsystems]`nScripts=Scripts/Referenced.lua;Scripts/Nested/Unreferenced.lua"
     Write-Utf8 (Join-Path $projectDir 'Config/EditorSettings.ini') 'editor-only'
     Write-GameFixture (Join-Path $projectDir 'bin/Fixture-Game.exe')
+    Write-Spv (Join-Path $projectDir 'bin/Shaders/TestCube.p0.vert.spv') 'GAME'
     Write-Utf8 (Join-Path $projectDir 'Content/__pie.world') 'editor snapshot'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture-Editor.exe') 'editor executable'
     Write-Utf8 (Join-Path $projectDir 'bin/Fixture.dll') 'game module'
@@ -128,11 +135,14 @@ Script = Content/Scripts/Referenced.lua
     Assert-True ($deliveries.Count -eq 1) 'package creates one separate Game-only delivery'
     $delivery = $deliveries[0].FullName
     Assert-True ((Test-Path -LiteralPath (Join-Path $delivery 'bin/extra.dll')) -and (Test-Path -LiteralPath (Join-Path $delivery 'bin/delayed.dll'))) 'recursive direct and delay imports are packaged'
+    Assert-True ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $delivery 'bin/Shaders/TestCube.p0.vert.spv')),4,4) -ceq 'GAME') 'delivery uses Game build shader bytes rather than engine cache'
     $junctionProject = Join-Path $tempRoot 'Ancestor Junction Project'
     $junctionTarget = Join-Path $tempRoot 'External Engine'
     Write-Utf8 (Join-Path $junctionProject 'EngineRoot.props') '<Project><PropertyGroup><EngineRootDir>$(SolutionDir)</EngineRootDir></PropertyGroup></Project>'
     Write-Utf8 (Join-Path $junctionProject 'Fixture.proj') 'ProjectName = Fixture'
     Write-GameFixture (Join-Path $junctionProject 'bin/Fixture-Game.exe')
+    Write-Utf8 (Join-Path $junctionProject 'Shaders/Vulkan/manifest.json') '{"shaders":[{"name":"TestCube","stages":["vert"],"permutations":[{"id":0}]}]}'
+    Write-Spv (Join-Path $junctionProject 'bin/Shaders/TestCube.p0.vert.spv') 'GAME'
     foreach($runtime in @('glfw3.dll','glew32.dll','assimp-vc143-mt.dll')) { Write-GameFixture (Join-Path $junctionProject "bin/$runtime") -Imports @() }
     Write-Utf8 (Join-Path $junctionTarget 'Content/secret.txt') 'outside project'
     $junction = Join-Path $junctionProject 'Engine'
@@ -160,6 +170,13 @@ Script = Content/Scripts/Referenced.lua
         try { $failureOutput=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir 2>&1); $failureCode=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
         Assert-True ($failureCode -ne 0 -and (($failureOutput -join "`n") -match 'extra.dll') -and @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*').Count -eq 1) 'missing transitive app-local DLL fails before delivery'
     } finally { Move-Item -LiteralPath $extraBackup -Destination $extraDll }
+    $shader=Join-Path $projectDir 'bin/Shaders/TestCube.p0.vert.spv'; $shaderBackup=Join-Path $projectDir 'bin/Shaders/test-fixture.tmp'
+    Move-Item -LiteralPath $shader -Destination $shaderBackup
+    try {
+        $oldPreference=$ErrorActionPreference; $ErrorActionPreference='Continue'
+        try { $failureOutput=@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $packageScript -ProjectDir $projectDir 2>&1); $failureCode=$LASTEXITCODE } finally { $ErrorActionPreference=$oldPreference }
+        Assert-True ($failureCode -ne 0 -and (($failureOutput -join "`n") -match 'TestCube.p0.vert.spv') -and @(Get-ChildItem -LiteralPath $projectDir -Directory -Filter 'GamePackage-*').Count -eq 1) 'missing Vulkan shader prevents delivery'
+    } finally { Move-Item -LiteralPath $shaderBackup -Destination $shader }
     foreach ($font in @('Inter-Regular.ttf','Inter-OFL.txt')) {
         Assert-True ((Get-Content -LiteralPath (Join-Path $delivery "Content/Engine/Fonts/$font") -Raw) -ceq "marker $font") "Game package includes $font"
     }
@@ -187,7 +204,7 @@ Script = Content/Scripts/Referenced.lua
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Shaders\Vulkan\Include\BRDF.glsl') -Raw) -ceq 'shader include marker' -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Scripts\RemapVulkanBindings.cpp') -Raw) -ceq 'shader remap marker' -and
                  (Get-Content -LiteralPath (Join-Path $projectDir 'Scripts\CompileVulkanShaders.ps1') -Raw) -ceq 'shader build marker' -and
-                 (Get-Content -LiteralPath (Join-Path $projectDir 'bin\Shaders\TestCube.p0.vert.spv') -Raw) -ceq 'shader binary marker') `
+                 [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $projectDir 'bin\Shaders\TestCube.p0.vert.spv')),4,4) -ceq 'GAME') `
         'package copies Vulkan shaders, includes, SPIR-V, and the shader build tools'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $projectDir 'Config\DeveloperSettings.ini')) -and
                  -not (Test-Path -LiteralPath (Join-Path $projectDir 'bin\DeveloperSettings.ini'))) `
