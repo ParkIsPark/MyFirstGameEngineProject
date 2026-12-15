@@ -208,9 +208,11 @@ struct FEditorDeletionTestAccess {
             fs::create_directories(root/"Content"); fs::current_path(root);
             std::ofstream("Content/Item.world") << "fixture";
             EditorEngine editor; editor.contentDir_="Content";
+            std::snprintf(editor.cbSearch_,sizeof(editor.cbSearch_),"Item"); editor.cbFilter_=1;
             editor.DuplicateContentAsset("Item.world");
             assert(editor.cbSelected_==editor.cbRenamePath_ && editor.cbSelected_!="Item.world" && fs::exists(fs::u8path("Content")/fs::u8path(editor.cbSelected_)));
             assert(editor.cbRenameFocus_ && editor.cbRescan_);
+            assert(editor.cbSearch_[0]=='\0' && editor.cbFilter_==0);
             editor.translationSnap_=true; editor.rotationSnap_=true; editor.scaleSnap_=true;
             editor.translationSnapStep_=5.f; editor.rotationSnapStep_=30.f; editor.scaleSnapStep_=.25f; editor.SaveSnapSettings();
             EditorEngine loaded; loaded.LoadSnapSettings();

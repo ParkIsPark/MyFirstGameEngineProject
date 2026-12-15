@@ -37,6 +37,7 @@ void EditorEngine::NavigateContentFolder(const std::string& folder)
 {
     if (folder == cbFolder_) return;
     cbBack_.push_back(cbFolder_); cbForward_.clear(); cbFolder_ = folder; cbRenamePath_.clear();
+    if (!cbSelected_.empty() && std::filesystem::u8path(cbSelected_).parent_path()!=std::filesystem::u8path(folder)) cbSelected_.clear();
 }
 
 void EditorEngine::DuplicateContentAsset(const std::string& relative)
@@ -50,7 +51,7 @@ void EditorEngine::DuplicateContentAsset(const std::string& relative)
         fs::path result;
         if (CopyEditorContentEntry(contentDir_,source,source.parent_path(),result,cbStatus_)) {
             NavigateContentFolder(result.parent_path().generic_u8string());
-            cbSelected_=cbRenamePath_=result.generic_u8string(); cbRenameFocus_=true; cbFilter_=0;
+            cbSelected_=cbRenamePath_=result.generic_u8string(); cbRenameFocus_=true; cbFilter_=0; cbSearch_[0]='\0';
             std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",result.filename().u8string().c_str()); cbRescan_=true;
         }
     } catch (const std::exception& e) { cbStatus_=e.what(); }
@@ -98,10 +99,22 @@ void EditorEngine::DrawContentBrowser()
         const bool foundFile = std::any_of(content_.begin(), content_.end(), [&](const FEditorContentAsset& entry) { return entry.relativePath == target; });
         if (!foundFolder && !foundFile) { cbRenamePath_.clear(); cbRenameFocus_ = false; }
     }
-    static ImGuiTextFilter search;
+    ImGuiTextFilter search(cbSearch_);
+    if (!cbSelected_.empty() && !cbRescan_) {
+        const fs::path selected=fs::u8path(cbSelected_), folder=fs::u8path(cbFolder_);
+        bool visible=false;
+        for (const auto& dir:contentFolders_) if (dir==selected && dir.parent_path()==folder && !search.IsActive() && cbFilter_==0) visible=true;
+        for (const auto& entry:content_) if (entry.relativePath==selected) {
+            const fs::path relative=entry.relativePath.parent_path().lexically_relative(folder);
+            const bool within=folder.empty() || entry.relativePath.parent_path()==folder || (!relative.empty() && *relative.begin()!="..");
+            visible=within && (search.IsActive() || entry.relativePath.parent_path()==folder) &&
+                (cbFilter_==0 || entry.category==tabs[cbFilter_]) && search.PassFilter(cbSelected_.c_str());
+        }
+        if (!visible) cbSelected_.clear();
+    }
     auto rename = [&](const std::string& path) {
         NavigateContentFolder(fs::u8path(path).parent_path().generic_u8string());
-        cbFilter_ = 0; search.Clear();
+        cbFilter_ = 0; search.Clear(); cbSearch_[0]='\0'; cbSelected_=path;
         cbRenamePath_ = path; cbRenameFocus_ = true; std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", fs::u8path(path).filename().u8string().c_str());
     };
     auto createFolder = [&]() {
@@ -174,9 +187,9 @@ void EditorEngine::DrawContentBrowser()
     ImGui::SameLine(); importClicked=ImGui::Button(u8"\ue0b2 Import");
     ImGui::SameLine(); if(ImGui::Button(u8"\ue145")) cbRescan_ = true;
     ImGui::SameLine(); ImGui::BeginDisabled(cbBack_.empty());
-    if (ImGui::Button("<")) { cbForward_.push_back(cbFolder_); cbFolder_ = cbBack_.back(); cbBack_.pop_back(); cbRenamePath_.clear(); } ImGui::EndDisabled();
+    if (ImGui::Button("<")) { cbForward_.push_back(cbFolder_); cbFolder_ = cbBack_.back(); cbBack_.pop_back(); cbRenamePath_.clear(); cbSelected_.clear(); } ImGui::EndDisabled();
     ImGui::SameLine(); ImGui::BeginDisabled(cbForward_.empty());
-    if (ImGui::Button(">")) { cbBack_.push_back(cbFolder_); cbFolder_ = cbForward_.back(); cbForward_.pop_back(); cbRenamePath_.clear(); } ImGui::EndDisabled();
+    if (ImGui::Button(">")) { cbBack_.push_back(cbFolder_); cbFolder_ = cbForward_.back(); cbForward_.pop_back(); cbRenamePath_.clear(); cbSelected_.clear(); } ImGui::EndDisabled();
     ImGui::SameLine(); ImGui::BeginDisabled(cbFolder_.empty());
     if (ImGui::Button("Up")) NavigateContentFolder(fs::u8path(cbFolder_).parent_path().generic_u8string()); ImGui::EndDisabled();
     ImGui::SameLine(); if (ImGui::Button("Content")) NavigateContentFolder(""); dropTarget("");
@@ -189,10 +202,10 @@ void EditorEngine::DrawContentBrowser()
     for(int i=0;i<6;++i) {
         if(i) ImGui::SameLine();
         bool on=cbFilter_==i;
-        if(EditorWidgets::FilterChip(tabs[i], i?AssetColor(tabs[i]):IM_COL32(61,139,255,255), &on)) { cbFilter_=i; cbRenamePath_.clear(); }
+        if(EditorWidgets::FilterChip(tabs[i], i?AssetColor(tabs[i]):IM_COL32(61,139,255,255), &on)) { cbFilter_=i; cbRenamePath_.clear(); cbSelected_.clear(); }
     }
     ImGui::SetNextItemWidth(-1);
-    if(ImGui::InputTextWithHint("##assetSearch",u8"\ue151 Search assets...",search.InputBuf,IM_ARRAYSIZE(search.InputBuf))) { search.Build(); cbRenamePath_.clear(); }
+    if(ImGui::InputTextWithHint("##assetSearch",u8"\ue151 Search assets...",search.InputBuf,IM_ARRAYSIZE(search.InputBuf))) { search.Build(); std::snprintf(cbSearch_,sizeof(cbSearch_),"%s",search.InputBuf); cbRenamePath_.clear(); cbSelected_.clear(); }
     ImGui::Separator();
     const float cell=104.0f;
     const int cols=std::max(1,(int)(ImGui::GetContentRegionAvail().x/cell));
@@ -384,7 +397,7 @@ void EditorEngine::DrawContentBrowser()
     if (!cbPendingDelete_.empty()) ImGui::OpenPopup("Delete?");
     if (ImGui::BeginPopupModal("Delete?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const fs::path full = ResolveEditorContentEntryForShell(contentDir_, fs::u8path(cbPendingDelete_));
-        ImGui::Text("Delete %s?", fs::u8path(cbPendingDelete_).filename().u8string().c_str());
+        ImGui::Text("Delete Content/%s?", cbPendingDelete_.c_str());
         if (referenceDeletePath_ != fs::u8path(cbPendingDelete_)) { referenceDeletePath_ = fs::u8path(cbPendingDelete_); deleteContentReferences_ = FindContentReferences(referenceDeletePath_); }
         if (!deleteContentReferences_.empty()) { ImGui::TextUnformatted("References found:"); for (const auto& reference : deleteContentReferences_) ImGui::BulletText("%s", reference.c_str()); }
         if (!full.empty() && fs::is_directory(full)) {

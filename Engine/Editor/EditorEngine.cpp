@@ -2404,7 +2404,7 @@ void EditorEngine::DrawUI()
             }
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) {
                 if (contentFocus && !cbSelected_.empty()) {
-                    cbRenamePath_ = cbSelected_; cbRenameFocus_ = true;
+                    cbRenamePath_ = cbSelected_; cbRenameFocus_ = true; cbSearch_[0]='\0'; cbFilter_=0;
                     std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", std::filesystem::u8path(cbSelected_).filename().u8string().c_str());
                 } else if (inPanel(u8"\ue106 World Outliner###WorldOutliner") && selected_ >= 0 && selected_ < static_cast<int>(actorNames_.size())) {
                     actorRenameActor_ = editorWorld_->GetScene().Actors[selected_]; actorRenameFocus_ = true;

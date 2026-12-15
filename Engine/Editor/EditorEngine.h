@@ -394,6 +394,7 @@ private:
     std::vector<FEditorContentAsset> content_; // recursive scan, paths relative to Content/
     std::string contentDir_ = "Content";    // dir ScanContent actually read from
     int  cbFilter_ = 0;                     // 0=All, then category tabs in DrawContentBrowser
+    char cbSearch_[256] = {};
     std::string cbFolder_, cbSelected_, cbRenamePath_, cbStatus_, cbPendingDelete_, cbWatchDir_;
     std::string cbClipboard_;
     bool cbClipboardCut_ = false;
