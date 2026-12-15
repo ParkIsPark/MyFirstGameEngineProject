@@ -45,9 +45,9 @@ std::filesystem::path SavePath(const Context& ctx,bool create) {
 constexpr std::uintmax_t SaveLimit=262144;
 struct SaveMutationLock {
     HANDLE mutex=nullptr; bool acquired=false;
-    explicit SaveMutationLock(const Context& ctx) {
+    explicit SaveMutationLock(const Context& ctx, bool create=true) {
         std::error_code ec;
-        auto path=(std::filesystem::canonical(SavePath(ctx,true).parent_path(),ec)/"LuaSave.dat").wstring();
+        auto path=(std::filesystem::weakly_canonical(SavePath(ctx,create).parent_path(),ec)/"LuaSave.dat").wstring();
         if(ec) throw std::runtime_error("cannot resolve save lock path");
         std::uint64_t hash=14695981039346656037ull;
         for(wchar_t c:path) { hash^=static_cast<std::uint64_t>(std::towlower(c)); hash*=1099511628211ull; }
@@ -108,7 +108,7 @@ int SaveSet(lua_State* s) {
 int SaveGet(lua_State* s) {
     auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key");
     char type=0; double number=0; lua_Integer integer=0; bool boolean=false;
-    { SaveMutationLock lock(ctx); const auto values=Read(ctx); const auto found=values.find(std::string(key,size)); if(found!=values.end()) { type=found->second.type; if(type=='s') ctx.scratch=Unhex(found->second.text); else if(type=='b') boolean=found->second.text=="1"; else if(type=='i') integer=static_cast<lua_Integer>(std::stoll(found->second.text)); else number=std::stod(found->second.text); } }
+    { SaveMutationLock lock(ctx,false); const auto values=Read(ctx); const auto found=values.find(std::string(key,size)); if(found!=values.end()) { type=found->second.type; if(type=='s') ctx.scratch=Unhex(found->second.text); else if(type=='b') boolean=found->second.text=="1"; else if(type=='i') integer=static_cast<lua_Integer>(std::stoll(found->second.text)); else number=std::stod(found->second.text); } }
     if(type=='s') lua_pushlstring(s,ctx.scratch.data(),ctx.scratch.size()); else if(type=='b') lua_pushboolean(s,boolean); else if(type=='i') lua_pushinteger(s,integer); else if(type=='n') lua_pushnumber(s,number); else lua_pushnil(s); return 1;
 }
 int SaveDelete(lua_State* s) { auto& ctx=Get(s); size_t size=0; const char* key=luaL_checklstring(s,1,&size); if(!size || size>128) throw std::invalid_argument("invalid save key"); SaveMutationLock lock(ctx); auto values=Read(ctx); values.erase(std::string(key,size)); Write(ctx,values); return 0; }

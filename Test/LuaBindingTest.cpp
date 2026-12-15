@@ -32,6 +32,8 @@
 #endif
 #include <objbase.h>
 #include <winioctl.h>
+#include <aclapi.h>
+#pragma comment(lib, "advapi32.lib")
 #include <algorithm>
 #include <vector>
 
@@ -461,6 +463,23 @@ int main(int argc, char** argv)
       assert(world.TakeLuaLevel()==fs::canonical(root / "Content/Next.world")); world.EndPlay(); }
     { std::ofstream file(root / "Content/Scripts/SaveReload.lua"); file << "return { BeginPlay=function() assert(Save.Get('score')==42.5 and Save.Get('name')=='line\\nvalue' and Save.Get('enabled')); Engine.Log('save reload') end }"; }
     { UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/SaveReload.lua"); world.Spawn(actor); world.SetScriptSubsystem(&scripts); const auto start=logs.size(); world.BeginPlay(); assert(logs.size()==start+1 && logs.back()=="save reload"); world.EndPlay(); }
+    {
+        const auto readonlyRoot=root/"ReadOnlyProject"; fs::create_directories(readonlyRoot/"Content/Scripts");
+        std::ofstream(readonlyRoot/"Content/Scripts/ReadOnly.lua") << "return {BeginPlay=function() assert(Save.Get('missing')==nil); Engine.Log('readonly save read') end}";
+        HANDLE token=nullptr; assert(OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)); DWORD bytes=0; GetTokenInformation(token,TokenUser,nullptr,0,&bytes);
+        std::vector<unsigned char> tokenInfo(bytes); assert(GetTokenInformation(token,TokenUser,tokenInfo.data(),bytes,&bytes)); CloseHandle(token);
+        auto* user=reinterpret_cast<TOKEN_USER*>(tokenInfo.data()); PACL oldAcl=nullptr,newAcl=nullptr; PSECURITY_DESCRIPTOR descriptor=nullptr;
+        auto path=readonlyRoot.wstring(); assert(GetNamedSecurityInfoW(path.data(),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&oldAcl,nullptr,&descriptor)==ERROR_SUCCESS);
+        EXPLICIT_ACCESSW entry{}; entry.grfAccessPermissions=FILE_ADD_SUBDIRECTORY; entry.grfAccessMode=DENY_ACCESS; entry.grfInheritance=NO_INHERITANCE;
+        entry.Trustee.TrusteeForm=TRUSTEE_IS_SID; entry.Trustee.TrusteeType=TRUSTEE_IS_USER; entry.Trustee.ptstrName=reinterpret_cast<LPWSTR>(user->User.Sid);
+        assert(SetEntriesInAclW(1,&entry,oldAcl,&newAcl)==ERROR_SUCCESS); assert(SetNamedSecurityInfoW(path.data(),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,newAcl,nullptr)==ERROR_SUCCESS);
+        const bool denied=!CreateDirectoryW((readonlyRoot/"Saved").c_str(),nullptr) && GetLastError()==ERROR_ACCESS_DENIED;
+        std::vector<std::string> observed;
+        { UScriptSubsystem reader([&](std::string_view s){observed.emplace_back(s);}); reader.SetProjectRoot(readonlyRoot); reader.Init(); UWorld world; auto* actor=new AActor(); actor->AddComponent<UScriptComponent>().SetScriptPath("Content/Scripts/ReadOnly.lua"); world.Spawn(actor); world.SetScriptSubsystem(&reader); world.BeginPlay(); world.EndPlay(); reader.Shutdown(); }
+        const bool noDirectory=!fs::exists(readonlyRoot/"Saved");
+        const auto restored=SetNamedSecurityInfoW(path.data(),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,oldAcl,nullptr); LocalFree(newAcl); LocalFree(descriptor);
+        assert(restored==ERROR_SUCCESS && denied && noDirectory && observed.size()==1 && observed[0]=="readonly save read");
+    }
     { std::ofstream f(root / "Content/Scripts/SaveLimits.lua"); f << R"lua(
       return { BeginPlay=function() Save.Clear(); Save.Set('integer',42); assert(math.type(Save.Get('integer'))=='integer')
         local v=string.rep('x',4096); local failed=false
