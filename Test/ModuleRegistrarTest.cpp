@@ -24,6 +24,14 @@ int main() {
     first.RegisterActor<FTestActor>("TestAlpha");
     second.RegisterActor<FTestActor>("TestBar");
     first.RegisterComponent<FTestComponent>("TestComponent");
+    bool actorCollision=false, componentCollision=false, engineCollision=false;
+    try { second.RegisterActor<FTestActor>("TestFoo"); } catch(const std::invalid_argument&) { actorCollision=true; }
+    try { second.RegisterComponent<FTestComponent>("TestComponent"); } catch(const std::invalid_argument&) { componentCollision=true; }
+    try { second.RegisterActor<FTestActor>("TestEngineType"); } catch(const std::invalid_argument&) { engineCollision=true; }
+    assert(actorCollision && componentCollision && engineCollision);
+    second.UnregisterAll();
+    { auto* actor=FActorFactory::Create("TestFoo"); auto* component=FComponentFactory::Create("TestComponent"); assert(actor && component && FActorFactory::Has("TestEngineType")); delete actor; delete component; }
+    second.RegisterActor<FTestActor>("TestBar");
     const auto firstActors = FActorFactory::EntriesOwnedBy(&a);
     const auto firstComponents = FComponentFactory::EntriesOwnedBy(&a);
     assert(firstActors.size() == 2 && firstActors[0].typeName == "TestAlpha" && firstActors[1].typeName == "TestFoo");

@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <cstdio>
 #include <algorithm>
+#include <stdexcept>
 #ifdef ENGINE_DLL_EXPORT
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -35,7 +36,11 @@ template<class Base> void TFactory<Base>::Register(const std::string& name, Crea
         return;
     }
 #endif
-    FactoryTable<Base>()[name] = {creator, owner};
+    auto& table = FactoryTable<Base>();
+    const auto existing = table.find(name);
+    if (existing != table.end() && existing->second.owner != owner)
+        throw std::invalid_argument("factory type already registered by another owner: " + name);
+    table[name] = {creator, owner};
 }
 template<class Base> void TFactory<Base>::UnregisterModule(FModuleHandle owner) {
     if (!owner) { std::fputs("[Factory] Cannot unregister engine-owned types.\n", stderr); return; }
