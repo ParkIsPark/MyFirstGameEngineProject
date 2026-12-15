@@ -20,7 +20,7 @@ msbuild Engine.sln /t:Build /p:Configuration=Debug /p:Platform=Win32 /m:1 /nr:fa
 .\bin\Test.exe --game Content/EditorWorld.world
 ```
 
-The editor provides an Outliner, Details, Content Browser and viewport. Click to select; hold RMB with WASD/QE to fly; scroll to move the camera; double-click an Outliner Actor to focus it. Move/Rotate/Scale gizmos edit transforms. Ctrl+S saves, Ctrl+Z/Y undo/redo, Ctrl+C/V copy/paste, and Delete removes the selection. Parenting preserves world position and rejects cycles.
+The editor provides an Outliner, Details, Content Browser and viewport. Click to select; hold RMB with WASD/QE to fly; scroll to move the camera; double-click an Outliner Actor to focus it. Move/Rotate/Scale gizmos edit transforms. Ctrl+S saves, Ctrl+Z/Y undo/redo, Ctrl+C/V copy/paste, and Delete removes the selection. Parenting preserves the world transform and rejects cycles or transforms that would require shear.
 
 New World prompts for a name and a folder under Content. Ctrl+Shift+S opens Save World As; the first save of an untitled world also asks for a path. Existing files require overwrite confirmation. The editor asks whether to save unsaved changes before replacing a world or quitting.
 

@@ -143,6 +143,19 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            EditorEngine editor; editor.editorWorld_ = new UWorld();
+            auto* parent = new AActor(); parent->name = "parent";
+            parent->SetActorLocation({3, 2, -1}); parent->SetActorRotation({0, 30, 0}); parent->SetActorScale({2, 2, 2});
+            auto* child = new AActor(); child->name = "child";
+            child->SetActorLocation({1, 4, 2}); child->SetActorRotation({10, 20, 30}); child->SetActorScale({1, 1, 1});
+            editor.editorWorld_->Spawn(parent); editor.editorWorld_->Spawn(child);
+            const glm::mat4 before = child->RootComponent->GetWorldMatrix();
+            auto unchanged = [&] { const auto& after = child->RootComponent->GetWorldMatrix();
+                for (int c=0;c<4;++c) for (int r=0;r<4;++r) assert(std::abs(before[c][r]-after[c][r]) < 0.002f); };
+            editor.SetActorParent(child, parent); assert(child->RootComponent->attachParent == parent->RootComponent); unchanged();
+            editor.SetActorParent(child, nullptr); assert(!child->RootComponent->attachParent); unchanged();
+        }
+        {
             int owner=0; FActorFactory::Register("NamedDefaultMesh",[]()->AActor* { return new ANamedDefaultMesh; },&owner);
             UWorld world; auto* actor=new ANamedDefaultMesh(); actor->builtin->meshRef="Sphere 2 16 8"; actor->builtin->mesh=UMesh::Resolve(actor->builtin->meshRef); UMesh* expected=actor->builtin->mesh; world.Spawn(actor);
             auto text=FWorldSerializer::Save(world); std::unique_ptr<UWorld> copy(FWorldSerializer::LoadForReload(text));

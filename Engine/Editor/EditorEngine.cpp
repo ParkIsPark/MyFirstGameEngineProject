@@ -1776,16 +1776,27 @@ void EditorEngine::SetActorParent(AActor* child, AActor* parent)
     for (USceneComponent* p = newParent; p; p = p->attachParent)
         if (p == child->RootComponent) return;
 
-    if (!TryPushUndo()) return;
     USceneComponent& rc = *child->RootComponent;
-    const glm::vec3 worldPos = rc.GetWorldLocation();      // keep world position
-    rc.AttachTo(parent ? parent->RootComponent : nullptr);
-    if (parent)
-        rc.relLocation = glm::vec3(glm::inverse(parent->RootComponent->GetWorldMatrix())
-                                   * glm::vec4(worldPos, 1.0f));
-    else
-        rc.relLocation = worldPos;
-    rc.UpdateComponentToWorld();
+    glm::mat4 local = rc.GetWorldMatrix();
+    if (newParent) {
+        const glm::mat4& parentWorld = newParent->GetWorldMatrix();
+        if (std::abs(glm::determinant(parentWorld)) < 1e-8f) { cbStatus_ = "Cannot parent under a zero-scale transform."; return; }
+        local = glm::inverse(parentWorld) * local;
+    }
+    glm::vec3 location, rotation, scale;
+    ImGuizmo::DecomposeMatrixToComponents(glm::value_ptr(local), &location.x, &rotation.x, &scale.x);
+    USceneComponent candidate;
+    candidate.relLocation = location; candidate.relRotation = rotation; candidate.relScale = scale;
+    const glm::mat4 recomposed = candidate.GetRelativeMatrix();
+    for (int column = 0; column < 4; ++column) for (int row = 0; row < 4; ++row)
+        if (!std::isfinite(recomposed[column][row]) ||
+            std::abs(recomposed[column][row] - local[column][row]) > 0.001f * (1.f + std::abs(local[column][row]))) {
+            cbStatus_ = "Cannot preserve this transform: the new parent would introduce shear."; return;
+        }
+    if (newParent) newParent->ReserveChildAttachment();
+    if (!TryPushUndo()) return;
+    rc.AttachTo(newParent);
+    rc.SetRelativeTransform(location, rotation, scale);
 }
 
 void FEditorViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }

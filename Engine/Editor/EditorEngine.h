@@ -173,7 +173,7 @@ private:
     // the original path if it is already inside Content/ or cannot be copied).
     std::string CopyToContent(const std::string& src);
     // Re-parent an actor in the scene graph (outliner drag-drop). Keeps the child's
-    // world position; parent==nullptr detaches to the world root. Rejects cycles.
+    // world transform when representable; parent==nullptr detaches. Rejects cycles and shear.
     void SetActorParent(AActor* child, AActor* parent);
     void UpdateEditorCamera(int w, int h);   // RMB-fly + WASD (when viewport active)
     bool PickActor(int w, int h, bool preserveOnMiss = false);
