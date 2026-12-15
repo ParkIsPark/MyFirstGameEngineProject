@@ -654,6 +654,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     FinalizeShapePreview();
     detailsLocked_ = false; detailsLockedActor_ = nullptr;
     detailsNameActor_ = detailsDisplayedActor_ = nullptr; detailsNameEditing_ = false;
+    actorRenameActor_ = nullptr; actorRenameFocus_ = false;
     scriptValidation_.clear();
     scriptGestureId_=0; scriptGestureScript_=nullptr;
     if (playing_) OnStop();                  // leave PIE before swapping worlds
@@ -934,6 +935,7 @@ void EditorEngine::DeleteActorAt(int index)
     if (!TryPushUndo()) return;
 
     AActor* removed = actors[index];
+    if (actorRenameActor_ == removed) { actorRenameActor_ = nullptr; actorRenameFocus_ = false; }
     if (detailsLockedActor_ == removed) { detailsLocked_ = false; detailsLockedActor_ = nullptr; }
     if (detailsNameActor_ == removed) { detailsNameActor_ = nullptr; detailsNameEditing_ = false; }
     if (detailsDisplayedActor_ == removed) { detailsDisplayedActor_ = nullptr; scriptValidation_.clear(); }
@@ -2041,7 +2043,7 @@ void EditorEngine::DrawUI()
                     cbRenamePath_ = cbSelected_; cbRenameFocus_ = true;
                     std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", std::filesystem::u8path(cbSelected_).filename().u8string().c_str());
                 } else if (inPanel(u8"\ue106 World Outliner###WorldOutliner") && selected_ >= 0 && selected_ < static_cast<int>(actorNames_.size())) {
-                    actorRenameIndex_ = selected_; actorRenameFocus_ = true;
+                    actorRenameActor_ = editorWorld_->GetScene().Actors[selected_]; actorRenameFocus_ = true;
                     std::snprintf(cbBuf_, sizeof(cbBuf_), "%s", actorNames_[selected_].c_str());
                 }
             }
