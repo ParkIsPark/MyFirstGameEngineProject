@@ -164,6 +164,9 @@ struct FEditorDeletionTestAccess {
             auto* farActor=new AActor(); auto* farMesh=&farActor->AddComponent<UMeshComponent>(); farMesh->mesh=mesh.get(); farMesh->SetRelativeLocation({0,0,-2000}); editor.editorWorld_->Spawn(farActor);
             visible->SetVisible(false); assert(!editor.PickActorAt(camera,50,50,101,101,false,&hit) && !hit); visible->SetVisible(true);
             assert(editor.PickActorAt(camera,50,50,101,101,false,&hit) && hit==visible);
+            assert(!editor.PickActorAt(camera,-1,50,101,101,true,&hit) && editor.selected_==0);
+            assert(!editor.PickActorAt(camera,-1,50,101,101,false,&hit) && editor.selected_==-1);
+            assert(editor.PickActorAt(camera,50,50,101,101,false,&hit) && hit==visible);
             editor.ApplyMaterialToComponent(*hit,"Content/chosen.material");
             assert(visible->materialRef=="Content/chosen.material" && hidden->materialRef.empty());
             actor->SetActorRotation({0,90,0}); editor.viewportProjection_=1; editor.FocusActor(0);

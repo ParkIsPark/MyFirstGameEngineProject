@@ -3798,7 +3798,10 @@ bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss, UMeshComponent**
 bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss, UMeshComponent** hitMesh)
 {
     if (hitMesh) *hitMesh=nullptr;
-    if (w<=0 || h<=0 || px<0 || py<0 || px>=w || py>=h) return false;
+    if (w<=0 || h<=0 || px<0 || py<0 || px>=w || py>=h) {
+        if (!preserveOnMiss) SetSelection(-1); else CancelPendingPick();
+        return false;
+    }
     // SetFOV already includes aspect in l/r; generateRay applies it again.
     URay ray;
     const float sx=cam.l+(cam.r-cam.l)*(px+0.5f)/w;
