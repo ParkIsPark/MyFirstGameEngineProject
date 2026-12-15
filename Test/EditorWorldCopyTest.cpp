@@ -205,6 +205,9 @@ struct FEditorDeletionTestAccess {
             editor.RequestWorldAction(EditorEngine::EWorldRequest::Open,path);
             editor.ExecuteWorldAction();
             assert(editor.editorWorld_==original && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==4 && !editor.cbStatus_.empty());
+            std::ofstream(path) << "WorldFormat = 3\n[Actor]\nType = FutureActor\n[Component]\nType = FutureComponent\n";
+            std::unique_ptr<UWorld> unknown(FWorldSerializer::LoadEditorFile(path));
+            assert(unknown && unknown->GetScene().Actors.size()==1 && unknown->GetScene().Actors[0]->unknownTypeName=="FutureActor");
             fs::remove(path);
             std::unique_ptr<UWorld> legacy(FWorldSerializer::LoadEditorFile("Test/Fixtures/WorldFormat1Mode2.world")); assert(legacy);
         }
