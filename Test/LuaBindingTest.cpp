@@ -485,7 +485,7 @@ int main()
       std::ofstream(root / "Content/Scripts/SchemaRevision.lua") << "return {Properties={Speed=90.5,Added=true}}";
       assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts)); assert(first.PropertyDefaults().count("Added") && second.PropertyDefaults().count("Added") && std::get<double>(first.Properties().at("Speed"))==90.5);
       first.SetScriptPath("Content/Scripts/Properties.lua"); assert(first.Properties().empty()); }
-    { std::ofstream f(root / "Content/Scripts/InspectOnly.lua"); f << "assert(World==nil and UI==nil and Save==nil and Audio==nil and Events==nil and Camera==nil and Timer==nil and Wait==nil); return {Properties={Count={Type='int',Default=3}}}"; }
+    { std::ofstream f(root / "Content/Scripts/InspectOnly.lua"); f << "assert(World==nil and UI==nil and Save==nil and Audio==nil and Events==nil and Camera==nil and Timer==nil and Wait==nil and Engine==nil and Log==nil); return {Properties={Count={Type='int',Default=3}}}"; }
     { FLuaProperties defaults; assert(scripts.InspectProperties("Content/Scripts/InspectOnly.lua",defaults) && std::get<std::int64_t>(defaults.at("Count"))==3); }
     { const std::vector<std::pair<const char*,const char*>> attacks={
         {"InspectPcall.lua","while true do pcall(function() while true do end end) end"},

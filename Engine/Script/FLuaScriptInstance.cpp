@@ -52,7 +52,7 @@ namespace
     // values; Lua allocation errors may longjmp, never bypass C++ destructors.
     bool InspectionTable(const char* key) {
         if(!key) return false;
-        for(const char* allowed : {"math","string","table","utf8","Vec3","Quat","Color","Log","Engine"}) if(std::strcmp(key,allowed)==0) return true;
+        for(const char* allowed : {"math","string","table","utf8","Vec3","Quat","Color"}) if(std::strcmp(key,allowed)==0) return true;
         return false;
     }
     void CloneTable(lua_State* state, int source, int copies)
