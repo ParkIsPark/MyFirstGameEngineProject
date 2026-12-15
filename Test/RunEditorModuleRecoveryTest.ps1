@@ -62,7 +62,7 @@ try {
     $null = $restore.Handle
     if (-not $restore.WaitForExit(120000)) { $restore.Kill(); $restore.WaitForExit(); throw 'Editor restore exception test timed out' }
     $restoreBody = (Get-Content -Raw -LiteralPath $restoreOut) + (Get-Content -Raw -LiteralPath $restoreErr)
-    if ($restore.ExitCode -ne 0 -or $restoreBody -notmatch '\[GameModule\] DLL exception restoration PASS' -or $restoreBody -notmatch 'restore widget destroyed before shutdown' -or $restoreBody -match 'widget destroyed after shutdown') {
+    if ($restore.ExitCode -ne 0 -or $restoreBody -notmatch '\[GameModule\] DLL exception restoration PASS' -or $restoreBody -notmatch '\[GameModule\] rollback viewport roots PASS' -or $restoreBody -notmatch '\[GameModule\] successful reload viewport roots PASS' -or $restoreBody -notmatch 'restore widget destroyed before shutdown' -or $restoreBody -match 'widget destroyed after shutdown') {
         Write-Host $restoreBody
         throw "Editor restore exception test failed; exit $($restore.ExitCode)"
     }

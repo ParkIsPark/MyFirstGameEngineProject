@@ -512,7 +512,7 @@ void EditorEngine::SetEditorWorld(UWorld* w, const std::string& name, bool resto
     if (playing_) OnStop();                  // leave PIE before swapping worlds
     // Viewport roots may retain actors from the editor world. Release them
     // while that world is still alive before installing the replacement.
-    WidgetApp().ClearViewport();
+    if (editorWorld_) WidgetApp().ClearViewport();
     DetachRenderScene();
     FEditorOutliner::RestoreHidden(nullptr, {});
     delete editorWorld_;
@@ -1247,10 +1247,14 @@ void EditorEngine::RunReloadTestHooks() {
             ok = (gameModule_->ReloadIfChanged(*this) == FGameModuleHost::EReloadResult::LoadFailed) && ok;
             ok = ok && editorWorld_ && gameModule_->Owner() == previousOwner && selected_ == previousSelection && WidgetApp().HasRoots() &&
                 FWorldSerializer::Save(*editorWorld_) == previousText;
+            std::printf("[GameModule] rollback viewport roots %s\n", WidgetApp().HasRoots() ? "PASS" : "FAILED");
             WidgetApp().ClearViewport();
             gameModule_->builtDll_ = original;
+            gameModule_->loadedStamp_ = 0; // Exercise a real successful reload after rollback.
             const auto retry = gameModule_->ReloadIfChanged(*this);
-            ok = (retry == FGameModuleHost::EReloadResult::Reloaded || retry == FGameModuleHost::EReloadResult::Unchanged) && ok;
+            ok = (retry == FGameModuleHost::EReloadResult::Reloaded) && ok;
+            ok = WidgetApp().HasRoots() && ok;
+            std::printf("[GameModule] successful reload viewport roots %s\n", WidgetApp().HasRoots() ? "PASS" : "FAILED");
             observedDllStamp_ = FDllWatcher::Stamp(original); observedDllSize_ = FDllWatcher::Size(original);
         }
         std::printf("[GameModule] DLL exception restoration %s\n", ok ? "PASS" : "FAILED");
