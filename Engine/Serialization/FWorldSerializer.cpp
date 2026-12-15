@@ -382,7 +382,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     AActor* curActor = nullptr;
     struct ActorParent { AActor* Actor; std::string Name; int ComponentIndex; int ActorIndex; };
     std::vector<ActorParent> pendingParents;
-    struct ComponentParent { AActor* Actor; USceneComponent* Component; int Index; };
+    struct ComponentParent { AActor* Actor; USceneComponent* Component; int Index; bool Present; };
     std::vector<ComponentParent> pendingComponents;
     std::unordered_map<AActor*, std::vector<UActorComponent*>> loadedComponents;
     std::unordered_map<AActor*, std::vector<UActorComponent*>> constructorComponents;
@@ -553,7 +553,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
                 if (lightSlot) if (auto* light = dynamic_cast<ALight*>(curActor)) light->lightComp = dynamic_cast<LightComponent*>(raw);
             }
             loadedComponents[curActor].push_back(raw);
-            if (scene) pendingComponents.push_back({curActor, scene, parentIndex});
+            if (scene) pendingComponents.push_back({curActor, scene, parentIndex, a.HasField("ParentComponent")});
         }
     };
 
@@ -607,7 +607,8 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
     std::unordered_map<USceneComponent*,USceneComponent*> attachments;
     for (const auto& entry : pendingComponents) {
         auto& components = loadedComponents[entry.Actor];
-        if (entry.Index >= 0 && static_cast<size_t>(entry.Index) < components.size())
+        if (entry.Present && entry.Index == -1) attachments[entry.Component]=nullptr;
+        else if (entry.Index >= 0 && static_cast<size_t>(entry.Index) < components.size())
             if (auto* parent = dynamic_cast<USceneComponent*>(components[entry.Index])) attachments[entry.Component]=parent;
     }
 

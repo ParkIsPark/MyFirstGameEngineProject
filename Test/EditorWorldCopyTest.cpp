@@ -416,6 +416,15 @@ struct FEditorDeletionTestAccess {
             }
         }
         {
+            UWorld world; auto* actor=new AMixedSubobjects(); world.Spawn(actor);
+            actor->RootComponent->SetRelativeTransform({30,0,0},{0,0,0},{1,1,1});
+            actor->named->Detach(); actor->named->SetRelativeTransform({4,5,6},{0,0,0},{1,1,1});
+            auto text=FWorldSerializer::Save(world);
+            std::unique_ptr<UWorld> copy(FWorldSerializer::LoadForReload(text));
+            auto* restored=dynamic_cast<AMixedSubobjects*>(copy->GetScene().Actors[0]);
+            assert(restored && !restored->named->attachParent && restored->named->GetWorldLocation()==glm::vec3(4,5,6));
+        }
+        {
             UWorld world;
             auto* actor = new AMixedSubobjects(); world.Spawn(actor);
             actor->SetRootComponent(actor->named, true);
