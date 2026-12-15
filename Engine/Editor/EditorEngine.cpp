@@ -520,6 +520,7 @@ void EditorEngine::DrawWorldPathDialog()
     if (ImGui::Button("Cancel")) { savePendingAction_ = false; projectUseCurrentAfterSave_ = false; worldPathOverwrite_ = false; ImGui::CloseCurrentPopup(); }
     if (save) {
         try {
+            if (worldPathNew_ && !CanReplaceWorld()) throw std::runtime_error("Cannot create a world while Play or a reload is active.");
             const fs::path folder = fs::u8path(worldPathFolder_), leaf = fs::u8path(worldPathLeaf_);
             if (leaf.empty() || leaf != leaf.filename() || leaf == "." || leaf == ".." ||
                 std::string(worldPathLeaf_).find_first_of("<>:\"/\\|?*") != std::string::npos ||
@@ -565,6 +566,9 @@ bool EditorEngine::OnWindowCloseRequested()
 void EditorEngine::RequestWorldAction(EWorldRequest request, const std::string& path)
 {
     if (pendingWorldRequest_ != EWorldRequest::None) return;
+    if ((request == EWorldRequest::New || request == EWorldRequest::Open) && !CanReplaceWorld()) {
+        cbStatus_ = "Cannot replace the world while Play or a reload is active."; return;
+    }
     FinalizeShapePreview();
     pendingWorldRequest_ = request; pendingWorldPath_ = path;
     if (revision_ == savedRevision_) ExecuteWorldAction();
@@ -574,6 +578,9 @@ void EditorEngine::ExecuteWorldAction()
 {
     const auto request = pendingWorldRequest_;
     const auto path = pendingWorldPath_;
+    if ((request == EWorldRequest::New || request == EWorldRequest::Open) && !CanReplaceWorld()) {
+        cbStatus_ = "Cannot replace the world while Play or a reload is active."; return;
+    }
     pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear();
     if (request == EWorldRequest::New) BeginWorldPathDialog(true);
     else if (request == EWorldRequest::Open) LoadWorld(path);

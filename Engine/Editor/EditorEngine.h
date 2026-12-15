@@ -83,6 +83,7 @@ private:
     bool SaveWorld();                    // editor world -> Content/<name>.world
     enum class EWorldRequest { None, New, Open, Quit };
     void RequestWorldAction(EWorldRequest request, const std::string& path = {});
+    bool CanReplaceWorld() const { return !playing_ && !reloadDeferred_ && !pendingPlayBuild_; }
     void ExecuteWorldAction();
     void DrawUnsavedWorldPrompt();
     void BeginWorldPathDialog(bool creating);
