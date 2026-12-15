@@ -9,6 +9,8 @@
 #include "UScriptComponent.h"
 #include "ULandscapeComponent.h"
 #include "UI/FEditorPanels.h"
+#include "../Engine/UI/FWidgetApplication.h"
+#include "../Engine/UI/UWidget.h"
 #include <cassert>
 #include <memory>
 
@@ -87,6 +89,20 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            struct ShutdownWidget : UWidget {
+                AActor* actor = nullptr; bool* observed = nullptr;
+                bool IsFocusable() const override { return true; }
+                void OnFocusChanged(bool focused) override { if (!focused) *observed = actor->name == "Still alive"; }
+            };
+            bool observed = false;
+            auto editor = std::make_unique<EditorEngine>();
+            editor->editorWorld_ = new UWorld();
+            auto* actor = new AActor(); actor->name = "Still alive"; editor->editorWorld_->Spawn(actor);
+            auto widget = std::make_shared<ShutdownWidget>(); widget->actor = actor; widget->observed = &observed;
+            editor->WidgetApp().AddToViewport(widget); editor->WidgetApp().SetFocus(widget.get());
+            editor.reset(); assert(observed);
+        }
         int owner = 0;
         FActorFactory::Register("ThrowingActor", []() -> AActor* { return new AThrowingActor; }, &owner);
         const auto beforeWorlds = UWorld::LiveWorldCount();

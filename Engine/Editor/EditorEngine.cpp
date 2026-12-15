@@ -449,9 +449,9 @@ EditorEngine::~EditorEngine()
     }
     if (pieWorld_) { delete pieWorld_; pieWorld_ = nullptr; }
     DetachRenderScene();                     // before the active world is destroyed
-    delete editorWorld_;
     WidgetApp().ClearViewport();
     WidgetApp() = FWidgetApplication{};
+    delete editorWorld_;
     if (auto* scripts = subsystems_.Get<UScriptSubsystem>()) scripts->SetLogSink({});
 }
 
