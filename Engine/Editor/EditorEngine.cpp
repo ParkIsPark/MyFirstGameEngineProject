@@ -888,7 +888,7 @@ void EditorEngine::PasteClipboard()
 
 void EditorEngine::DuplicateSelected()
 {
-    if (playing_ || !editorWorld_) return;
+    if (playing_ || !editorWorld_ || landscapeDrag_ || gizmoWasUsing_ || flying_) return;
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= static_cast<int>(actors.size())) return;
     AActor* source = actors[selected_];
@@ -1982,7 +1982,8 @@ void EditorEngine::DrawUI()
         };
         const bool contentFocus = inPanel(u8"\ue0d7 Content Browser###ContentBrowser");
         const bool sceneFocus = inPanel(u8"\ue106 World Outliner###WorldOutliner") || inPanel("Viewport") || inPanel("##MaximizedViewport");
-        const bool shortcuts = !playing_ && !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+        const bool shortcuts = !playing_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_ &&
+            !io.MouseDown[ImGuiMouseButton_Right] && !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (shortcuts && io.KeyCtrl)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) Undo();
