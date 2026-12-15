@@ -154,6 +154,20 @@ public:
 struct FEditorDeletionTestAccess {
     static void Run() {
         {
+            int owner=0;
+            FComponentFactory::Register("LoadThrowComponent",[]()->UActorComponent* { return new FLoadThrowComponent; },&owner);
+            FActorFactory::Register("FactoryFails",[]()->AActor* { throw std::runtime_error("factory failed"); },&owner);
+            EditorEngine editor; editor.editorWorld_=new UWorld();
+            UWorld source; auto* actor=new AActor(); actor->AddComponent<FLoadThrowComponent>(); source.Spawn(actor);
+            editor.clipboard_=FWorldSerializer::Save(source);
+            editor.undoStack_.push_back("undo"); editor.undoRevisions_.push_back(1); editor.redoStack_.push_back("redo"); editor.redoRevisions_.push_back(2); editor.revision_=3;
+            editor.PasteClipboard();
+            assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3 && editor.cbStatus_.find("load-only failure")!=std::string::npos);
+            editor.clipboard_="WorldFormat = 3\n[Actor]\nType = FactoryFails\n"; editor.PasteClipboard();
+            assert(editor.editorWorld_->GetScene().Actors.empty() && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.cbStatus_.find("factory failed")!=std::string::npos);
+            FComponentFactory::UnregisterModule(&owner); FActorFactory::UnregisterModule(&owner);
+        }
+        {
             namespace fs=std::filesystem;
             const auto previous=fs::current_path();
             const auto root=fs::temp_directory_path() / ("editor-history-move-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

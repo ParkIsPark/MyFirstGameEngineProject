@@ -896,19 +896,26 @@ void EditorEngine::CopySelected()
 void EditorEngine::PasteClipboard()
 {
     if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_) return;
-    if (clipboard_.empty()) return;
-    std::unique_ptr<UWorld> pasted(FWorldSerializer::Load(clipboard_));
-    if (!pasted || pasted->GetScene().Actors.empty()) return;
-    AActor* a = pasted->ReleaseActor(pasted->GetScene().Actors.front());
-    if (!a) return;
-    std::unique_ptr<AActor> pending(a);
-    if (!TryPushUndo()) return;
-    a->SetActorLocation(a->GetActorLocation() + glm::vec3(1.0f, 0.0f, 0.0f));  // offset so it's visible
-    editorWorld_->Spawn(a);
-    pending.release();
-    actorNames_.push_back(a->name.empty() ? "Actor" : a->name);
-    if(landscapeDrag_) { CancelPendingPick(); selected_=static_cast<int>(editorWorld_->GetScene().Actors.size()-1); }
-    else SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
+    if (clipboard_.empty() || !editorWorld_) return;
+    try {
+        std::unique_ptr<UWorld> pasted(FWorldSerializer::LoadForReload(clipboard_));
+        if (!pasted || pasted->GetScene().Actors.empty()) throw std::runtime_error("clipboard contains no actor");
+        std::unique_ptr<AActor> pending(pasted->ReleaseActor(pasted->GetScene().Actors.front()));
+        if (!pending) throw std::runtime_error("clipboard actor could not be released");
+        FinalizeShapePreview();
+        std::string snapshot=FWorldSerializer::Save(*editorWorld_);
+        std::string name=pending->name.empty() ? "Actor" : pending->name;
+        editorWorld_->GetScene().Actors.reserve(editorWorld_->GetScene().Actors.size()+1);
+        actorNames_.reserve(actorNames_.size()+1); undoStack_.reserve(undoStack_.size()+1); undoRevisions_.reserve(undoRevisions_.size()+1);
+        pending->SetActorLocation(pending->GetActorLocation()+glm::vec3(1.f,0.f,0.f));
+        editorWorld_->Spawn(pending.get());
+        try { PushUndoSnapshot(std::move(snapshot)); }
+        catch (...) { editorWorld_->ReleaseActor(pending.get()); throw; }
+        actorNames_.push_back(std::move(name)); pending.release();
+        if(landscapeDrag_) { CancelPendingPick(); selected_=static_cast<int>(editorWorld_->GetScene().Actors.size()-1); }
+        else SetSelection((int)editorWorld_->GetScene().Actors.size()-1);
+    } catch (const std::exception& e) { ReportSnapshotFailure("Paste",e.what()); }
+      catch (...) { ReportSnapshotFailure("Paste","unknown error"); }
 }
 
 void EditorEngine::DuplicateSelected()
