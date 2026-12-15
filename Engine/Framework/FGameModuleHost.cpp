@@ -2,6 +2,7 @@
 #include "../Core/FModuleRegistrar.h"
 #include "../Core/IGameModule.h"
 #include "FWorldSubsystemCollection.h"
+#include "../UI/FWidgetApplication.h"
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -85,7 +86,7 @@ bool FGameModuleHost::ActivatePrepared(FWidgetApplication* editorViewport) {
     } catch (const std::exception& error) { lastError_ = std::string("Startup exception: ") + error.what(); }
     catch (...) { lastError_ = "Startup threw an unknown exception"; }
     // Exception metadata must remain mapped until after the handlers exit.
-    if (!started) { if (lastError_.empty()) lastError_ = "CreateGameModule returned null"; Unload(); return false; }
+    if (!started) { if (lastError_.empty()) lastError_ = "CreateGameModule returned null"; if (editorViewport) { editorViewport->ClearViewport(); *editorViewport = FWidgetApplication{}; } Unload(); return false; }
     FWorldSubsystemCollection::RefreshAll();
     loadedStamp_ = stamp; loadedSize_ = size;
     return true;

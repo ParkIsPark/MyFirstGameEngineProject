@@ -480,7 +480,7 @@ UWorld* FWorldSerializer::Load(const std::string& text, const FRenderFeatures& d
             glm::vec3 loc, rot, scale;
             if (scene) { loc = scene->relLocation; rot = scene->relRotation; scale = scene->relScale; }
             if (comp) { curActor->AdoptComponent(raw); comp.release(); }
-            if (!orphanNative) {
+            if (!orphanNative || !curActor->unknownTypeName.empty()) {
                 if (root && scene) {
                     auto* oldRoot = curActor->RootComponent;
                     const bool preserve = matchedSubobjects.count(oldRoot) != 0;

@@ -16,12 +16,12 @@ try {
     $moduleSource = Join-Path $project 'Source/GameModule.cpp'
     $text = [IO.File]::ReadAllText($actorHeader).Replace('void Tick(float dt) override;', 'void Tick(float dt) override; void EndPlay() override;')
     [IO.File]::WriteAllText($actorHeader, $text)
-    $text = [IO.File]::ReadAllText($actorSource) + "`n#include <cstdio>`nvoid ARotatingCube::EndPlay() { auto* s = GetWorld()->GetSubsystem<UScoreSubsystem>(); std::puts(s ? `"[Fixture] EndPlay subsystem alive`" : `"[Fixture] EndPlay subsystem missing`"); }`n"
+    $text = [IO.File]::ReadAllText($actorSource).Replace('    SetMesh(m);', '    SetRootComponent(m); SetMesh(m);') + "`n#include <cstdio>`nvoid ARotatingCube::EndPlay() { auto* s = GetWorld()->GetSubsystem<UScoreSubsystem>(); std::puts(s ? `"[Fixture] EndPlay subsystem alive`" : `"[Fixture] EndPlay subsystem missing`"); }`n"
     [IO.File]::WriteAllText($actorSource, $text)
     $text = [IO.File]::ReadAllText($subsystemHeader).Replace('void Tick(float dt) override;', 'bool ShouldCreateSubsystem(EWorldKind) const override { return true; } void Tick(float dt) override;')
     [IO.File]::WriteAllText($subsystemHeader, $text)
     $startupGuard = 'static int starts = 0; char flag[8] = {}; size_t len = 0; getenv_s(&len, flag, sizeof(flag), "RECOVERY_TEST_FAIL_RESTART"); if (len && ++starts == 2) throw std::runtime_error("previous module restart fixture");'
-    $text = [IO.File]::ReadAllText($moduleSource).Replace('#include "SampleRotator.h"', "#include <cstdio>`n#include <cstdlib>`n#include <stdexcept>`n#include <memory>`n#include `"../UI/FWidgetApplication.h`"`n#include `"../UI/UButton.h`"`n#include `"SampleRotator.h`"").Replace('    void Startup(FModuleRegistrar& registrar) override {', '    void Shutdown() override { std::puts("[Fixture] module shutdown"); }' + "`n" + '    void Startup(FModuleRegistrar& registrar) override { ' + $startupGuard + ' if (auto* viewport = registrar.EditorViewport()) viewport->AddToViewport(std::make_shared<UButton>());')
+    $text = [IO.File]::ReadAllText($moduleSource).Replace('#include "SampleRotator.h"', "#include <cstdio>`n#include <cstdlib>`n#include <stdexcept>`n#include <memory>`n#include `"../UI/FWidgetApplication.h`"`n#include `"../UI/UButton.h`"`n#include `"SampleRotator.h`"`nstatic bool fixtureAlive = false; class UPreviousWidget : public UButton { public: ~UPreviousWidget() override { std::puts(fixtureAlive ? `"[Fixture] previous widget destroyed before shutdown`" : `"[Fixture] previous widget destroyed after shutdown`"); } };`n").Replace('    void Startup(FModuleRegistrar& registrar) override {', '    void Shutdown() override { fixtureAlive = false; std::puts("[Fixture] module shutdown"); }' + "`n" + '    void Startup(FModuleRegistrar& registrar) override { fixtureAlive = true; if (auto* viewport = registrar.EditorViewport()) viewport->AddToViewport(std::make_shared<UPreviousWidget>()); ' + $startupGuard)
     [IO.File]::WriteAllText($moduleSource, $text)
     $env:_CL_ = '/FS'
     & $msbuild (Join-Path $project 'RecoveryGate.sln') /m:1 /nr:false /p:Configuration=Editor /p:Platform=Win32 /v:quiet
@@ -48,7 +48,8 @@ try {
     $body = (Get-Content -Raw -LiteralPath $out) + (Get-Content -Raw -LiteralPath $err)
     if ($process.ExitCode -ne 0 -or $body -notmatch '\[GameModule\] transaction failures PASS' -or
         [regex]::Matches($body, '(?m)^\[GameModule\] transaction .+ PASS\s*$').Count -ne 5 -or
-        $body -notmatch '\[Fixture\] candidate widget destroyed' -or
+        $body -notmatch '\[Fixture\] candidate widget destroyed before shutdown' -or $body -match 'widget destroyed after shutdown' -or
+        $body -match 'EndPlay subsystem missing' -or
         $body.IndexOf('[Fixture] EndPlay subsystem alive') -lt 0 -or
         $body.IndexOf('[Fixture] module shutdown') -lt $body.IndexOf('[Fixture] EndPlay subsystem alive')) {
         Write-Host $body
@@ -61,7 +62,7 @@ try {
     $null = $restore.Handle
     if (-not $restore.WaitForExit(120000)) { $restore.Kill(); $restore.WaitForExit(); throw 'Editor restore exception test timed out' }
     $restoreBody = (Get-Content -Raw -LiteralPath $restoreOut) + (Get-Content -Raw -LiteralPath $restoreErr)
-    if ($restore.ExitCode -ne 0 -or $restoreBody -notmatch '\[GameModule\] DLL exception restoration PASS') {
+    if ($restore.ExitCode -ne 0 -or $restoreBody -notmatch '\[GameModule\] DLL exception restoration PASS' -or $restoreBody -notmatch 'restore widget destroyed before shutdown' -or $restoreBody -match 'widget destroyed after shutdown') {
         Write-Host $restoreBody
         throw "Editor restore exception test failed; exit $($restore.ExitCode)"
     }
@@ -76,7 +77,7 @@ try {
         if (-not $inactive.WaitForExit(120000)) { $inactive.Kill(); $inactive.WaitForExit(); throw 'Inactive module test timed out' }
     } finally { $env:RECOVERY_TEST_FAIL_RESTART = $oldFlag }
     $inactiveBody = (Get-Content -Raw -LiteralPath $inactiveOut) + (Get-Content -Raw -LiteralPath $inactiveErr)
-    if ($inactive.ExitCode -ne 0 -or $inactiveBody -notmatch '\[GameModule\] inactive recovery PASS') {
+    if ($inactive.ExitCode -ne 0 -or $inactiveBody -notmatch '\[GameModule\] inactive recovery PASS' -or $inactiveBody -notmatch 'previous widget destroyed before shutdown' -or $inactiveBody -match 'widget destroyed after shutdown') {
         Write-Host $inactiveBody
         throw "Inactive module recovery test failed; exit $($inactive.ExitCode)"
     }
