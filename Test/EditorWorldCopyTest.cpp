@@ -156,6 +156,27 @@ struct FEditorDeletionTestAccess {
         {
             namespace fs=std::filesystem;
             const auto previous=fs::current_path();
+            const auto root=fs::temp_directory_path() / ("editor-native-drop-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(root/"Project/Content"); fs::create_directories(root/"External"); fs::current_path(root/"Project");
+            std::ofstream("Content/model.obj") << "original";
+            std::ofstream(root/"External/model.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+            EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_="Content";
+            editor.ImportAsset(root/"External/model.obj");
+            std::ifstream original("Content/model.obj"); std::string originalText; std::getline(original,originalText); original.close();
+            assert(originalText=="original" && fs::exists("Content/model_1.obj") && editor.editorWorld_->GetScene().Actors.size()==1);
+            std::ofstream("Content/shared.mtl") << "existing";
+            std::ofstream(root/"External/shared.mtl") << "different";
+            std::ofstream(root/"External/conflict.obj") << "mtllib shared.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+            editor.ImportAsset(root/"External/conflict.obj");
+            assert(!fs::exists("Content/conflict.obj") && editor.editorWorld_->GetScene().Actors.size()==1 && !editor.cbStatus_.empty());
+            std::ifstream sidecar("Content/shared.mtl"); std::string sidecarText; std::getline(sidecar,sidecarText); sidecar.close(); assert(sidecarText=="existing");
+            fs::current_path(previous);
+            fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
+            fs::remove(root/"External/model.obj"); fs::remove(root/"External/conflict.obj"); fs::remove(root/"External/shared.mtl"); fs::remove(root/"External"); fs::remove(root);
+        }
+        {
+            namespace fs=std::filesystem;
+            const auto previous=fs::current_path();
             const auto root=fs::temp_directory_path() / ("editor-snap-duplicate-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(root/"Content"); fs::current_path(root);
             std::ofstream("Content/Item.world") << "fixture";

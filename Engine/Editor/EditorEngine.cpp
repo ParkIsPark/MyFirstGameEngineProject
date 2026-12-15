@@ -982,22 +982,33 @@ void EditorEngine::DeleteActorAt(int index)
     if (selected_ >= (int)actors.size()) SetSelection((int)actors.size() - 1);
 }
 
-void EditorEngine::ImportAsset(const std::string& path)
+void EditorEngine::ImportAsset(const std::filesystem::path& path)
 {
     if (playing_) return;
     namespace fs = std::filesystem;
-    const fs::path assetPath(path);
+    try {
+    const fs::path assetPath=fs::absolute(path).lexically_normal();
     std::string ext = assetPath.extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    const std::string stem = assetPath.stem().string();
+    const std::string stem = assetPath.stem().u8string();
 
     if (ext == ".world") { RequestWorldAction(EWorldRequest::Open, path); return; }
 
     // Copy the source into Content/ so the project still resolves it next launch,
     // then load from (and reference) the in-Content copy.
-    const std::string local = CopyToContent(path);
+    const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+    const fs::path relative=assetPath.lexically_relative(root);
+    fs::path identity;
+    if (!relative.empty() && ResolveEditorContentEntryForShell(root,relative)==assetPath) identity=fs::u8path(contentDir_)/relative;
+    else {
+        fs::path imported;
+        if (!ImportEditorContentFile(root,assetPath,{},imported,cbStatus_)) return;
+        identity=fs::u8path(contentDir_)/imported;
+    }
+    std::string local;
+    if (!EditorLegacyPathFromUtf8(identity.generic_u8string(),local)) { cbStatus_="Imported mesh path is unsupported by the renderer code page."; return; }
     UMesh* mesh = LoadMeshFile(local);
-    if (!mesh) { std::printf("[Editor] Import failed: %s\n", path.c_str()); return; }
+    if (!mesh) { cbStatus_="Could not import mesh: "+assetPath.generic_u8string(); return; }
 
     if (!TryPushUndo()) return;
 
@@ -1032,7 +1043,8 @@ void EditorEngine::ImportAsset(const std::string& path)
     SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     content_.clear(); ScanContent();          // show the newly copied asset
     std::printf("[Editor] Imported %s -> %s (%d tris, fit scale %.3g)\n",
-                path.c_str(), local.c_str(), mesh->triangleCount(), scale);
+                assetPath.generic_u8string().c_str(), local.c_str(), mesh->triangleCount(), scale);
+    } catch (const std::exception& e) { cbStatus_=std::string("Could not import asset: ")+e.what(); }
 }
 
 // Mesh assets and procedural descriptors share the Resolve cache.
@@ -1870,7 +1882,7 @@ void EditorEngine::dropTrampoline(GLFWwindow* win, int count, const char** paths
 {
     auto* self = static_cast<EditorEngine*>(glfwGetWindowUserPointer(win));
     if (!self) return;
-    for (int i = 0; i < count; ++i) self->ImportAsset(paths[i]);
+    for (int i = 0; i < count; ++i) self->ImportAsset(std::filesystem::u8path(paths[i]));
 }
 
 void EditorEngine::ScanContent()
