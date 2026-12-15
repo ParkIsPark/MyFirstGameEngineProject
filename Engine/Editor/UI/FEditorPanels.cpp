@@ -1546,17 +1546,21 @@ void EditorEngine::DrawOutputLog()
         ImGui::Checkbox("Build", &build); ImGui::SameLine(); ImGui::Checkbox("Lua", &lua); ImGui::SameLine(); ImGui::Checkbox("Editor", &editor);
         ImGui::SameLine(); ImGui::Checkbox("Info", &info); ImGui::SameLine(); ImGui::Checkbox("Warning", &warning); ImGui::SameLine(); ImGui::Checkbox("Error", &error);
         const auto entries = buildMgr_.Snapshot();
-        if (ImGui::Button("Copy")) { std::string text; for (const auto& entry : entries) { text += entry; text += '\n'; } ImGui::SetClipboardText(text.c_str()); }
+        auto visible=[&](const std::string& line) {
+            const bool isLua=line.rfind("[Lua]",0)==0, isEditor=line.rfind("[Editor]",0)==0;
+            if ((isLua && !lua) || (isEditor && !editor) || (!isLua && !isEditor && !build)) return false;
+            std::string lower=line; std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            const bool isError=lower.find("error")!=std::string::npos || lower.find("failed")!=std::string::npos;
+            const bool isWarning=!isError && lower.find("warning")!=std::string::npos;
+            return !((isError && !error) || (isWarning && !warning) || (!isError && !isWarning && !info));
+        };
+        if (ImGui::Button("Copy")) { std::string text; for (const auto& entry : entries) if (visible(entry)) { text += entry; text += '\n'; } ImGui::SetClipboardText(text.c_str()); }
         ImGui::SameLine(); if (ImGui::Button("Clear")) buildMgr_.Clear();
         ImGui::BeginChild("##outputLines", ImVec2(0,0), true, ImGuiWindowFlags_HorizontalScrollbar);
         for (size_t i=0;i<entries.size();++i) {
             const auto& line = entries[i];
-            const bool isLua = line.rfind("[Lua]",0)==0, isEditor = line.rfind("[Editor]",0)==0;
-            if ((isLua && !lua) || (isEditor && !editor) || (!isLua && !isEditor && !build)) continue;
-            std::string lower=line; std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-            const bool isError=lower.find("error")!=std::string::npos || lower.find("failed")!=std::string::npos;
-            const bool isWarning=!isError && lower.find("warning")!=std::string::npos;
-            if ((isError && !error) || (isWarning && !warning) || (!isError && !isWarning && !info)) continue;
+            if (!visible(line)) continue;
+            const bool isLua = line.rfind("[Lua]",0)==0;
             const auto start=line.find("Content/Scripts/"); const auto end=start==std::string::npos?std::string::npos:line.find(".lua",start);
             ImGui::PushID(static_cast<int>(i));
             if (isLua && end!=std::string::npos) {

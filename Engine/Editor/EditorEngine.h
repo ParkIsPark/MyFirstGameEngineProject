@@ -196,6 +196,7 @@ private:
     bool showOutliner_ = true, showDetails_ = true, showContentBrowser_ = true, showViewport_ = true;
     bool showKeyboardShortcuts_ = false, showViewportStats_ = true;
     std::string observedEditorStatus_;
+    std::string loggedEditorStatus_;
     double statusToastUntil_ = 0;
     void DrawProjectSettings();           // set the DefaultWorld (Setting/DefaultEngine.ini)
     void DrawMaterialEditor();            // double-click a .material -> edit the shared asset

@@ -389,9 +389,9 @@ void EditorEngine::TickEditorObjects(float dt) {
         pendingPlayLaunch_ = false;
         if (buildMgr_.Succeeded()) {
             const bool ok = FProcess::LaunchDetached(pendingPlayExe_, pendingPlayArgs_);
-            if (!ok) { cbStatus_ = "Game build succeeded; launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); }
+            if (!ok) { cbStatus_ = "Game build succeeded; launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
             std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
-        } else { showBuildLog_ = true; cbStatus_ = "Game build FAILED; launch cancelled."; buildMgr_.Append("[Editor] " + cbStatus_); std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
+        } else { showBuildLog_ = true; cbStatus_ = "Game build FAILED; launch cancelled."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; std::printf("[Editor] Play (Window) cancelled: Game build failed\n"); }
     }
 #else
     (void)dt;
@@ -724,7 +724,7 @@ void EditorEngine::ClearHistory()
 
 void EditorEngine::ReportSnapshotFailure(const char* operation, const char* detail) noexcept
 {
-    try { cbStatus_=std::string(operation)+" failed: "+detail; buildMgr_.Append("[Editor] "+cbStatus_); showBuildLog_=true; std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); } catch (...) {}
+    try { cbStatus_=std::string(operation)+" failed: "+detail; buildMgr_.Append("[Editor] "+cbStatus_); loggedEditorStatus_=cbStatus_; showBuildLog_=true; std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); } catch (...) {}
 }
 bool EditorEngine::TryPushUndo() noexcept
 {
@@ -1320,11 +1320,11 @@ void EditorEngine::LaunchGameProcess()
     }
     if (target.gameExe.empty()) {
         cbStatus_ = "Play (Window) failed: no Game executable or solution was found.";
-        buildMgr_.Append("[Editor] " + cbStatus_); showBuildLog_ = true;
+        buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; showBuildLog_ = true;
         std::fprintf(stderr,"[Editor] %s\n",cbStatus_.c_str()); return;
     }
     const bool ok = FProcess::LaunchDetached(target.gameExe, args);
-    if (!ok) { cbStatus_ = "Game launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); }
+    if (!ok) { cbStatus_ = "Game launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
     } catch (const std::exception& e) { cbStatus_=std::string("Play in Window failed: ")+e.what(); }
 }
@@ -2467,12 +2467,12 @@ void EditorEngine::DrawUI()
     if (showProjectSettings_) DrawProjectSettings();
     if (!cbStatus_.empty() && cbStatus_ != observedEditorStatus_) {
         observedEditorStatus_ = cbStatus_; statusToastUntil_ = ImGui::GetTime() + 5.0;
-        buildMgr_.Append("[Editor] " + cbStatus_);
-    } else if (cbStatus_.empty()) observedEditorStatus_.clear();
+        if (loggedEditorStatus_ != cbStatus_) { buildMgr_.Append("[Editor] " + cbStatus_); loggedEditorStatus_=cbStatus_; }
+    } else if (cbStatus_.empty()) { observedEditorStatus_.clear(); loggedEditorStatus_.clear(); }
     if (!cbStatus_.empty() && ImGui::GetTime() < statusToastUntil_) {
         ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12.f, vp->WorkPos.y + vp->WorkSize.y - 30.f), ImGuiCond_Always, ImVec2(1.f, 1.f));
         ImGui::SetNextWindowBgAlpha(.9f);
-        if (ImGui::Begin("##EditorStatusToast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings)) ImGui::TextWrapped("%s", cbStatus_.c_str());
+        if (ImGui::Begin("##EditorStatusToast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) ImGui::TextWrapped("%s", cbStatus_.c_str());
         ImGui::End();
     }
     if (showOutputLog_) DrawOutputLog();
