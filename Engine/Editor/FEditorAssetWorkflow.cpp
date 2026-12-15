@@ -724,6 +724,17 @@ fs::path EditorWorldNameFromPath(const fs::path& contentRoot, const fs::path& wo
     return relative;
 }
 
+bool EditorWorldIsContentAsset(const fs::path& contentRoot, const fs::path& worldPath)
+{
+    std::error_code ec;
+    const fs::path root = fs::absolute(contentRoot, ec).lexically_normal();
+    if (ec) return false;
+    const fs::path absolute = fs::absolute(worldPath, ec).lexically_normal();
+    if (ec || !IsWithin(absolute, root) || Lower(absolute.extension().u8string()) != ".world") return false;
+    const fs::path safe = ResolveEditorContentEntryForShell(root, absolute.lexically_relative(root));
+    return !safe.empty() && fs::is_regular_file(safe, ec) && !ec;
+}
+
 fs::path PrepareEditorWorldSavePath(const fs::path& contentRoot, const fs::path& contentRelativeStem)
 {
     fs::path result = (contentRoot / contentRelativeStem).lexically_normal();

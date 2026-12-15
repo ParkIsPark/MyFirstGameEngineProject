@@ -323,6 +323,9 @@ int main()
     Check(EditorWorldNameFromPath(content, content / "Root.world") == fs::path("Root") &&
           EditorWorldNameFromPath(content, content / "Worlds/Nested.world") == fs::path("Worlds/Nested"),
         "root and nested world names preserve their content-relative save locations");
+    Check(EditorWorldIsContentAsset(content, content / "Root.world") &&
+          !EditorWorldIsContentAsset(content, root / "Root.world"),
+          "only in-Content worlds retain their save path");
     const fs::path nestedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/NewNested");
     const fs::path dottedWorldSave = PrepareEditorWorldSavePath(content, "Worlds/New.Version");
     Check(nestedWorldSave == content / "Worlds/NewNested.world" &&

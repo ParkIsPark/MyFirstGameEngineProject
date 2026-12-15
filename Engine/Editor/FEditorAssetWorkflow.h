@@ -80,6 +80,7 @@ std::filesystem::path SelectEditorScriptAsset(
     size_t assetIndex);
 std::filesystem::path EditorWorldNameFromPath(
     const std::filesystem::path& contentRoot, const std::filesystem::path& worldPath);
+bool EditorWorldIsContentAsset(const std::filesystem::path& contentRoot, const std::filesystem::path& worldPath);
 std::filesystem::path PrepareEditorWorldSavePath(
     const std::filesystem::path& contentRoot, const std::filesystem::path& contentRelativeStem);
 bool ValidateEditorStartupWorld(const std::filesystem::path& contentRoot,

@@ -792,7 +792,7 @@ void EditorEngine::LoadWorld(const std::string& path)
         if (!w) throw std::runtime_error("cannot open world");
         const std::string worldName = EditorWorldNameFromPath(contentDir_, path).generic_u8string();
         SetEditorWorld(w.release(), worldName);
-        hasWorldPath_ = true;
+        hasWorldPath_ = EditorWorldIsContentAsset(contentDir_, path);
     } catch(const std::exception& e) { ReportSnapshotFailure("Open world",e.what()); return; }
       catch(...) { ReportSnapshotFailure("Open world","unknown error"); return; }
 
