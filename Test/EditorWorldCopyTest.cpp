@@ -152,6 +152,21 @@ struct FEditorDeletionTestAccess {
         {
             namespace fs = std::filesystem;
             const fs::path previous=fs::current_path();
+            const fs::path project=fs::temp_directory_path() / ("editor-new-material-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(project / "Content/Assets"); fs::current_path(project);
+            std::ofstream("Content/Assets/Material_1.material") << "existing";
+            EditorEngine editor; editor.contentDir_="Content"; editor.cbFolder_="Assets";
+            editor.NewMaterial();
+            assert(fs::exists("Content/Assets/Material_2.material") && editor.cbSelected_=="Assets/Material_2.material" && editor.showMatEditor_);
+            editor.showMatEditor_=false; editor.cbFolder_="Missing"; editor.NewMaterial();
+            assert(!editor.showMatEditor_ && !editor.cbStatus_.empty());
+            fs::current_path(previous);
+            fs::remove(project / "Content/Assets/Material_1.material"); fs::remove(project / "Content/Assets/Material_2.material");
+            fs::remove(project / "Content/Assets"); fs::remove(project / "Content"); fs::remove(project);
+        }
+        {
+            namespace fs = std::filesystem;
+            const fs::path previous=fs::current_path();
             const fs::path project=fs::temp_directory_path() / ("editor-mesh-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(project / "Content/Assets"); fs::create_directories(project / "Content/Already/Assets");
             std::ofstream(project / "Content/Assets/mesh.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
