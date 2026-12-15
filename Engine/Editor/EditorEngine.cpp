@@ -595,7 +595,8 @@ void EditorEngine::ExecuteWorldAction()
     const auto request = pendingWorldRequest_;
     const auto path = pendingWorldPath_;
     if ((request == EWorldRequest::New || request == EWorldRequest::Open) && !CanReplaceWorld()) {
-        cbStatus_ = "Cannot replace the world while Play or a reload is active."; return;
+        worldPromptError_ = cbStatus_ = "Cannot replace the world while Play or a reload is active.";
+        pendingWorldRequest_=EWorldRequest::None; pendingWorldPath_.clear(); return;
     }
     pendingWorldRequest_ = EWorldRequest::None; pendingWorldPath_.clear();
     if (request == EWorldRequest::New) BeginWorldPathDialog(true);
