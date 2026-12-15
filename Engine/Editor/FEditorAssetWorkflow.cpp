@@ -795,7 +795,8 @@ bool CreateEditorCppClass(const fs::path& projectRoot, const std::string& name,
             const std::string anchor="void Startup(FModuleRegistrar& registrar) override {";
             const auto pos=updatedModule.find(anchor); if (pos==std::string::npos) throw std::runtime_error("GameModule.cpp has no supported Startup hook.");
             updatedModule.insert(pos+anchor.size(),"\n        " + call);
-            updatedModule="class FModuleRegistrar;\nvoid RegisterGeneratedClasses(FModuleRegistrar&);\n" + updatedModule;
+            const size_t prefix=updatedModule.compare(0,3,"\xef\xbb\xbf")==0 ? 3 : 0;
+            updatedModule.insert(prefix,"class FModuleRegistrar;\nvoid RegisterGeneratedClasses(FModuleRegistrar&);\n");
         }
         registrationExisted=fs::exists(registration);
         oldRegistration=registrationExisted ? read(registration) : "#include \"FModuleRegistrar.h\"\n// GENERATED_CLASS_DECLARATIONS\nvoid RegisterGeneratedClasses(FModuleRegistrar& registrar) {\n    // GENERATED_CLASS_CALLS\n}\n";

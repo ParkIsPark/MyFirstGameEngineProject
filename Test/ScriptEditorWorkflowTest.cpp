@@ -139,7 +139,7 @@ int main()
     }
     {
         const fs::path project=root / "CppProject";
-        Write(project / "Source/GameModule.cpp", "#include \"FModuleRegistrar.h\"\nclass Module { void Startup(FModuleRegistrar& registrar) override { } };\n");
+        Write(project / "Source/GameModule.cpp", "\xef\xbb\xbf#include \"FModuleRegistrar.h\"\nclass Module { void Startup(FModuleRegistrar& registrar) override { } };\n");
         Write(project / "EngineRoot.props", "<EngineRootDir>../LinkedEngine</EngineRootDir>");
         Check(ResolveEditorEngineRoot(project)==(root/"LinkedEngine").lexically_normal(), "resolve documentation against linked engine root");
         fs::remove(project / "EngineRoot.props");
@@ -152,6 +152,7 @@ int main()
               Read(project / "Source/GeneratedRegistration.cpp").find("RegisterGeneratedMover(registrar)")!=std::string::npos &&
               Read(project / "Source/GameModule.cpp").find("RegisterGeneratedClasses(registrar)")!=std::string::npos,
               "generate Actor and install its registration hook");
+        Check(Read(project / "Source/GameModule.cpp").compare(0,3,"\xef\xbb\xbf")==0, "preserve UTF-8 BOM when migrating Startup hook");
         const auto original=Read(header);
         Check(!CreateEditorCppClass(project,"Mover",false,header,error) && Read(project / "Source/Mover.h")==original,
               "class generation never overwrites existing source");
