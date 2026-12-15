@@ -131,8 +131,9 @@ void EditorEngine::DrawContentBrowser()
     auto context = [&](const std::string& path) {
         if (path.empty()) return;
         if (ImGui::BeginPopupContextItem("folderCtx")) {
-            if (ImGui::MenuItem("Rename")) rename(path);
-            if (ImGui::MenuItem("Delete")) { cbPendingDelete_ = path; }
+            if (ImGui::MenuItem("Cut", "Ctrl+X")) { cbSelected_=path; cbClipboard_=path; cbClipboardCut_=true; }
+            if (ImGui::MenuItem("Rename", "F2")) rename(path);
+            if (ImGui::MenuItem("Delete", "Del")) { cbPendingDelete_ = path; }
             if (ImGui::MenuItem("Show in Explorer")) showExplorer(path);
             ImGui::EndPopup();
         }

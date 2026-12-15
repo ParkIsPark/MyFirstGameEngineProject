@@ -547,7 +547,7 @@ void EditorEngine::DrawOutliner()
             if(!playing_ && ImGui::BeginDragDropTarget()) { if(const ImGuiPayload* pl=ImGui::AcceptDragDropPayload("OUTLINER_ACTOR")) { reparentChild=resolvePayload(pl); reparentParent=actor; doReparent=true; } ImGui::EndDragDropTarget(); }
             if(!playing_ && ImGui::BeginPopupContextItem()) {
                 SetSelection(idx); if(ImGui::IsWindowAppearing()) std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str());
-                if(ImGui::InputText("Name",cbBuf_,sizeof(cbBuf_),ImGuiInputTextFlags_EnterReturnsTrue)) { PushUndo(); actorNames_[idx]=cbBuf_; actor->name=cbBuf_; ImGui::CloseCurrentPopup(); }
+                if(ImGui::InputText("Name",cbBuf_,sizeof(cbBuf_),ImGuiInputTextFlags_EnterReturnsTrue)) { if (TryPushUndo()) { actorNames_[idx]=cbBuf_; actor->name=cbBuf_; } ImGui::CloseCurrentPopup(); }
                 if(actor->RootComponent->attachParent && ImGui::MenuItem("Unparent")) { reparentChild=actor; reparentParent=nullptr; doReparent=true; }
                 if(ImGui::MenuItem("Focus", "F")) FocusActor(idx);
                 if(ImGui::MenuItem("Rename", "F2")) { actorRenameActor_=actor; actorRenameFocus_=true; std::snprintf(cbBuf_,sizeof(cbBuf_),"%s",actorNames_[idx].c_str()); }

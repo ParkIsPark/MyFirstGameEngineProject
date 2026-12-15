@@ -878,6 +878,7 @@ AActor* EditorEngine::AddActor(const char* type, const std::string& name, bool g
 
 void EditorEngine::CopySelected()
 {
+    if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_) return;
     FinalizeShapePreview();
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= (int)actors.size()) return;
@@ -892,6 +893,7 @@ void EditorEngine::CopySelected()
 
 void EditorEngine::PasteClipboard()
 {
+    if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_) return;
     if (clipboard_.empty()) return;
     std::unique_ptr<UWorld> pasted(FWorldSerializer::Load(clipboard_));
     if (!pasted || pasted->GetScene().Actors.empty()) return;
@@ -909,7 +911,7 @@ void EditorEngine::PasteClipboard()
 
 void EditorEngine::DuplicateSelected()
 {
-    if (playing_ || !editorWorld_ || landscapeDrag_ || gizmoWasUsing_ || flying_) return;
+    if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_ || !editorWorld_ || landscapeDrag_ || gizmoWasUsing_ || flying_) return;
     auto& actors = editorWorld_->GetScene().Actors;
     if (selected_ < 0 || selected_ >= static_cast<int>(actors.size())) return;
     AActor* source = actors[selected_];
@@ -939,8 +941,8 @@ void EditorEngine::DeleteSelected()
 
 void EditorEngine::DeleteActorAt(int index)
 {
+    if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_ || !editorWorld_) return;
     if (landscapeDrag_) EndLandscapeDrag(false);
-    if (playing_ || !editorWorld_) return;
     auto& actors = editorWorld_->GetScene().Actors;
     if (index < 0 || index >= (int)actors.size()) return;
     CancelPendingPick();
@@ -2289,7 +2291,7 @@ void EditorEngine::DrawUI()
         const bool contentFocus = showContentBrowser_ && inPanel(u8"\ue0d7 Content Browser###ContentBrowser");
         const bool sceneFocus = (showOutliner_ && inPanel(u8"\ue106 World Outliner###WorldOutliner")) ||
             (showViewport_ && (inPanel("Viewport") || inPanel("##MaximizedViewport")));
-        const bool shortcuts = !playing_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_ &&
+        const bool shortcuts = !playing_ && !reloadDeferred_ && !pendingPlayBuild_ && !pendingPlayLaunch_ && !landscapeDrag_ && !gizmoWasUsing_ && !flying_ &&
             !io.MouseDown[ImGuiMouseButton_Right] && !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (shortcuts && io.KeyCtrl)
         {
