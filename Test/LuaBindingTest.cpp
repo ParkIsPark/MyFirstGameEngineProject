@@ -457,7 +457,7 @@ int main()
     { TestLevelEngine engine; engine.Prepare(root); auto* before=engine.Current(); before->QueueLuaLevel(fs::canonical(root / "Content/Next.world"));
       assert(engine.Current()==before && before->GetScene().Actors[0]->name=="old"); engine.Apply(); assert(engine.Current()!=before && engine.Current()->GetScene().Actors[0]->name=="next level actor"); }
     { std::ofstream file(root / "Content/Scripts/Properties.lua"); file << R"lua(
-      local M={Properties={Speed=90,Count=3,Enabled=true,Title='default',Offset=Vec3(1,2,3),Tint=Color(.1,.2,.3,1)}}
+      local M={Properties={Speed=90,Count={Type='int',Default=3},Enabled=true,Title='default',Offset=Vec3(1,2,3),Tint=Color(.1,.2,.3,1)}}
       function M:BeginPlay()
         assert(self.Speed==123.5 and math.type(self.Count)=='integer' and self.Count==3 and not self.Enabled and self.Title=='line\nvalue')
         assert(self.Offset==Vec3(4,5,6) and math.abs(self.Tint.r-.8)<.0001)
@@ -466,15 +466,21 @@ int main()
       return M
     )lua"; }
     { UWorld source; auto* actor=new AActor(); auto& component=actor->AddComponent<UScriptComponent>(); component.SetScriptPath("Content/Scripts/Properties.lua"); source.Spawn(actor);
-      const auto start=logs.size(); if(!component.RefreshEditorProperties(scripts)) { for(size_t i=start;i<logs.size();++i) std::cerr<<logs[i]<<"\n"; return 1; } assert(logs.size()==start && component.PropertyDefaults().size()==6);
-      auto& values=component.EditProperties(); values["Old"]=std::int64_t(9); values["Speed"]=123.5; values["Enabled"]=false; values["Title"]=std::string("line\nvalue"); values["Offset"]=glm::vec3(4,5,6); values["Tint"]=glm::vec4(.8f,.2f,.3f,1.f);
+      const auto start=logs.size(); if(!component.RefreshEditorProperties(scripts)) { for(size_t i=start;i<logs.size();++i) std::cerr<<logs[i]<<"\n"; return 1; } assert(logs.size()==start && component.PropertyDefaults().size()==6 && std::holds_alternative<double>(component.PropertyDefaults().at("Speed")));
+      auto& values=component.EditProperties(); values["Old"]=std::int64_t(9); values["Count"]=3.0; values["Speed"]=123.5; values["Enabled"]=false; values["Title"]=std::string("line\nvalue"); values["Offset"]=glm::vec3(4,5,6); values["Tint"]=glm::vec4(.8f,.2f,.3f,1.f);
       const auto saved=FWorldSerializer::Save(source); std::unique_ptr<UWorld> loaded(FWorldSerializer::Load(saved)); assert(loaded && loaded->GetScene().Actors.size()==1);
-      auto* restored=loaded->GetScene().Actors[0]->FindComponent<UScriptComponent>(); assert(restored && restored->Properties().size()==6 && std::get<double>(restored->Properties().at("Speed"))==123.5);
+      auto* restored=loaded->GetScene().Actors[0]->FindComponent<UScriptComponent>(); assert(restored && restored->Properties().size()==7 && std::get<double>(restored->Properties().at("Speed"))==123.5);
       assert(restored->RefreshEditorProperties(scripts) && restored->Properties().count("Old")==1 && FWorldSerializer::Save(*loaded).find("4f6c64,i,39")!=std::string::npos);
       auto corrupt=saved; auto offset=corrupt.find("4f6c64,i,39"); assert(offset!=std::string::npos); corrupt.replace(offset,11,"4f6c64,i,zz");
       std::unique_ptr<UWorld> repaired(FWorldSerializer::Load(corrupt)); assert(repaired); auto* good=repaired->GetScene().Actors[0]->FindComponent<UScriptComponent>(); assert(good && good->ScriptPath()=="Content/Scripts/Properties.lua" && good->Properties().count("Speed") && !good->Properties().count("Old"));
       loaded->SetScriptSubsystem(&scripts); loaded->BeginPlay(); assert(logs.size()==start+1 && logs.back()=="properties applied"); loaded->EndPlay(); }
-    { std::ofstream f(root / "Content/Scripts/InspectOnly.lua"); f << "assert(World==nil and UI==nil and Save==nil and Audio==nil and Events==nil and Camera==nil and Timer==nil and Wait==nil); return {Properties={Count=3}}"; }
+    { std::ofstream(root / "Content/Scripts/SchemaRevision.lua") << "return {Properties={Speed=90}}";
+      UScriptComponent first,second; first.SetScriptPath("Content/Scripts/SchemaRevision.lua"); second.SetScriptPath("Content/Scripts/SchemaRevision.lua");
+      assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts)); first.EditProperties()["Speed"]=90.5;
+      std::ofstream(root / "Content/Scripts/SchemaRevision.lua") << "return {Properties={Speed=90.5,Added=true}}";
+      assert(first.RefreshEditorProperties(scripts) && second.RefreshEditorProperties(scripts)); assert(first.PropertyDefaults().count("Added") && second.PropertyDefaults().count("Added") && std::get<double>(first.Properties().at("Speed"))==90.5);
+      first.SetScriptPath("Content/Scripts/Properties.lua"); assert(first.Properties().empty()); }
+    { std::ofstream f(root / "Content/Scripts/InspectOnly.lua"); f << "assert(World==nil and UI==nil and Save==nil and Audio==nil and Events==nil and Camera==nil and Timer==nil and Wait==nil); return {Properties={Count={Type='int',Default=3}}}"; }
     { FLuaProperties defaults; assert(scripts.InspectProperties("Content/Scripts/InspectOnly.lua",defaults) && std::get<std::int64_t>(defaults.at("Count"))==3); }
     { const std::vector<std::pair<const char*,const char*>> attacks={
         {"InspectPcall.lua","while true do pcall(function() while true do end end) end"},

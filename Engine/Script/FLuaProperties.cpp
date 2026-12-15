@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -14,8 +15,13 @@ bool Finite(const glm::vec3& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&
 bool Finite(const glm::vec4& v) { return std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)&&std::isfinite(v.w); }
 }
 bool LuaPropertyTypesMatch(const FLuaPropertyValue& a,const FLuaPropertyValue& b) noexcept {
-    const auto number=[](size_t index) { return index==0 || index==5; };
-    return a.index()==b.index() || (number(a.index()) && number(b.index()));
+    if(a.index()==b.index()) return true;
+    if(a.index()==5 && b.index()==0) return true;
+    if(a.index()==0 && b.index()==5) {
+        const auto value=std::get<double>(a);
+        return std::isfinite(value) && std::trunc(value)==value && value>=-9223372036854775808.0 && value<9223372036854775808.0;
+    }
+    return false;
 }
 void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
     module=lua_absindex(s,module); lua_pushliteral(s,"Properties"); lua_rawget(s,module);
@@ -30,9 +36,17 @@ void ReadLuaProperties(lua_State* s,int module,FLuaProperties& out) {
         lua_pushvalue(s,-2); lua_rawget(s,module); const bool occupied=!lua_isnil(s,-1); lua_pop(s,1);
         if(occupied) throw std::runtime_error("property name conflicts with a module member");
         const int type=lua_type(s,-1);
-        if(type==LUA_TNUMBER) { double v=lua_tonumber(s,-1); if(!std::isfinite(v)) throw std::runtime_error("property number must be finite"); if(lua_isinteger(s,-1)) out.emplace(std::string(name,size),static_cast<std::int64_t>(lua_tointeger(s,-1))); else out.emplace(std::string(name,size),v); }
+        if(type==LUA_TNUMBER) { double v=lua_tonumber(s,-1); if(!std::isfinite(v)) throw std::runtime_error("property number must be finite"); out.emplace(std::string(name,size),v); }
         else if(type==LUA_TBOOLEAN) out.emplace(std::string(name,size),lua_toboolean(s,-1)!=0);
         else if(type==LUA_TSTRING) { size_t n=0; const char* v=lua_tolstring(s,-1,&n); if(n>4096) throw std::runtime_error("property string too long"); out.emplace(std::string(name,size),std::string(v,n)); }
+        else if(type==LUA_TTABLE) {
+            lua_getfield(s,-1,"Type"); const char* declared=lua_type(s,-1)==LUA_TSTRING?lua_tostring(s,-1):nullptr;
+            const bool integer=declared && std::string_view(declared)=="int"; lua_pop(s,1);
+            lua_getfield(s,-1,"Default");
+            if(!integer || !lua_isnumber(s,-1)) throw std::runtime_error("property declaration must be {Type='int', Default=integer}");
+            int valid=0; const auto value=lua_tointegerx(s,-1,&valid); lua_pop(s,1); if(!valid) throw std::runtime_error("integer property default must be a whole number");
+            out.emplace(std::string(name,size),static_cast<std::int64_t>(value));
+        }
         else if(type==LUA_TUSERDATA) {
             if(auto v=sol::stack::check_get<glm::vec3>(s,-1)) { if(!Finite(*v)) throw std::runtime_error("property Vec3 must be finite"); out.emplace(std::string(name,size),*v); }
             else if(auto v=sol::stack::check_get<glm::vec4>(s,-1)) { if(!Finite(*v)) throw std::runtime_error("property Color must be finite"); out.emplace(std::string(name,size),*v); }
@@ -47,6 +61,8 @@ void ApplyLuaProperties(lua_State* s,int self,const FLuaProperties& defaults,con
     for(const auto& entry:defaults) {
         const auto found=overrides.find(entry.first); const auto& value=found!=overrides.end() && LuaPropertyTypesMatch(found->second,entry.second)?found->second:entry.second;
         lua_pushlstring(s,entry.first.data(),entry.first.size());
+        if(entry.second.index()==5 && value.index()==0) { lua_pushinteger(s,static_cast<lua_Integer>(std::get<double>(value))); lua_rawset(s,self); continue; }
+        if(entry.second.index()==0 && value.index()==5) { lua_pushnumber(s,static_cast<lua_Number>(std::get<std::int64_t>(value))); lua_rawset(s,self); continue; }
         switch(value.index()) {
         case 0: lua_pushnumber(s,std::get<double>(value)); break;
         case 1: lua_pushboolean(s,std::get<bool>(value)); break;

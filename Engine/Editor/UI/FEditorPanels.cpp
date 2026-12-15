@@ -1238,6 +1238,8 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
                 auto saved=values.find(entry.first); const bool matching=saved!=values.end() && LuaPropertyTypesMatch(saved->second,entry.second);
                 if(saved!=values.end() && !matching) continue; // shown as stale below
                 ImGui::PushID(entry.first.c_str()); auto next=matching?saved->second:entry.second; bool changed=false;
+                if(entry.second.index()==0 && next.index()==5) next=static_cast<double>(std::get<std::int64_t>(next));
+                else if(entry.second.index()==5 && next.index()==0) next=static_cast<std::int64_t>(std::get<double>(next));
                 if (auto* value=std::get_if<double>(&next)) changed=ImGui::InputDouble(entry.first.c_str(),value);
                 else if (auto* value=std::get_if<std::int64_t>(&next)) changed=ImGui::InputScalar(entry.first.c_str(),ImGuiDataType_S64,value);
                 else if (auto* value=std::get_if<bool>(&next)) changed=ImGui::Checkbox(entry.first.c_str(),value);
@@ -1253,7 +1255,7 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
             }
             std::string remove;
             for(const auto& entry:values) {
-                auto def=defaults.find(entry.first); if(inspected && def!=defaults.end() && LuaPropertyTypesMatch(entry.second,def->second)) continue;
+                auto def=defaults.find(entry.first); if(def!=defaults.end() && LuaPropertyTypesMatch(entry.second,def->second)) continue;
                 ImGui::PushID(entry.first.c_str()); ImGui::TextDisabled("%s (stale)",entry.first.c_str()); ImGui::SameLine();
                 if(ImGui::SmallButton("Remove")) { PushUndo(); remove=entry.first; } ImGui::PopID();
             }

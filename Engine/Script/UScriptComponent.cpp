@@ -127,27 +127,25 @@ void RegisterScriptComponentType()
 void UScriptComponent::SetScriptPath(std::filesystem::path projectRelativePath)
 {
     const std::filesystem::path normalized = NormalizeScriptProjectPath(projectRelativePath);
-    if (normalized != scriptPath_) { propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; }
+    if (normalized != scriptPath_) { properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; inspectedHash_=0; }
     scriptPath_ = normalized;
 }
 
 void UScriptComponent::ClearScriptPath() noexcept
 {
     scriptPath_.clear();
-    propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false;
+    properties_.clear(); propertyDefaults_.clear(); propertiesAttempted_ = false; propertiesValid_ = false; inspectedHash_=0;
 }
 
 bool UScriptComponent::RefreshEditorProperties(UScriptSubsystem& subsystem)
 {
-    if (propertiesAttempted_) {
-        if (scriptPath_.empty()) return propertiesValid_;
-        const auto prior=subsystem.LoadScriptAsset(scriptPath_); const auto fresh=subsystem.RefreshScriptAsset(scriptPath_);
-        if (!fresh || fresh==prior) return propertiesValid_;
-        propertiesAttempted_=false;
-    }
-    propertiesAttempted_ = true; if(scriptPath_.empty()) return propertiesValid_=true;
-    FLuaProperties defaults; try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return false; } catch (...) { return false; }
-    propertyDefaults_=std::move(defaults); return propertiesValid_=true;
+    if(scriptPath_.empty()) { propertiesAttempted_=true; return propertiesValid_=true; }
+    const auto asset=subsystem.RefreshScriptAsset(scriptPath_);
+    if(!asset) return propertiesAttempted_ && propertiesValid_;
+    if(propertiesAttempted_ && propertiesValid_ && inspectedHash_==asset->contentHash) return true;
+    propertiesAttempted_=true; FLuaProperties defaults;
+    try { if(!subsystem.InspectProperties(scriptPath_,defaults)) return propertiesValid_; } catch (...) { return propertiesValid_; }
+    propertyDefaults_=std::move(defaults); inspectedHash_=asset->contentHash; return propertiesValid_=true;
 }
 
 void UScriptComponent::Serialize(FArchive& ar)
