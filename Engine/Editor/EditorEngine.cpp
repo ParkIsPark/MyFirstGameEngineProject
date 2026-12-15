@@ -1227,6 +1227,7 @@ FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorE
 
 bool EditorEngine::BuildProject(bool standalone)
 {
+    try {
     if (buildMgr_.IsRunning() || pendingPlayLaunch_ || pendingPlayBuild_ || playing_) return false;
     const auto target = ResolvePlayTarget(FProcess::ExecutablePathWide());
     if (!target.buildFirst || target.sln.empty() || target.project.empty()) {
@@ -1238,10 +1239,12 @@ bool EditorEngine::BuildProject(bool standalone)
     if (standalone) buildMgr_.Start(target.sln, "Game", target.project);
     else buildMgr_.Start(project, "Editor", "", "Config/Engine.ini", true);
     return true;
+    } catch (const std::exception& e) { cbStatus_=std::string("Project build unavailable: ")+e.what(); return false; }
 }
 
 bool EditorEngine::BuildEngine()
 {
+    try {
     namespace fs = std::filesystem;
     if (buildMgr_.IsRunning() || pendingPlayLaunch_ || pendingPlayBuild_) return false;
     fs::path root = FProcess::ExecutablePathWide().parent_path().parent_path();
@@ -1256,15 +1259,19 @@ bool EditorEngine::BuildEngine()
     const fs::path solution = root / "Engine.sln";
     if (!fs::is_regular_file(solution)) { cbStatus_ = "Build unavailable: linked engine solution not found."; return false; }
     showBuildLog_ = true; cbStatus_.clear(); buildMgr_.Start(solution.string(), "Debug", "Engine"); return true;
+    } catch (const std::exception& e) { cbStatus_=std::string("Engine build unavailable: ")+e.what(); return false; }
 }
 
 void EditorEngine::LaunchGameProcess()
 {
+    try {
     if (pendingPlayLaunch_ || pendingPlayBuild_ || buildMgr_.IsRunning()) return;
     FinalizeShapePreview();
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path folder = fs::absolute(fs::u8path(contentDir_)).parent_path() / "Saved" / "PlaySessions";
+    const fs::path content=fs::absolute(fs::u8path(contentDir_),ec);
+    if (ec) { cbStatus_="Could not resolve project Content directory: "+ec.message(); return; }
+    const fs::path folder = content.parent_path() / "Saved" / "PlaySessions";
     fs::create_directories(folder, ec);
     if (ec) { cbStatus_ = "Could not create PlaySessions directory: " + ec.message(); return; }
     for (const auto& path : { folder.parent_path(), folder }) {
@@ -1286,6 +1293,7 @@ void EditorEngine::LaunchGameProcess()
     for (int attempts = 0; attempts < 100; ++attempts) {
         const auto stamp = static_cast<unsigned long long>(std::chrono::system_clock::now().time_since_epoch().count());
         snapshot = MakePlaySnapshotPath(contentDir_, GetCurrentProcessId(), stamp + serial++);
+        if (snapshot.empty()) { cbStatus_="Could not resolve Play session snapshot path."; return; }
         HANDLE file = CreateFileW(snapshot.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) { CloseHandle(file); break; }
         snapshot.clear();
@@ -1316,6 +1324,7 @@ void EditorEngine::LaunchGameProcess()
     const bool ok = FProcess::LaunchDetached(target.gameExe, args);
     if (!ok) { cbStatus_ = "Game launch FAILED."; buildMgr_.Append("[Editor] " + cbStatus_); }
     std::printf("[Editor] Launch game (new window): %s\n", ok ? "ok" : "FAILED");
+    } catch (const std::exception& e) { cbStatus_=std::string("Play in Window failed: ")+e.what(); }
 }
 
 void EditorEngine::OnStartup()
@@ -1988,15 +1997,20 @@ std::vector<std::string> EditorEngine::FindContentReferences(const std::filesyst
 
 void EditorEngine::QueueContentMove(const std::filesystem::path& from, const std::filesystem::path& to)
 {
+    try {
     if (!pendingContentFrom_.empty()) { cbStatus_ = "Finish the current Content operation first."; return; }
     if (from.empty() || to.empty() || from == to) return;
     const auto source=ResolveEditorContentEntryForShell(contentDir_,from);
     if (source.empty()) { cbStatus_ = "Invalid Content source."; return; }
-    if (std::filesystem::is_regular_file(source)) {
+    std::error_code ec;
+    const bool file=std::filesystem::is_regular_file(source,ec);
+    if (ec) { cbStatus_="Could not inspect Content source: "+ec.message(); return; }
+    if (file) {
         auto lower=[](std::string value) { for (char& c : value) c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); return value; };
         if (lower(from.extension().u8string()) != lower(to.extension().u8string())) { cbStatus_ = "Changing an asset's file extension is not supported."; return; }
     }
     pendingContentFrom_=from; pendingContentTo_=to; pendingContentReferences_=FindContentReferences(from); cbStatus_.clear();
+    } catch (const std::exception& e) { cbStatus_=std::string("Could not prepare Content move: ")+e.what(); }
 }
 
 bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std::filesystem::path& to)

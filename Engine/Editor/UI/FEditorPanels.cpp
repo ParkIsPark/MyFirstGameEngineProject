@@ -773,13 +773,13 @@ void EditorEngine::DrawActorTransformDetails(AActor& actor)
 {
     glm::vec3 loc=actor.RootComponent->relLocation;
     if(MatchesDetail("Location Position")) { const bool changed=EditorWidgets::Vec3Row("Location",&loc.x,.05f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorLocation(loc);
-        ImGui::BeginDisabled(glm::all(glm::equal(loc, glm::vec3(0)))); if (ImGui::SmallButton("Reset Location")) { PushUndo(); actor.SetActorLocation(glm::vec3(0)); } ImGui::EndDisabled(); }
+        ImGui::BeginDisabled(glm::all(glm::equal(loc, glm::vec3(0)))); if (ImGui::SmallButton("Reset Location") && TryPushUndo()) actor.SetActorLocation(glm::vec3(0)); ImGui::EndDisabled(); }
     glm::vec3 rot=actor.GetActorRotation();
     if(MatchesDetail("Rotation")) { const bool changed=EditorWidgets::Vec3Row("Rotation",&rot.x,1.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorRotation(rot);
-        ImGui::BeginDisabled(glm::all(glm::equal(rot, glm::vec3(0)))); if (ImGui::SmallButton("Reset Rotation")) { PushUndo(); actor.SetActorRotation(glm::vec3(0)); } ImGui::EndDisabled(); }
+        ImGui::BeginDisabled(glm::all(glm::equal(rot, glm::vec3(0)))); if (ImGui::SmallButton("Reset Rotation") && TryPushUndo()) actor.SetActorRotation(glm::vec3(0)); ImGui::EndDisabled(); }
     glm::vec3 scl=actor.GetActorScale();
     if(MatchesDetail("Scale")) { const bool changed=EditorWidgets::Vec3Row("Scale",&scl.x,.05f,.01f,100.f); if(EditorWidgets::Vec3Activated()) PushUndo(); if(changed) actor.SetActorScale(scl);
-        ImGui::BeginDisabled(glm::all(glm::equal(scl, glm::vec3(1)))); if (ImGui::SmallButton("Reset Scale")) { PushUndo(); actor.SetActorScale(glm::vec3(1)); } ImGui::EndDisabled(); }
+        ImGui::BeginDisabled(glm::all(glm::equal(scl, glm::vec3(1)))); if (ImGui::SmallButton("Reset Scale") && TryPushUndo()) actor.SetActorScale(glm::vec3(1)); ImGui::EndDisabled(); }
 }
 
 bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarget)
@@ -1561,10 +1561,12 @@ void EditorEngine::DrawOutputLog()
             ImGui::PushID(static_cast<int>(i));
             if (isLua && end!=std::string::npos) {
                 if (ImGui::Selectable(line.c_str())) {
-                    const auto projectPath=std::filesystem::u8path(line.substr(start,end+4-start));
-                    const auto relative=projectPath.lexically_relative("Content");
-                    const auto file=ResolveEditorContentEntryForShell(contentDir_,relative);
-                    if (!file.empty()) EditScriptWithShell(file,cbStatus_);
+                    try {
+                        const auto projectPath=std::filesystem::u8path(line.substr(start,end+4-start));
+                        const auto relative=projectPath.lexically_relative("Content");
+                        const auto file=ResolveEditorContentEntryForShell(contentDir_,relative);
+                        if (!file.empty()) EditScriptWithShell(file,cbStatus_);
+                    } catch (const std::exception& e) { cbStatus_=std::string("Could not open Lua log path: ")+e.what(); }
                 }
             } else ImGui::TextUnformatted(line.c_str());
             ImGui::PopID();

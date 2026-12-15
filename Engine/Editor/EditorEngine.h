@@ -26,8 +26,11 @@ inline std::string MakePlayWindowArguments(const std::string& world, bool vulkan
 }
 inline std::filesystem::path MakePlaySnapshotPath(const std::filesystem::path& contentRoot,
     unsigned long process, unsigned long long serial) {
-    return std::filesystem::absolute(contentRoot).parent_path() / "Saved" / "PlaySessions" /
-        ("session-" + std::to_string(process) + "-" + std::to_string(serial) + ".world");
+    try { std::error_code ec; const auto root=std::filesystem::absolute(contentRoot,ec);
+        if (ec) return {};
+        return root.parent_path() / "Saved" / "PlaySessions" /
+            ("session-" + std::to_string(process) + "-" + std::to_string(serial) + ".world");
+    } catch (...) { return {}; }
 }
 
 struct FPlayTarget { bool buildFirst = false; std::string sln, project, gameExe; std::filesystem::path solutionPath; };
