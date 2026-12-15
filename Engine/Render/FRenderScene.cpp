@@ -18,6 +18,7 @@
 #include "FTransform.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -180,8 +181,9 @@ FSunShadowFit FitSunShadow(const FRenderScene& scene, glm::vec3 direction, int r
     // its diameter before transforming the center so orientation cannot
     // affect rounding. The wider far corners determine the radius.
     const float centerZ = 0.5f * (nearZ + farZ);
-    const float x = std::max(std::abs(camera.left), std::abs(camera.rightPlane)) * (farZ / nearZ);
-    const float y = std::max(std::abs(camera.bottom), std::abs(camera.top)) * (farZ / nearZ);
+    const float frustumScale = camera.orthographic ? 1.f : farZ / nearZ;
+    const float x = std::max(std::abs(camera.left), std::abs(camera.rightPlane)) * frustumScale;
+    const float y = std::max(std::abs(camera.bottom), std::abs(camera.top)) * frustumScale;
     const float halfDepth = farZ - centerZ;
     const float radius = std::sqrt(x*x + y*y + halfDepth*halfDepth);
     const float diameter = std::max(0.125f, std::ceil(16.f * radius) / 8.f);
@@ -208,6 +210,12 @@ glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clip
     viewCamera.eye = camera.eye; viewCamera.u = camera.right; viewCamera.v = camera.up;
     viewCamera.w = camera.backward;
     const float nearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
+    if (camera.orthographic) {
+        glm::mat4 inverseGLCorrection(1.f);
+        inverseGLCorrection[0][0]=-1.f; inverseGLCorrection[1][1]=-1.f; inverseGLCorrection[3][3]=-1.f;
+        const auto projection=glm::ortho(camera.left,camera.rightPlane,camera.bottom,camera.top,nearDistance,CameraFarDistance);
+        return clipSpaceCorrection * inverseGLCorrection * projection * FTransform::MakeView(viewCamera);
+    }
     return clipSpaceCorrection * FTransform::MakeProjFCG(camera.left, camera.rightPlane,
         camera.bottom, camera.top, -nearDistance, -CameraFarDistance) * FTransform::MakeView(viewCamera);
 }
@@ -397,6 +405,7 @@ FRenderScene ExtractRenderSceneGameThread(const UWorld& world, const ACamera& ca
     result.camera.top = camera.t;
     result.camera.nearDistance = camera.d;
     result.camera.fovDegrees = camera.fov;
+    result.camera.orthographic = camera.orthographic;
 
     const UScene& scene = world.GetScene();
     result.environment.skyPath = scene.skyHDRI;

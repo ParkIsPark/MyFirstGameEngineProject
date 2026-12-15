@@ -17,6 +17,8 @@ public:
 
     // --- Field of view ---
     float fov   = 60.0f;       // vertical FOV in degrees
+    bool orthographic = false;
+    float orthoHeight = 20.0f;
 
     ACamera();
 

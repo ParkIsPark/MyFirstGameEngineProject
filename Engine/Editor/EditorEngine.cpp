@@ -2203,6 +2203,13 @@ bool EditorEngine::RemoveEditorComponent(AActor& actor, UActorComponent* compone
     detailComp_ = DetailActor; detailSelectedComponent_ = nullptr; scriptValidation_.clear(); shapePreviewTarget_ = nullptr; return true;
 }
 
+static glm::mat4 EditorCameraProjection(const ACamera& camera)
+{
+    return camera.orthographic
+        ? glm::ortho(camera.l,camera.r,camera.b,camera.t,camera.d,1000.f)
+        : glm::frustum(camera.l,camera.r,camera.b,camera.t,camera.d,3000.f);
+}
+
 void FEditorViewportClient::Draw(FSceneRenderer& renderer) { engine_.RenderViewport(renderer); }
 void EditorEngine::Render()
 {
@@ -3198,7 +3205,7 @@ bool EditorEngine::ProjectLandscapePoint(const ULandscapeComponent& landscape, c
     const int x=point%landscape.NumX, z=point/landscape.NumX;
     const glm::vec4 local(x*landscape.Spacing,landscape.Heights[point]*landscape.HeightScale,z*landscape.Spacing,1.f);
     const glm::mat4 view=glm::lookAt(camera.eye,camera.eye-camera.w,camera.v);
-    const glm::mat4 projection=glm::frustum(camera.l,camera.r,camera.b,camera.t,camera.d,3000.f);
+    const glm::mat4 projection=EditorCameraProjection(camera);
     const glm::vec4 clip=projection*view*landscape.GetWorldMatrix()*local;
     if(clip.w<=0.f) return false;
     const glm::vec3 ndc=glm::vec3(clip)/clip.w;
@@ -3262,7 +3269,8 @@ bool EditorEngine::BeginLandscapeDrag(ULandscapeComponent* landscape, int point,
         }
     }
     landscapeDragStartY_=mouseY; landscapeDragStartHeight_=landscape->Heights[point];
-    landscapeDragUnitsPerPixel_=scale<1.e-6f ? 0.f : (heightAxis.y<0.f ? -1.f : 1.f)*2.f*glm::length(world-camera.eye)*std::tan(glm::radians(camera.fov)*.5f)/(height*scale);
+    const float viewHeight=camera.orthographic ? camera.orthoHeight : 2.f*glm::length(world-camera.eye)*std::tan(glm::radians(camera.fov)*.5f);
+    landscapeDragUnitsPerPixel_=scale<1.e-6f ? 0.f : (heightAxis.y<0.f ? -1.f : 1.f)*viewHeight/(height*scale);
     landscapeDragUndo_=false; return true;
 }
 void EditorEngine::UpdateLandscapeDrag(float mouseY)
@@ -3366,7 +3374,16 @@ void EditorEngine::RenderViewport(FSceneRenderer& renderer)
     {
         cam.eye = camEye_;
         cam.SetOrientation(camYaw_, camPitch_);
+        cam.orthographic = viewportProjection_ != 0;
+        if (cam.orthographic) {
+            cam.orthoHeight=orthoHeight_;
+            if (viewportProjection_==1) { cam.u={1,0,0}; cam.v={0,0,-1}; cam.w={0,1,0}; }
+            else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
+            else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
+            cam.eye=orthoCenter_+cam.w*400.f;
+        }
     }
+    else cam.orthographic=false;
     cam.SetFOV(60.0f, (float)w / (float)h);
     world.GetCamera() = cam;
 
@@ -3463,7 +3480,7 @@ void EditorEngine::DrawViewport()
         draw->AddText(ImVec2(statsMin.x + 8, statsMin.y + 19), IM_COL32(160,160,160,255), rtText.c_str());
     }
     }
-    const char* help = u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
+    const char* help = cam.orthographic ? u8"RMB Pan   \u00b7   Scroll Zoom   \u00b7   F Focus" : u8"RMB + WASD/QE Fly   \u00b7   Ctrl+C/V Copy/Paste   \u00b7   Del Delete";
     const ImVec2 helpSize = ImGui::CalcTextSize(help);
     const ImVec2 helpMin(imageMin.x + std::max(0.f, (float)w - helpSize.x - 8.f), imageMin.y + h - helpSize.y - 5.f);
     if (!playing_) draw->AddText(helpMin, IM_COL32(122,122,122,255), help);
@@ -3489,10 +3506,15 @@ void EditorEngine::DrawViewport()
         ImGui::EndPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button(u8"\ue1a5 Perspective \ue06d")) ImGui::OpenPopup("ViewportProjection");
+    const char* projectionNames[] = {"Perspective", "Top", "Front", "Side"};
+    const std::string projectionLabel = std::string(u8"\ue1a5 ") + projectionNames[viewportProjection_] + u8" \ue06d";
+    if (ImGui::Button(projectionLabel.c_str())) ImGui::OpenPopup("ViewportProjection");
     if (ImGui::BeginPopup("ViewportProjection")) {
-        ImGui::MenuItem("Perspective", nullptr, true); ImGui::MenuItem("Top", nullptr, false, false);
-        ImGui::MenuItem("Front", nullptr, false, false); ImGui::MenuItem("Side", nullptr, false, false); ImGui::EndPopup();
+        for (int mode=0; mode<4; ++mode) if (ImGui::MenuItem(projectionNames[mode], nullptr, viewportProjection_==mode)) {
+            if (viewportProjection_==0 && mode!=0) orthoCenter_=camEye_-renderedCamera_.w*10.f;
+            viewportProjection_=mode;
+        }
+        ImGui::EndPopup();
     }
     ImGui::SameLine();
     const int shading = resolvedViewport.shadingModel;
@@ -3552,7 +3574,7 @@ void EditorEngine::DrawViewport()
             {imageMin.x,imageMin.y},{float(w),float(h)},{mouse.x,mouse.y}) : -1;
         if (!playing_ && selected_ >= 0 && selected_ < (int)actors.size() && !FEditorOutliner::IsActorHidden(actors[selected_]))
         {
-            ImGuizmo::SetOrthographic(false);
+            ImGuizmo::SetOrthographic(cam.orthographic);
             ImGuizmo::AllowAxisFlip(false);   // keep axes fixed (no camera-facing flip)
             ImGuizmo::SetDrawlist();
             const ImVec2 rmin = imageMin;
@@ -3562,7 +3584,7 @@ void EditorEngine::DrawViewport()
             // Build the projection from the camera's actual frustum planes (l/r/b/t
             // at near distance d) -- matches the rendered image exactly and avoids
             // any radians/degrees ambiguity in glm::perspective.
-            const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+            const glm::mat4 proj = EditorCameraProjection(cam);
             if (stressAutoGizmo_ && stressDone_ == 1 && stressGizmoStep_ == 0) {
                 const glm::vec3 origin = actors[selected_]->GetActorLocation();
                 const glm::vec4 a = proj * view * glm::vec4(origin, 1.f);
@@ -3665,16 +3687,21 @@ void EditorEngine::DrawViewport()
             const float wheel = ImGui::GetIO().MouseWheel;
             if (wheel != 0.0f)
             {
-                const float step = (ImGui::GetIO().KeyShift ? 4.0f : 1.2f) * wheel;
-                camEye_ += (-cam.w) * step;
+                if (cam.orthographic) orthoHeight_=std::clamp(orthoHeight_*std::exp(-wheel*.12f),.1f,1000.f);
+                else { const float step = (ImGui::GetIO().KeyShift ? 4.0f : 1.2f) * wheel; camEye_ += (-cam.w) * step; }
             }
         }
     }
 }
 
-void EditorEngine::UpdateEditorCamera(int /*w*/, int /*h*/)
+void EditorEngine::UpdateEditorCamera(int /*w*/, int h)
 {
     ImGuiIO& io = ImGui::GetIO();
+
+    if (viewportProjection_ != 0) {
+        orthoCenter_ += (-renderedCamera_.u*io.MouseDelta.x + renderedCamera_.v*io.MouseDelta.y) * (orthoHeight_/std::max(h,1));
+        return;
+    }
 
     // RMB drag -> yaw/pitch (yaw matches cursor direction).
     camYaw_   += io.MouseDelta.x * 0.15f;
@@ -3710,10 +3737,10 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
 {
     // SetFOV already includes aspect in l/r; generateRay applies it again.
     URay ray;
-    ray.origin=cam.eye;
     const float sx=cam.l+(cam.r-cam.l)*(px+0.5f)/w;
     const float sy=cam.b+(cam.t-cam.b)*(py+0.5f)/h;
-    ray.direction=glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
+    ray.origin=cam.orthographic ? cam.eye+sx*cam.u+sy*cam.v : cam.eye;
+    ray.direction=cam.orthographic ? -cam.w : glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
 
     auto& actors = ActiveWorld().GetScene().Actors;
     float best = 1e30f; int bestIdx = -1;
@@ -3739,7 +3766,7 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
 void EditorEngine::DrawViewportOverlays(const ACamera& cam, float imgX, float imgY, int w, int h)
 {
     const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
-    const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+    const glm::mat4 proj = EditorCameraProjection(cam);
     const glm::mat4 vp = proj * view;
     auto project = [&](const glm::vec3& p, ImVec2& out) {
         const glm::vec4 c = vp * glm::vec4(p, 1.f);
@@ -3779,7 +3806,7 @@ void EditorEngine::DrawColliders(const ACamera& cam, float imgX, float imgY, int
     if (!sel && !volume) return;
 
     const glm::mat4 view = glm::lookAt(cam.eye, cam.eye - cam.w, cam.v);
-    const glm::mat4 proj = glm::frustum(cam.l, cam.r, cam.b, cam.t, cam.d, 3000.0f);
+    const glm::mat4 proj = EditorCameraProjection(cam);
     const glm::mat4 vp   = proj * view;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const ImU32 col = IM_COL32(60, 230, 90, 255);            // Unreal-ish collision green
@@ -3860,6 +3887,7 @@ void EditorEngine::FocusActor(int idx)
         dist = glm::max(4.0f, glm::max(ext.x, glm::max(ext.y, ext.z)) * 1.6f);
     }
 
+    if (viewportProjection_ != 0) { orthoCenter_=target; orthoHeight_=std::clamp(dist*2.f,.1f,1000.f); return; }
     // Forward from the current yaw/pitch (matches ACamera::SetOrientation).
     const float cy = std::cos(glm::radians(camYaw_)),  sy = std::sin(glm::radians(camYaw_));
     const float cp = std::cos(glm::radians(camPitch_)), sp = std::sin(glm::radians(camPitch_));

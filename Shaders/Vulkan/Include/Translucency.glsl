@@ -5,7 +5,8 @@
 
 layout(location = 0) out vec4 oSceneColor;
 layout(std140) uniform LightingParams {
-    vec3 uEye;
+    vec3 uEye, uCameraBackward;
+    int uOrthographic;
     int uHasSky;
     vec3 uEnvironmentTint, uSkyHorizon, uSkyZenith;
     float uSkyExponent, uAmbientStrength;
@@ -27,7 +28,7 @@ uniform sampler2D uSky;
 vec4 shadeTranslucency(vec3 baseColor, vec3 N, vec3 orm)
 {
     vec3 position = fsIn.worldPosition;
-    vec3 V = normalize(uEye - position);
+    vec3 V = uOrthographic != 0 ? uCameraBackward : normalize(uEye - position);
     vec3 geometric = normalize(fsIn.geometricNormal);
     float heightRange = fsIn.tilingY.y;
     float opacity = clamp(fsIn.metallicMicroOcclusionAOOpacity.w, 0.0, 1.0);

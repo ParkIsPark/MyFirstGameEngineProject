@@ -33,6 +33,7 @@ ACamera LegacyCameraFrom(const FRenderCamera& source)
     camera.t = source.top;
     camera.d = source.nearDistance;
     camera.fov = source.fovDegrees;
+    camera.orthographic = source.orthographic;
     return camera;
 }
 

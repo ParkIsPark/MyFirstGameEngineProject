@@ -247,7 +247,7 @@ bool UVulkanRayTracingBackend::RenderEffects(const FRayEffectInputs& in,
     set("uHasSky", int(in.environmentResource != nullptr));
     set("uHasIBL", int(in.ibl.prefiltered != nullptr));
     set("uInstanceCount", packed.instanceCount);
-    set("uEye", in.scene->camera.eye); set("uEnvironmentTint", in.scene->environment.tint);
+    set("uEye", in.scene->camera.eye); set("uCameraBackward", in.scene->camera.backward); set("uOrthographic", int(in.scene->camera.orthographic)); set("uEnvironmentTint", in.scene->environment.tint);
     set("uSkyHorizon", in.scene->environment.horizon); set("uSkyZenith", in.scene->environment.zenith);
     set("uSkyExponent", in.scene->environment.exponent);
     set("uAmbientStrength", in.quality.ambientStrength);

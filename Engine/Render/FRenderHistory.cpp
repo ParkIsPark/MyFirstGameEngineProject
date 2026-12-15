@@ -73,6 +73,7 @@ void HashMaterial(FExactHasher& hash, const FResolvedRenderMaterial& material)
 
 bool IsRayCameraCut(const FRenderCamera& previous, const FRenderCamera& current)
 {
+    if (previous.orthographic != current.orthographic) return true;
     // No cut event in the camera API. Treat teleports and abrupt turns
     // (over 45 degrees in a frame) as discontinuities. Lens changes are hashed.
     const auto delta = current.eye - previous.eye;
@@ -100,6 +101,7 @@ std::uint64_t BuildRenderHistorySignature(
     hash.Float(scene.camera.left); hash.Float(scene.camera.rightPlane);
     hash.Float(scene.camera.bottom); hash.Float(scene.camera.top);
     hash.Float(scene.camera.nearDistance); hash.Float(scene.camera.fovDegrees);
+    hash.Scalar(scene.camera.orthographic);
     hash.Scalar(scene.shadingModel);
     hash.Scalar(scene.meshes.size());
     for (const auto& instance : scene.meshes)

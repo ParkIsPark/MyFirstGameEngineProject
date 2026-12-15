@@ -93,6 +93,8 @@ uniform vec3 uPointLightPositions[MAX_POINT_LIGHTS];
 uniform vec3 uPointLightSources[MAX_POINT_LIGHTS];
 uniform vec3 uPointLightRadii[MAX_POINT_LIGHTS];
 uniform vec3 uEye;
+uniform vec3 uCameraBackward;
+uniform int uOrthographic;
 )GLSL";
 
 inline constexpr const char* GeometryAfterPointLight = R"GLSL(
@@ -100,7 +102,7 @@ void directAt(vec3 position, vec3 normal, vec3 geometric, out vec3 diffuseIrradi
               out vec3 specularRadiance)
 {
     vec3 N = normalize(normal);
-    vec3 V = normalize(uEye - position);
+    vec3 V = uOrthographic != 0 ? uCameraBackward : normalize(uEye - position);
 #ifdef TESSELLATED
     vec3 shadowNormal = geometric;
 #else

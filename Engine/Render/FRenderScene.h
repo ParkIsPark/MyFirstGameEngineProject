@@ -34,6 +34,7 @@ struct FRenderCamera
     float top = 1.0f;
     float nearDistance = 1.0f;
     float fovDegrees = 60.0f;
+    bool orthographic = false;
 };
 
 glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clipSpaceCorrection);

@@ -62,6 +62,8 @@ inline void UploadEffectUniforms(GLuint program, const FRayEffectInputs& inputs,
     glUniform1i(glGetUniformLocation(program, "uInstanceCount"), packed.instanceCount);
     glUniform3fv(glGetUniformLocation(program, "uEye"), 1,
         glm::value_ptr(inputs.scene->camera.eye));
+    glUniform3fv(glGetUniformLocation(program, "uCameraBackward"), 1, glm::value_ptr(inputs.scene->camera.backward));
+    glUniform1i(glGetUniformLocation(program, "uOrthographic"), inputs.scene->camera.orthographic ? 1 : 0);
     glUniform3fv(glGetUniformLocation(program, "uEnvironmentTint"), 1,
         glm::value_ptr(inputs.scene->environment.tint));
     glUniform3fv(glGetUniformLocation(program, "uSkyHorizon"), 1,

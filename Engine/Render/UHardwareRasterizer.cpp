@@ -804,7 +804,7 @@ bool UHardwareRasterizer::RenderBaseToPass(const FRenderScene& scene, const FRen
         ++materialTextureFrame_; materialSignaturesThisFrame_.clear();
         if(materialTextureFrame_==0) { ClearMaterialTextures(); materialTextureFrame_=1; }
     }
-    FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; forwardParams.uEye=scene.camera.eye;
+    FForwardShader::FParameters forwardParams; auto& params=forwardParams.base; forwardParams.uEye=scene.camera.eye; forwardParams.uCameraBackward=scene.camera.backward; forwardParams.uOrthographic=scene.camera.orthographic;
     if (shadow) forwardParams.shadow=*shadow;
     if (translucency) {
         forwardParams.uHasIBL = translucency->prefiltered ? 1 : 0;
@@ -984,7 +984,7 @@ bool UHardwareRasterizer::RenderForwardBackground(const FRenderScene& scene, con
     p.uSky=sky; p.uDepth=&depth; p.uHasSky=sky ? 1 : 0; p.uDepthView=depthView ? 1 : 0;
     p.uCameraRight=scene.camera.right; p.uCameraUp=scene.camera.up; p.uCameraBackward=scene.camera.backward;
     p.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
-    p.uNearDistance=std::max(scene.camera.nearDistance,0.0001f); p.uSkyHorizon=scene.environment.horizon;
+    p.uNearDistance=scene.camera.orthographic ? -1.f : std::max(scene.camera.nearDistance,0.0001f); p.uSkyHorizon=scene.environment.horizon;
     p.uSkyZenith=scene.environment.zenith; p.uSkyExponent=scene.environment.exponent;
     commands.SetParameters(shader.Pipeline(),&p,shader.Layout()); commands.Draw(3);
     std::string error; if(!commands.CheckError("Forward background",error)) { if(diagnostic) *diagnostic=error; return false; }
@@ -1003,7 +1003,7 @@ bool UHardwareRasterizer::RenderEditorGrid(const FRenderScene& scene, FRHIDevice
     params.uCameraUp = camera.up;
     params.uCameraBackward = camera.backward;
     params.uFrustum = {camera.left, camera.rightPlane, camera.bottom, camera.top};
-    params.uNearDistance = camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f;
+    params.uNearDistance = camera.orthographic ? -1.f : (camera.nearDistance > 0.0f ? camera.nearDistance : 0.1f);
     commands.SetPipeline(*shader.pipeline);
     commands.SetParameters(*shader.pipeline, &params, shader.layout);
     commands.Draw(3);

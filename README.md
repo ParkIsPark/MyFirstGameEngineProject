@@ -36,7 +36,7 @@ The Details component tree lists owned components. Select a component and use Re
 
 Window → Output Log shows bounded Build, Lua and Editor messages with channel and severity filters, Copy and Clear. Select a Lua message containing a script path to open that script; recent editor errors also appear briefly over the viewport.
 
-View controls viewport overlays; Window reopens closed core panels. Help → Keyboard Shortcuts lists editor controls and links to scripting and game-module documentation.
+The viewport projection menu offers Perspective, Top, Front and Side views. In orthographic views, drag with RMB to pan and scroll to zoom; F frames the selection. View controls viewport overlays; Window reopens closed core panels. Help → Keyboard Shortcuts lists editor controls and links to scripting and game-module documentation.
 
 Moving or renaming Content entries shows known references before proceeding. The open world and project settings are updated; other world files are listed for manual review. Deletion also displays known references.
 

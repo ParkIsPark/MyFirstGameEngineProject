@@ -19,6 +19,7 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
 
 #if defined(_MSC_VER)
 #pragma warning(disable : 4996) // Legacy adapter forwards to its deprecated snapshot entry.
@@ -33,7 +34,10 @@ namespace
         FTransform xf;
         xf.model    = model;
         xf.view     = FTransform::MakeView(cam);
-        xf.proj     = FTransform::MakeProjFCG(cam.l, cam.r, cam.b, cam.t, -cam.d, -1000.0f);
+        if (cam.orthographic) {
+            glm::mat4 toFCG(1.f); toFCG[0][0]=-1.f; toFCG[1][1]=-1.f; toFCG[3][3]=-1.f;
+            xf.proj=toFCG*glm::ortho(cam.l,cam.r,cam.b,cam.t,cam.d,1000.f);
+        } else xf.proj=FTransform::MakeProjFCG(cam.l, cam.r, cam.b, cam.t, -cam.d, -1000.0f);
         xf.viewport = FTransform::MakeViewport(nx, ny);
         return xf;
     }
@@ -51,6 +55,7 @@ namespace
         camera.t = source.top;
         camera.d = source.nearDistance;
         camera.fov = source.fovDegrees;
+        camera.orthographic = source.orthographic;
         return camera;
     }
 }

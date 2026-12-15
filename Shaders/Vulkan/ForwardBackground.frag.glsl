@@ -25,5 +25,5 @@ vec3 forwardSky(vec3 direction) {
 void main() {
  if (uDepthView != 0) { float value=clamp(1.0-texture(uDepth,vec2(vUV.x, 1.0-vUV.y)).r,0.0,1.0); oHDR=vec4(vec3(value),1.0); return; }
  float x=mix(uFrustum.x,uFrustum.y,vUV.x); float y=mix(uFrustum.z,uFrustum.w,vUV.y);
- vec3 ray=normalize(-uNearDistance*uCameraBackward+x*uCameraRight+y*uCameraUp); oHDR=vec4(forwardSky(ray),1.0);
+ vec3 ray=uNearDistance<0.0 ? -uCameraBackward : normalize(-uNearDistance*uCameraBackward+x*uCameraRight+y*uCameraUp); oHDR=vec4(forwardSky(ray),1.0);
 }

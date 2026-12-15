@@ -14,6 +14,7 @@ layout(std140) uniform RayUniforms {
     int uInstanceCount,uGISamples,uGIBounces,uShadowSamples,uPrimaryOpticsBase,uPrimaryMaterialCount,uFrameIndex;
     float uGIStrength,uReflectionStrength,uShadowSoftness,uSkyExponent,uAmbientStrength;
     vec3 uEye,uEnvironmentTint,uSkyHorizon,uSkyZenith;
+    vec3 uCameraBackward; int uOrthographic;
     int uLightCount, uPointLightCount, uSunShadowIndex;
     vec3 uLightPositions[16],uLightSources[16],uLightRadii[16];
     mat4 uPrevViewProj;
@@ -378,11 +379,12 @@ vec3 shadowOrigin(vec3 p, vec3 gn, uvec2 ids, float ep)
     if (ins < 0 || ins >= uInstanceCount || iid(ins).x != ids.x)
         ins = findIns(ids.x);
     if (ins < 0 || !icasters(ins)) return fallback;
-    vec3 dir = normalize(p-uEye);
+    vec3 dir = uOrthographic != 0 ? -uCameraBackward : normalize(p-uEye);
+    vec3 rayEye = uOrthographic != 0 ? p - dir * max(dot(p-uEye,dir),0.0) : uEye;
     float t = 1e20;
     int tr;
     vec2 bary;
-    if (!blas(ins,uEye,dir,ep,0u,0u,t,tr,bary) || mid(ins,tr) != ids.y)
+    if (!blas(ins,rayEye,dir,ep,0u,0u,t,tr,bary) || mid(ins,tr) != ids.y)
         return fallback;
     mat3 model = inverse(transpose(mat3(ir0(ins).xyz,ir1(ins).xyz,ir2(ins).xyz)));
     vec3 a = model * (tp(tr,1)-tp(tr,0));
@@ -390,7 +392,7 @@ vec3 shadowOrigin(vec3 p, vec3 gn, uvec2 ids, float ep)
     vec3 normal = normalize(cross(a,b));
     if (dot(normal,dir)>0.) normal = -normal;
     float edge = max(length(a),length(b));
-    return uEye + dir*t + normal*clamp(.015*edge, ep, 2.*ep);
+    return rayEye + dir*t + normal*clamp(.015*edge, ep, 2.*ep);
 }
 
 void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(any(greaterThanEqual(px,uOutputSize)))return;vec2 uv=(vec2(px)+vec2(.5))/vec2(uOutputSize);vec2 fc=vec2(float(px.x)+.5,float(uOutputSize.y-px.y)-.5);if((uDoShadows != 0))imageStore(oShadowMask,px,vec4(0,0,0,1));if((uDoGI != 0))imageStore(oGIRadiance,px,vec4(0));if((uDoReflections != 0)||(uDoTranslucency != 0))imageStore(oOpticalContribution,px,vec4(0,0,0,1));vec4 pc=textureLod(uPositionCoverage,uv,0.0);if(pc.a<=.5)return;vec3 p=pc.xyz;vec4 shadingNormal=textureLod(uShadingNormal,uv,0.0), geometricNormal=textureLod(uGeometricNormal,uv,0.0);
@@ -411,7 +413,7 @@ if (uDoTranslucency != 0) {
         vec4 p0 = po(ids.y, 0);
         opacity = clamp(p0.a, 0.0, 1.0);
         if (opacity < 1.0) {
-            vec3 I = normalize(p - uEye);
+            vec3 I = (uOrthographic != 0 ? -uCameraBackward : normalize(p - uEye));
             vec3 N = dot(I, sn) < 0.0 ? sn : -sn;
             PbrMaterial glass = PbrMaterial(vec3(0), vec3(glassF0(p1.x)), vec3(0),
                                             baseColorRoughness.a, shadingNormal.a);
@@ -425,7 +427,7 @@ if (uDoTranslucency != 0) {
     }
 }
 if (uDoShadows != 0) {
-    vec3 unshadowed = vec3(0), shadowed = vec3(0), v = normalize(uEye - p);
+    vec3 unshadowed = vec3(0), shadowed = vec3(0), v = (uOrthographic != 0 ? uCameraBackward : normalize(uEye - p));
     // Keep point arithmetic in its own loop. Merging the point and sun
     // branches changes rounding in the legacy ray visibility references.
     for (int l = 0; l < MAX_LIGHTS; ++l) {
@@ -484,7 +486,7 @@ through *= surface.kd;
 #endif
 ro=hp+n*ep;rd=hemi(n,h(fc+vec2(float(s*11+bn),.37)),h(fc.yx+vec2(float(s*13),float(bn)+.61)));oo=iid(hi).x;om=mid(hi,tr);}}imageStore(oGIRadiance,px,storeGI(g*(uGIStrength/float(uGISamples))));}
 if ((uDoReflections != 0) || (uDoTranslucency != 0)) {
-    vec3 I = normalize(p - uEye), rd = normalize(reflect(I, sn));
+    vec3 I = (uOrthographic != 0 ? -uCameraBackward : normalize(p - uEye)), rd = normalize(reflect(I, sn));
 #if SHADING_PBR
     // Raster retains the complementary IBL share. Weight the traced hit or miss once.
     float reflectionBlend = pbrReflectionBlend(primary, uDoReflections != 0 ? uReflectionStrength : 0.0);

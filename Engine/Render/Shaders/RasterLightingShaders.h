@@ -55,7 +55,7 @@ vec3 viewRay(vec2 uv)
 {
     float x = mix(uFrustum.x, uFrustum.y, uv.x);
     float y = mix(uFrustum.z, uFrustum.w, uv.y);
-    return normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
+    return uNearDistance < 0.0 ? -uCameraBackward : normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
 }
 vec3 gradientSky(vec3 direction)
 {
@@ -81,7 +81,7 @@ vec3 phongDirectAt(vec3 position, vec3 normal, vec3 albedo,
                    vec3 specularColor, float shininess, vec3 mask)
 {
     vec3 N = normalize(normal);
-    vec3 V = normalize(uEye - position);
+    vec3 V = uNearDistance < 0.0 ? uCameraBackward : normalize(uEye - position);
     vec3 direct = vec3(0.0);
     for (int i = 0; i < uPointLightCount; ++i)
     {

@@ -68,12 +68,12 @@ vec3 viewRay(vec2 uv)
 {
     float x = mix(uFrustum.x, uFrustum.y, uv.x);
     float y = mix(uFrustum.z, uFrustum.w, uv.y);
-    return normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
+    return uNearDistance < 0.0 ? -uCameraBackward : normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
 }
 vec3 directAt(vec3 position, vec3 normal, LightingMaterial material, vec3 mask, vec2 uv)
 {
     vec3 N = normalize(normal);
-    vec3 V = normalize(uEye - position);
+    vec3 V = (uNearDistance < 0.0 ? uCameraBackward : normalize(uEye - position));
     vec3 direct = vec3(0.0);
     for (int i = 0; i < uPointLightCount; ++i)
     {
@@ -140,7 +140,7 @@ void main()
     float reflectionBlend = pbrReflectionBlend(material, uRayReflectionStrength);
     if (reflectionBlend < 1.0) {
         vec3 N = normalize(normal);
-        vec3 V = normalize(uEye - positionCoverage.xyz);
+        vec3 V = (uNearDistance < 0.0 ? uCameraBackward : normalize(uEye - positionCoverage.xyz));
         vec3 specular = uHasIBL != 0 ? iblSpecular(material, N, V) :
             skyColor(reflect(-V, N)) * unfilteredSkySpecularWeight(material, dot(N, V));
         indirect += specular * uEnvironmentTint * uAmbientStrength * (1.0 - reflectionBlend);

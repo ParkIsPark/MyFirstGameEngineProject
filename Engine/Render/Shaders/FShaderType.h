@@ -185,7 +185,8 @@ struct FForwardShader {
         std::array<glm::vec3,16> uPointLightRadii{};
         std::array<glm::vec3,16> uPointLightPositions{};
         std::array<glm::vec3,16> uPointLightSources{};
-        glm::vec3 uEye{};
+        glm::vec3 uEye{}, uCameraBackward{};
+        int uOrthographic{};
         FRHITexture* uSky{};
         int uHasSky{};
         glm::vec3 uEnvironmentTint{}, uSkyHorizon{}, uSkyZenith{};

@@ -325,6 +325,9 @@ private:
     std::string pendingPlayExe_, pendingPlayArgs_;
     std::filesystem::path pendingPlaySnapshot_;
     bool depthView_  = false;    // CPU raster preview: grayscale depth instead of shade
+    int viewportProjection_ = 0; // 0 perspective, 1 top, 2 front, 3 side
+    glm::vec3 orthoCenter_ = glm::vec3(0.f);
+    float orthoHeight_ = 20.f;
     bool viewportMaximized_ = false;
     bool showViewportGrid_ = true, showViewportLights_ = true, showViewportColliders_ = true;
     bool translationSnap_ = false, rotationSnap_ = false;

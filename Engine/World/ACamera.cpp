@@ -17,7 +17,7 @@ ACamera::ACamera()
 void ACamera::SetFOV(float fovDeg, float aspect)
 {
     fov = fovDeg;
-    float halfH = d * std::tan(glm::radians(fovDeg) * 0.5f);
+    float halfH = orthographic ? orthoHeight * .5f : d * std::tan(glm::radians(fovDeg) * 0.5f);
     float halfW = halfH * aspect;
     b = -halfH;  t = halfH;
     l = -halfW;  r = halfW;
@@ -53,6 +53,10 @@ URay ACamera::generateRay(int i, int j, int nx, int ny) const
 
 URay ACamera::generateRayJittered(int i, int j, int nx, int ny, float jx, float jy) const
 {
+    if (orthographic) {
+        const float x=l+(r-l)*(i+jx)/nx, y=b+(t-b)*(j+jy)/ny;
+        URay ray; ray.origin=eye+x*u+y*v; ray.direction=-w; return ray;
+    }
     float aspect = static_cast<float>(nx) / static_cast<float>(ny);
     float su = (l + (r - l) * (i + jx) / nx) * aspect;
     float sv =  b + (t - b) * (j + jy) / ny;

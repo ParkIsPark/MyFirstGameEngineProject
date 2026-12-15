@@ -400,7 +400,7 @@ uniform vec3 uSkyHorizon; uniform vec3 uSkyZenith; uniform float uSkyExponent;
 void main() {
  if (uDepthView) { float value=clamp(1.0-texture(uDepth,vUV).r,0.0,1.0); oHDR=vec4(vec3(value),1.0); return; }
  float x=mix(uFrustum.x,uFrustum.y,vUV.x); float y=mix(uFrustum.z,uFrustum.w,vUV.y);
- vec3 ray=normalize(-uNearDistance*uCameraBackward+x*uCameraRight+y*uCameraUp); oHDR=vec4(forwardSky(ray),1.0);
+ vec3 ray=uNearDistance<0.0 ? -uCameraBackward : normalize(-uNearDistance*uCameraBackward+x*uCameraRight+y*uCameraUp); oHDR=vec4(forwardSky(ray),1.0);
 }
 )GLSL"; return f; }(); return text;
 }
@@ -442,6 +442,8 @@ std::vector<FShaderParameterField> FForwardShader::Fields() {
  f.push_back({"uPointLightPositions",offsetof(FParameters,uPointLightPositions),EShaderParameterType::Vec3Array,16});
  f.push_back({"uPointLightSources",offsetof(FParameters,uPointLightSources),EShaderParameterType::Vec3Array,16});
  f.push_back({"uEye",offsetof(FParameters,uEye),EShaderParameterType::Vec3});
+ f.push_back({"uCameraBackward",offsetof(FParameters,uCameraBackward),EShaderParameterType::Vec3,1,true});
+ f.push_back({"uOrthographic",offsetof(FParameters,uOrthographic),EShaderParameterType::Int,1,true});
  f.push_back({"uSky",offsetof(FParameters,uSky),EShaderParameterType::Texture});
  f.push_back({"uHasSky",offsetof(FParameters,uHasSky),EShaderParameterType::Int});
  f.push_back({"uEnvironmentTint",offsetof(FParameters,uEnvironmentTint),EShaderParameterType::Vec3});
@@ -507,12 +509,14 @@ void main()
     oHDR = vec4(0.0);
     float x = mix(uFrustum.x, uFrustum.y, vUV.x);
     float y = mix(uFrustum.z, uFrustum.w, vUV.y);
-    vec3 ray = normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
+    bool ortho = uNearDistance < 0.0;
+    vec3 origin = ortho ? uEye + x * uCameraRight + y * uCameraUp : uEye;
+    vec3 ray = ortho ? -uCameraBackward : normalize(-uNearDistance * uCameraBackward + x * uCameraRight + y * uCameraUp);
 
-    const float maxDistance = 90.0;
+    float maxDistance = ortho ? 1000.0 : 90.0;
     float rayY = (ray.y < 0.0 ? -1.0 : 1.0) * max(abs(ray.y), 0.0001);
-    float distanceToGrid = -uEye.y / rayY;
-    vec3 hit = uEye + clamp(distanceToGrid, 0.0, maxDistance) * ray;
+    float distanceToGrid = -origin.y / rayY;
+    vec3 hit = origin + clamp(distanceToGrid, 0.0, maxDistance) * ray;
     hit.y = 0.0;
     vec2 footprint = max(fwidth(hit.xz), vec2(0.0001));
     if (abs(ray.y) < 0.0001 || distanceToGrid <= 0.0 || distanceToGrid >= maxDistance)
@@ -532,7 +536,7 @@ void main()
     float majorAlpha = 0.44 * lineCoverage(min(major.x, major.y) / 1.35);
     float xAlpha = 0.68 * lineCoverage(axes.y / 1.5);
     float zAlpha = 0.68 * lineCoverage(axes.x / 1.5);
-    float fade = (1.0 - smoothstep(20.0, maxDistance, distanceToGrid))
+    float fade = (ortho ? 1.0 : (1.0 - smoothstep(20.0, maxDistance, distanceToGrid)))
         * smoothstep(0.015, 0.14, abs(ray.y));
     float alpha = max(max(minorAlpha, majorAlpha), max(xAlpha, zAlpha)) * fade;
     if (alpha <= 0.0)

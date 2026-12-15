@@ -334,8 +334,8 @@ void main() {
     // l/r), matching the rasterizer's MakeProjFCG -- do NOT multiply by aspect again.
     float su = uL + (uR - uL) * (gl_FragCoord.x / float(uWidth));
     float sv = uB + (uT - uB) * (gl_FragCoord.y / float(uHeight));
-    vec3 rd = normalize(-uD * uW + su * uU + sv * uV);   // ACamera convention
-    vec3 ro = uEye;
+    vec3 rd = uD < 0.0 ? -uW : normalize(-uD * uW + su * uU + sv * uV);
+    vec3 ro = uD < 0.0 ? uEye + su*uU + sv*uV : uEye;
 
     // Primary ray finds the visible surface; lighting + shadow is the SHARED
     // ray-traced pass (identical shadeSurface() as the hybrid renderer).
@@ -663,7 +663,7 @@ void UMeshRayTracer::RenderFrame(const ACamera& cam, int width, int height) cons
     glUniform1f (glGetUniformLocation(prog_, "uR"), cam.r);
     glUniform1f (glGetUniformLocation(prog_, "uB"), cam.b);
     glUniform1f (glGetUniformLocation(prog_, "uT"), cam.t);
-    glUniform1f (glGetUniformLocation(prog_, "uD"), cam.d);
+    glUniform1f (glGetUniformLocation(prog_, "uD"), cam.orthographic ? -1.f : cam.d);
     glUniform1i (glGetUniformLocation(prog_, "uWidth"),  width);
     glUniform1i (glGetUniformLocation(prog_, "uHeight"), height);
     glUniform1i (glGetUniformLocation(prog_, "uNumTris"), numTris_);

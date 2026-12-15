@@ -6877,6 +6877,16 @@ struct FEditorDeletionTestAccess {
         editor.selected_=0; editor.camEye_={0,0,0}; editor.camYaw_=0; editor.camPitch_=0;
         editor.editorWorld_->GetScene().renderOverrides.rayTracing=false;
     }
+    static void SetComparisonProjection(EditorEngine& editor, int mode) {
+        editor.viewportProjection_=mode; editor.orthoCenter_={0,0,-6}; editor.orthoHeight_=4.f;
+    }
+    static bool PickComparisonActor(EditorEngine& editor) {
+        const ACamera& cam=editor.renderedCamera_;
+        const glm::vec3 point=editor.editorWorld_->GetScene().Actors[0]->GetActorLocation()-cam.eye;
+        const float x=(glm::dot(point,cam.u)-cam.l)/(cam.r-cam.l);
+        const float y=(glm::dot(point,cam.v)-cam.b)/(cam.t-cam.b);
+        return editor.PickActorAt(cam,int(x*editor.viewportWidth_),int(y*editor.viewportHeight_),editor.viewportWidth_,editor.viewportHeight_);
+    }
     static void PrepareLandscapeCapture(EditorEngine& editor) {
         editor.SetEditorWorld(new UWorld(), "LandscapeCapture");
         auto* actor=editor.AddActor("Landscape","Landscape"); actor->SetActorLocation({-3.5f,0.f,-3.5f});
@@ -10873,6 +10883,7 @@ static void CheckEditorGrid(FRenderThreadTestEditor& editor, FEngineLoop& loop, 
 static int RunEditorCompare(int argc, char** argv) {
     const bool resizeSmoke=std::string(argv[1])=="--editor-resize-smoke";
     std::string output,deviceName,capturePath; bool threaded=true, rtToggle=false, gridOcclusion=false, landscapeCapture=false, landscapeInputTest=false;
+    int orthographic=0;
     for (int i=2;i<argc;++i) {
         const std::string arg(argv[i]);
         if (arg.rfind("--output-dir=",0)==0) output=arg.substr(13);
@@ -10885,6 +10896,9 @@ static int RunEditorCompare(int argc, char** argv) {
         else if (arg=="--grid-occlusion") gridOcclusion=true;
         else if (arg=="--landscape-capture") landscapeCapture=true;
         else if (arg=="--landscape-input-test") { landscapeCapture=true; landscapeInputTest=true; }
+        else if (arg=="--ortho=top") orthographic=1;
+        else if (arg=="--ortho=front") orthographic=2;
+        else if (arg=="--ortho=side") orthographic=3;
         else { std::fprintf(stderr,"unknown editor comparison argument: %s\n",arg.c_str()); return 2; }
     }
     if(output.empty()) { std::fprintf(stderr,"editor comparison requires --output-dir\n"); return 2; }
@@ -10918,8 +10932,11 @@ static int RunEditorCompare(int argc, char** argv) {
             throw std::runtime_error("Vulkan editor fell back to OpenGL");
         }
         FEditorDeletionTestAccess::PrepareComparison(app);
+        if (orthographic) FEditorDeletionTestAccess::SetComparisonProjection(app,orthographic);
         if(landscapeCapture) FEditorDeletionTestAccess::PrepareLandscapeCapture(app);
         for(int i=0;i<3;++i) loop.Tick();
+        if (orthographic && !FEditorDeletionTestAccess::PickComparisonActor(app))
+            throw std::runtime_error("orthographic viewport CPU picking missed the projected actor");
         if(landscapeInputTest) {
             ImGuiIO& io=ImGui::GetIO(); io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse; io.ConfigInputTrickleEventQueue=false;
             FEditorDeletionTestAccess::EnableInput(app);

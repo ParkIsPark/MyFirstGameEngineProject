@@ -66,6 +66,19 @@ int main()
     check(visibleAt(glm::vec3(0, 0, -0.1f)), "frustum near straddle");
     check(!visibleAt(glm::vec3(0, 0, -1002)), "frustum beyond far");
 
+    camera.orthographic=true; camera.orthoHeight=10.f; camera.SetFOV(60.f, 2.f);
+    const URay leftRay=camera.generateRay(0, 4, 20, 10), rightRay=camera.generateRay(19, 4, 20, 10);
+    check(glm::length(leftRay.direction-rightRay.direction)<1.e-6f && rightRay.origin.x-leftRay.origin.x>18.f,
+          "orthographic rays are parallel and span viewport");
+    view.orthographic=true; view.left=camera.l; view.rightPlane=camera.r; view.bottom=camera.b; view.top=camera.t;
+    check(visibleAt(glm::vec3(9,0,-5)) && visibleAt(glm::vec3(9,0,-500)) && !visibleAt(glm::vec3(11,0,-5)),
+          "orthographic culling is independent of depth");
+    glm::mat4 glCorrection(1.f); glCorrection[0][0]=-1.f; glCorrection[1][1]=-1.f; glCorrection[3][3]=-1.f;
+    const glm::mat4 projection=BuildViewProjection(view,glCorrection);
+    const glm::vec4 nearPoint=projection*glm::vec4(5,2,-5,1), farPoint=projection*glm::vec4(5,2,-500,1);
+    check(glm::length(glm::vec2(nearPoint)/nearPoint.w-glm::vec2(farPoint)/farPoint.w)<1.e-6f && nearPoint.w>0.f && farPoint.z/farPoint.w>nearPoint.z/nearPoint.w,
+          "orthographic projection preserves screen position and depth");
+
     auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(0.5f)));
     auto cubeUnit = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.0f)));
     auto plane = std::unique_ptr<UMesh>(UMesh::GeneratePlane(glm::vec2(5.0f)));

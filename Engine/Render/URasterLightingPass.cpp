@@ -261,7 +261,7 @@ bool URasterLightingPass::Render(const FRenderScene& scene, const FRenderQuality
     params.uHasSky=environmentTexture_ ? 1 : 0; params.uDepthView=quality.depthView ? 1 : 0;
     params.uEye=scene.camera.eye; params.uCameraRight=scene.camera.right; params.uCameraUp=scene.camera.up; params.uCameraBackward=scene.camera.backward;
     params.uFrustum=glm::vec4(scene.camera.left,scene.camera.rightPlane,scene.camera.bottom,scene.camera.top);
-    params.uNearDistance=std::max(scene.camera.nearDistance,0.0001f); params.uEnvironmentTint=scene.environment.tint;
+    params.uNearDistance=scene.camera.orthographic ? -1.f : std::max(scene.camera.nearDistance,0.0001f); params.uEnvironmentTint=scene.environment.tint;
     params.uSkyHorizon=scene.environment.horizon; params.uSkyZenith=scene.environment.zenith;
     params.uSkyExponent=scene.environment.exponent; params.uAmbientStrength=quality.ambientStrength;
     const int lightCount = std::min<int>(pointLightLimit_,
