@@ -357,10 +357,9 @@ void EditorEngine::DrawContentBrowser()
     // here so it is never invoked while an ImGui popup is mid-frame.
     if (importClicked)
     {
-        const fs::path p = FFileDialog::OpenAsset();
-        if (!p.empty()) {
-            try {
-                const fs::path source(p);
+        try {
+            const fs::path source = FFileDialog::OpenAsset();
+            if (!source.empty()) {
                 std::string ext = source.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 const std::set<std::string> supported = {".obj", ".fbx", ".mesh", ".world", ".material", ".lua", ".hdr", ".png", ".jpg", ".jpeg"};
@@ -377,8 +376,8 @@ void EditorEngine::DrawContentBrowser()
                         cbSelected_ = out.generic_u8string(); cbRescan_ = true; NavigateContentFolder(destination.generic_u8string());
                     }
                 }
-            } catch (const std::exception& e) { cbStatus_ = e.what(); }
-        }
+            }
+        } catch (const std::exception& e) { cbStatus_ = e.what(); }
     }
 
     if (!renFrom.empty()) {

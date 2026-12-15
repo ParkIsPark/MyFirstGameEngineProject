@@ -14,6 +14,7 @@
 #include "FEditorAssetWorkflow.h"
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
 #include "EditorEngine.h"
+#include "FFileDialog.h"
 #include "UI/FEditorPanels.h"
 #endif
 #include "FWorldSerializer.h"
@@ -121,6 +122,13 @@ namespace
 
 int main()
 {
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+    { const wchar_t valid[]=L"C:\\Content\\asset.obj"; const wchar_t malformed[]={L'a',L'b'};
+      Check(FFileDialog::ParseSingleSelection(valid,std::size(valid))==fs::path(valid) &&
+            FFileDialog::ParseSingleSelection(malformed,std::size(malformed)).empty() &&
+            FFileDialog::ParseSingleSelection(nullptr,0).empty(), "native dialog single-selection buffer is bounded"); }
+#endif
+
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {
         UWorld world;
