@@ -1730,7 +1730,7 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
     for (int axis=0;axis<count;++axis) {
         if (axis) ImGui::SameLine(0,4); ImGui::PushID(axis); ImGui::SetNextItemWidth(width);
         float before[4]={}; for (int i=0;i<count;++i) before[i]=values[i];
-        const bool part=ImGui::DragFloat("##value",&values[axis],speed,min,max,"%.3f", ImGuiSliderFlags_AlwaysClamp);
+        const bool part=ImGui::DragFloat("##value",&values[axis],speed,min,max,"%.3f", min<max ? ImGuiSliderFlags_AlwaysClamp : 0);
         const bool active=ImGui::IsItemActive(), activated=ImGui::IsItemActivated(), deactivated=ImGui::IsItemDeactivatedAfterEdit();
         const ImGuiID itemId=ImGui::GetItemID();
         if (activated) { Gesture gesture{}; for (int i=0;i<count;++i) gesture.original[i]=before[i]; gestures[itemId]=gesture; }

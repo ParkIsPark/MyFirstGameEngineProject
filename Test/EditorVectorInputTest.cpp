@@ -1,0 +1,47 @@
+#include "UI/FEditorWidgets.h"
+#include "imgui.h"
+#include <cassert>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <chrono>
+#include <crtdbg.h>
+
+int main() {
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE); _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    namespace fs = std::filesystem;
+    const fs::path previous=fs::current_path();
+    const fs::path root=fs::temp_directory_path()/("editor-vector-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(root/"Config"); fs::current_path(root);
+    const std::string identity="VectorInput/Value";
+    std::uint64_t hash=1469598103934665603ull;
+    for (unsigned char c:identity) { hash^=c; hash*=1099511628211ull; }
+    char key[24]; std::snprintf(key,sizeof(key),"%016llx",static_cast<unsigned long long>(hash));
+    std::ofstream("Config/EditorSnap.ini") << "[VectorLocks]\n" << key << "=1\n";
+    ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={500,300}; io.DeltaTime=1.f/60.f;
+    unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
+    float value[3]={1,2,4}; int commits=0;
+    auto frame=[&] { ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({480,200}); ImGui::Begin("Vector test",nullptr,ImGuiWindowFlags_NoDecoration);
+        EditorWidgets::DragFloatNLocked("VectorInput","Value",value,3,.05f);
+        if (EditorWidgets::Vec3Deactivated()) ++commits;
+        ImGui::End(); ImGui::EndFrame(); };
+    auto keyEvent=[&](ImGuiKey key, bool down) { io.AddKeyEvent(key,down); frame(); };
+    auto editX=[&] { io.AddMousePosEvent(150,18); io.AddKeyEvent(ImGuiMod_Ctrl,true); io.AddMouseButtonEvent(0,true); frame(); io.AddMouseButtonEvent(0,false); frame();
+        io.AddKeyEvent(ImGuiKey_A,true); frame(); io.AddKeyEvent(ImGuiKey_A,false); io.AddKeyEvent(ImGuiMod_Ctrl,false); frame(); };
+    frame(); frame(); editX();
+    for (char c : std::string("0.5")) { io.AddInputCharacter(c); frame(); }
+    keyEvent(ImGuiKey_Enter,true); keyEvent(ImGuiKey_Enter,false);
+    if (!(value[0]==.5f && value[1]==1.f && value[2]==2.f)) return 1;
+    value[0]=1; value[1]=2; value[2]=4; editX(); io.AddInputCharacter('0'); frame(); keyEvent(ImGuiKey_Escape,true); keyEvent(ImGuiKey_Escape,false);
+    if (!(value[0]==1.f && value[1]==2.f && value[2]==4.f)) return 2;
+    commits=0; editX();
+    for (char c : std::string("0.5")) { io.AddInputCharacter(c); frame(); }
+    keyEvent(ImGuiKey_Tab,true); keyEvent(ImGuiKey_Tab,false); frame();
+    io.AddKeyEvent(ImGuiMod_Ctrl,true); io.AddKeyEvent(ImGuiKey_A,true); frame();
+    io.AddKeyEvent(ImGuiKey_A,false); io.AddKeyEvent(ImGuiMod_Ctrl,false); frame();
+    io.AddInputCharacter('3'); frame(); keyEvent(ImGuiKey_Tab,true); keyEvent(ImGuiKey_Tab,false); frame();
+    if (!(value[0]==1.5f && value[1]==3.f && value[2]==6.f && commits==2)) {
+        std::fprintf(stderr,"Tab: %f %f %f, commits=%d\n",value[0],value[1],value[2],commits); return 3;
+    }
+    ImGui::DestroyContext(); fs::current_path(previous); fs::remove_all(root);
+}
