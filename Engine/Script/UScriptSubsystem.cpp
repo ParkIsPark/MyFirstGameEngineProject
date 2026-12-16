@@ -247,7 +247,7 @@ std::shared_ptr<const FLuaScriptAsset> UScriptSubsystem::LoadScriptAsset(const s
     }
     catch (const std::exception& error)
     {
-        try { logSink_("Lua load [" + path.generic_string() + "] [asset]: " + error.what()); }
+        try { logSink_("Lua load [" + path.generic_u8string() + "] [asset]: " + error.what()); }
         catch (...) {}
     }
     catch (...) {}
@@ -276,19 +276,19 @@ std::unique_ptr<FLuaScriptInstance> UScriptSubsystem::CreateInstance(
         instances_.insert(instance.get());
         instance->worldId_ = worldId; instance->inspection_ = inspection;
         instance->eventOwner_ = events_.AddOwner(worldId, "Lua " + diagnosticOwner + " Path=\"" +
-            instance->asset_->projectRelativePath.generic_string() + "\"", logSink_, instance->schedulerId_);
+            instance->asset_->projectRelativePath.generic_u8string() + "\"", logSink_, instance->schedulerId_);
         if (!instance->Initialize(safeGlobals_)) return {};
         return instance;
     }
     catch (const std::exception& error)
     {
-        try { logSink_("Lua " + diagnosticOwner + " Path=\"" + path.generic_string() +
+        try { logSink_("Lua " + diagnosticOwner + " Path=\"" + path.generic_u8string() +
             "\" Phase=load: " + error.what()); }
         catch (...) {}
     }
     catch (...)
     {
-        try { logSink_("Lua " + diagnosticOwner + " Path=\"" + path.generic_string() +
+        try { logSink_("Lua " + diagnosticOwner + " Path=\"" + path.generic_u8string() +
             "\" Phase=load: unknown native exception"); }
         catch (...) {}
     }

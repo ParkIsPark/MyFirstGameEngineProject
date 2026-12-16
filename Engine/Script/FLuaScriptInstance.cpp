@@ -97,7 +97,7 @@ FLuaScriptInstance::FLuaScriptInstance(UScriptSubsystem* owner, lua_State* state
     std::function<void(std::string_view)> errorSink, bool worldSubsystem, std::function<void(lua_State*)> actorPusher, FLuaProperties overrides)
     : owner_(owner), state_(state), asset_(std::move(asset)),
       diagnosticOwner_(std::move(diagnosticOwner)), errorSink_(std::move(errorSink)), propertyOverrides_(std::move(overrides)), worldSubsystem_(worldSubsystem), actorPusher_(std::move(actorPusher)) {
-    diagnosticContext_ = "Lua " + diagnosticOwner_ + " Path=\"" + asset_->projectRelativePath.generic_string() + "\"";
+    diagnosticContext_ = "Lua " + diagnosticOwner_ + " Path=\"" + asset_->projectRelativePath.generic_u8string() + "\"";
     schedulerId_ = nextScheduler.fetch_add(1, std::memory_order_relaxed);
     Schedulers().emplace(schedulerId_, this);
 }
@@ -489,7 +489,7 @@ void FLuaScriptInstance::Report(const char* phase, const char* detail) noexcept
     try
     {
         errorSink_("Lua " + diagnosticOwner_ + " Path=\"" +
-            asset_->projectRelativePath.generic_string() + "\" Phase=" + phase + ": " + detail);
+            asset_->projectRelativePath.generic_u8string() + "\" Phase=" + phase + ": " + detail);
     }
     catch (...) {} // Diagnostic sinks cannot escape a lifecycle boundary.
 }

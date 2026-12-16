@@ -256,9 +256,10 @@ void EditorEngine::DrawContentBrowser()
         if(shown % cols) ImGui::SameLine(0,8);
         ImGui::PushID(name.c_str());
         ImGui::BeginGroup();
-        if(EditorWidgets::AssetTile("asset",leaf.c_str(),cat.c_str(),AssetGlyph(cat),AssetColor(cat),cbSelected_==name) && (e.codePageSupported || cat=="World")) cbSelected_=name;
-        if (!e.codePageSupported && cat!="World") ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0,0,0,145), 4.f);
-        if (!e.codePageSupported && cat!="World" && ImGui::IsItemHovered()) ImGui::SetTooltip("code page unsupported name");
+        const bool selectable = e.codePageSupported || cat == "World" || cat == "Script";
+        if (EditorWidgets::AssetTile("asset",leaf.c_str(),cat.c_str(),AssetGlyph(cat),AssetColor(cat),cbSelected_==name) && selectable) cbSelected_=name;
+        if (!selectable) ImGui::GetWindowDrawList()->AddRectFilled(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(0,0,0,145), 4.f);
+        if (!selectable && ImGui::IsItemHovered()) ImGui::SetTooltip("code page unsupported name");
 
         // Mesh / Material / Texture / HDRI assets are drag sources -> drop onto a
         // slot. HDRI (.hdr) and Texture both drag as ASSET_TEX so an .hdr can be
@@ -267,14 +268,12 @@ void EditorEngine::DrawContentBrowser()
         {
             std::string full = ResolveEditorContentPath(contentDir_, e).generic_u8string();
             const bool eligibleScript = cat == "Script" && !SelectEditorScriptAsset(contentDir_, content_, static_cast<size_t>(i)).empty();
-            const char* pl = !e.codePageSupported ? "CONTENT_FILE" : cat == "Mesh" ? "ASSET_MESH" : cat == "Material" ? "ASSET_MAT" :
-                eligibleScript ? "ASSET_LUA" : (cat == "Texture" || cat == "HDRI") ? "ASSET_TEX" : "CONTENT_FILE";
-            ImGui::SetDragDropPayload(pl, full.c_str(), full.size() + 1);
+            ImGui::SetDragDropPayload(EditorContentDragPayloadType(e, eligibleScript), full.c_str(), full.size() + 1);
             ImGui::Text("%s %s", e.icon.c_str(), name.c_str());
             ImGui::EndDragDropSource();
         }
 
-        if ((e.codePageSupported || cat == "Script" || cat == "World") && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+        if (selectable && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
         {
             std::string full;
             if (cat == "World") deferredWorld=ResolveEditorContentPath(contentDir_,e);

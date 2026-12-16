@@ -1299,12 +1299,8 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         ? "Assign Script  (drop / choose)" : "Change Script  (drop / choose)", ImVec2(-1, 0));
     if (ImGui::BeginDragDropTarget())
     {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA")) {
-            const char* utf8 = static_cast<const char*>(payload->Data);
-            std::string legacy;
-            if (EditorLegacyPathFromUtf8(utf8, legacy)) assign(std::filesystem::u8path(utf8));
-            else scriptValidation_ = "code page unsupported name";
-        }
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EditorLuaAssetPayload))
+            assign(std::filesystem::u8path(static_cast<const char*>(payload->Data)));
         ImGui::EndDragDropTarget();
     }
     if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickScriptAsset");
@@ -1315,13 +1311,12 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
         for (size_t assetIndex = 0; assetIndex < content_.size(); ++assetIndex)
         {
             const FEditorContentAsset& entry = content_[assetIndex];
-            if (entry.category == "Script" && !SelectEditorScriptAsset(contentDir_, content_, assetIndex).empty())
+            const auto path = SelectEditorScriptAsset(contentDir_, content_, assetIndex);
+            if (!path.empty())
             {
                 any = true;
                 const std::string label = entry.relativePath.generic_u8string();
-                if (ImGui::MenuItem(label.c_str(), nullptr, false, entry.codePageSupported))
-                    pickedScript = SelectEditorScriptAsset(contentDir_, content_, assetIndex);
-                if (!entry.codePageSupported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("code page unsupported name");
+                if (ImGui::MenuItem(label.c_str())) pickedScript = path;
             }
         }
         if (!any) ImGui::TextDisabled("(no .lua files beneath Content/Scripts)");

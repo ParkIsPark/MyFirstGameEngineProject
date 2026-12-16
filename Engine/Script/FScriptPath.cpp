@@ -6,7 +6,7 @@
 
 std::filesystem::path NormalizeScriptProjectPath(const std::filesystem::path& path)
 {
-    std::string spelling = path.generic_string();
+    std::string spelling = path.generic_u8string();
     std::replace(spelling.begin(), spelling.end(), '\\', '/');
     if (spelling.empty() || path.has_root_path() || spelling.find(':') != std::string::npos ||
         spelling.find('\0') != std::string::npos)
@@ -19,10 +19,11 @@ std::filesystem::path NormalizeScriptProjectPath(const std::filesystem::path& pa
         (spelling.size() >= 2 && spelling.compare(spelling.size() - 2, 2, "/.") == 0))
         throw std::invalid_argument("Script path must name a file, not a directory");
 
-    for (const auto& segment : std::filesystem::path(spelling))
+    const auto utf8Path = std::filesystem::u8path(spelling);
+    for (const auto& segment : utf8Path)
         if (segment == "..") throw std::invalid_argument("Script path traversal is forbidden");
 
-    const std::filesystem::path normalized = std::filesystem::path(spelling).lexically_normal();
+    const std::filesystem::path normalized = utf8Path.lexically_normal();
     auto part = normalized.begin();
     if (part == normalized.end() || *part++ != "Content" ||
         part == normalized.end() || *part++ != "Scripts" ||

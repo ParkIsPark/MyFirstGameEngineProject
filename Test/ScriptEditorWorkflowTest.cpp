@@ -14,6 +14,7 @@
 #include "FEditorAssetWorkflow.h"
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
 #include "EditorEngine.h"
+#include "FArchive.h"
 #include "FFileDialog.h"
 #include "UI/FEditorPanels.h"
 #endif
@@ -27,6 +28,7 @@
 #include "UObjImporter.h"
 #include "UBoxComponent.h"
 #include "UScriptSubsystem.h"
+#include "UScriptWorldSubsystem.h"
 
 #include <chrono>
 #include <algorithm>
@@ -491,6 +493,37 @@ int main()
         "script picker returns a stable path value before its model is refreshed");
 
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
+
+    {
+        const fs::path relative = fs::path("Scripts") / L"\U0001F680.lua";
+        const fs::path scriptFile = content / relative;
+        Write(scriptFile, "return {}\n");
+        const std::vector<FEditorContentAsset> widePickerModel{{relative, "Script", "", false}};
+        const auto picked = SelectEditorScriptAsset(content, widePickerModel, 0);
+        Check(picked == fs::absolute(scriptFile).lexically_normal(),
+              "both Lua pickers share native eligibility for a script outside the legacy code page");
+
+        std::string subsystemEntry, error;
+        Check(UScriptWorldSubsystem::NormalizeEntry(picked.lexically_relative(content).generic_u8string(), subsystemEntry, error) &&
+              subsystemEntry == relative.generic_u8string(), "the subsystem picker accepts the selected UTF-8 entry");
+        const bool scriptPayload = std::string(EditorContentDragPayloadType(widePickerModel[0], !picked.empty())) == EditorLuaAssetPayload;
+        const auto payload = ResolveEditorContentPath(content, widePickerModel[0]).generic_u8string();
+        UScriptComponent component;
+        const auto assigned = AssignEditorLuaScript(component, fs::u8path(payload), content, {});
+        Check(scriptPayload && assigned.succeeded && assigned.projectRelativePath == fs::path("Content") / relative,
+              "Content Browser emits a Lua payload and Details assigns its UTF-8 path");
+        FSaveArchive save;
+        component.Serialize(save);
+        FLoadArchive load(save.str());
+        UScriptComponent restored;
+        restored.Serialize(load);
+        Check(restored.ScriptPath() == assigned.projectRelativePath, "world archives round-trip the wide script path");
+        UScriptSubsystem scripts;
+        scripts.SetProjectRoot(root);
+        scripts.Init();
+        Check(bool(scripts.LoadScriptAsset(restored.ScriptPath())), "the Lua cache loads the restored wide path");
+        fs::remove(scriptFile);
+    }
 
     AActor actor;
     actor.SetMesh(new UMeshComponent());

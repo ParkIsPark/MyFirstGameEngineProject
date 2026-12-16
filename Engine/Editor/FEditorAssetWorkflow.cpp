@@ -1003,13 +1003,24 @@ fs::path SelectEditorScriptAsset(
     const std::vector<FEditorContentAsset>& assets,
     size_t assetIndex)
 {
-    if (assetIndex >= assets.size() || assets[assetIndex].category != "Script" || !assets[assetIndex].codePageSupported) return {};
+    if (assetIndex >= assets.size() || assets[assetIndex].category != "Script") return {};
     const auto& relative = assets[assetIndex].relativePath;
     auto first = relative.begin();
     if (first == relative.end() || !SamePathPart(*first, fs::path("Scripts")) || ++first == relative.end()) return {};
     const fs::path selected = ResolveSafeContentEntry(contentRoot, assets[assetIndex].relativePath);
     if (selected.empty() || Lower(selected.extension().generic_u8string()) != ".lua") return {};
-    return selected;
+    std::error_code ec;
+    return fs::is_regular_file(selected, ec) && !ec ? selected : fs::path{};
+}
+
+const char* EditorContentDragPayloadType(const FEditorContentAsset& asset, bool eligibleScript)
+{
+    if (eligibleScript) return EditorLuaAssetPayload;
+    if (!asset.codePageSupported) return "CONTENT_FILE";
+    if (asset.category == "Mesh") return "ASSET_MESH";
+    if (asset.category == "Material") return "ASSET_MAT";
+    if (asset.category == "Texture" || asset.category == "HDRI") return "ASSET_TEX";
+    return "CONTENT_FILE";
 }
 
 fs::path EditorWorldNameFromPath(const fs::path& contentRoot, const fs::path& worldPath)

@@ -2069,10 +2069,8 @@ bool ArchiveReferencesContent(const std::filesystem::path& root, const std::file
     const std::string& archive)
 {
     namespace fs = std::filesystem;
-    // These FArchive fields store native narrow paths. Even Script is written
-    // with path::generic_string(), unlike the UTF-8 project settings values.
     constexpr std::string_view fields[] = {
-        "Mesh", "Material", "Script", "SkyHDRI", "SkyTex", "diffuseTex", "baseColorTex",
+        "Mesh", "Material", "Script", "ScriptUtf8", "SkyHDRI", "SkyTex", "diffuseTex", "baseColorTex",
         "normalTex", "ormTex", "emissiveTex", "displacementTex"
     };
     std::istringstream input(archive);
@@ -2088,7 +2086,8 @@ bool ArchiveReferencesContent(const std::filesystem::path& root, const std::file
         const auto value = line.find_first_not_of(" \t\r", equals + 1);
         if (value == std::string::npos) continue;
         try {
-            auto path = fs::path(line.substr(value, line.find_last_not_of(" \t\r") - value + 1)).generic_u8string();
+            const auto serialized = line.substr(value, line.find_last_not_of(" \t\r") - value + 1);
+            auto path = key == "ScriptUtf8" ? serialized : fs::path(serialized).generic_u8string();
             if (RemapEditorContentReference(root, entry, entry, path)) return true;
         } catch (const std::system_error&) { continue; }
     }
@@ -3193,7 +3192,7 @@ void EditorEngine::DrawProjectSettings()
             ImGui::Button("Add script (choose / drop)", ImVec2(-1, 0));
             if (ImGui::IsItemClicked()) ImGui::OpenPopup("PickSubsystemScript");
             if (ImGui::BeginDragDropTarget()) {
-                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_LUA"))
+                if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(EditorLuaAssetPayload))
                     add(fs::u8path(static_cast<const char*>(payload->Data)));
                 ImGui::EndDragDropTarget();
             }
@@ -3201,10 +3200,10 @@ void EditorEngine::DrawProjectSettings()
             if (ImGui::BeginPopup("PickSubsystemScript")) {
                 for (size_t i = 0; i < content_.size(); ++i) {
                     const auto& asset = content_[i];
-                    if (asset.category != "Script" || SelectEditorScriptAsset(contentDir_, content_, i).empty()) continue;
+                    const auto path = SelectEditorScriptAsset(contentDir_, content_, i);
+                    if (path.empty()) continue;
                     const auto label = asset.relativePath.generic_u8string();
-                    if (ImGui::MenuItem(label.c_str(), nullptr, false, asset.codePageSupported))
-                        picked = SelectEditorScriptAsset(contentDir_, content_, i);
+                    if (ImGui::MenuItem(label.c_str())) picked = path;
                 }
                 ImGui::EndPopup();
             }

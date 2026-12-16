@@ -224,7 +224,7 @@ FLuaScriptCache::FLuaScriptCache(lua_State* state, std::filesystem::path project
 
 std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesystem::path& path)
 {
-    const std::string requested = path.generic_string();
+    const std::string requested = path.generic_u8string();
     try
     {
         // Reject traversal before normalizing; Windows root names, root-relative
@@ -252,7 +252,7 @@ std::shared_ptr<const FLuaScriptAsset> FLuaScriptCache::Load(const std::filesyst
             asset->contentHash *= 1099511628211ull;
         }
         const StackRestore restore{state_, lua_gettop(state_)};
-        const std::string chunkName = "@" + normalized.generic_string();
+        const std::string chunkName = "@" + normalized.generic_u8string();
         if (luaL_loadbufferx(state_, source.data(), source.size(), chunkName.c_str(), "t") != LUA_OK)
         {
             const char* detail = lua_type(state_, -1) == LUA_TSTRING ? lua_tostring(state_, -1) : nullptr;
@@ -280,7 +280,7 @@ bool FLuaScriptCache::LastAttempt(const std::filesystem::path& path, bool& exist
 bool FLuaScriptCache::Probe(const std::filesystem::path& path, FLuaSourceRevision& revision) const noexcept
 {
     try {
-        const auto requested=path.generic_string();
+        const auto requested=path.generic_u8string();
         if(path.empty() || path.has_root_path() || requested.find(':')!=std::string::npos || requested.find('\0')!=std::string::npos) return false;
         for(const auto& part:path) if(part=="..") return false;
         const auto normalized=path.lexically_normal();

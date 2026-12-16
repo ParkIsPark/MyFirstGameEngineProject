@@ -6,6 +6,7 @@
 #include "FLuaActorHandle.h"
 #include "../World/AActor.h"
 #include "../World/UWorld.h"
+#include <algorithm>
 #include <cstdio>
 
 UScriptComponent::UScriptComponent() { PrimaryComponentTick.bCanEverTick = true; }
@@ -157,17 +158,20 @@ void UScriptComponent::Serialize(FArchive& ar)
     {
         if (!scriptPath_.empty())
         {
-            std::string serialized = scriptPath_.generic_string();
-            ar.Field("Script", serialized);
+            std::string serialized = scriptPath_.generic_u8string();
+            const bool needsUtf8 = std::any_of(serialized.begin(), serialized.end(), [](unsigned char ch) { return ch >= 0x80; });
+            ar.Field(needsUtf8 ? "ScriptUtf8" : "Script", serialized);
         }
         if (!properties_.empty()) { auto encoded=EncodeLuaProperties(properties_); ar.Field("Properties",encoded); }
         return;
     }
 
-    if (!ar.HasField("Script")) ClearScriptPath();
+    const bool utf8 = ar.HasField("ScriptUtf8");
+    if (!utf8 && !ar.HasField("Script")) ClearScriptPath();
     else {
-        std::string serialized; ar.Field("Script", serialized);
-        try { SetScriptPath(serialized); }
+        std::string serialized;
+        ar.Field(utf8 ? "ScriptUtf8" : "Script", serialized);
+        try { SetScriptPath(utf8 ? std::filesystem::u8path(serialized) : std::filesystem::path(serialized)); }
         catch (...) { SetEnabled(priorEnabled); throw; }
     }
     std::string encoded; ar.Field("Properties",encoded); try { properties_=DecodeLuaProperties(encoded); } catch(const std::exception& e) { std::fprintf(stderr,"[Lua Properties] ignored malformed properties: %s\n",e.what()); properties_.clear(); } propertiesAttempted_=false; propertiesValid_=false; attemptedRevision_={};

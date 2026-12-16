@@ -89,6 +89,8 @@ std::filesystem::path SelectEditorScriptAsset(
     const std::filesystem::path& contentRoot,
     const std::vector<FEditorContentAsset>& assets,
     size_t assetIndex);
+inline constexpr char EditorLuaAssetPayload[] = "ASSET_LUA";
+const char* EditorContentDragPayloadType(const FEditorContentAsset& asset, bool eligibleScript);
 std::filesystem::path EditorWorldNameFromPath(
     const std::filesystem::path& contentRoot, const std::filesystem::path& worldPath);
 bool EditorWorldIsContentAsset(const std::filesystem::path& contentRoot, const std::filesystem::path& worldPath);
