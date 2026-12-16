@@ -304,6 +304,38 @@ struct FEditorDeletionTestAccess {
             strictParts=UObjImporter::LoadMulti(strictSource.string().c_str(),filter);
             assert(!strictParts.empty() && strictParts[0]->material.baseColor.r<.5f && strictParts[0]->material.diffuseTexPath.empty());
             for (auto* part:strictParts) delete part;
+
+            const std::string triangle = "v 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
+            std::ofstream(root/"External/drop-sidecars.obj") << "mtllib " << (root/"outside.mtl").generic_u8string()
+                << "\nmtllib missing.mtl\n" << triangle;
+            std::ofstream("Content/missing.mtl") << "newmtl sample\nKd .3 0 0\n";
+            drop(root/"External/drop-sidecars.obj");
+            auto* dropped = editor.editorWorld_->GetScene().Actors.back()->mesh;
+            assert(editor.editorWorld_->GetScene().Actors.size() == 5);
+            assert(dropped->mesh->materials[0].baseColor == Material().baseColor);
+
+            std::ofstream(root/"External/browser-sidecars.obj") << "mtllib browser-sidecars.mtl\n" << triangle;
+            std::ofstream(root/"External/browser-sidecars.mtl") << "newmtl sample\nKd .2 .3 .4\nmap_Kd "
+                << (root/"outside.png").generic_u8string() << "\nmap_Kd missing.png\n";
+            std::ofstream("Content/missing.png") << "unrelated";
+            fs::path browserImport;
+            std::string importStatus;
+            assert(ImportEditorContentFile("Content", root/"External/browser-sidecars.obj", {}, browserImport, importStatus));
+            const auto browserPath = (fs::path("Content") / browserImport).string();
+            auto checkBrowserMaterial = [&] {
+                const auto* resolved = UMesh::Resolve(browserPath);
+                assert(resolved && resolved->materials[0].baseColor.r < .5f && resolved->materials[0].diffuseTexPath.empty());
+            };
+            checkBrowserMaterial();
+            for (const auto* name : {"drop-sidecars.obj", "browser-sidecars.obj", "browser-sidecars.mtl"})
+                assert(fs::remove(root/"External"/name));
+            UMesh::InvalidateResolved(browserPath);
+            UMesh::InvalidateResolved(dropped->meshRef);
+            checkBrowserMaterial();
+            assert(UMesh::Resolve(dropped->meshRef)->materials[0].baseColor == Material().baseColor);
+            for (const auto* name : {"drop-sidecars.obj", "browser-sidecars.obj", "browser-sidecars.mtl", "missing.mtl", "missing.png"})
+                assert(fs::remove(fs::path("Content")/name));
+
             std::ofstream(root/"External/rollback.mtl") << "newmtl sample\nKd 1 1 1\n";
             std::ofstream(root/"External/rollback.obj") << "mtllib rollback.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
             editor.editorWorld_->Spawn(new AThrowingActor());

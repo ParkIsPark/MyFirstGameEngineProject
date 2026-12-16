@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <set>
 #include <iomanip>
+#include <map>
 #include <regex>
 
 #ifdef _WIN32
@@ -666,6 +667,44 @@ bool IsEditorImportReferenceAllowed(const fs::path& source, const fs::path& base
     } catch (...) { return false; }
 }
 
+namespace {
+struct FObjImportStage {
+    fs::path folder;
+    std::vector<fs::path> files;
+
+    ~FObjImportStage() {
+        std::error_code error;
+        for (const auto& file : files) fs::remove(file, error);
+        if (!folder.empty()) fs::remove(folder, error);
+    }
+
+    template<class Rewrite>
+    fs::path Stage(const fs::path& source, Rewrite rewrite) {
+        if (folder.empty()) {
+            const auto id = std::chrono::steady_clock::now().time_since_epoch().count();
+            const auto path = fs::temp_directory_path() / ("editor-obj-import-" + std::to_string(id));
+            if (!fs::create_directory(path)) throw std::runtime_error("Could not stage OBJ import.");
+            folder = path;
+        }
+        const auto staged = folder / std::to_string(files.size());
+        files.push_back(staged);
+        std::ifstream in(source, std::ios::binary);
+        std::ofstream out(staged, std::ios::binary);
+        if (!in || !out) throw std::runtime_error("Could not stage OBJ or MTL file.");
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!rewrite(line, out)) {
+                out << line;
+                if (!in.eof()) out.put('\n');
+            }
+        }
+        out.close();
+        if (in.bad() || !out) throw std::runtime_error("Could not read or write staged OBJ or MTL file.");
+        return staged;
+    }
+};
+}
+
 bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
     const fs::path& destination, fs::path& out, std::string& error, std::vector<fs::path>* createdPaths)
 {
@@ -680,36 +719,46 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
         }
         std::vector<fs::path> refs;
         std::vector<std::string> skipped;
-        auto trim=[](std::string text) {
-            const auto first=text.find_first_not_of(" \t\r\n"), last=text.find_last_not_of(" \t\r\n");
-            if (first==std::string::npos) return std::string();
-            return text.substr(first,last-first+1);
-        };
-        auto addRef = [&](const fs::path& base, const std::string& text, bool warn) {
+        auto addRef = [&](const fs::path& base, const std::string& text) {
             fs::path relative;
             if (IsEditorImportReferenceAllowed(source,base,text,relative)) {
                 if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
-                return true;
+                return relative;
             }
-            if (warn && skipped.size()<16) skipped.push_back(text);
-            return false;
+            if (skipped.size()<16) skipped.push_back(text);
+            return fs::path();
         };
+        FObjImportStage stage;
+        fs::path stagedObj = source;
+        std::map<fs::path, fs::path> stagedMaterials;
         if (Lower(source.extension().u8string()) == ".obj" && source.parent_path() != folder) {
-            std::ifstream obj(source); if (!obj) throw std::runtime_error("Could not read OBJ.");
-            std::string line;
-            while (std::getline(obj, line)) { std::istringstream in(line); std::string key, value, rest; in >> key;
-                if (key != "mtllib") continue;
-                std::getline(in,rest); rest=trim(rest);
-                for (const auto& name:ParseObjMaterialReferences(source.parent_path(),rest)) addRef({},name,true);
-            }
+            stagedObj = stage.Stage(source, [&](const std::string& line, std::ostream& out) {
+                std::istringstream fields(line);
+                std::string key, rest;
+                fields >> key;
+                if (key != "mtllib") return false;
+                std::getline(fields >> std::ws, rest);
+                for (const auto& name : ParseObjMaterialReferences(source.parent_path(), rest)) {
+                    const auto relative = addRef({}, name);
+                    if (!relative.empty()) out << "mtllib " << relative.generic_u8string() << '\n';
+                }
+                return true;
+            });
             const auto materialRefs = refs;
             for (const auto& material : materialRefs) {
-                std::ifstream in(source.parent_path() / material);
-                while (std::getline(in, line)) { std::istringstream fields(line); std::string key, rest; fields >> key;
-                    if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") continue;
-                    std::getline(fields,rest); rest=trim(rest);
-                    if (!rest.empty()) addRef(material.parent_path(),ParseObjMapReference((source.parent_path()/material).parent_path(),rest),true);
-                }
+                const auto absolute = source.parent_path() / material;
+                stagedMaterials.emplace(material, stage.Stage(absolute, [&](const std::string& line, std::ostream& out) {
+                    std::istringstream fields(line);
+                    std::string key, rest;
+                    fields >> key;
+                    if (key.rfind("map_", 0) != 0 && key != "bump" && key != "disp") return false;
+                    std::getline(fields >> std::ws, rest);
+                    if (rest.empty()) return true;
+                    const auto relative = addRef(material.parent_path(), ParseObjMapReference(absolute.parent_path(), rest));
+                    if (!relative.empty())
+                        out << key << ' ' << relative.lexically_relative(material.parent_path()).generic_u8string() << '\n';
+                    return true;
+                }));
             }
         }
         std::vector<fs::path> created, createdFolders;
@@ -724,14 +773,16 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                     relFolder = next;
                 }
                 const fs::path destFolder = ResolveEditorContentFolder(root, relFolder);
-                const fs::path from = source.parent_path() / ref, to = destFolder / relative.filename();
+                const auto staged = stagedMaterials.find(ref);
+                const fs::path from = staged == stagedMaterials.end() ? source.parent_path() / ref : staged->second;
+                const fs::path to = destFolder / relative.filename();
                 if (fs::exists(to)) {
                     if (ResolveEditorContentEntryForShell(root, relFolder / relative.filename()).empty()) throw std::runtime_error("Unsafe sidecar collision.");
                     std::ifstream a(from, std::ios::binary), b(to, std::ios::binary);
                     if (!a || !b || fs::file_size(from) != fs::file_size(to) || !std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(), std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
                 } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
             }
-            fs::copy_file(source, folder / leaf, fs::copy_options::none);
+            fs::copy_file(stagedObj, folder / leaf, fs::copy_options::none);
             created.push_back(folder / leaf);
             if (createdPaths) {
                 createdPaths->reserve(createdPaths->size()+createdFolders.size()+created.size());
