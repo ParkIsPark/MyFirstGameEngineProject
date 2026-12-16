@@ -412,6 +412,23 @@ int main()
     Check(ImportEditorContentFile(content, root / "External/model.obj", "Imported", copiedEntry, copyEntryError) &&
           fs::exists(content / "Imported/model.obj") && fs::exists(content / "Imported/model.mtl") &&
           fs::exists(content / "Imported/texture.png"), "import external OBJ and sidecars into selected folder");
+    const std::string originalLibrary = "newmtl sample\r\nmap_Kd \"texture space.png\"\r\n";
+    Write(root / "External/reuse.obj", "mtllib reuse.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n");
+    Write(root / "External/reuse.mtl", originalLibrary);
+    Write(root / "External/texture space.png", "spaced image");
+    Write(content / "Reuse/reuse.mtl", originalLibrary);
+    Check(ImportEditorContentFile(content, root / "External/reuse.obj", "Reuse", copiedEntry, copyEntryError) &&
+          Read(content / "Reuse/reuse.mtl") == originalLibrary &&
+          Read(content / "Reuse/texture space.png") == "spaced image",
+          "reuse a byte-identical CRLF material library with a quoted texture");
+    {
+        const auto path = (content / "Reuse/reuse.obj").string();
+        auto* resolved = UMesh::Resolve(path);
+        Check(resolved && !resolved->materials.empty() &&
+              fs::path(resolved->materials[0].diffuseTexPath) == content / "Reuse/texture space.png",
+              "the reused library resolves its copied texture");
+        UMesh::InvalidateResolved(path);
+    }
     Write(root / "External/space.obj", "mtllib \"space model.mtl\" missing.mtl ../outside.mtl C:/outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n");
     Write(root / "External/space model.mtl", "newmtl sample\nKd 0.2 0.3 0.4\nmap_Kd \"texture space.png\"\nmap_Bump missing.png\n");
     Write(root / "External/texture space.png", "spaced image");

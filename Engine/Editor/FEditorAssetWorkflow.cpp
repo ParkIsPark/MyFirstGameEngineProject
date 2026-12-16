@@ -669,6 +669,20 @@ bool IsEditorImportReferenceAllowed(const fs::path& source, const fs::path& base
 }
 
 namespace {
+bool SameImportFile(const fs::path& a, const fs::path& b)
+{
+    std::ifstream first(a, std::ios::binary), second(b, std::ios::binary);
+    return first && second && fs::file_size(a) == fs::file_size(b) &&
+        std::equal(std::istreambuf_iterator<char>(first), std::istreambuf_iterator<char>(),
+                   std::istreambuf_iterator<char>(second), std::istreambuf_iterator<char>());
+}
+
+struct FStagedObjMaterial {
+    fs::path file;
+    std::vector<std::pair<std::string, fs::path>> maps;
+    bool allMapsAccepted = true;
+};
+
 struct FObjImportStage {
     fs::path folder;
     std::vector<fs::path> files;
@@ -731,7 +745,7 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
         };
         FObjImportStage stage;
         fs::path stagedObj = source;
-        std::map<fs::path, fs::path> stagedMaterials;
+        std::map<fs::path, FStagedObjMaterial> stagedMaterials;
         if (Lower(source.extension().u8string()) == ".obj" && source.parent_path() != folder) {
             stagedObj = stage.Stage(source, [&](const std::string& line, std::ostream& out) {
                 std::istringstream fields(line);
@@ -748,7 +762,8 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
             const auto materialRefs = refs;
             for (const auto& material : materialRefs) {
                 const auto absolute = source.parent_path() / material;
-                stagedMaterials.emplace(material, stage.Stage(absolute, [&](const std::string& line, std::ostream& out) {
+                auto& staged = stagedMaterials[material];
+                staged.file = stage.Stage(absolute, [&](const std::string& line, std::ostream& out) {
                     std::istringstream fields(line);
                     std::string key, rest;
                     fields >> key;
@@ -756,14 +771,17 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                     std::getline(fields >> std::ws, rest);
                     if (rest.empty()) return true;
                     const auto relative = addRef(material.parent_path(), ParseObjMapReference(absolute.parent_path(), rest));
-                    if (!relative.empty())
+                    if (!relative.empty()) {
+                        staged.maps.emplace_back(rest, relative);
                         out << key << ' ' << relative.lexically_relative(material.parent_path()).generic_u8string() << '\n';
+                    } else staged.allMapsAccepted = false;
                     return true;
-                }));
+                });
             }
         }
         std::vector<fs::path> created, createdFolders;
         try {
+            std::vector<fs::path> reusedMaterials;
             for (const auto& ref : refs) {
                 const fs::path relative = ref;
                 if (!IsSafeRelative(relative)) throw std::runtime_error("OBJ sidecar is outside its folder.");
@@ -775,13 +793,26 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 }
                 const fs::path destFolder = ResolveEditorContentFolder(root, relFolder);
                 const auto staged = stagedMaterials.find(ref);
-                const fs::path from = staged == stagedMaterials.end() ? source.parent_path() / ref : staged->second;
+                const fs::path original = source.parent_path() / ref;
+                const fs::path& from = staged == stagedMaterials.end() ? original : staged->second.file;
                 const fs::path to = destFolder / relative.filename();
                 if (fs::exists(to)) {
                     if (ResolveEditorContentEntryForShell(root, relFolder / relative.filename()).empty()) throw std::runtime_error("Unsafe sidecar collision.");
-                    std::ifstream a(from, std::ios::binary), b(to, std::ios::binary);
-                    if (!a || !b || fs::file_size(from) != fs::file_size(to) || !std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(), std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
+                    if (SameImportFile(from, to)) continue;
+                    if (staged == stagedMaterials.end() || !staged->second.allMapsAccepted || !SameImportFile(original, to))
+                        throw std::runtime_error("A different OBJ sidecar already exists in the destination.");
+                    reusedMaterials.push_back(ref);
                 } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
+            }
+            // Validate original map spellings after all accepted dependencies have landed.
+            for (const auto& material : reusedMaterials) {
+                const auto base = material.parent_path();
+                for (const auto& map : stagedMaterials.at(material).maps) {
+                    fs::path actual;
+                    if (!IsEditorImportReferenceAllowed(folder / leaf, base, ParseObjMapReference(folder / base, map.first), actual) ||
+                        actual != map.second)
+                        throw std::runtime_error("An existing OBJ material resolves a different texture in the destination.");
+                }
             }
             fs::copy_file(stagedObj, folder / leaf, fs::copy_options::none);
             created.push_back(folder / leaf);
