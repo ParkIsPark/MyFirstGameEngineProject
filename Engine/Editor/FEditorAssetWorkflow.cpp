@@ -7,6 +7,7 @@
 #include "UObjImporter.h"
 #include "../Render/RenderingThread.h"
 #include "../Core/Reflection/FClassInfo.h"
+#include "../Framework/FProjectDescriptor.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1060,6 +1061,10 @@ bool ValidateEditorStartupWorld(const fs::path& contentRoot, const std::string& 
 {
     error.clear();
     if (stem.empty()) return true;
+    if (!FProjectDescriptor::IsStartupWorldIniValue(stem)) {
+        error = "Startup world names cannot contain #, line breaks, or leading or trailing whitespace.";
+        return false;
+    }
     try {
         fs::path name = fs::u8path(stem);
         if (Lower(name.extension().u8string()) == ".world") { error = "Enter the world name without .world."; return false; }
@@ -1106,7 +1111,7 @@ bool SaveEditorStartupWorldOnly(const fs::path& iniFile, const std::string& valu
 {
     error.clear();
     try {
-        if (value.find_first_of("\r\n#")!=std::string::npos || HasAnyReparsePoint(fs::absolute(iniFile))) throw std::runtime_error("Unsafe startup setting path or value.");
+        if (!FProjectDescriptor::IsStartupWorldIniValue(value) || HasAnyReparsePoint(fs::absolute(iniFile))) throw std::runtime_error("Unsafe startup setting path or value.");
         std::ifstream input(iniFile,std::ios::binary); if (!input) throw std::runtime_error("Could not read startup settings.");
         std::string line, output, section; bool found=false;
         auto trimmed=[](std::string text) { const auto a=text.find_first_not_of(" \t\r"), b=text.find_last_not_of(" \t\r"); return a==std::string::npos ? std::string() : text.substr(a,b-a+1); };

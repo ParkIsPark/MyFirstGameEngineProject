@@ -137,7 +137,7 @@ bool FProjectDescriptor::SaveProjectSettings(const char* iniPath,
                                             const std::string& defaultWorld,
                                             const FRenderFeatures& features)
 {
-    if (!iniPath || !*iniPath) return false;
+    if (!iniPath || !*iniPath || !IsStartupWorldIniValue(defaultWorld)) return false;
     std::vector<std::string> lines;
     std::ifstream input(iniPath);
     std::error_code ec;

@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include "../Render/FRenderFeatures.h"
 
 // ---------------------------------------------------------------------------
@@ -39,8 +40,16 @@ struct FProjectDescriptor
     bool LoadProject(const char* projPath);
     bool LoadSettings(const char* iniPath);
 
+    static bool IsStartupWorldIniValue(std::string_view value)
+    {
+        if (value.empty()) return true;
+        constexpr std::string_view whitespace = " \t\r\n\f\v";
+        return value.find_first_of("#\r\n") == std::string_view::npos && value.find('\0') == std::string_view::npos &&
+            whitespace.find(value.front()) == std::string_view::npos && whitespace.find(value.back()) == std::string_view::npos;
+    }
+
     // Update only the Project Settings fields; preserve unrelated INI keys.
-    // Returns false on read/write failure. Does not change this descriptor.
+    // Returns false on an invalid startup world value or read/write failure.
     static bool SaveProjectSettings(const char* iniPath,
                                     const std::string& defaultWorld,
                                     const FRenderFeatures& features);

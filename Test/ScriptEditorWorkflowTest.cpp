@@ -15,6 +15,7 @@
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
 #include "EditorEngine.h"
 #include "FArchive.h"
+#include "FProjectDescriptor.h"
 #include "FFileDialog.h"
 #include "UI/FEditorPanels.h"
 #endif
@@ -177,16 +178,31 @@ int main()
     {
         const fs::path content = root / "StartupProject" / "Content";
         Write(content / "Maps/Start.world", "world");
+        Write(content / "Maps/Test #2.world", "world");
         std::string error;
         Check(ValidateEditorStartupWorld(content, "Maps/Start", error), "existing startup world accepted");
         Check(!ValidateEditorStartupWorld(content, "Maps/Start.world", error), "startup world extension rejected");
         Check(!ValidateEditorStartupWorld(content, "Maps/Missing", error), "missing startup world rejected");
         Check(!ValidateEditorStartupWorld(content, "../Outside", error), "outside startup world rejected");
+        Check(!ValidateEditorStartupWorld(content, "Maps/Test #2", error) && error.find('#') != std::string::npos,
+              "an existing world with a hash gets a startup field error");
         const fs::path ini=root / "StartupProject/DefaultEngine.ini";
         Write(ini,"[Startup]\nDefaultWorld=Old\n[Render]\nRayTracingBackend=Keep\nCustom=Value\n");
         Check(SaveEditorStartupWorldOnly(ini,"New",error) && Read(ini).find("DefaultWorld= New")!=std::string::npos &&
               Read(ini).find("RayTracingBackend=Keep")!=std::string::npos && Read(ini).find("Custom=Value")!=std::string::npos,
               "startup remap preserves unrelated render settings");
+#ifndef TASK7_UCRT_FILESYSTEM_ONLY
+        const std::string path = ini.string();
+        FProjectDescriptor settings;
+        const std::string before = Read(ini);
+        Check(!FProjectDescriptor::SaveProjectSettings(path.c_str(), "Maps/Test #2", {}) &&
+              !SaveEditorStartupWorldOnly(ini, "Maps/Test #2", error) && Read(ini) == before &&
+              settings.LoadSettings(path.c_str()) && settings.startupWorld == "New",
+              "both settings writers reject an INI delimiter and preserve the readable value");
+        Check(FProjectDescriptor::SaveProjectSettings(path.c_str(), "Maps/Test 2", {}) &&
+              settings.LoadSettings(path.c_str()) && settings.startupWorld == "Maps/Test 2",
+              "startup names with inner spaces round-trip through Project Settings");
+#endif
     }
 #ifndef TASK7_UCRT_FILESYSTEM_ONLY
     {
