@@ -14,7 +14,10 @@
 #include <map>
 #include <mutex>
 #include <unordered_set>
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <limits>
 #include <vector>
 #include <cstdio>
 #ifndef NOMINMAX
@@ -250,17 +253,35 @@ bool UMaterial::Save(const std::string& path, const Material& m)
     if (const auto st = fs::status(target, ec); !ec && fs::exists(st) &&
         (st.permissions() & fs::perms::owner_write) == fs::perms::none)
         return false;
-    fs::path temp = target;
-    temp += L".saving";
-    {
-        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
-        if (!f) return false;
-        f.write(text.data(), static_cast<std::streamsize>(text.size()));
-        f.flush();
-        if (!f) { f.close(); fs::remove(temp, ec); return false; }
+    static std::atomic<unsigned long> nextTemp{0};
+    fs::path temp;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        temp = target.parent_path() / (L".material-" + std::to_wstring(GetCurrentProcessId()) +
+            L"-" + std::to_wstring(nextTemp.fetch_add(1, std::memory_order_relaxed)) + L".saving");
+        file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) break;
+        const DWORD error = GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
     }
-    fs::rename(temp, target, ec);
-    if (ec) { std::error_code ignored; fs::remove(temp, ignored); return false; }
+    if (file == INVALID_HANDLE_VALUE) return false;
+
+    size_t offset = 0;
+    while (offset < text.size()) {
+        const DWORD count = static_cast<DWORD>((std::min)(text.size() - offset,
+            static_cast<size_t>((std::numeric_limits<DWORD>::max)())));
+        DWORD written = 0;
+        if (!WriteFile(file, text.data() + offset, count, &written, nullptr) || written == 0) break;
+        offset += written;
+    }
+    const bool flushed = offset == text.size() && FlushFileBuffers(file);
+    const bool closed = CloseHandle(file) != 0;
+    if (flushed && closed) fs::rename(temp, target, ec);
+    if (!flushed || !closed || ec) {
+        std::error_code ignored;
+        fs::remove(temp, ignored);
+        return false;
+    }
 
     // Keep the shared cache instance in sync with what we just wrote, so the
     // material editor's live edits and the on-disk file never diverge.

@@ -538,10 +538,21 @@ struct FEditorDeletionTestAccess {
                 assert(readBack(renamed) == before);
                 fs::path temp = renamed; temp += L".saving";
                 assert(!fs::exists(temp));
-                fs::create_directory(temp);   // temp path blocked: open fails, target untouched
-                assert(!UMaterial::Save(renamed.string(), changed));
-                assert(readBack(renamed) == before);
-                fs::remove(temp);
+                std::ofstream(temp, std::ios::binary) << "another writer's data";
+                assert(UMaterial::Save(renamed.string(), changed));
+                assert(readBack(renamed) != before);
+                assert(readBack(temp) == "another writer's data");
+
+                const auto blocked = root / "Blocked.material";
+                assert(fs::create_directory(blocked));
+                const auto entryCount = [&] {
+                    return std::distance(fs::directory_iterator(root), fs::directory_iterator());
+                };
+                const auto count = entryCount();
+                assert(!UMaterial::Save(blocked.string(), changed));
+                assert(entryCount() == count && fs::is_directory(blocked));
+                assert(readBack(temp) == "another writer's data");
+                assert(fs::remove(temp) && fs::remove(blocked));
             }
             fs::current_path(previous);
             assert(fs::remove(original) && fs::remove(renamed) && fs::remove(root) && fs::remove(project));
