@@ -63,7 +63,9 @@ namespace
 
     struct FMaterialCacheEntry {
         Material* material = nullptr;
-        FFileVersion source, conversion;
+        FFileVersion source;
+        // Only a conversion we wrote can authorize replacing a sibling.
+        FFileVersion conversion{FFileVersion::State::Missing};
     };
     std::map<fs::path, FMaterialCacheEntry, FMaterialPathLess> GMaterials;
 
@@ -76,12 +78,6 @@ namespace
     {
         if (ComparePath(path.extension(), L".material") != CSTR_EQUAL) path.replace_extension(L".material");
         return path;
-    }
-
-    FFileVersion ReadConversionVersion(const fs::path& source)
-    {
-        const auto target = NativeMaterialPath(source);
-        return source == target ? FFileVersion{} : ReadFileVersion(target);
     }
 
     std::string lowerExt(const std::string& path)
@@ -270,30 +266,37 @@ Material* UMaterial::Resolve(const std::string& path)
 
     auto material = std::make_unique<Material>();
     const auto source = ReadFileVersion(key);
-    const auto conversion = ReadConversionVersion(key);
     const bool loaded = ReadMaterial(path, *material);
-    GMaterials.emplace(key, FMaterialCacheEntry{material.get(), loaded ? source : FFileVersion{}, conversion});
+    GMaterials.emplace(key, FMaterialCacheEntry{material.get(), loaded ? source : FFileVersion{}});
     return material.release();
 }
 
-bool UMaterial::BeginEditing(const std::string& path)
+UMaterial::EBeginEditResult UMaterial::BeginEditing(const std::string& path)
 {
-    if (path.empty()) return false;
+    if (path.empty()) return EBeginEditResult::ReadFailed;
     Material* material = Resolve(path);
     const auto key = MaterialKey(path);
     auto& entry = GMaterials.at(key);
     const auto source = ReadFileVersion(key);
-    if (source.state != FFileVersion::State::File) return false;
+    if (source.state != FFileVersion::State::File) return EBeginEditResult::ReadFailed;
+    const auto target = NativeMaterialPath(key);
+    bool conversionMissing = false;
+    if (target != key) {
+        const auto conversion = ReadFileVersion(target);
+        conversionMissing = conversion.state == FFileVersion::State::Missing;
+        if (!conversionMissing && !(conversion == entry.conversion))
+            return EBeginEditResult::ConversionTargetConflict;
+    }
     if (!(source == entry.source)) {
         Material reloaded;
-        if (!ReadMaterial(path, reloaded)) return false;
+        if (!ReadMaterial(path, reloaded)) return EBeginEditResult::ReadFailed;
         FlushRenderingCommands();
         *material = std::move(reloaded);
         material->MarkRuntimeDirty();
         entry.source = source;
     }
-    entry.conversion = ReadConversionVersion(key);
-    return true;
+    if (conversionMissing) entry.conversion = {FFileVersion::State::Missing};
+    return EBeginEditResult::Ready;
 }
 
 void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)

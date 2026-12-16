@@ -22,7 +22,8 @@ namespace UMaterial
     Material* Resolve(const std::string& path);
     // Reopening refreshes the shared instance if the source changed. A read
     // failure leaves the previous material and loaded version intact.
-    bool BeginEditing(const std::string& path);
+    enum class EBeginEditResult { Ready, ReadFailed, ConversionTargetConflict };
+    EBeginEditResult BeginEditing(const std::string& path);
 
     // Move or remove cached keys below a Content entry without destroying
     // materials that are still borrowed by live components.

@@ -682,8 +682,24 @@ struct FEditorDeletionTestAccess {
             assert(editor.cbStatus_.find("changed on disk") != std::string::npos);
             assert(readBack(conversion) == "MaterialFormat = 2\n" && readBack(wavefront) == sourceText);
 
+            // An existing sibling cannot become an authorized target on a fresh open.
+            UMaterial::RemapCachedPaths(wavefront, {});
             editor.showMatEditor_ = false;
             editor.OpenMaterialEditor(wavefront.string());
+            assert(!editor.showMatEditor_ && editor.cbStatus_.find("sibling .material already exists") != std::string::npos);
+            imported = UMaterial::Resolve(wavefront.string());
+            assert(editor.SaveMaterialAsset(wavefront.string(), *imported) == wavefront.string());
+            assert(readBack(conversion) == "MaterialFormat = 2\n" && readBack(wavefront) == sourceText);
+
+            assert(fs::remove(conversion));
+            editor.OpenMaterialEditor(wavefront.string());
+            assert(editor.showMatEditor_ && editor.cbStatus_.empty());
+            assert(editor.SaveMaterialAsset(editor.matEditPath_, *imported) == conversion.string());
+            editor.showMatEditor_ = false;
+            editor.OpenMaterialEditor(wavefront.string());
+            assert(editor.showMatEditor_ && editor.SaveMaterialAsset(editor.matEditPath_, *imported) == conversion.string());
+            assert(editor.cbStatus_.empty() && readBack(wavefront) == sourceText);
+
             fs::rename(conversion, oldConversion);
             fs::copy_file(oldConversion, conversion);
             fs::last_write_time(conversion, fs::last_write_time(oldConversion));
@@ -692,8 +708,8 @@ struct FEditorDeletionTestAccess {
                    readBack(conversion) == readBack(oldConversion));
             editor.showMatEditor_ = false;
             editor.OpenMaterialEditor(wavefront.string());
-            assert(editor.SaveMaterialAsset(editor.matEditPath_, *imported) == conversion.string());
-            assert(editor.cbStatus_.empty() && readBack(wavefront) == sourceText);
+            assert(!editor.showMatEditor_ && editor.cbStatus_.find("sibling .material already exists") != std::string::npos);
+            assert(readBack(conversion) == readBack(oldConversion) && readBack(wavefront) == sourceText);
             UMaterial::RemapCachedPaths(root, {});
             for (const auto& path : {native, oldNative, wavefront, conversion, oldConversion}) assert(fs::remove(path));
             assert(fs::remove(root));

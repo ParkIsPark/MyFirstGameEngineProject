@@ -2974,7 +2974,12 @@ void EditorEngine::OpenMaterialEditor(const std::string& path)
     const auto absolute = fs::absolute(fs::path(path)).lexically_normal().make_preferred();
     const auto current = fs::path(matEditPath_).make_preferred();
     if (!showMatEditor_ || CompareStringOrdinal(absolute.c_str(), -1, current.c_str(), -1, TRUE) != CSTR_EQUAL) {
-        if (!UMaterial::BeginEditing(path)) {
+        const auto result = UMaterial::BeginEditing(path);
+        if (result == UMaterial::EBeginEditResult::ConversionTargetConflict) {
+            cbStatus_ = "Could not open material for conversion: the sibling .material already exists or cannot be verified.";
+            return;
+        }
+        if (result == UMaterial::EBeginEditResult::ReadFailed) {
             cbStatus_ = "Could not open material: the source file could not be read.";
             return;
         }
@@ -2989,7 +2994,7 @@ std::string EditorEngine::SaveMaterialAsset(const std::string& path, const Mater
     std::string target;
     const auto result = UMaterial::SaveEdited(path, m, target);
     if (result == UMaterial::EEditSaveResult::ChangedOnDisk) {
-        cbStatus_ = "Could not save material: the source or conversion target changed on disk.";
+        cbStatus_ = "Could not save material: the source or conversion target changed on disk, or the conversion target already exists.";
         return path;
     }
     if (result != UMaterial::EEditSaveResult::Saved) {
