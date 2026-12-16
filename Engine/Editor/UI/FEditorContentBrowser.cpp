@@ -371,7 +371,7 @@ void EditorEngine::DrawContentBrowser()
                     }
                     if (ext == ".lua") NormalizeScriptProjectPath(fs::path("Content") / destination / source.filename());
                     fs::path out;
-                    if (ImportEditorContentFile(contentDir_, source, destination, out, cbStatus_)) {
+                    if (ImportContentAsset(source, destination, out)) {
                         cbSelected_ = out.generic_u8string(); cbRescan_ = true; NavigateContentFolder(destination.generic_u8string());
                     }
                 }

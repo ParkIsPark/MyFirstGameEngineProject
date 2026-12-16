@@ -127,7 +127,9 @@ private:
     void DeleteSelected();                // Delete -> remove the selected actor
     void DeleteActorAt(int index);        // shared editor deletion; preserves child world TRS
     void ImportAsset(const std::filesystem::path& path);  // .obj/.fbx -> mesh actor; .world -> load
-    UMesh* LoadMeshFile(const std::string& path);  // .obj/.fbx/.mesh/descriptor -> UMesh*
+    bool ReplaceMeshFromAsset(UMeshComponent& component, const std::filesystem::path& path);
+    bool ImportContentAsset(const std::filesystem::path& path, const std::filesystem::path& destination,
+        std::filesystem::path& relative);
     void RebuildActorNames();            // resync actorNames_ from scene actors
     void SetDemoHUD(bool enabled);
     bool demoHUDEnabled_ = false;

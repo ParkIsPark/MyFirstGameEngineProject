@@ -1077,28 +1077,12 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
     if (ImGui::BeginDragDropTarget())
     {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("ASSET_MESH"))
-        {
-            std::string p;
-            if (EditorLegacyPathFromUtf8((const char*)pl->Data, p)) {
-                p = CopyToContent(p);
-                if (UMesh* nm = LoadMeshFile(p))
-                { PushUndo(); mc.mesh = nm; mc.meshRef = p; mc.MarkRenderStateDirty(); content_.clear(); ScanContent(); }
-            }
-        }
+            ReplaceMeshFromAsset(mc, std::filesystem::u8path(static_cast<const char*>(pl->Data)));
         ImGui::EndDragDropTarget();
     }
     const auto meshDialogId=ImGui::GetItemID();
     if (ImGui::IsItemClicked()) fileDialogs_.Request(meshDialogId,&mc,false);
-    try {
-        const auto selectedPath = fileDialogs_.Consume(meshDialogId,&mc);
-        std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
-        if (!p.empty())
-        {
-            p = CopyToContent(p);
-            if (UMesh* nm = LoadMeshFile(p))
-            { PushUndo(); mc.mesh = nm; mc.meshRef = p; mc.MarkRenderStateDirty(); content_.clear(); ScanContent(); }
-        }
-    } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
+    ReplaceMeshFromAsset(mc, fileDialogs_.Consume(meshDialogId, &mc));
     }
     ImGui::EndDisabled();
     }

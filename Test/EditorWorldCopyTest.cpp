@@ -319,8 +319,7 @@ struct FEditorDeletionTestAccess {
                 << (root/"outside.png").generic_u8string() << "\nmap_Kd missing.png\n";
             std::ofstream("Content/missing.png") << "unrelated";
             fs::path browserImport;
-            std::string importStatus;
-            assert(ImportEditorContentFile("Content", root/"External/browser-sidecars.obj", {}, browserImport, importStatus));
+            assert(editor.ImportContentAsset(root/"External/browser-sidecars.obj", {}, browserImport));
             const auto browserPath = (fs::path("Content") / browserImport).string();
             auto checkBrowserMaterial = [&] {
                 const auto* resolved = UMesh::Resolve(browserPath);
@@ -338,11 +337,27 @@ struct FEditorDeletionTestAccess {
 
             std::ofstream(root/"External/rollback.mtl") << "newmtl sample\nKd 1 1 1\n";
             std::ofstream(root/"External/rollback.obj") << "mtllib rollback.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
+            const auto importedBeforeReplacement = dropped->meshRef;
+            const auto historyBeforeReplacement = editor.undoStack_;
+            const auto revisionBeforeReplacement = editor.revision_;
+            std::ofstream(root/"External/corrupt.obj") << "not a mesh\n";
+            std::ofstream(root/"External/wrong-type.png", std::ios::binary) << "PNG";
+            assert(!editor.ReplaceMeshFromAsset(*dropped, root/"External/corrupt.obj"));
+            assert(!editor.ReplaceMeshFromAsset(*dropped, root/"External/wrong-type.png"));
+            assert(!editor.ReplaceMeshFromAsset(*dropped, root/"External/conflict.obj"));
+            assert(editor.cbStatus_.find("different OBJ sidecar") != std::string::npos);
+            assert(!editor.ImportContentAsset(root/"External/corrupt.obj", {}, browserImport));
+            assert(!fs::exists("Content/corrupt.obj") && !fs::exists("Content/wrong-type.png") && !fs::exists("Content/conflict.obj"));
+            assert(dropped->meshRef == importedBeforeReplacement && editor.undoStack_ == historyBeforeReplacement && editor.revision_ == revisionBeforeReplacement);
             editor.editorWorld_->Spawn(new AThrowingActor());
+            assert(!editor.ReplaceMeshFromAsset(*dropped, root/"External/rollback.obj"));
+            assert(!fs::exists("Content/rollback.obj") && !fs::exists("Content/rollback.mtl"));
+            assert(dropped->meshRef == importedBeforeReplacement && editor.undoStack_ == historyBeforeReplacement && editor.revision_ == revisionBeforeReplacement);
             drop(root/"External/rollback.obj");
             assert(!fs::exists("Content/rollback.obj") && !fs::exists("Content/rollback.mtl") && editor.cbStatus_.find("snapshot")!=std::string::npos);
             fs::remove(root/"outside.mtl"); fs::remove(root/"outside.png"); fs::remove(root/"External/strict.obj"); fs::remove(root/"External/strict.mtl");
             fs::remove(root/"External/rollback.obj"); fs::remove(root/"External/rollback.mtl");
+            fs::remove(root/"External/corrupt.obj"); fs::remove(root/"External/wrong-type.png");
             fs::current_path(previous);
             fs::remove(root/"Project/Content/model.mtl"); fs::remove(root/"External/model.mtl"); fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/model_2.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content/unicode.obj"); fs::remove(root/"Project/Content/invalid.obj"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
             fs::remove(unicodeFolder/"unicode.obj"); fs::remove(unicodeFolder);

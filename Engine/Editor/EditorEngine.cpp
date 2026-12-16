@@ -1002,77 +1002,97 @@ static std::filesystem::path ExistingContentRelative(const std::filesystem::path
     return !safe.empty() && fs::equivalent(safe,absoluteSource,ec) && !ec ? relative : fs::path{};
 }
 
+namespace {
+struct FEditorMeshImport {
+    std::filesystem::path relative;
+    std::vector<std::filesystem::path> created;
+    std::string meshRef;
+    UMesh* mesh = nullptr;
+    bool committed = false;
+
+    ~FEditorMeshImport() {
+        if (committed || created.empty()) return;
+        if (!meshRef.empty()) UMesh::InvalidateResolved(meshRef);
+        std::error_code ec;
+        for (auto it = created.rbegin(); it != created.rend(); ++it) std::filesystem::remove(*it, ec);
+    }
+};
+
+bool IsEditorMeshImport(const std::filesystem::path& path)
+{
+    const auto ext = path.extension().wstring();
+    return _wcsicmp(ext.c_str(), L".obj") == 0 || _wcsicmp(ext.c_str(), L".fbx") == 0 || _wcsicmp(ext.c_str(), L".mesh") == 0;
+}
+
+bool StageEditorMeshImport(const std::filesystem::path& content, const std::filesystem::path& path,
+    const std::filesystem::path& destination, bool copyExisting, FEditorMeshImport& result, std::string& status)
+{
+    namespace fs = std::filesystem;
+    status.clear();
+    const auto source = fs::absolute(path).lexically_normal();
+    std::string sourceRef;
+    if (!IsEditorMeshImport(source) || !EditorLegacyPathFromUtf8(source.generic_u8string(), sourceRef)) {
+        status = "Unsupported mesh file or path: " + source.generic_u8string();
+        return false;
+    }
+    const auto root = fs::absolute(content).lexically_normal();
+    const auto existing = ExistingContentRelative(root, source);
+    const auto valid = [](const UMesh* mesh) {
+        return mesh && mesh->HasValidGeometry() && !mesh->vertices.empty() && !mesh->indices.empty();
+    };
+    std::unique_ptr<UMesh> strictPreview;
+    UMesh* preview = nullptr;
+    if (existing.empty() && _wcsicmp(source.extension().c_str(), L".obj") == 0) {
+        auto filter = [&](const fs::path& base, const std::string& text) {
+            fs::path ignored;
+            return IsEditorImportReferenceAllowed(source, base.lexically_relative(source.parent_path()), text, ignored);
+        };
+        struct Parts { std::vector<UMesh*> values; ~Parts() { for (auto* value : values) delete value; } } parts;
+        parts.values = UObjImporter::LoadMulti(sourceRef.c_str(), filter);
+        if (!parts.values.empty()) strictPreview.reset(UMesh::MergeWithSlots(parts.values));
+        preview = strictPreview.get();
+    } else {
+        preview = UMesh::Resolve(sourceRef);
+    }
+    const bool previewValid = valid(preview);
+    if (existing.empty()) UMesh::InvalidateResolved(sourceRef);
+    if (!previewValid) {
+        status = "Could not import mesh: " + source.generic_u8string();
+        return false;
+    }
+    result.relative = existing;
+    if ((copyExisting || existing.empty()) &&
+        !ImportEditorContentFile(root, source, destination, result.relative, status, &result.created)) return false;
+    if (!EditorLegacyPathFromUtf8((content / result.relative).generic_u8string(), result.meshRef)) {
+        status = "Imported mesh path is unsupported by the renderer code page.";
+        return false;
+    }
+    if (!result.created.empty()) UMesh::InvalidateResolved(result.meshRef);
+    result.mesh = UMesh::Resolve(result.meshRef);
+    if (valid(result.mesh)) return true;
+    status = "Could not resolve imported mesh: " + result.relative.generic_u8string();
+    return false;
+}
+}
+
 void EditorEngine::ImportAsset(const std::filesystem::path& path)
 {
     if (playing_) return;
     namespace fs = std::filesystem;
     try {
-    const fs::path assetPath=fs::absolute(path).lexically_normal();
-    std::string ext = assetPath.extension().string();
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    const std::string stem = assetPath.stem().u8string();
-
-    if (ext == ".world") { RequestWorldAction(EWorldRequest::Open, path); return; }
-
-    // Reject unsupported and invalid meshes before creating any Content files.
-    std::string sourcePath, destinationPath;
-    if ((ext != ".obj" && ext != ".fbx" && ext != ".mesh") ||
-        !EditorLegacyPathFromUtf8(assetPath.generic_u8string(), sourcePath) ||
-        !EditorLegacyPathFromUtf8((fs::u8path(contentDir_) / assetPath.filename()).generic_u8string(), destinationPath)) {
-        cbStatus_ = "Unsupported mesh file or path: " + assetPath.generic_u8string(); return;
-    }
-    const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
-    const fs::path relative=ExistingContentRelative(root,assetPath);
-    struct ImportRollback {
-        std::vector<fs::path> paths;
-        std::string meshRef;
-        bool committed=false;
-        ~ImportRollback() {
-            if (committed) return;
-            if (!meshRef.empty()) UMesh::InvalidateResolved(meshRef);
-            std::error_code ec;
-            for (auto it=paths.rbegin();it!=paths.rend();++it) fs::remove(*it,ec);
-        }
-    } copied;
-    std::unique_ptr<UMesh> strictPreview;
-    UMesh* sourceMesh=nullptr;
-    if (relative.empty() && ext==".obj") {
-        auto filter=[&](const fs::path& base, const std::string& text) {
-            fs::path ignored;
-            return IsEditorImportReferenceAllowed(assetPath,base.lexically_relative(assetPath.parent_path()),text,ignored);
-        };
-        struct Parts { std::vector<UMesh*> values; ~Parts() { for (auto* value:values) delete value; } } parts;
-        parts.values=UObjImporter::LoadMulti(sourcePath.c_str(),filter);
-        if (!parts.values.empty()) strictPreview.reset(UMesh::MergeWithSlots(parts.values));
-        sourceMesh=strictPreview.get();
-    } else sourceMesh=LoadMeshFile(sourcePath);
-    if (!sourceMesh || !sourceMesh->HasValidGeometry() || sourceMesh->vertices.empty() || sourceMesh->indices.empty()) {
-        UMesh::InvalidateResolved(sourcePath);
-        cbStatus_ = "Could not import mesh: " + assetPath.generic_u8string(); return;
-    }
-
-    // Copy the source into Content/ so the project still resolves it next launch,
-    // then load from (and reference) the in-Content copy.
-    fs::path identity;
-    if (!relative.empty()) identity=fs::u8path(contentDir_)/relative;
-    else {
-        fs::path imported;
-        if (!ImportEditorContentFile(root,assetPath,{},imported,cbStatus_,&copied.paths)) return;
-        identity=fs::u8path(contentDir_)/imported;
-    }
-    std::string local;
-    if (!EditorLegacyPathFromUtf8(identity.generic_u8string(),local)) { cbStatus_="Imported mesh path is unsupported by the renderer code page."; return; }
-    if (!relative.empty()) copied.committed=true; else copied.meshRef=local;
-    UMesh* mesh = LoadMeshFile(local);
-    if (!mesh || !mesh->HasValidGeometry() || mesh->vertices.empty() || mesh->indices.empty()) { cbStatus_="Could not import mesh: "+assetPath.generic_u8string(); return; }
+    if (_wcsicmp(path.extension().c_str(), L".world") == 0) { RequestWorldAction(EWorldRequest::Open, path); return; }
+    FEditorMeshImport imported;
+    if (!StageEditorMeshImport(fs::u8path(contentDir_), path, {}, false, imported, cbStatus_)) return;
+    UMesh* mesh = imported.mesh;
+    const auto stem = path.stem().u8string();
 
     if (!TryPushUndo()) return;
 
-    AActor* a = new AActor();
+    auto a = std::make_unique<AActor>();
     a->name = stem;
     UMeshComponent* mc = new UMeshComponent();
     mc->mesh = mesh;
-    mc->meshRef = local;                      // in-Content path (round-trips on reload)
+    mc->meshRef = imported.meshRef;
     a->SetMesh(mc);
 
     // Auto-frame: imported meshes keep their raw coordinates, which may be far
@@ -1094,21 +1114,48 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
     a->SetActorScale(glm::vec3(scale));
     a->SetActorLocation(spawn - center * scale);   // centroid -> spawn point
 
-    editorWorld_->Spawn(a);
+    editorWorld_->Spawn(a.get());
+    a.release();
+    imported.committed = true;
     actorNames_.push_back(stem);
     SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     content_.clear(); ScanContent();          // show the newly copied asset
-    copied.committed=true;
-    if (relative.empty()) UMesh::InvalidateResolved(sourcePath);
     std::printf("[Editor] Imported %s -> %s (%d tris, fit scale %.3g)\n",
-                assetPath.generic_u8string().c_str(), local.c_str(), mesh->triangleCount(), scale);
+                path.generic_u8string().c_str(), imported.meshRef.c_str(), mesh->triangleCount(), scale);
     } catch (const std::exception& e) { cbStatus_=std::string("Could not import asset: ")+e.what(); }
 }
 
-// Mesh assets and procedural descriptors share the Resolve cache.
-UMesh* EditorEngine::LoadMeshFile(const std::string& path)
+bool EditorEngine::ImportContentAsset(const std::filesystem::path& path, const std::filesystem::path& destination,
+    std::filesystem::path& relative)
 {
-    return UMesh::Resolve(path);
+    const auto content = std::filesystem::u8path(contentDir_);
+    if (!IsEditorMeshImport(path)) return ImportEditorContentFile(content, path, destination, relative, cbStatus_);
+    FEditorMeshImport imported;
+    if (!StageEditorMeshImport(content, path, destination, true, imported, cbStatus_)) return false;
+    relative = std::move(imported.relative);
+    imported.committed = true;
+    return true;
+}
+
+bool EditorEngine::ReplaceMeshFromAsset(UMeshComponent& component, const std::filesystem::path& path)
+{
+    if (playing_ || path.empty()) return false;
+    try {
+        FEditorMeshImport imported;
+        if (!StageEditorMeshImport(std::filesystem::u8path(contentDir_), path, {}, false, imported, cbStatus_)) return false;
+        FMeshAssetRef mesh;
+        mesh = imported.mesh;
+        if (!TryPushUndo()) return false;
+        component.mesh = std::move(mesh);
+        component.meshRef = std::move(imported.meshRef);
+        imported.committed = true;
+        component.MarkRenderStateDirty();
+        cbRescan_ = true;
+        return true;
+    } catch (const std::exception& e) {
+        cbStatus_ = std::string("Could not apply selected mesh: ") + e.what();
+        return false;
+    }
 }
 
 AActor* EditorEngine::CloneActor(AActor* source, bool resetPhysics)
