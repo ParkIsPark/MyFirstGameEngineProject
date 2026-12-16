@@ -92,6 +92,7 @@ protected:
     virtual IUIFrame* UIFrame() { return nullptr; }
     virtual void FilterWorldInput(FInputState&) {}
     virtual void FilterWidgetInput(FInputSnapshot&) {}
+    virtual void BeforeFrame() {}              // window work after the previous Present was queued
     virtual void    Render() {}                 // draw the frame (every frame)
     virtual bool    DrawsVulkanScene() const { return false; }
     virtual void    OnResize(int /*w*/, int /*h*/) {}

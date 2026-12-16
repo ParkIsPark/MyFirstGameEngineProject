@@ -46,6 +46,7 @@
 #include <iostream>
 #include <chrono>
 #include <crtdbg.h>
+#include <thread>
 
 
 
@@ -421,7 +422,49 @@ struct FEditorDeletionTestAccess {
     }
     static int Selected(const EditorEngine& editor) { return editor.selected_; }
     static void Apply(EditorEngine& editor) { editor.ApplyViewportPick(); }
+    static std::filesystem::path RunPicker(EditorEngine& editor, const FFileDialog::Queue::Picker& picker) {
+        editor.fileDialogs_.Request(17, &editor, false);
+        editor.RunPendingFileDialog(picker);
+        return editor.fileDialogs_.Consume(17, &editor);
+    }
 };
+
+static void CheckFileDialogFrameBoundary(GLFWwindow* window, FVulkanDevice& device)
+{
+    assert(glfwGetWindowAttrib(window, GLFW_VISIBLE) == GLFW_FALSE);
+    EditorEngine editor;
+    StartRenderingThread(ERenderThreadMode::On, {});
+    constexpr float clear[4] = {0.f, 0.f, 0.f, 1.f};
+    std::atomic<bool> presented{false};
+    int resizedWidth = 0, resizedHeight = 0;
+    SubmitRenderingCommand("PickerTestBeginAndPresent", [&] {
+        assert(device.BeginFrame() && device.CurrentFrameCommandBuffer());
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        device.ClearAndPresent(clear);
+        presented = device.CurrentFrameCommandBuffer() == VK_NULL_HANDLE;
+    });
+    const auto canceled = FEditorDeletionTestAccess::RunPicker(editor, [&](bool lua) {
+        assert(!lua && presented.load());
+        glfwSetWindowSize(window, 160, 96);
+        glfwPollEvents();
+        glfwGetFramebufferSize(window, &resizedWidth, &resizedHeight);
+        return std::filesystem::path{};
+    });
+    assert(canceled.empty());
+    SubmitRenderingCommand("PickerTestPresentAfterResize", [&] {
+        device.RequestResize(resizedWidth, resizedHeight);
+        assert(device.BeginFrame());
+        assert(device.BackbufferTexture()->Desc().width == resizedWidth &&
+               device.BackbufferTexture()->Desc().height == resizedHeight);
+        device.ClearAndPresent(clear);
+    });
+    StopRenderingThread();
+    glfwSetWindowSize(window, 64, 64);
+    glfwPollEvents();
+    device.RequestResize(64, 64);
+    assert(device.ValidationMessageCount() == 0);
+    std::cout << "File dialog boundary waits for Vulkan Present before hidden resize: PASS\n";
+}
 
 static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWindow, bool threaded) {
     constexpr int width=65, height=49;
@@ -1071,6 +1114,7 @@ int main() {
         std::cerr << "Vulkan initialization failure: " << error << '\n'; return 1;
     }
     device.RequestResize(64, 64);
+    CheckFileDialogFrameBoundary(window, device);
     CheckVulkanBackbuffer(device);
     CheckReadbackOrder(device,false);
     CheckReadbackFrames(device);

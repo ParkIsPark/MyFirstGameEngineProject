@@ -24,6 +24,7 @@ namespace FFileDialog
     class Queue {
     public:
         using Picker = std::function<std::filesystem::path(bool)>;
+        bool HasPending() const { return hasPending_; }
         void Request(std::uint32_t id, const void* owner, bool lua);
         void Run(const Picker& picker, std::string& status);
         std::filesystem::path Consume(std::uint32_t id, const void* owner);

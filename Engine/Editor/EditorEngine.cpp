@@ -1323,6 +1323,20 @@ void EditorEngine::ProcessRequestedLevel()
     if (playing_ && SwitchRequestedLevel(pieWorld_,EWorldKind::PIE)) renderedWorld_=nullptr;
 }
 
+void EditorEngine::BeforeFrame()
+{
+    RunPendingFileDialog([](bool lua) { return lua ? FFileDialog::OpenLuaScript() : FFileDialog::OpenAsset(); });
+}
+
+void EditorEngine::RunPendingFileDialog(const FFileDialog::Queue::Picker& picker)
+{
+    if (!fileDialogs_.HasPending()) return;
+    // The native message pump can deliver resize callbacks while it blocks.
+    // Finish the previous Present before it runs, with no new image acquired.
+    FlushRenderingCommands();
+    fileDialogs_.Run(picker, cbStatus_);
+}
+
 FPlayTarget EditorEngine::ResolvePlayTarget(const std::filesystem::path& editorExe, bool singleExecutableGame)
 {
     namespace fs = std::filesystem;
@@ -2392,7 +2406,6 @@ void EditorEngine::Render()
     }
     uiFrame_.EndFrame();
     fileDialogs_.DiscardResult();
-    fileDialogs_.Run([](bool lua) { return lua ? FFileDialog::OpenLuaScript() : FFileDialog::OpenAsset(); }, cbStatus_);
 }
 
 void EditorEngine::FilterWidgetInput(FInputSnapshot& input)

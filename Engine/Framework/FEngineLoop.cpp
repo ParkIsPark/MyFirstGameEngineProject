@@ -81,6 +81,7 @@ bool FEngineLoop::SubmitGameWidgets()
 
 void FEngineLoop::Tick()
 {
+    engine_->BeforeFrame();
     engine_->ProcessRequestedLevel();
     const auto frameTiming = BeginRenderFrameTiming();
     const double now = glfwGetTime();

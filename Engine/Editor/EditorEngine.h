@@ -71,6 +71,8 @@ protected:
     void Render()    override;
     void TickEditorObjects(float dt) override;
     void ProcessRequestedLevel() override;
+    void BeforeFrame() override;
+    void RunPendingFileDialog(const FFileDialog::Queue::Picker& picker);
     bool OnWindowCloseRequested() override;
     UWorld* TickWorld() override { return playing_ ? pieWorld_ : nullptr; }
     UWorld* EndOfFrameUpdateWorld() override { return playing_ ? pieWorld_ : editorWorld_; }
