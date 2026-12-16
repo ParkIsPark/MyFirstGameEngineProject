@@ -157,6 +157,27 @@ public:
 };
 struct FEditorDeletionTestAccess {
     static void Run() {
+        {
+            namespace fs = std::filesystem;
+            const auto root = fs::temp_directory_path() / ("editor-material-temp-collision-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            assert(fs::create_directory(root));
+            const auto target = root / "Asset.material";
+            // Reserve the first generated name before any material save in this process.
+            const auto collision = root / (L".material-" + std::to_wstring(GetCurrentProcessId()) + L"-0.saving");
+            const std::string original = "another writer's generated temp";
+            std::ofstream(collision, std::ios::binary) << original;
+            Material asset;
+            asset.roughness = .25f;
+            assert(UMaterial::Save(target.string(), asset));
+            assert(fs::is_regular_file(target) && UMaterial::Resolve(target.string())->roughness == .25f);
+            {
+                std::ifstream file(collision, std::ios::binary);
+                assert(std::string(std::istreambuf_iterator<char>(file), {}) == original);
+            }
+            UMaterial::RemapCachedPaths(root, {});
+            assert(fs::remove(target) && fs::remove(collision) && fs::remove(root));
+        }
         { float value[3]={2.f,4.f,-6.f}; EditorWidgets::ApplyProportionalScale(value,1,4.f,10.f);
           assert(value[0]==5.f && value[1]==10.f && value[2]==-15.f);
           float zero[3]={2.f,0.f,-3.f}; EditorWidgets::ApplyProportionalScale(zero,1,0.f,7.f);
