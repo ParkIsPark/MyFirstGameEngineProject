@@ -425,6 +425,19 @@ int main()
         Check(mesh && mesh->materials.size()==2 && fs::path(mesh->materials[1].diffuseTexPath)==cpTexture && !mesh->materials[1].texData.empty(), "existing world resolves CP949 material and texture references");
         UMesh::InvalidateResolved(obj.string());
     }
+    {
+        const fs::path folder=root/"UnrepresentableTexture";
+        const fs::path obj=folder/"model.obj";
+        Write(folder/fs::path(L"\U0001F680.ppm"),"P6\n1 1\n255\nabc");
+        Write(folder/"model.mtl", "newmtl unsupported\nmap_Kd \xF0\x9F\x9A\x80.ppm\nnewmtl valid\nKd 0.8 0.2 0.1\n");
+        Write(obj,"mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl unsupported\nf 1 2 3\nusemtl valid\nf 1 3 2\n");
+        UMesh* mesh=nullptr;
+        try { mesh=UMesh::Resolve(obj.string()); }
+        catch (...) { Check(false,"unrepresentable texture does not escape mesh resolution"); }
+        Check(mesh && mesh->triangleCount()==2 && mesh->materials.size()==2 && mesh->materials[1].baseColor.r>.7f,
+              "unrepresentable texture leaves geometry and other materials usable");
+        UMesh::InvalidateResolved(obj.string());
+    }
     Write(root / "External/rollback.obj", "mtllib rollback.mtl\n");
     Write(root / "External/rollback.mtl", "newmtl x\nmap_Kd nested/new.png\nmap_Bump conflict.png\n");
     Write(root / "External/nested/new.png", "new"); Write(root / "External/conflict.png", "source");
