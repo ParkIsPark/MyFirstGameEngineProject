@@ -526,6 +526,23 @@ struct FEditorDeletionTestAccess {
             assert(editor.matEditPath_.empty() && !editor.showMatEditor_);
             assert(UMaterial::Save(renamed.string(), asset));
             assert(UMaterial::Resolve(renamed.string())->roughness == .5f);
+            {
+                // A failed save must leave the existing asset intact and no temp file behind.
+                const auto readBack = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), {}); };
+                const std::string before = readBack(renamed);
+                assert(!before.empty());
+                fs::permissions(renamed, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+                Material changed = asset; changed.roughness = .9f;
+                assert(!UMaterial::Save(renamed.string(), changed));
+                fs::permissions(renamed, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::add);
+                assert(readBack(renamed) == before);
+                fs::path temp = renamed; temp += L".saving";
+                assert(!fs::exists(temp));
+                fs::create_directory(temp);   // temp path blocked: open fails, target untouched
+                assert(!UMaterial::Save(renamed.string(), changed));
+                assert(readBack(renamed) == before);
+                fs::remove(temp);
+            }
             fs::current_path(previous);
             assert(fs::remove(original) && fs::remove(renamed) && fs::remove(root) && fs::remove(project));
         }

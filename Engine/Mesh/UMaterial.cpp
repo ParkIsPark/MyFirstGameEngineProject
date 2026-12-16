@@ -238,12 +238,29 @@ void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)
 bool UMaterial::Save(const std::string& path, const Material& m)
 {
     FlushRenderingCommands();
-    std::ofstream f(path);
-    if (!f) return false;
     FSaveArchive ar;
     const_cast<Material&>(m).Serialize(ar);    // Serialize is read/write; saving here
-    f << "MaterialFormat = 2\n" << ar.str();
-    if (!f) return false;
+    const std::string text = "MaterialFormat = 2\n" + ar.str();
+
+    // Write a sibling temp file and replace the target only after the whole
+    // file is on disk, so a failed write never truncates the existing asset.
+    std::error_code ec;
+    const fs::path target(path);
+    // Replacing would silently bypass a read-only asset; refuse like an in-place write.
+    if (const auto st = fs::status(target, ec); !ec && fs::exists(st) &&
+        (st.permissions() & fs::perms::owner_write) == fs::perms::none)
+        return false;
+    fs::path temp = target;
+    temp += L".saving";
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+        f.flush();
+        if (!f) { f.close(); fs::remove(temp, ec); return false; }
+    }
+    fs::rename(temp, target, ec);
+    if (ec) { std::error_code ignored; fs::remove(temp, ignored); return false; }
 
     // Keep the shared cache instance in sync with what we just wrote, so the
     // material editor's live edits and the on-disk file never diverge.
