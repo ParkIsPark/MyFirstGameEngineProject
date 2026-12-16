@@ -2452,9 +2452,8 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
                 sawClick = true;
             }
             if (edge.mouse) continue;
-            if (!edge.character && edge.pressed && edge.code == GLFW_KEY_TAB && !WidgetApp().FocusedWidget())
-                ownsKeyboard = false;
-            edge.keyboardAllowed = ownsKeyboard;
+            const bool editorTab = !edge.character && edge.code == GLFW_KEY_TAB && !WidgetApp().FocusedWidget();
+            edge.keyboardAllowed = ownsKeyboard && !editorTab;
             if (!edge.character && edge.pressed && edge.code == GLFW_KEY_ESCAPE) {
                 pieEscapeStops_ |= !ownsKeyboard;
                 sawEscape = true;

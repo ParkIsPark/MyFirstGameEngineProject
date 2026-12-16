@@ -970,6 +970,12 @@ struct FEditorDeletionTestAccess {
                 deliver(escape);
                 assert(world.GetInput().KeyPressed(GLFW_KEY_ESCAPE) && !editor.pieEscapeStops_);
 
+                escape.edges.insert(escape.edges.begin(), {false,GLFW_KEY_TAB,true,0,escape.cursor});
+                FInputStateTestAccess::SetKey(escape.world, GLFW_KEY_TAB, true);
+                deliver(escape);
+                assert(!world.GetInput().KeyPressed(GLFW_KEY_TAB) && !world.GetInput().Key(GLFW_KEY_TAB));
+                assert(world.GetInput().KeyPressed(GLFW_KEY_ESCAPE) && !editor.pieEscapeStops_);
+
                 escape.cursor={350,60};
                 escape.edges={{true,0,true,0,escape.cursor},{false,GLFW_KEY_ESCAPE,true,0,escape.cursor}};
                 deliver(escape);
