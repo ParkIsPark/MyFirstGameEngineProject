@@ -819,11 +819,19 @@ struct FEditorDeletionTestAccess {
             ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={400,300}; io.DeltaTime=1.f/60.f;
             unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
             io.MousePos={80,80};
-            for(int frame=0;frame<2;++frame) { ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({300,250}); ImGui::Begin("PIE viewport",nullptr,ImGuiWindowFlags_NoDecoration); ImGui::End(); ImGui::EndFrame(); }
+            for (int frame=0; frame<2; ++frame) {
+                ImGui::NewFrame();
+                ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({300,250});
+                ImGui::Begin("PIE viewport",nullptr,ImGuiWindowFlags_NoDecoration); ImGui::End();
+                ImGui::SetNextWindowPos({305,0}); ImGui::SetNextWindowSize({95,250});
+                ImGui::Begin("Editor panel",nullptr,ImGuiWindowFlags_NoDecoration); ImGui::End();
+                ImGui::EndFrame();
+            }
             ImGui::NewFrame();
             {
                 EditorEngine editor; editor.playing_=true; editor.viewportFocused_=true; editor.viewportAcceptsPointer_=true;
                 editor.viewportImageValid_=true; editor.viewportImageWindow_=ImGui::FindWindowByName("PIE viewport");
+                ImGui::FocusWindow(editor.viewportImageWindow_);
                 editor.viewportImageX_=0; editor.viewportImageY_=0; editor.viewportWidth_=300; editor.viewportHeight_=250;
                 editor.WidgetApp().SetViewportRect({0,0},{300,250}); UWorld world;
                 auto deliver=[&](FInputSnapshot input) {
@@ -852,6 +860,23 @@ struct FEditorDeletionTestAccess {
                 assert(!world.GetInput().MouseButton(4) && !world.GetInput().MousePressed(4) && !world.GetInput().MouseReleased(4));
                 FInputSnapshot ordered; ordered.cursor={350,10}; ordered.edges={{false,GLFW_KEY_A,true,0,{80,80}},{true,0,true,0,{350,10}},{false,GLFW_KEY_A,false,0,{350,10}}}; deliver(ordered);
                 assert(world.GetInput().KeyPressed(GLFW_KEY_A) && !world.GetInput().KeyReleased(GLFW_KEY_A));
+
+                editor.viewportStatsMin_={220,42}; editor.viewportStatsMax_={290,78};
+                FInputSnapshot escape; escape.cursor={250,60};
+                escape.edges={{false,GLFW_KEY_ESCAPE,true,0,escape.cursor}};
+                deliver(escape);
+                assert(world.GetInput().KeyPressed(GLFW_KEY_ESCAPE) && !editor.pieEscapeStops_);
+
+                escape.cursor={350,60};
+                escape.edges={{true,0,true,0,escape.cursor},{false,GLFW_KEY_ESCAPE,true,0,escape.cursor}};
+                deliver(escape);
+                assert(!world.GetInput().KeyPressed(GLFW_KEY_ESCAPE) && editor.pieEscapeStops_);
+
+                ImGui::FocusWindow(ImGui::FindWindowByName("Editor panel"));
+                escape.cursor={80,80};
+                escape.edges={{true,0,true,0,escape.cursor},{false,GLFW_KEY_ESCAPE,true,0,escape.cursor}};
+                deliver(escape);
+                assert(world.GetInput().KeyPressed(GLFW_KEY_ESCAPE) && !editor.pieEscapeStops_);
                 editor.playing_=false;
             }
             ImGui::EndFrame(); ImGui::DestroyContext();

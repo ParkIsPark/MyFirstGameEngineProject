@@ -423,6 +423,7 @@ private:
     float     camPitch_ = 0.0f;
     bool      flying_   = false;  // RMB held since pressed over the viewport
     bool      viewportFocused_ = false;
+    bool      pieEscapeStops_ = false;
     bool      viewportAcceptsPointer_ = false;
     bool      viewportImageValid_ = false;
     ImGuiWindow* viewportImageWindow_ = nullptr;

@@ -2400,14 +2400,17 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
     const ImGuiIO& io = ImGui::GetIO();
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
     const bool hideOverlays = playing_ && WidgetApp().HasVisibleWidgets();
-    const auto allowed=[&](glm::vec2 pos) {
+    const auto viewportWindowAt=[&](glm::vec2 pos) {
         ImGuiWindow* hovered=nullptr; ImGuiWindow* under=nullptr;
         ImGui::FindHoveredWindowEx(ImVec2(pos.x,pos.y),false,&hovered,&under);
+        return viewportImageWindow_ && hovered == viewportImageWindow_;
+    };
+    const auto allowed=[&](glm::vec2 pos) {
         const bool image=viewportImageValid_ && pos.x>=viewportImageX_ && pos.y>=viewportImageY_ && pos.x<viewportImageX_+viewportWidth_ && pos.y<viewportImageY_+viewportHeight_;
         const bool bar=pos.x>=viewportImageX_+6.f && pos.x<viewportImageX_+viewportWidth_-6.f && pos.y>=viewportImageY_+6.f && pos.y<viewportImageY_+32.f;
         const bool stats=pos.x>=viewportStatsMin_.x && pos.x<viewportStatsMax_.x && pos.y>=viewportStatsMin_.y && pos.y<viewportStatsMax_.y;
         const bool same=pos.x==io.MousePos.x && pos.y==io.MousePos.y;
-        return image && (hideOverlays || (!bar && !stats)) && !popup && hovered==viewportImageWindow_ && (!same || viewportAcceptsPointer_);
+        return image && (hideOverlays || (!bar && !stats)) && !popup && viewportWindowAt(pos) && (!same || viewportAcceptsPointer_);
     };
     input.perEventPointer=true;
     for(auto& edge:input.edges) edge.pointerAllowed=allowed(edge.cursor);
@@ -2419,8 +2422,42 @@ void EditorEngine::FilterWidgetInput(FInputSnapshot& input)
     const bool editorNavPending = context.NavMoveSubmitted || context.NavNextActivateId != 0;
     const bool editorFocusPending = (cbRenameFocus_ && contentBrowserVisible_) || resetLayout_ || editorItemActive ||
                                     editorNavPending;
+    if (playing_) {
+        bool ownsKeyboard = viewportImageValid_ && context.NavWindow == viewportImageWindow_ &&
+            !popup && !io.WantTextInput && !input.pointerCancelled && !editorFocusPending;
+        const auto clickFocus = [&](glm::vec2 pos) {
+            return viewportImageValid_ && !popup && !input.pointerCancelled && viewportWindowAt(pos);
+        };
+        pieEscapeStops_ = false;
+        bool sawEscape = false;
+        bool sawClick = false;
+        for (auto& edge : input.edges) {
+            // ImGui commits focus from a click later in the frame. Apply that
+            // click in poll order so the next key sees the new owner already.
+            if (edge.mouse && edge.pressed && edge.code == GLFW_MOUSE_BUTTON_LEFT) {
+                ownsKeyboard = clickFocus(edge.cursor);
+                sawClick = true;
+            }
+            if (edge.mouse) continue;
+            if (!edge.character && edge.pressed && edge.code == GLFW_KEY_TAB && !WidgetApp().FocusedWidget())
+                ownsKeyboard = false;
+            edge.keyboardAllowed = ownsKeyboard;
+            if (!edge.character && edge.pressed && edge.code == GLFW_KEY_ESCAPE) {
+                pieEscapeStops_ |= !ownsKeyboard;
+                sawEscape = true;
+            }
+        }
+        if (!sawClick && input.pressed[0]) ownsKeyboard = clickFocus(input.cursor);
+        if (!sawEscape && !ownsKeyboard)
+            pieEscapeStops_ = std::any_of(input.keyDowns.begin(), input.keyDowns.end(), [](const FKeyEvent& event) {
+                return event.key == GLFW_KEY_ESCAPE;
+            });
+        FilterWidgetInputSnapshot(input, !input.edges.empty() || ownsKeyboard, pointerAllowed);
+        input.finalKeyboardBlocked = !ownsKeyboard;
+        return;
+    }
     FilterEditorWidgetInput(input, io.WantTextInput, io.WantCaptureKeyboard, viewportFocused_, pointerAllowed,
-                            editorNavigationActive, editorFocusPending, playing_ && viewportFocused_ && WidgetApp().FocusedWidget());
+                            editorNavigationActive, editorFocusPending);
 }
 
 void EditorEngine::FilterWorldInput(FInputState& input)
@@ -2450,10 +2487,11 @@ void EditorEngine::DrawUI()
         const bool canPlayShortcut = !io.WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         if (canPlayShortcut && io.KeyAlt && !playing_ && ImGui::IsKeyPressed(ImGuiKey_P, false)) OnPlay();
         if (canPlayShortcut && playing_ && pieWorld_) {
-            if ((!viewportFocused_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))) OnStop();
+            if (pieEscapeStops_ || (io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_F5, false))) OnStop();
             else if (ImGui::IsKeyPressed(ImGuiKey_Pause, false)) pieWorld_->SetPaused(!pieWorld_->IsPaused());
             else if (pieWorld_->IsPaused() && ImGui::IsKeyPressed(ImGuiKey_F10, false)) pieWorld_->RequestSingleStep();
         }
+        pieEscapeStops_ = false;
         ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
         auto inPanel = [&](const char* name) {
             ImGuiWindow* panel = ImGui::FindWindowByName(name);
@@ -3801,7 +3839,7 @@ void EditorEngine::DrawViewport()
     const bool overlayBlocked = barHovered || (!hideOverlays && showViewportStats_ && inside(statsMin, statsMax)) ||
         (!playing_ && inside(helpMin, ImVec2(helpMin.x + helpSize.x, helpMin.y + helpSize.y))) || popupOpen;
     viewportAcceptsPointer_ = imageHovered && !overlayBlocked;
-    if (overlayBlocked) { viewportFocused_ = false; if (popupOpen) flying_ = false; }
+    if (popupOpen) flying_ = false;
 
     if (shown)
     {

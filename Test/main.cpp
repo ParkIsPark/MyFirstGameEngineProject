@@ -41,6 +41,7 @@
 #include <array>
 #include <thread>
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_glfw.h"
 #include "ImGuizmo.h"
 #if defined(_MSC_VER) && defined(_DEBUG)
@@ -6853,7 +6854,7 @@ static int RunRenderPerformanceGates()
 
 struct FEditorDeletionTestAccess {
     static void FilterWidget(EditorEngine& e, FInputSnapshot& in) { e.FilterWidgetInput(in); }
-    static void FocusViewport(EditorEngine& e) { e.viewportFocused_=true; }
+    static void FocusViewport(EditorEngine& e) { ImGui::FocusWindow(e.viewportImageWindow_); }
     static void TestPlayWindowArguments() {
         assert(MakePlayWindowArguments("Content/my world.world", false, true) == "--game \"Content/my world.world\" --rhi=gl --demo-hud");
         assert(MakePlayWindowArguments("Content/world.world", true, false) == "--game \"Content/world.world\" --rhi=vulkan");
