@@ -11,13 +11,31 @@
 #include <cctype>
 #include <filesystem>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <unordered_set>
 #include <array>
+#include <vector>
 #include <cstdio>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 namespace
 {
+    namespace fs = std::filesystem;
+
+    int ComparePath(const fs::path& a, const fs::path& b)
+    {
+        return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE);
+    }
+
+    struct FMaterialPathLess {
+        bool operator()(const fs::path& a, const fs::path& b) const { return ComparePath(a, b) == CSTR_LESS_THAN; }
+    };
+    std::map<fs::path, Material*, FMaterialPathLess> GMaterials;
+
     std::string lowerExt(const std::string& path)
     {
         const size_t dot = path.find_last_of('.');
@@ -170,10 +188,10 @@ UMaterial::FTextureLoadStats UMaterial::TextureLoadStats()
 
 Material* UMaterial::Resolve(const std::string& path)
 {
-    static std::unordered_map<std::string, Material*> cache;
     if (path.empty()) return nullptr;
-    auto it = cache.find(path);
-    if (it != cache.end()) return it->second;
+    const fs::path key = fs::absolute(fs::path(path)).lexically_normal().make_preferred();
+    auto it = GMaterials.find(key);
+    if (it != GMaterials.end()) return it->second;
 
     Material* m = new Material();
     const std::string ext = lowerExt(path);
@@ -187,8 +205,34 @@ Material* UMaterial::Resolve(const std::string& path)
         if (f) { std::stringstream ss; ss << f.rdbuf(); FLoadArchive ar(ss.str()); m->Serialize(ar); }
     }
     LoadTexture(*m);
-    cache[path] = m;
+    GMaterials.emplace(key, m);
     return m;
+}
+
+void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)
+{
+    const fs::path source = fs::absolute(from).lexically_normal().make_preferred();
+    const fs::path target = to.empty() ? fs::path() : fs::absolute(to).lexically_normal().make_preferred();
+    std::vector<std::pair<fs::path, fs::path>> changes;
+    for (const auto& entry : GMaterials) {
+        auto part = entry.first.begin();
+        auto prefix = source.begin();
+        while (part != entry.first.end() && prefix != source.end() && ComparePath(*part, *prefix) == CSTR_EQUAL) {
+            ++part;
+            ++prefix;
+        }
+        if (prefix != source.end()) continue;
+        fs::path destination = target;
+        if (!destination.empty()) for (; part != entry.first.end(); ++part) destination /= *part;
+        changes.emplace_back(entry.first, std::move(destination));
+    }
+    for (auto& change : changes) {
+        auto material = GMaterials.extract(change.first);
+        if (change.second.empty()) continue;
+        GMaterials.erase(change.second);
+        material.key() = std::move(change.second);
+        GMaterials.insert(std::move(material));
+    }
 }
 
 bool UMaterial::Save(const std::string& path, const Material& m)

@@ -2149,6 +2149,7 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
         startupWritten=startupChanged;
         referenceUpdateStarted=true;
         FlushRenderingCommands();
+        UpdateMaterialPathsAfterContentChange(from, to);
         for (const auto& change : scripts) { change.component->SetScriptPath(change.path); change.component->EditProperties()=change.properties; }
         for (const auto& change : meshes) {
             if (change.component->meshRef != change.mesh) { change.component->meshRef=change.mesh; change.component->mesh=UMesh::Resolve(change.mesh); }
@@ -2843,14 +2844,37 @@ void EditorEngine::NewMaterial()
 std::string EditorEngine::SaveMaterialAsset(const std::string& path, const Material& m)
 {
     namespace fs = std::filesystem;
+    std::error_code error;
+    if (!fs::is_regular_file(fs::path(path), error)) {
+        cbStatus_ = "Could not save material: the source file is missing or inaccessible.";
+        return path;
+    }
     std::string target = path;
     std::string ext = fs::path(path).extension().string();
     for (char& c : ext) c = (char)std::tolower((unsigned char)c);
     if (ext != ".material")                          // never overwrite a .mtl source
         target = fs::path(path).replace_extension(".material").string();
-    UMaterial::Save(target, m);
+    if (!UMaterial::Save(target, m)) {
+        cbStatus_ = "Could not write material file.";
+        return path;
+    }
+    cbStatus_.clear();
     content_.clear(); ScanContent();
     return target;
+}
+
+void EditorEngine::UpdateMaterialPathsAfterContentChange(const std::filesystem::path& from, const std::filesystem::path& to)
+{
+    namespace fs = std::filesystem;
+    const fs::path root = fs::u8path(contentDir_);
+    UMaterial::RemapCachedPaths(root / from, to.empty() ? fs::path() : root / to);
+    if (matEditPath_.empty()) return;
+    std::string path = fs::absolute(fs::path(matEditPath_)).generic_u8string();
+    if (!RemapEditorContentReference(root, from, to.empty() ? from : to, path)) return;
+    if (to.empty() || !EditorLegacyPathFromUtf8(path, matEditPath_)) {
+        matEditPath_.clear();
+        showMatEditor_ = false;
+    }
 }
 
 void EditorEngine::ApplyMaterialToSelected(const std::string& path)

@@ -5,6 +5,7 @@
 #include "AActor.h"
 #include "UScene.h"
 #include "UMeshComponent.h"
+#include "UMaterial.h"
 #include "UObjImporter.h"
 #include "UBoxComponent.h"
 #include "UScriptComponent.h"
@@ -376,6 +377,53 @@ struct FEditorDeletionTestAccess {
             fs::current_path(previous);
             fs::remove(project / "Content/Assets/Material_1.material"); fs::remove(project / "Content/Assets/Material_2.material");
             fs::remove(project / "Content/Assets"); fs::remove(project / "Content"); fs::remove(project);
+        }
+        {
+            namespace fs = std::filesystem;
+            const auto previous = fs::current_path();
+            const auto project = fs::temp_directory_path() / ("editor-material-move-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            const auto root = project / "Content";
+            assert(fs::create_directories(root));
+            fs::current_path(project);
+            const auto original = root / "A.material";
+            const auto renamed = root / "B.material";
+            Material asset;
+            asset.roughness = .25f;
+            assert(UMaterial::Save(original.string(), asset));
+            EditorEngine editor;
+            editor.editorWorld_ = new UWorld();
+            editor.contentDir_ = "Content";
+            editor.matEditPath_ = original.string();
+            editor.showMatEditor_ = true;
+            auto* actor = new AActor();
+            auto* mesh = new UMeshComponent();
+            actor->SetMesh(mesh);
+            mesh->materialRef = "Content/A.material";
+            Material* open = mesh->sharedMaterial = UMaterial::Resolve(mesh->materialRef);
+            editor.editorWorld_->Spawn(actor);
+            open->roughness = .75f;
+
+            assert(editor.ApplyContentMove("A.material", "B.material"));
+            assert(fs::path(editor.matEditPath_).generic_string() == renamed.generic_string());
+            assert(UMaterial::Resolve(renamed.string()) == open && mesh->sharedMaterial == open);
+            asset.roughness = .5f;
+            assert(UMaterial::Save(original.string(), asset));
+            assert(UMaterial::Resolve(original.string()) != open);
+            assert(editor.SaveMaterialAsset(editor.matEditPath_, *open) == editor.matEditPath_);
+            UMaterial::RemapCachedPaths(root, {});
+            assert(UMaterial::Resolve(original.string())->roughness == .5f);
+            assert(UMaterial::Resolve(renamed.string())->roughness == .75f);
+
+            assert(fs::remove(renamed));
+            editor.SaveMaterialAsset(editor.matEditPath_, *open);
+            assert(!fs::exists(renamed) && !editor.cbStatus_.empty());
+            editor.UpdateMaterialPathsAfterContentChange("B.material", {});
+            assert(editor.matEditPath_.empty() && !editor.showMatEditor_);
+            assert(UMaterial::Save(renamed.string(), asset));
+            assert(UMaterial::Resolve(renamed.string())->roughness == .5f);
+            fs::current_path(previous);
+            assert(fs::remove(original) && fs::remove(renamed) && fs::remove(root) && fs::remove(project));
         }
         {
             namespace fs = std::filesystem;

@@ -416,7 +416,7 @@ void EditorEngine::DrawContentBrowser()
             else { std::wstring from = full.wstring(); from.push_back(L'\0'); from.push_back(L'\0'); SHFILEOPSTRUCTW op{};
                 op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING;
                 if (SHFileOperationW(&op) != 0 || op.fAnyOperationsAborted) cbStatus_ = "Could not move entry to the Recycle Bin.";
-                else cbRescan_ = true; }
+                else { UpdateMaterialPathsAfterContentChange(fs::u8path(cbPendingDelete_), {}); cbRescan_ = true; } }
             cbPendingDelete_.clear(); referenceDeletePath_.clear(); deleteContentReferences_.clear(); ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine(); if (ImGui::Button("Cancel")) { cbPendingDelete_.clear(); referenceDeletePath_.clear(); deleteContentReferences_.clear(); ImGui::CloseCurrentPopup(); }
