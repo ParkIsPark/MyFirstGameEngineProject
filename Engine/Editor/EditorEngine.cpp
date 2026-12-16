@@ -3397,29 +3397,29 @@ struct FViewportPickRay {
         return minT <= maxT;
     }
 
-    bool IsVisible(const UMeshComponent& component) const
-    {
-        if (!component.IsVisible() || !component.mesh) return false;
-        auto snapshot = MakeRenderMeshSnapshot(component);
-        snapshot.modelTransform = component.GetWorldMatrix();
-        return IsRenderMeshWithinDistance(view, snapshot) && IsRenderMeshVisible(view, snapshot);
-    }
-
     bool Intersect(const UMeshComponent& component, float limit, float& t, const bool* alpha = nullptr) const
     {
+        if (!component.mesh || !component.IsVisible()) return false;
+        const auto matches = [&](const Material& material) {
+            return IsAlphaBlendedMaterial(material.blendMode, material.rayTracedGlass, material.opacity) == *alpha;
+        };
         std::function<bool(int)> acceptsTriangle;
         if (alpha) {
-            acceptsTriangle = [&](int triangle) {
-                const Material* overrideMaterial = component.EffectiveOverride();
-                const Material& material = overrideMaterial ? *overrideMaterial : component.mesh->materialForTri(triangle);
-                return ResolveRenderMaterial(material).IsAlphaBlended() == *alpha;
-            };
+            if (const Material* material = component.EffectiveOverride()) {
+                if (!matches(*material)) return false;
+            } else if (component.mesh->materials.empty()) {
+                if (!matches(component.mesh->material)) return false;
+            } else {
+                const auto& slots = component.mesh->materials;
+                if (std::none_of(slots.begin(), slots.end(), matches)) return false;
+                acceptsTriangle = [&](int triangle) { return matches(component.mesh->materialForTri(triangle)); };
+            }
         }
         int triangle;
         float u, v;
         const float end = std::min(maxT, limit);
-        return minT <= end && component.mesh->intersectInRange(ray, component.GetWorldMatrix(), minT, end,
-                                                               t, triangle, u, v, acceptsTriangle);
+        return minT <= end && IsRenderMeshComponentVisible(view, component) &&
+            component.mesh->intersectInRange(ray, component.GetWorldMatrix(), minT, end, t, triangle, u, v, acceptsTriangle);
     }
 };
 }
@@ -3449,7 +3449,7 @@ void EditorEngine::ApplyViewportPick()
             if (reinterpret_cast<std::uintptr_t>(owned.get()) != pick->component) continue;
             auto* component = dynamic_cast<UMeshComponent*>(owned.get());
             float t;
-            if (component && ray.IsVisible(*component) && ray.Intersect(*component, ray.maxT, t, &opaque)) best = t;
+            if (component && ray.Intersect(*component, ray.maxT, t, &opaque)) best = t;
             break;
         }
     }
@@ -3461,7 +3461,7 @@ void EditorEngine::ApplyViewportPick()
         for (const auto& owned : actor->Components()) {
             auto* component = dynamic_cast<UMeshComponent*>(owned.get());
             float t;
-            if (component && ray.IsVisible(*component) && ray.Intersect(*component, best, t, &alpha) && t < best) {
+            if (component && ray.Intersect(*component, best, t, &alpha) && t < best) {
                 best = t;
                 chosen = i;
             }
@@ -4067,7 +4067,7 @@ bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h,
         for (const auto& owned : actor->Components()) {
             auto* component = dynamic_cast<UMeshComponent*>(owned.get());
             float t;
-            if (component && ray.IsVisible(*component) && ray.Intersect(*component, best, t) && t < best) {
+            if (component && ray.Intersect(*component, best, t) && t < best) {
                 best = t;
                 bestIdx = i;
                 bestMesh = component;

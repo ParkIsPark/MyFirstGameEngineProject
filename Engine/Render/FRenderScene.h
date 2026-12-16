@@ -67,7 +67,7 @@ struct FResolvedRenderMaterial
 
     bool IsGlass() const { return blendMode == EMaterialBlendMode::Translucent && rayTracedGlass; }
     bool IsAlphaBlended() const {
-        return blendMode == EMaterialBlendMode::Translucent && !rayTracedGlass && opacity < 1.0f;
+        return IsAlphaBlendedMaterial(blendMode, rayTracedGlass, opacity);
     }
     FPhongMaterial Phong() const { return ToPhong(baseColor, metallic, roughness, ao, microOcclusion, specular); }
 };
@@ -212,6 +212,7 @@ void GetRenderMeshWorldBounds(const FRenderMeshInstance& instance, glm::vec3& mi
 void GetRenderMeshWorldBounds(const glm::vec3& localMin, const glm::vec3& localMax,
     const glm::mat4& transform, float reach, glm::vec3& minimum, glm::vec3& maximum);
 bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance);
+bool IsRenderMeshComponentVisible(const FRenderCamera& camera, const UMeshComponent& component);
 bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance);
 bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::mat4& worldToClip);
 bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::vec3& origin, float radius);

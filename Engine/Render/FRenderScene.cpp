@@ -221,7 +221,7 @@ glm::mat4 BuildViewProjection(const FRenderCamera& camera, const glm::mat4& clip
         camera.bottom, camera.top, -nearDistance, -CameraFarDistance) * FTransform::MakeView(viewCamera);
 }
 
-bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+static bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance, float reach)
 {
     if (!instance.hasBounds) return true;
     // CPU culling always uses the symmetric [-w, +w] clip volume, regardless of the active RHI.
@@ -230,7 +230,6 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
         value[0][0] = -1.0f; value[1][1] = -1.0f; value[3][3] = -1.0f;
         return value;
     }();
-    const float reach = DisplacementReach(instance);
     const auto projection = BuildViewProjection(camera, correction);
     const glm::mat4 clipMatrix = projection * instance.modelTransform;
     glm::vec4 corners[8];
@@ -258,6 +257,11 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
     return true;
 }
 
+bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    return IsRenderMeshVisible(camera, instance, DisplacementReach(instance));
+}
+
 // Conservative world AABB contains the transformed local box and its displacement.
 void GetRenderMeshWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo, glm::vec3& hi)
 {
@@ -279,14 +283,36 @@ void GetRenderMeshWorldBounds(const glm::vec3& localMin, const glm::vec3& localM
     lo -= glm::vec3(reach); hi += glm::vec3(reach);
 }
 
-bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+static bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance, float reach)
 {
     if (camera.orthographic || instance.maxDrawDistance <= 0.f || !instance.hasBounds) return true;
-    glm::vec3 lo, hi; GetRenderMeshWorldBounds(instance, lo, hi);
+    glm::vec3 lo, hi;
+    GetRenderMeshWorldBounds(instance.boundsMin, instance.boundsMax, instance.modelTransform, reach, lo, hi);
     const glm::vec3 nearest = glm::clamp(camera.eye, lo, hi);
     const glm::vec3 delta = camera.eye - nearest;
     const float distanceSquared = glm::dot(delta, delta);
     return !std::isfinite(distanceSquared) || distanceSquared <= instance.maxDrawDistance * instance.maxDrawDistance;
+}
+
+bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance)
+{
+    if (camera.orthographic || instance.maxDrawDistance <= 0.f || !instance.hasBounds) return true;
+    return IsRenderMeshWithinDistance(camera, instance, DisplacementReach(instance));
+}
+
+bool IsRenderMeshComponentVisible(const FRenderCamera& camera, const UMeshComponent& component)
+{
+    if (!component.mesh || !component.IsVisible()) return false;
+    FRenderMeshInstance bounds;
+    bounds.hasBounds = component.mesh->LocalBounds(bounds.boundsMin, bounds.boundsMax);
+    if (!bounds.hasBounds) return true;
+    bounds.modelTransform = component.GetWorldMatrix();
+    bounds.maxDrawDistance = component.MaxDrawDistance;
+    float reach = 0.f;
+    if (const Material* material = component.EffectiveOverride()) reach = MaterialDisplacementReach(*material);
+    else if (component.mesh->materials.empty()) reach = std::max(reach, MaterialDisplacementReach(component.mesh->material));
+    else for (const Material& material : component.mesh->materials) reach = std::max(reach, MaterialDisplacementReach(material));
+    return IsRenderMeshWithinDistance(camera, bounds, reach) && IsRenderMeshVisible(camera, bounds, reach);
 }
 
 bool IsRenderMeshWithinRadius(const FRenderMeshInstance& instance, const glm::vec3& origin, float radius)

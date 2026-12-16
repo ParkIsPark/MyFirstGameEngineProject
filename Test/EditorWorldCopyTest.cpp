@@ -224,9 +224,16 @@ struct FEditorDeletionTestAccess {
                 pick->component = reinterpret_cast<std::uintptr_t>(&blockerComponent);
                 pick->ok = true;
                 pick->ready.store(true, std::memory_order_release);
-                editor.viewportPick_ = pick;
-                editor.ApplyViewportPick();
-                assert(editor.selected_ == 1);
+                const auto pickActor = [&] {
+                    editor.viewportPick_ = pick;
+                    editor.ApplyViewportPick();
+                    return editor.selected_;
+                };
+                assert(pickActor() == 1);
+                paneComponent.hasMaterialOverride = true;
+                assert(pickActor() == 0);
+                paneComponent.hasMaterialOverride = false;
+                assert(pickActor() == 1);
             }
         }
         {

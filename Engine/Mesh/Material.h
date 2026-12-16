@@ -11,6 +11,11 @@
 enum class EWrapMode { Repeat, Clamp };
 enum class EMaterialBlendMode { Opaque, Translucent };
 
+inline bool IsAlphaBlendedMaterial(EMaterialBlendMode mode, bool rayTracedGlass, float opacity)
+{
+    return mode == EMaterialBlendMode::Translucent && !rayTracedGlass && opacity < 1.0f;
+}
+
 struct FMaterialTexturePixels
 {
     std::vector<unsigned char> data;

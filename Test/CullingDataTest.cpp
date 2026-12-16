@@ -81,6 +81,22 @@ int main()
 
     auto cube = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(0.5f)));
     {
+        UMeshComponent component;
+        component.mesh = cube.get();
+        component.SetRelativeLocation({0,0,-6});
+        component.MaxDrawDistance = 5.f;
+        FRenderCamera perspective;
+        cube->materials.resize(2);
+        check(!IsRenderMeshComponentVisible(perspective, component), "component culling applies draw distance");
+        cube->materials[1].bTessellation = true;
+        check(IsRenderMeshComponentVisible(perspective, component), "component culling accounts for displacement in a mesh slot");
+        component.hasMaterialOverride = true;
+        check(!IsRenderMeshComponentVisible(perspective, component), "component override replaces mesh-slot reach");
+        component.materialOverride = cube->materials[1];
+        check(IsRenderMeshComponentVisible(perspective, component), "component culling uses override displacement");
+        cube->materials.clear();
+    }
+    {
         glm::vec3 lo,hi,againLo,againHi;
         check(cube->LocalBounds(lo,hi), "mesh local bounds exist");
         const float originalX=cube->vertices.front().position.x;
