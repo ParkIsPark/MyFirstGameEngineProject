@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <functional>
 
 std::vector<std::string> ParseObjMaterialReferences(const std::filesystem::path& base, const std::string& text);
 std::string ParseObjMapReference(const std::filesystem::path& base, const std::string& text);
@@ -30,7 +31,8 @@ public:
     // UMesh per material used (1 mesh = 1 material), each carrying the Material
     // from the .mtl (Ka/Kd/Ks/Ns). A file with no usemtl yields a single mesh.
     // Caller owns every returned UMesh. Empty vector on missing/unreadable file.
-    static std::vector<UMesh*> LoadMulti(const char* path);
+    using ReferenceFilter = std::function<bool(const std::filesystem::path&, const std::string&)>;
+    static std::vector<UMesh*> LoadMulti(const char* path, const ReferenceFilter& filter = {});
 
     // One 'f' vertex token (e.g. "1/2/3", "1//3", "1/2", "1", "-3") parsed into
     // 0-based indices. Missing field -> -1. Negative OBJ indices resolve against

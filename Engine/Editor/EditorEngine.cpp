@@ -1021,7 +1021,31 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
         !EditorLegacyPathFromUtf8((fs::u8path(contentDir_) / assetPath.filename()).generic_u8string(), destinationPath)) {
         cbStatus_ = "Unsupported mesh file or path: " + assetPath.generic_u8string(); return;
     }
-    UMesh* sourceMesh = LoadMeshFile(sourcePath);
+    const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
+    const fs::path relative=ExistingContentRelative(root,assetPath);
+    struct ImportRollback {
+        std::vector<fs::path> paths;
+        std::string meshRef;
+        bool committed=false;
+        ~ImportRollback() {
+            if (committed) return;
+            if (!meshRef.empty()) UMesh::InvalidateResolved(meshRef);
+            std::error_code ec;
+            for (auto it=paths.rbegin();it!=paths.rend();++it) fs::remove(*it,ec);
+        }
+    } copied;
+    std::unique_ptr<UMesh> strictPreview;
+    UMesh* sourceMesh=nullptr;
+    if (relative.empty() && ext==".obj") {
+        auto filter=[&](const fs::path& base, const std::string& text) {
+            fs::path ignored;
+            return IsEditorImportReferenceAllowed(assetPath,base.lexically_relative(assetPath.parent_path()),text,ignored);
+        };
+        struct Parts { std::vector<UMesh*> values; ~Parts() { for (auto* value:values) delete value; } } parts;
+        parts.values=UObjImporter::LoadMulti(sourcePath.c_str(),filter);
+        if (!parts.values.empty()) strictPreview.reset(UMesh::MergeWithSlots(parts.values));
+        sourceMesh=strictPreview.get();
+    } else sourceMesh=LoadMeshFile(sourcePath);
     if (!sourceMesh || !sourceMesh->HasValidGeometry() || sourceMesh->vertices.empty() || sourceMesh->indices.empty()) {
         UMesh::InvalidateResolved(sourcePath);
         cbStatus_ = "Could not import mesh: " + assetPath.generic_u8string(); return;
@@ -1029,17 +1053,16 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
 
     // Copy the source into Content/ so the project still resolves it next launch,
     // then load from (and reference) the in-Content copy.
-    const fs::path root=fs::absolute(fs::u8path(contentDir_)).lexically_normal();
-    const fs::path relative=ExistingContentRelative(root,assetPath);
     fs::path identity;
     if (!relative.empty()) identity=fs::u8path(contentDir_)/relative;
     else {
         fs::path imported;
-        if (!ImportEditorContentFile(root,assetPath,{},imported,cbStatus_)) return;
+        if (!ImportEditorContentFile(root,assetPath,{},imported,cbStatus_,&copied.paths)) return;
         identity=fs::u8path(contentDir_)/imported;
     }
     std::string local;
     if (!EditorLegacyPathFromUtf8(identity.generic_u8string(),local)) { cbStatus_="Imported mesh path is unsupported by the renderer code page."; return; }
+    if (!relative.empty()) copied.committed=true; else copied.meshRef=local;
     UMesh* mesh = LoadMeshFile(local);
     if (!mesh || !mesh->HasValidGeometry() || mesh->vertices.empty() || mesh->indices.empty()) { cbStatus_="Could not import mesh: "+assetPath.generic_u8string(); return; }
 
@@ -1075,6 +1098,8 @@ void EditorEngine::ImportAsset(const std::filesystem::path& path)
     actorNames_.push_back(stem);
     SetSelection((int)editorWorld_->GetScene().Actors.size() - 1);
     content_.clear(); ScanContent();          // show the newly copied asset
+    copied.committed=true;
+    if (relative.empty()) UMesh::InvalidateResolved(sourcePath);
     std::printf("[Editor] Imported %s -> %s (%d tris, fit scale %.3g)\n",
                 assetPath.generic_u8string().c_str(), local.c_str(), mesh->triangleCount(), scale);
     } catch (const std::exception& e) { cbStatus_=std::string("Could not import asset: ")+e.what(); }

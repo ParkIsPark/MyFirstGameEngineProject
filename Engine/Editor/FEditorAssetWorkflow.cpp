@@ -650,8 +650,24 @@ fs::path ResolveEditorContentEntryForShell(const fs::path& root, const fs::path&
     return !path.empty() && fs::exists(path, ec) && !ec ? path : fs::path{};
 }
 
+bool IsEditorImportReferenceAllowed(const fs::path& source, const fs::path& base,
+    const std::string& text, fs::path& relative)
+{
+    try {
+        const auto first=text.find_first_not_of(" \t\r\n"), last=text.find_last_not_of(" \t\r\n");
+        if (first==std::string::npos) return false;
+        std::string spelling=text.substr(first,last-first+1);
+        if (spelling.size()>=2 && spelling.front()=='"' && spelling.back()=='"') spelling=spelling.substr(1,spelling.size()-2);
+        const fs::path ref=fs::u8path(spelling);
+        relative=(base/ref).lexically_normal();
+        const fs::path absolute=source.parent_path()/relative;
+        std::error_code ec;
+        return IsSafeRelative(ref) && IsSafeRelative(relative) && !HasAnyReparsePoint(absolute) && fs::is_regular_file(absolute,ec) && !ec;
+    } catch (...) { return false; }
+}
+
 bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
-    const fs::path& destination, fs::path& out, std::string& error)
+    const fs::path& destination, fs::path& out, std::string& error, std::vector<fs::path>* createdPaths)
 {
     out.clear(); error.clear();
     try {
@@ -670,18 +686,11 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
             return text.substr(first,last-first+1);
         };
         auto addRef = [&](const fs::path& base, const std::string& text, bool warn) {
-            try {
-                std::string spelling=trim(text);
-                if (spelling.size()>=2 && spelling.front()=='"' && spelling.back()=='"') spelling=spelling.substr(1,spelling.size()-2);
-                const fs::path ref = fs::u8path(spelling);
-                const fs::path relative = (base / ref).lexically_normal();
-                const fs::path absolute = source.parent_path() / relative;
-                std::error_code ec;
-                if (IsSafeRelative(ref) && IsSafeRelative(relative) && !HasAnyReparsePoint(absolute) && fs::is_regular_file(absolute,ec) && !ec) {
-                    if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
-                    return true;
-                }
-            } catch (...) {}
+            fs::path relative;
+            if (IsEditorImportReferenceAllowed(source,base,text,relative)) {
+                if (std::find(refs.begin(), refs.end(), relative) == refs.end()) refs.push_back(relative);
+                return true;
+            }
             if (warn && skipped.size()<16) skipped.push_back(text);
             return false;
         };
@@ -723,6 +732,12 @@ bool ImportEditorContentFile(const fs::path& root, const fs::path& sourceFile,
                 } else { fs::copy_file(from, to, fs::copy_options::none); created.push_back(to); }
             }
             fs::copy_file(source, folder / leaf, fs::copy_options::none);
+            created.push_back(folder / leaf);
+            if (createdPaths) {
+                createdPaths->reserve(createdPaths->size()+createdFolders.size()+created.size());
+                createdPaths->insert(createdPaths->end(),createdFolders.begin(),createdFolders.end());
+                createdPaths->insert(createdPaths->end(),created.begin(),created.end());
+            }
         } catch (...) { std::error_code ec; for (const auto& path : created) fs::remove(path, ec); for (auto it=createdFolders.rbegin();it!=createdFolders.rend();++it) fs::remove(*it,ec); throw; }
         out = destination / leaf;
         if (!skipped.empty()) { error="Imported with missing or unsafe sidecars skipped:"; for (const auto& ref : skipped) error += " " + ref; }

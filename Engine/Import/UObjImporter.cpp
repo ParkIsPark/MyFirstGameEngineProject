@@ -124,7 +124,7 @@ namespace
     // Parse a .mtl: each `newmtl` opens a block; Ka/Kd/Ks/Ns fill the Material.
     // map_Kd (texture) is recorded only as a path is not loaded here (GL upload
     // is a later concern). Missing file -> leaves `out` unchanged.
-    void LoadMtl(const std::filesystem::path& path, std::unordered_map<std::string, Material>& out)
+    void LoadMtl(const std::filesystem::path& path, std::unordered_map<std::string, Material>& out, const UObjImporter::ReferenceFilter& filter)
     {
         std::ifstream f(path);
         if (!f.is_open()) return;
@@ -148,7 +148,7 @@ namespace
                 std::string name; std::getline(iss >> std::ws, name);
                 try {
                     name = ParseObjMapReference(path.parent_path(), name);
-                    if (!name.empty()) out[cur].diffuseTexPath = ResolveObjReference(path.parent_path(), name).string();
+                    if (!name.empty() && (!filter || filter(path.parent_path(),name))) out[cur].diffuseTexPath = ResolveObjReference(path.parent_path(), name).string();
                 } catch (const std::exception& e) {
                     std::cerr << "OBJ: skipping texture reference that cannot be represented: " << e.what() << '\n';
                 }
@@ -293,7 +293,7 @@ UMesh* UObjImporter::Load(const char* path)
 // ---------------------------------------------------------------------------
 // Material-aware load: split faces into one UMesh per active usemtl group.
 // ---------------------------------------------------------------------------
-std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
+std::vector<UMesh*> UObjImporter::LoadMulti(const char* path, const ReferenceFilter& filter)
 {
     if (!path) return {};
     std::ifstream f(path);
@@ -333,7 +333,7 @@ std::vector<UMesh*> UObjImporter::LoadMulti(const char* path)
         if      (tag == "v")  { glm::vec3 p(0.0f); iss >> p.x >> p.y >> p.z; positions.push_back(p); }
         else if (tag == "vt") { glm::vec2 t(0.0f); iss >> t.x >> t.y;        uvs.push_back(t); }
         else if (tag == "vn") { glm::vec3 n(0.0f); iss >> n.x >> n.y >> n.z; normals.push_back(n); }
-        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(baseDir,names)) LoadMtl(ResolveObjReference(baseDir,mtl), matMap); }
+        else if (tag == "mtllib") { std::string names; std::getline(iss >> std::ws,names); for (const auto& mtl:ParseObjMaterialReferences(baseDir,names)) if (!filter || filter(baseDir,mtl)) LoadMtl(ResolveObjReference(baseDir,mtl), matMap,filter); }
         else if (tag == "usemtl") { iss >> curMat; }
         else if (tag == "f")
         {

@@ -5,6 +5,7 @@
 #include "AActor.h"
 #include "UScene.h"
 #include "UMeshComponent.h"
+#include "UObjImporter.h"
 #include "UBoxComponent.h"
 #include "UScriptComponent.h"
 #include "UScriptWorldSubsystem.h"
@@ -262,7 +263,9 @@ struct FEditorDeletionTestAccess {
             std::ofstream(root/"External/model.mtl") << "newmtl sample\nKd 0.2 0.3 0.4\n";
             EditorEngine editor; editor.editorWorld_=new UWorld(); editor.contentDir_="Content";
             const auto drop=[&](const fs::path& path) { const auto utf8=path.u8string(); const char* text=utf8.c_str(); editor.HandleFileDrop(1,&text); };
+            FMeshAssetRef sourcePin; sourcePin=UMesh::Resolve((root/"External/model.obj").string());
             drop(root/"External/model.obj");
+            assert(sourcePin && UMesh::Resolve((root/"External/model.obj").string())!=static_cast<UMesh*>(sourcePin));
             std::ifstream original("Content/model.obj"); std::string originalText; std::getline(original,originalText); original.close();
             assert(originalText=="original" && fs::exists("Content/model_1.obj") && editor.editorWorld_->GetScene().Actors.size()==1);
             UMesh* imported=editor.editorWorld_->GetScene().Actors.back()->mesh->mesh;
@@ -287,6 +290,26 @@ struct FEditorDeletionTestAccess {
             std::ofstream(root/"External/invalid.obj") << "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
             drop(root/"External/invalid.obj");
             assert(editor.editorWorld_->GetScene().Actors.size()==4 && fs::exists("Content/invalid.obj"));
+            std::ofstream(root/"outside.mtl") << "newmtl sample\nKd 0.1 0.2 0.3\n";
+            std::ofstream(root/"External/strict.obj") << "mtllib ../outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
+            const auto strictSource=root/"External/strict.obj";
+            auto filter=[&](const fs::path& base,const std::string& text) { fs::path ignored; return IsEditorImportReferenceAllowed(strictSource,base.lexically_relative(strictSource.parent_path()),text,ignored); };
+            auto strictParts=UObjImporter::LoadMulti(strictSource.string().c_str(),filter);
+            assert(!strictParts.empty() && strictParts[0]->material.baseColor.r==Material().baseColor.r);
+            for (auto* part:strictParts) delete part;
+            std::ofstream(root/"outside.png") << "texture";
+            std::ofstream(root/"External/strict.mtl") << "newmtl sample\nKd 0.2 0.3 0.4\nmap_Kd ../outside.png\n";
+            std::ofstream(strictSource) << "mtllib strict.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
+            strictParts=UObjImporter::LoadMulti(strictSource.string().c_str(),filter);
+            assert(!strictParts.empty() && strictParts[0]->material.baseColor.r<.5f && strictParts[0]->material.diffuseTexPath.empty());
+            for (auto* part:strictParts) delete part;
+            std::ofstream(root/"External/rollback.mtl") << "newmtl sample\nKd 1 1 1\n";
+            std::ofstream(root/"External/rollback.obj") << "mtllib rollback.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n";
+            editor.editorWorld_->Spawn(new AThrowingActor());
+            drop(root/"External/rollback.obj");
+            assert(!fs::exists("Content/rollback.obj") && !fs::exists("Content/rollback.mtl") && editor.cbStatus_.find("snapshot")!=std::string::npos);
+            fs::remove(root/"outside.mtl"); fs::remove(root/"outside.png"); fs::remove(root/"External/strict.obj"); fs::remove(root/"External/strict.mtl");
+            fs::remove(root/"External/rollback.obj"); fs::remove(root/"External/rollback.mtl");
             fs::current_path(previous);
             fs::remove(root/"Project/Content/model.mtl"); fs::remove(root/"External/model.mtl"); fs::remove(root/"Project/Content/model.obj"); fs::remove(root/"Project/Content/model_1.obj"); fs::remove(root/"Project/Content/model_2.obj"); fs::remove(root/"Project/Content/shared.mtl"); fs::remove(root/"Project/Content/unicode.obj"); fs::remove(root/"Project/Content/invalid.obj"); fs::remove(root/"Project/Content"); fs::remove(root/"Project");
             fs::remove(unicodeFolder/"unicode.obj"); fs::remove(unicodeFolder);
