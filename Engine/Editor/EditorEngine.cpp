@@ -2965,23 +2965,29 @@ void EditorEngine::NewMaterial()
     if (!UMaterial::Save(path, m)) { fs::remove(target, ec); cbStatus_ = "Could not save the new material."; return; }
     content_.clear(); ScanContent();
     cbSelected_ = (fs::u8path(cbFolder_) / target.filename()).generic_u8string(); cbStatus_.clear();
-    matEditPath_ = path; showMatEditor_ = true;   // open the editor on the new material
+    OpenMaterialEditor(path);
+}
+
+void EditorEngine::OpenMaterialEditor(const std::string& path)
+{
+    namespace fs = std::filesystem;
+    const auto absolute = fs::absolute(fs::path(path)).lexically_normal().make_preferred();
+    const auto current = fs::path(matEditPath_).make_preferred();
+    if (!showMatEditor_ || CompareStringOrdinal(absolute.c_str(), -1, current.c_str(), -1, TRUE) != CSTR_EQUAL)
+        UMaterial::BeginEditing(path);
+    matEditPath_ = absolute.string();
+    showMatEditor_ = true;
 }
 
 std::string EditorEngine::SaveMaterialAsset(const std::string& path, const Material& m)
 {
-    namespace fs = std::filesystem;
-    std::error_code error;
-    if (!fs::is_regular_file(fs::path(path), error)) {
-        cbStatus_ = "Could not save material: the source file is missing or inaccessible.";
+    std::string target;
+    const auto result = UMaterial::SaveEdited(path, m, target);
+    if (result == UMaterial::EEditSaveResult::ChangedOnDisk) {
+        cbStatus_ = "Could not save material: the source or conversion target changed on disk.";
         return path;
     }
-    std::string target = path;
-    std::string ext = fs::path(path).extension().string();
-    for (char& c : ext) c = (char)std::tolower((unsigned char)c);
-    if (ext != ".material")                          // never overwrite a .mtl source
-        target = fs::path(path).replace_extension(".material").string();
-    if (!UMaterial::Save(target, m)) {
+    if (result != UMaterial::EEditSaveResult::Saved) {
         cbStatus_ = "Could not write material file.";
         return path;
     }

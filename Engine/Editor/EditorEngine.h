@@ -103,6 +103,7 @@ private:
     std::filesystem::path pendingWorldPath_;
     bool NewWorld(std::unique_ptr<UWorld> world, const std::string& name);
     void NewMaterial();                  // write a fresh Content/Material_N.material
+    void OpenMaterialEditor(const std::string& path);
     void ApplyMaterialToSelected(const std::string& path);  // assign a material asset to the selection
     // Save a material to a native .material (a .mtl source is written as <stem>.material,
     // never overwritten). Refreshes the browser; returns the path actually written.

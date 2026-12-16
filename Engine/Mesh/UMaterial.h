@@ -20,6 +20,8 @@ namespace UMaterial
     // All four texture slots are loaded as raw bytes for CPU/GPU use.
     // Returns nullptr only for an empty material path.
     Material* Resolve(const std::string& path);
+    // Reopening an asset refreshes the shared instance if the source changed.
+    void BeginEditing(const std::string& path);
 
     // Move or remove cached keys below a Content entry without destroying
     // materials that are still borrowed by live components.
@@ -29,6 +31,8 @@ namespace UMaterial
     // texture pixels are not embedded). Refreshes the cache entry so the shared
     // instance and the file agree. Returns false on I/O failure.
     bool Save(const std::string& path, const Material& m);
+    enum class EEditSaveResult { Saved, ChangedOnDisk, Failed };
+    EEditSaveResult SaveEdited(const std::string& source, const Material& m, std::string& target);
 
     // Reload all texture slots. The cache uses path, file timestamp and size;
     // missing paths warn once per process and are retried when metadata changes.

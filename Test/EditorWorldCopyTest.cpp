@@ -543,8 +543,7 @@ struct FEditorDeletionTestAccess {
             EditorEngine editor;
             editor.editorWorld_ = new UWorld();
             editor.contentDir_ = "Content";
-            editor.matEditPath_ = original.string();
-            editor.showMatEditor_ = true;
+            editor.OpenMaterialEditor(original.string());
             auto* actor = new AActor();
             auto* mesh = new UMeshComponent();
             actor->SetMesh(mesh);
@@ -601,6 +600,79 @@ struct FEditorDeletionTestAccess {
             }
             fs::current_path(previous);
             assert(fs::remove(original) && fs::remove(renamed) && fs::remove(root) && fs::remove(project));
+        }
+        {
+            namespace fs = std::filesystem;
+            const auto root = fs::temp_directory_path() / ("editor-material-conflict-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            assert(fs::create_directory(root));
+            const auto readBack = [](const fs::path& path) {
+                std::ifstream file(path, std::ios::binary);
+                return std::string(std::istreambuf_iterator<char>(file), {});
+            };
+            const auto native = root / "Asset.material";
+            const auto oldNative = root / "Old.material";
+            const auto wavefront = root / "Imported.mtl";
+            const auto conversion = root / "Imported.material";
+            const auto oldConversion = root / "OldImported.material";
+            EditorEngine editor;
+            editor.contentDir_ = root.string();
+            Material initial;
+            initial.roughness = .25f;
+            assert(UMaterial::Save(native.string(), initial));
+            editor.OpenMaterialEditor(native.string());
+            auto* material = UMaterial::Resolve(native.string());
+            material->roughness = .75f;
+            editor.SaveMaterialAsset(editor.matEditPath_, *material);
+            assert(editor.cbStatus_.empty());
+            material->roughness = .5f;
+            editor.SaveMaterialAsset(editor.matEditPath_, *material);
+            assert(editor.cbStatus_.empty());
+
+            // Equal size and timestamp can still identify a different file.
+            const auto before = readBack(native);
+            auto replacement = before;
+            const std::string field = "roughness = ";
+            const auto roughness = replacement.find(field);
+            assert(roughness != std::string::npos);
+            assert(replacement.compare(roughness + field.size(), 3, "0.5") == 0);
+            replacement.replace(roughness + field.size(), 3, "0.8");
+            const auto stamp = fs::last_write_time(native);
+            fs::rename(native, oldNative);
+            std::ofstream(native, std::ios::binary) << replacement;
+            fs::last_write_time(native, stamp);
+            assert(fs::last_write_time(native) == stamp && fs::file_size(native) == fs::file_size(oldNative));
+            editor.OpenMaterialEditor(native.string()); // already open
+            editor.SaveMaterialAsset(editor.matEditPath_, *material);
+            assert(editor.cbStatus_.find("changed on disk") != std::string::npos && readBack(native) == replacement);
+            editor.showMatEditor_ = false;
+            editor.OpenMaterialEditor(native.string());
+            assert(UMaterial::Resolve(native.string()) == material && material->roughness == .8f);
+
+            std::ofstream(wavefront) << "newmtl Imported\nKd 1 0 0\n";
+            const auto sourceText = readBack(wavefront);
+            editor.OpenMaterialEditor(wavefront.string());
+            auto* imported = UMaterial::Resolve(wavefront.string());
+            std::ofstream(conversion, std::ios::binary) << "MaterialFormat = 2\n";
+            assert(editor.SaveMaterialAsset(editor.matEditPath_, *imported) == wavefront.string());
+            assert(editor.cbStatus_.find("changed on disk") != std::string::npos);
+            assert(readBack(conversion) == "MaterialFormat = 2\n" && readBack(wavefront) == sourceText);
+
+            editor.showMatEditor_ = false;
+            editor.OpenMaterialEditor(wavefront.string());
+            fs::rename(conversion, oldConversion);
+            fs::copy_file(oldConversion, conversion);
+            fs::last_write_time(conversion, fs::last_write_time(oldConversion));
+            assert(editor.SaveMaterialAsset(editor.matEditPath_, *imported) == wavefront.string());
+            assert(editor.cbStatus_.find("changed on disk") != std::string::npos &&
+                   readBack(conversion) == readBack(oldConversion));
+            editor.showMatEditor_ = false;
+            editor.OpenMaterialEditor(wavefront.string());
+            assert(editor.SaveMaterialAsset(editor.matEditPath_, *imported) == conversion.string());
+            assert(editor.cbStatus_.empty() && readBack(wavefront) == sourceText);
+            UMaterial::RemapCachedPaths(root, {});
+            for (const auto& path : {native, oldNative, wavefront, conversion, oldConversion}) assert(fs::remove(path));
+            assert(fs::remove(root));
         }
         {
             namespace fs = std::filesystem;

@@ -1118,7 +1118,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         }
         if (!mc.materialRef.empty())
         {
-            ImGui::SameLine(); if (ImGui::SmallButton("Edit")) { matEditPath_ = mc.materialRef; showMatEditor_ = true; }
+            ImGui::SameLine(); if (ImGui::SmallButton("Edit")) OpenMaterialEditor(mc.materialRef);
             ImGui::SameLine(); if (ImGui::SmallButton("Clear"))
             { PushUndo(); mc.materialRef.clear(); mc.sharedMaterial = nullptr; mc.MarkRenderStateDirty(); }
         }

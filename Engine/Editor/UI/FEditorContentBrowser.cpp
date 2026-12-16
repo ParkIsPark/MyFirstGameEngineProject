@@ -280,7 +280,7 @@ void EditorEngine::DrawContentBrowser()
             else if (cat == "Script") { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             else if (EditorLegacyPathFromUtf8(ResolveEditorContentPath(contentDir_, e).generic_u8string(), full)) {
                 if      (cat == "Mesh")     deferredImport = full;
-                else if (cat == "Material") { matEditPath_ = full; showMatEditor_ = true; }
+                else if (cat == "Material") OpenMaterialEditor(full);
             }
             // HDRI: assign via an Environment Light's Sky Image slot (drag the .hdr there).
         }
@@ -290,7 +290,7 @@ void EditorEngine::DrawContentBrowser()
             std::string full;
             if (cat == "World"    && ImGui::MenuItem("Open")) deferredWorld = ResolveEditorContentPath(contentDir_, e);
             if (cat == "Mesh"     && ImGui::MenuItem("Add to Scene", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) deferredImport = full;
-            if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) { matEditPath_ = full; showMatEditor_ = true; }
+            if (cat == "Material" && ImGui::MenuItem("Edit Material", nullptr, false, e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) OpenMaterialEditor(full);
             if (cat == "Material" && ImGui::MenuItem("Apply to Selected", nullptr, false, !playing_ && e.codePageSupported) && EditorLegacyPathFromUtf8(utf8, full)) ApplyMaterialToSelected(full);
             if (cat == "Script" && ImGui::MenuItem("Open")) { try { EditScriptWithShell(ResolveEditorContentPath(contentDir_, e), cbStatus_); } catch (...) { cbStatus_ = "Could not open a script editor."; } }
             if (cat == "Script" && SelectEditorScriptAsset(contentDir_, content_, static_cast<size_t>(i)).empty() && ImGui::MenuItem("Import into Scripts")) {

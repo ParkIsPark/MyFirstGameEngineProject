@@ -37,7 +37,52 @@ namespace
     struct FMaterialPathLess {
         bool operator()(const fs::path& a, const fs::path& b) const { return ComparePath(a, b) == CSTR_LESS_THAN; }
     };
-    std::map<fs::path, Material*, FMaterialPathLess> GMaterials;
+
+    struct FFileVersion {
+        enum class State { Unavailable, Missing, File };
+        State state = State::Unavailable;
+        std::array<DWORD, 7> identityAndVersion{};
+        bool operator==(const FFileVersion& rhs) const {
+            return state != State::Unavailable && state == rhs.state && identityAndVersion == rhs.identityAndVersion;
+        }
+    };
+
+    FFileVersion ReadFileVersion(const fs::path& path)
+    {
+        const HANDLE file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            return GetLastError() == ERROR_FILE_NOT_FOUND ? FFileVersion{FFileVersion::State::Missing} : FFileVersion{};
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool valid = GetFileInformationByHandle(file, &info) && !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
+        CloseHandle(file);
+        if (!valid) return {};
+        return {FFileVersion::State::File, {info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow,
+            info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime, info.nFileSizeHigh, info.nFileSizeLow}};
+    }
+
+    struct FMaterialCacheEntry {
+        Material* material = nullptr;
+        FFileVersion source, conversion;
+    };
+    std::map<fs::path, FMaterialCacheEntry, FMaterialPathLess> GMaterials;
+
+    fs::path MaterialKey(const fs::path& path)
+    {
+        return fs::absolute(path).lexically_normal().make_preferred();
+    }
+
+    fs::path NativeMaterialPath(fs::path path)
+    {
+        if (ComparePath(path.extension(), L".material") != CSTR_EQUAL) path.replace_extension(L".material");
+        return path;
+    }
+
+    FFileVersion ReadConversionVersion(const fs::path& source)
+    {
+        const auto target = NativeMaterialPath(source);
+        return source == target ? FFileVersion{} : ReadFileVersion(target);
+    }
 
     std::string lowerExt(const std::string& path)
     {
@@ -189,33 +234,60 @@ UMaterial::FTextureLoadStats UMaterial::TextureLoadStats()
     return GTextureStats;
 }
 
-Material* UMaterial::Resolve(const std::string& path)
+namespace {
+void ReadMaterial(const std::string& path, Material& material)
 {
-    if (path.empty()) return nullptr;
-    const fs::path key = fs::absolute(fs::path(path)).lexically_normal().make_preferred();
-    auto it = GMaterials.find(key);
-    if (it != GMaterials.end()) return it->second;
-
-    Material* m = new Material();
     const std::string ext = lowerExt(path);
     if (ext == ".mtl")
     {
-        parseMtl(path, *m);
+        parseMtl(path, material);
     }
     else   // .material (or anything else) -> FArchive load, robust to missing/garbage
     {
         std::ifstream f(path);
-        if (f) { std::stringstream ss; ss << f.rdbuf(); FLoadArchive ar(ss.str()); m->Serialize(ar); }
+        if (f) { std::stringstream ss; ss << f.rdbuf(); FLoadArchive ar(ss.str()); material.Serialize(ar); }
     }
-    LoadTexture(*m);
-    GMaterials.emplace(key, m);
-    return m;
+    UMaterial::LoadTexture(material);
+}
+}
+
+Material* UMaterial::Resolve(const std::string& path)
+{
+    if (path.empty()) return nullptr;
+    const auto key = MaterialKey(path);
+    const auto found = GMaterials.find(key);
+    if (found != GMaterials.end()) return found->second.material;
+
+    auto material = std::make_unique<Material>();
+    const auto source = ReadFileVersion(key);
+    const auto conversion = ReadConversionVersion(key);
+    ReadMaterial(path, *material);
+    GMaterials.emplace(key, FMaterialCacheEntry{material.get(), source, conversion});
+    return material.release();
+}
+
+void UMaterial::BeginEditing(const std::string& path)
+{
+    if (path.empty()) return;
+    Material* material = Resolve(path);
+    const auto key = MaterialKey(path);
+    auto& entry = GMaterials.at(key);
+    const auto source = ReadFileVersion(key);
+    if (source.state == FFileVersion::State::File && !(source == entry.source)) {
+        Material reloaded;
+        ReadMaterial(path, reloaded);
+        FlushRenderingCommands();
+        *material = std::move(reloaded);
+        material->MarkRuntimeDirty();
+        entry.source = source;
+    }
+    entry.conversion = ReadConversionVersion(key);
 }
 
 void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)
 {
-    const fs::path source = fs::absolute(from).lexically_normal().make_preferred();
-    const fs::path target = to.empty() ? fs::path() : fs::absolute(to).lexically_normal().make_preferred();
+    const fs::path source = MaterialKey(from);
+    const fs::path target = to.empty() ? fs::path() : MaterialKey(to);
     std::vector<std::pair<fs::path, fs::path>> changes;
     for (const auto& entry : GMaterials) {
         auto part = entry.first.begin();
@@ -232,14 +304,32 @@ void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)
     for (auto& change : changes) {
         auto material = GMaterials.extract(change.first);
         if (change.second.empty()) continue;
+        // A sibling conversion target moves with its folder. Renaming only
+        // the source does not authorize replacing an unrelated new sibling.
+        if (ComparePath(change.first, source) == CSTR_EQUAL &&
+            ComparePath(NativeMaterialPath(change.first), NativeMaterialPath(change.second)) != CSTR_EQUAL)
+            material.mapped().conversion = {FFileVersion::State::Missing};
         GMaterials.erase(change.second);
         material.key() = std::move(change.second);
         GMaterials.insert(std::move(material));
     }
 }
 
-bool UMaterial::Save(const std::string& path, const Material& m)
+namespace {
+using UMaterial::EEditSaveResult;
+
+EEditSaveResult WriteMaterial(const std::string& path, const Material& m,
+                              const fs::path& source = {}, const FMaterialCacheEntry* expected = nullptr)
 {
+    const fs::path target(path);
+    const bool converting = expected && ComparePath(source, MaterialKey(target)) != CSTR_EQUAL;
+    const auto filesMatch = [&] {
+        return !expected || (expected->source.state == FFileVersion::State::File &&
+            ReadFileVersion(source) == expected->source &&
+            (!converting || ReadFileVersion(target) == expected->conversion));
+    };
+    if (!filesMatch()) return EEditSaveResult::ChangedOnDisk;
+
     FlushRenderingCommands();
     FSaveArchive ar;
     const_cast<Material&>(m).Serialize(ar);    // Serialize is read/write; saving here
@@ -248,11 +338,10 @@ bool UMaterial::Save(const std::string& path, const Material& m)
     // Write a sibling temp file and replace the target only after the whole
     // file is on disk, so a failed write never truncates the existing asset.
     std::error_code ec;
-    const fs::path target(path);
     // Replacing would silently bypass a read-only asset; refuse like an in-place write.
     if (const auto st = fs::status(target, ec); !ec && fs::exists(st) &&
         (st.permissions() & fs::perms::owner_write) == fs::perms::none)
-        return false;
+        return EEditSaveResult::Failed;
     static std::atomic<unsigned long> nextTemp{0};
     fs::path temp;
     HANDLE file = INVALID_HANDLE_VALUE;
@@ -262,9 +351,9 @@ bool UMaterial::Save(const std::string& path, const Material& m)
         file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) break;
         const DWORD error = GetLastError();
-        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return false;
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return EEditSaveResult::Failed;
     }
-    if (file == INVALID_HANDLE_VALUE) return false;
+    if (file == INVALID_HANDLE_VALUE) return EEditSaveResult::Failed;
 
     size_t offset = 0;
     while (offset < text.size()) {
@@ -276,20 +365,45 @@ bool UMaterial::Save(const std::string& path, const Material& m)
     }
     const bool flushed = offset == text.size() && FlushFileBuffers(file);
     const bool closed = CloseHandle(file) != 0;
-    if (flushed && closed) fs::rename(temp, target, ec);
-    if (!flushed || !closed || ec) {
+    const auto writtenVersion = flushed && closed ? ReadFileVersion(temp) : FFileVersion{};
+    const bool changed = !filesMatch();
+    const bool creating = converting && expected->conversion.state == FFileVersion::State::Missing;
+    bool renamed = false;
+    if (writtenVersion.state == FFileVersion::State::File && !changed) {
+        if (creating) renamed = MoveFileW(temp.c_str(), target.c_str()) != 0;
+        else { fs::rename(temp, target, ec); renamed = !ec; }
+    }
+    if (!renamed) {
         std::error_code ignored;
         fs::remove(temp, ignored);
-        return false;
+        return changed || !filesMatch() ? EEditSaveResult::ChangedOnDisk : EEditSaveResult::Failed;
     }
 
     // Keep the shared cache instance in sync with what we just wrote, so the
     // material editor's live edits and the on-disk file never diverge.
-    if (Material* shared = Resolve(path); shared && shared != &m)
+    if (Material* shared = UMaterial::Resolve(path); shared && shared != &m)
     {
         *shared = m;
         shared->MarkRuntimeDirty();
-        LoadTexture(*shared);
+        UMaterial::LoadTexture(*shared);
     }
-    return true;
+    GMaterials.at(MaterialKey(target)).source = writtenVersion;
+    if (converting) GMaterials.at(source).conversion = writtenVersion;
+    return EEditSaveResult::Saved;
+}
+}
+
+bool UMaterial::Save(const std::string& path, const Material& m)
+{
+    return WriteMaterial(path, m) == EEditSaveResult::Saved;
+}
+
+UMaterial::EEditSaveResult UMaterial::SaveEdited(const std::string& source, const Material& m, std::string& target)
+{
+    if (source.empty()) return EEditSaveResult::Failed;
+    const auto key = MaterialKey(source);
+    const auto found = GMaterials.find(key);
+    if (found == GMaterials.end()) return EEditSaveResult::ChangedOnDisk;
+    target = NativeMaterialPath(source).string();
+    return WriteMaterial(target, m, key, &found->second);
 }
