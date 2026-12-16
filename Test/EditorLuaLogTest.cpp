@@ -1,5 +1,6 @@
 #include "EditorEngine.h"
 #include "UScriptSubsystem.h"
+#include "imgui.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -29,6 +30,27 @@ struct FEditorDeletionTestAccess {
                 healthy |= line.find("healthy actor") != std::string::npos;
             }
             assert(failure && healthy);
+
+            ImGui::CreateContext();
+            auto& io = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            io.DisplaySize = {800, 600};
+            unsigned char* pixels = nullptr;
+            int width = 0, height = 0;
+            io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+            editor.showOutputLog_ = true;
+            editor.buildMgr_.Append(std::string(16000, '\n'));
+            const auto draw = [&] { ImGui::NewFrame(); editor.DrawOutputLog(); ImGui::EndFrame(); };
+            draw();
+            const auto snapshot = editor.outputLogSnapshot_;
+            const auto* entries = editor.outputLogEntries_.data();
+            assert(snapshot && editor.outputLogEntries_.size() == snapshot->size() && editor.outputLogRowCount_ > 16000);
+            draw();
+            assert(editor.outputLogSnapshot_ == snapshot && editor.outputLogEntries_.data() == entries);
+            editor.buildMgr_.Clear();
+            draw();
+            assert(editor.outputLogSnapshot_ != snapshot && editor.outputLogEntries_.empty() && editor.outputLogRowCount_ == 0);
+            ImGui::DestroyContext();
         }
         std::filesystem::remove(root / "Content/Scripts/Bad.lua");
         std::filesystem::remove(root / "Content/Scripts/Good.lua");

@@ -1553,33 +1553,71 @@ void EditorEngine::DrawOutputLog()
     if (ImGui::Begin("Output Log", &showOutputLog_)) {
         ImGui::Checkbox("Build", &build); ImGui::SameLine(); ImGui::Checkbox("Lua", &lua); ImGui::SameLine(); ImGui::Checkbox("Editor", &editor);
         ImGui::SameLine(); ImGui::Checkbox("Info", &info); ImGui::SameLine(); ImGui::Checkbox("Warning", &warning); ImGui::SameLine(); ImGui::Checkbox("Error", &error);
-        const auto entries = buildMgr_.SnapshotEntries();
-        auto visible=[&](const std::string& line) {
-            const bool isLua=line.rfind("[Lua]",0)==0, isEditor=line.rfind("[Editor]",0)==0;
-            if ((isLua && !lua) || (isEditor && !editor) || (!isLua && !isEditor && !build)) return false;
-            std::string lower=line; std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
-            const bool isError=lower.find("error")!=std::string::npos || lower.find("failed")!=std::string::npos;
-            const bool isWarning=!isError && lower.find("warning")!=std::string::npos;
-            return !((isError && !error) || (isWarning && !warning) || (!isError && !isWarning && !info));
-        };
-        if (ImGui::Button("Copy")) { std::string text; for (const auto& entry : entries) if (visible(entry.text)) { text += entry.text; text += '\n'; } ImGui::SetClipboardText(text.c_str()); }
+        const bool copy = ImGui::Button("Copy");
         ImGui::SameLine(); if (ImGui::Button("Clear")) buildMgr_.Clear();
+        const auto entries = buildMgr_.SnapshotEntries();
+        const unsigned channels = unsigned(build) | (unsigned(lua) << 1) | (unsigned(editor) << 2);
+        const unsigned severities = unsigned(info) | (unsigned(warning) << 1) | (unsigned(error) << 2);
+        const unsigned filters = channels | (severities << 3);
+        if (entries != outputLogSnapshot_ || filters != outputLogFilters_) {
+            outputLogEntries_.clear();
+            outputLogRowCount_ = 0;
+            for (size_t i = 0; i < entries->size(); ++i) {
+                const auto& entry = *(*entries)[i];
+                if (!(channels & (1u << unsigned(entry.channel))) || !(severities & (1u << unsigned(entry.severity)))) continue;
+                outputLogEntries_.push_back({i, outputLogRowCount_});
+                outputLogRowCount_ += entry.rowCount;
+            }
+            outputLogSnapshot_ = entries;
+            outputLogFilters_ = filters;
+        }
+        if (copy) {
+            std::string text;
+            for (const auto& visible : outputLogEntries_) {
+                text += (*entries)[visible.entry]->text;
+                text.push_back('\n');
+            }
+            ImGui::SetClipboardText(text.c_str());
+        }
         ImGui::BeginChild("##outputLines", ImVec2(0,0), true, ImGuiWindowFlags_HorizontalScrollbar);
-        for (size_t i=0;i<entries.size();++i) {
-            const auto& entry=entries[i]; const auto& line = entry.text;
-            if (!visible(line)) continue;
-            ImGui::PushID(static_cast<int>(i));
-            if (!entry.scriptPath.empty()) {
-                if (ImGui::Selectable(line.c_str())) {
-                    try {
-                        const auto projectPath=std::filesystem::u8path(entry.scriptPath);
-                        const auto relative=projectPath.lexically_relative("Content");
-                        const auto file=ResolveEditorContentEntryForShell(contentDir_,relative);
-                        if (!file.empty()) EditScriptAtLine(file,entry.line,cbStatus_);
-                    } catch (const std::exception& e) { cbStatus_=std::string("Could not open Lua log path: ")+e.what(); }
-                }
-            } else ImGui::TextUnformatted(line.c_str());
+        const auto drawRow = [&](const BuildManager::LogEntry& entry, int row, const char* begin, const char* end) {
+            if (entry.scriptPath.empty()) {
+                if (begin == end) ImGui::Dummy(ImVec2(0.f, ImGui::GetTextLineHeight()));
+                else ImGui::TextUnformatted(begin, end);
+                return;
+            }
+            ImGui::PushID(row);
+            const auto pos = ImGui::GetCursorScreenPos();
+            const auto size = ImGui::CalcTextSize(begin, end);
+            const bool clicked = ImGui::Selectable("##line", false, 0, ImVec2(size.x, ImGui::GetTextLineHeight()));
+            ImGui::GetWindowDrawList()->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), begin, end);
+            if (clicked) try {
+                const auto relative = std::filesystem::u8path(entry.scriptPath).lexically_relative("Content");
+                const auto file = ResolveEditorContentEntryForShell(contentDir_, relative);
+                if (!file.empty()) EditScriptAtLine(file, entry.line, cbStatus_);
+            } catch (const std::exception& e) { cbStatus_ = std::string("Could not open Lua log path: ") + e.what(); }
             ImGui::PopID();
+        };
+        ImGuiListClipper clipper;
+        clipper.Begin(outputLogRowCount_, ImGui::GetTextLineHeightWithSpacing());
+        while (clipper.Step()) {
+            // Index entries by their first display row, then scan within only
+            // the tracebacks intersecting the visible range.
+            auto visible = std::upper_bound(outputLogEntries_.begin(), outputLogEntries_.end(), clipper.DisplayStart,
+                [](int row, const FOutputLogEntry& item) { return row < item.firstRow; });
+            for (--visible; visible != outputLogEntries_.end() && visible->firstRow < clipper.DisplayEnd; ++visible) {
+                const auto& entry = *(*entries)[visible->entry];
+                const int first = std::max(clipper.DisplayStart, visible->firstRow);
+                const int last = std::min(clipper.DisplayEnd, visible->firstRow + entry.rowCount);
+                size_t begin = 0;
+                for (int row = visible->firstRow; row < first; ++row) begin = entry.text.find('\n', begin) + 1;
+                for (int row = first; row < last; ++row) {
+                    const auto lineEnd = entry.text.find('\n', begin);
+                    const auto end = lineEnd == std::string::npos ? entry.text.size() : lineEnd;
+                    drawRow(entry, row, entry.text.data() + begin, entry.text.data() + end);
+                    begin = end + 1;
+                }
+            }
         }
         ImGui::EndChild();
     }

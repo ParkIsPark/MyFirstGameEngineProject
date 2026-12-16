@@ -1,6 +1,8 @@
 #include "BuildManager.h"
 #include "FIniFile.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -12,24 +14,32 @@ BuildManager::~BuildManager()
 
 std::vector<std::string> BuildManager::Snapshot() const
 {
-    std::lock_guard<std::mutex> lk(mtx_);
-    std::vector<std::string> lines; lines.reserve(log_.size());
-    for (const auto& entry:log_) lines.push_back(entry.text);
+    const auto entries = SnapshotEntries();
+    std::vector<std::string> lines;
+    lines.reserve(entries->size());
+    for (const auto& entry : *entries) lines.push_back(entry->text);
     return lines;
 }
 
-std::vector<BuildManager::LogEntry> BuildManager::SnapshotEntries() const
+std::shared_ptr<const BuildManager::LogEntries> BuildManager::SnapshotEntries() const
 {
-    std::lock_guard<std::mutex> lk(mtx_); return {log_.begin(),log_.end()};
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!snapshot_) snapshot_ = std::make_shared<const LogEntries>(log_.begin(), log_.end());
+    return snapshot_;
 }
 
 void BuildManager::Append(const std::string& text)
 {
-    std::lock_guard<std::mutex> lk(mtx_);
     constexpr std::size_t maxEntries = 4096, maxEntryBytes = 16384;
-    if (log_.size() == maxEntries) log_.pop_front();
     LogEntry entry; entry.text=text.size() <= maxEntryBytes ? text : text.substr(0, maxEntryBytes) + " [truncated]";
-    if (entry.text.rfind("[Lua]",0)==0) {
+    entry.rowCount += static_cast<int>(std::count(entry.text.begin(), entry.text.end(), '\n'));
+    if (entry.text.rfind("[Lua]",0)==0) entry.channel = LogChannel::Lua;
+    else if (entry.text.rfind("[Editor]",0)==0) entry.channel = LogChannel::Editor;
+    std::string lower = entry.text;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (lower.find("error") != std::string::npos || lower.find("failed") != std::string::npos) entry.severity = LogSeverity::Error;
+    else if (lower.find("warning") != std::string::npos) entry.severity = LogSeverity::Warning;
+    if (entry.channel == LogChannel::Lua) {
         const auto start=entry.text.find("Content/Scripts/"), end=start==std::string::npos ? std::string::npos : entry.text.find(".lua",start);
         if (end!=std::string::npos) {
             entry.scriptPath=entry.text.substr(start,end+4-start);
@@ -40,13 +50,18 @@ void BuildManager::Append(const std::string& text)
             }
         }
     }
-    log_.push_back(std::move(entry));
+    auto immutableEntry = std::make_shared<const LogEntry>(std::move(entry));
+    std::lock_guard<std::mutex> lk(mtx_);
+    log_.push_back(std::move(immutableEntry));
+    if (log_.size() > maxEntries) log_.pop_front();
+    snapshot_.reset();
 }
 
 void BuildManager::Clear()
 {
     std::lock_guard<std::mutex> lk(mtx_);
     log_.clear();
+    snapshot_.reset();
 }
 
 void BuildManager::Start(const std::string& solution, const std::string& config,

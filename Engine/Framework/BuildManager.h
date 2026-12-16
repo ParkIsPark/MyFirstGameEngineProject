@@ -5,6 +5,7 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <memory>
 
 // ---------------------------------------------------------------------------
 // BuildManager (P9) — runs MSBuild in a background thread and streams its output
@@ -20,7 +21,16 @@
 class BuildManager
 {
 public:
-    struct LogEntry { std::string text, scriptPath; int line = 0; };
+    enum class LogChannel { Build, Lua, Editor };
+    enum class LogSeverity { Info, Warning, Error };
+    struct LogEntry {
+        std::string text, scriptPath;
+        int line = 0;
+        int rowCount = 1;
+        LogChannel channel = LogChannel::Build;
+        LogSeverity severity = LogSeverity::Info;
+    };
+    using LogEntries = std::vector<std::shared_ptr<const LogEntry>>;
     ~BuildManager();
 
     // Kick off `msbuild <solution> /t:<target> /p:Configuration=<config> ...` in a
@@ -33,7 +43,7 @@ public:
     bool Done()      const { return done_; }
     bool Succeeded() const { return success_; }
     std::vector<std::string> Snapshot() const;   // thread-safe copy of the log
-    std::vector<LogEntry> SnapshotEntries() const;
+    std::shared_ptr<const LogEntries> SnapshotEntries() const;
     void Append(const std::string& text);
     void Clear();
 
@@ -42,7 +52,8 @@ private:
 
     std::thread              worker_;
     mutable std::mutex       mtx_;
-    std::deque<LogEntry> log_;
+    std::deque<LogEntries::value_type> log_;
+    mutable std::shared_ptr<const LogEntries> snapshot_;
     std::atomic<bool>        running_{ false };
     std::atomic<bool>        done_{ false };
     std::atomic<bool>        success_{ false };

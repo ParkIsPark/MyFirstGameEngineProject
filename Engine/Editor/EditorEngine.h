@@ -284,6 +284,11 @@ private:
     FRenderQuality& activeRS() { return playing_ ? gameRS_ : editorRS_; }
     FWorldRendererStats uiStats_{};
     BuildManager buildMgr_;
+    struct FOutputLogEntry { size_t entry; int firstRow; };
+    std::shared_ptr<const BuildManager::LogEntries> outputLogSnapshot_;
+    std::vector<FOutputLogEntry> outputLogEntries_;
+    int outputLogRowCount_ = 0;
+    unsigned outputLogFilters_ = 0;
     bool pendingPlayLaunch_ = false;
     bool singleExecutableGame_ = false;
     bool pendingPlayBuild_ = false;

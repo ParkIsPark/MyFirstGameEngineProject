@@ -23,8 +23,16 @@ int main(int argc, char** argv) {
     assert(log.size() == 4096 && log.back().size() < 16400 && log.back().find("[truncated]") != std::string::npos);
     manager.Clear(); assert(manager.Snapshot().empty());
     manager.Append("[Lua] Path=\"Content/Scripts/Bad.lua\" Content/Scripts/Bad.lua:42: failed");
-    const auto structured=manager.SnapshotEntries(); assert(structured.size()==1 && structured[0].scriptPath=="Content/Scripts/Bad.lua" && structured[0].line==42);
+    const auto structured = manager.SnapshotEntries();
+    assert(structured->size() == 1 && structured->front()->scriptPath == "Content/Scripts/Bad.lua" && structured->front()->line == 42);
+    assert(structured->front()->channel == BuildManager::LogChannel::Lua && structured->front()->severity == BuildManager::LogSeverity::Error);
+    assert(manager.SnapshotEntries() == structured);
+    manager.Append("[Editor] WARNING: asset not found");
+    const auto appended = manager.SnapshotEntries();
+    assert(appended != structured && appended->front() == structured->front() && structured->size() == 1);
+    assert(appended->back()->channel == BuildManager::LogChannel::Editor && appended->back()->severity == BuildManager::LogSeverity::Warning);
     manager.Clear();
+    assert(manager.SnapshotEntries()->empty() && appended->size() == 2);
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path() / ("build-manager-discovery-"+std::to_string(GetCurrentProcessId()));
     const auto installer=root / "Microsoft Visual Studio/Installer"; fs::create_directories(installer);
