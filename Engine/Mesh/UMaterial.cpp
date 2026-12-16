@@ -6,8 +6,8 @@
 #include "stb_image.h"          // declarations only; impl lives in USkyHDRI.cpp
 
 #include <unordered_map>
-#include <fstream>
 #include <sstream>
+#include <share.h>
 #include <cctype>
 #include <filesystem>
 #include <memory>
@@ -100,10 +100,8 @@ namespace
 
     // Minimal Wavefront .mtl reader: first material's Kd/Ks/Ns/map_Kd. map_Kd is
     // resolved relative to the .mtl's folder so a Content-copied OBJ resolves.
-    void parseMtl(const std::string& path, Material& m)
+    void parseMtl(std::istream& f, const std::string& path, Material& m)
     {
-        std::ifstream f(path);
-        if (!f) return;
         const std::string dir = dirOf(path);
         std::string line; bool seen = false;
         glm::vec3 kd(1.0f), ks(0.04f), ka(0.2f); float ns = 0.0f;
@@ -235,19 +233,31 @@ UMaterial::FTextureLoadStats UMaterial::TextureLoadStats()
 }
 
 namespace {
-void ReadMaterial(const std::string& path, Material& material)
+bool ReadMaterial(const std::string& path, Material& material)
 {
+    using FFile = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
+    std::string contents;
+    {
+        FFile file(_wfsopen(fs::path(path).c_str(), L"rt", _SH_DENYNO), std::fclose);
+        if (!file) return false;
+        char buffer[4096];
+        while (const auto count = std::fread(buffer, 1, sizeof(buffer), file.get()))
+            contents.append(buffer, count);
+        if (std::ferror(file.get())) return false;
+    }
     const std::string ext = lowerExt(path);
     if (ext == ".mtl")
     {
-        parseMtl(path, material);
+        std::istringstream input(contents);
+        parseMtl(input, path, material);
     }
-    else   // .material (or anything else) -> FArchive load, robust to missing/garbage
+    else   // .material (or anything else) -> FArchive load, tolerant of absent fields
     {
-        std::ifstream f(path);
-        if (f) { std::stringstream ss; ss << f.rdbuf(); FLoadArchive ar(ss.str()); material.Serialize(ar); }
+        FLoadArchive archive(contents);
+        material.Serialize(archive);
     }
     UMaterial::LoadTexture(material);
+    return true;
 }
 }
 
@@ -261,27 +271,29 @@ Material* UMaterial::Resolve(const std::string& path)
     auto material = std::make_unique<Material>();
     const auto source = ReadFileVersion(key);
     const auto conversion = ReadConversionVersion(key);
-    ReadMaterial(path, *material);
-    GMaterials.emplace(key, FMaterialCacheEntry{material.get(), source, conversion});
+    const bool loaded = ReadMaterial(path, *material);
+    GMaterials.emplace(key, FMaterialCacheEntry{material.get(), loaded ? source : FFileVersion{}, conversion});
     return material.release();
 }
 
-void UMaterial::BeginEditing(const std::string& path)
+bool UMaterial::BeginEditing(const std::string& path)
 {
-    if (path.empty()) return;
+    if (path.empty()) return false;
     Material* material = Resolve(path);
     const auto key = MaterialKey(path);
     auto& entry = GMaterials.at(key);
     const auto source = ReadFileVersion(key);
-    if (source.state == FFileVersion::State::File && !(source == entry.source)) {
+    if (source.state != FFileVersion::State::File) return false;
+    if (!(source == entry.source)) {
         Material reloaded;
-        ReadMaterial(path, reloaded);
+        if (!ReadMaterial(path, reloaded)) return false;
         FlushRenderingCommands();
         *material = std::move(reloaded);
         material->MarkRuntimeDirty();
         entry.source = source;
     }
     entry.conversion = ReadConversionVersion(key);
+    return true;
 }
 
 void UMaterial::RemapCachedPaths(const fs::path& from, const fs::path& to)

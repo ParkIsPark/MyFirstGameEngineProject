@@ -20,8 +20,9 @@ namespace UMaterial
     // All four texture slots are loaded as raw bytes for CPU/GPU use.
     // Returns nullptr only for an empty material path.
     Material* Resolve(const std::string& path);
-    // Reopening an asset refreshes the shared instance if the source changed.
-    void BeginEditing(const std::string& path);
+    // Reopening refreshes the shared instance if the source changed. A read
+    // failure leaves the previous material and loaded version intact.
+    bool BeginEditing(const std::string& path);
 
     // Move or remove cached keys below a Content entry without destroying
     // materials that are still borrowed by live components.

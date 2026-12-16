@@ -2973,8 +2973,13 @@ void EditorEngine::OpenMaterialEditor(const std::string& path)
     namespace fs = std::filesystem;
     const auto absolute = fs::absolute(fs::path(path)).lexically_normal().make_preferred();
     const auto current = fs::path(matEditPath_).make_preferred();
-    if (!showMatEditor_ || CompareStringOrdinal(absolute.c_str(), -1, current.c_str(), -1, TRUE) != CSTR_EQUAL)
-        UMaterial::BeginEditing(path);
+    if (!showMatEditor_ || CompareStringOrdinal(absolute.c_str(), -1, current.c_str(), -1, TRUE) != CSTR_EQUAL) {
+        if (!UMaterial::BeginEditing(path)) {
+            cbStatus_ = "Could not open material: the source file could not be read.";
+            return;
+        }
+        cbStatus_.clear();
+    }
     matEditPath_ = absolute.string();
     showMatEditor_ = true;
 }

@@ -653,8 +653,25 @@ struct FEditorDeletionTestAccess {
             editor.SaveMaterialAsset(editor.matEditPath_, *material);
             assert(editor.cbStatus_.find("changed on disk") != std::string::npos && readBack(native) == replacement);
             editor.showMatEditor_ = false;
+
+            // Attribute-only opens can see the replacement while its data is locked.
+            const HANDLE locked = CreateFileW(native.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+            assert(locked != INVALID_HANDLE_VALUE);
+            const HANDLE attributes = CreateFileW(native.c_str(), FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+            assert(attributes != INVALID_HANDLE_VALUE && CloseHandle(attributes));
             editor.OpenMaterialEditor(native.string());
-            assert(UMaterial::Resolve(native.string()) == material && material->roughness == .8f);
+            assert(!editor.showMatEditor_ && editor.cbStatus_.find("could not be read") != std::string::npos);
+            assert(UMaterial::Resolve(native.string()) == material && material->roughness == .5f);
+            assert(CloseHandle(locked));
+
+            editor.SaveMaterialAsset(editor.matEditPath_, *material);
+            assert(editor.cbStatus_.find("changed on disk") != std::string::npos && readBack(native) == replacement);
+            editor.OpenMaterialEditor(native.string());
+            assert(editor.showMatEditor_ && editor.cbStatus_.empty() &&
+                   UMaterial::Resolve(native.string()) == material && material->roughness == .8f);
 
             std::ofstream(wavefront) << "newmtl Imported\nKd 1 0 0\n";
             const auto sourceText = readBack(wavefront);
