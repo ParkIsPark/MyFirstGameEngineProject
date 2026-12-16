@@ -2677,7 +2677,7 @@ void EditorEngine::DrawUI()
         if (ImGui::Begin("##EditorStatusToast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) ImGui::TextWrapped("%s", cbStatus_.c_str());
         ImGui::End();
     }
-    if (showOutputLog_) DrawOutputLog();
+    DrawOutputLog();
     if (showKeyboardShortcuts_) DrawKeyboardShortcuts();
     if (showDemo_) ImGui::ShowDemoWindow(&showDemo_);
 }

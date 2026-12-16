@@ -50,6 +50,18 @@ struct FEditorDeletionTestAccess {
             editor.buildMgr_.Clear();
             draw();
             assert(editor.outputLogSnapshot_ != snapshot && editor.outputLogEntries_.empty() && editor.outputLogRowCount_ == 0);
+            editor.buildMgr_.Append("[Editor] backlog entry");
+            draw();
+            const std::weak_ptr evicted = editor.outputLogSnapshot_->front();
+            editor.buildMgr_.Clear();
+            assert(!evicted.expired());
+            editor.showOutputLog_ = false;
+            draw();
+            assert(!editor.outputLogSnapshot_ && evicted.expired());
+            editor.showOutputLog_ = true;
+            editor.buildMgr_.Append("[Editor] entry after close");
+            draw();
+            assert(editor.outputLogSnapshot_->size() == 1 && editor.outputLogEntries_.size() == 1);
             ImGui::DestroyContext();
         }
         std::filesystem::remove(root / "Content/Scripts/Bad.lua");

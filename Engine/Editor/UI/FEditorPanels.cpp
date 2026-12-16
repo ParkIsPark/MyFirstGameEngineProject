@@ -1548,6 +1548,10 @@ void EditorEngine::DrawBuildLog()
 
 void EditorEngine::DrawOutputLog()
 {
+    if (!showOutputLog_) {
+        outputLogSnapshot_.reset();
+        return;
+    }
     static bool build=true, lua=true, editor=true, info=true, warning=true, error=true;
     ImGui::SetNextWindowSize(ImVec2(700, 360), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Output Log", &showOutputLog_)) {
@@ -1622,6 +1626,7 @@ void EditorEngine::DrawOutputLog()
         ImGui::EndChild();
     }
     ImGui::End();
+    if (!showOutputLog_) outputLogSnapshot_.reset();
 }
 
 void EditorEngine::DrawKeyboardShortcuts()
