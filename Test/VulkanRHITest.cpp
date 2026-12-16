@@ -683,8 +683,53 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     std::cout << "Picking vertical-flip negative control PASS\n";
     assert(after.regionRequests-before.regionRequests==(threaded ? 75u : 72u) && after.fullTextureRequests==before.fullTextureRequests);
     if (vk) {
-        // Exercise actual rendering across repeated replacements of one disk path.
         while (!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
+        if (!threaded) {
+            camera.eye = {0, 0, 0};
+            camera.SetOrientation(0, 0);
+            camera.orthographic = true;
+            camera.SetFOV(60.f, float(width) / height);
+            const auto addPane = [&](glm::vec3 position, glm::vec3 color) {
+                auto* actor = new AActor();
+                auto* component = new UMeshComponent();
+                component->mesh = mesh.get();
+                component->hasMaterialOverride = true;
+                component->materialOverride.blendMode = EMaterialBlendMode::Translucent;
+                component->materialOverride.opacity = .5f;
+                component->materialOverride.baseColor = color;
+                component->materialOverride.emissive = color;
+                component->materialOverride.rayTracedGlass = false;
+                actor->SetMesh(component);
+                actor->SetActorScale({8.f, 1.f, .02f});
+                actor->SetActorLocation(position);
+                world.Spawn(actor);
+                return actor;
+            };
+            auto* nearPane = addPane({0.f, 0.f, -2.f}, {1.f, 0.f, 0.f});
+            auto* farPane = addPane({0.f, 0.f, -3.f}, {0.f, 0.f, 1.f});
+            const auto sampleOverlap = [&] {
+                frame(nullptr, true);
+                std::vector<std::uint8_t> bytes;
+                std::string error;
+                assert(ReadAsync(device, *target.ColorResource(), bytes, error) && bytes.size() == width * height * 3);
+                const auto center = ((height / 2) * width + width / 2) * 3;
+                return std::array<std::uint8_t, 3>{bytes[center], bytes[center + 1], bytes[center + 2]};
+            };
+            const auto aligned = sampleOverlap();
+            nearPane->SetActorLocation({3.f, 0.f, -2.f});
+            const auto offset = sampleOverlap();
+            nearPane->SetActorLocation({0.f, 0.f, -4.f});
+            const auto reversed = sampleOverlap();
+            assert(aligned[0] > aligned[2] && reversed[0] < reversed[2]);
+            for (size_t channel = 0; channel < aligned.size(); ++channel)
+                assert(std::abs(int(aligned[channel]) - int(offset[channel])) <= 1);
+            world.Destroy(nearPane);
+            world.Destroy(farPane);
+            camera.orthographic = false;
+            std::cout << "Orthographic transparency order survives a lateral pivot shift: PASS\n";
+        }
+
+        // Exercise actual rendering across repeated replacements of one disk path.
         FScene scene; world.SetRenderScene(&scene);
         const auto path = std::filesystem::temp_directory_path() / ("vulkan-reimport-" +
             std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".mesh");
@@ -965,6 +1010,8 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
     std::cout << "Compute storage, integer sampler, fragment readback and reupload: PASS\n"; return true;
 }
 int main() {
+    _set_error_mode(_OUT_TO_STDERR);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
     _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
     _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{5})==4);

@@ -106,7 +106,7 @@ struct FDrawItem {
     const FResolvedRenderMaterial* material;
     std::uint32_t materialIdentity;
     std::size_t variant;
-    float distance;
+    float translucentSortDepth;
 };
 struct FDrawBatch { std::size_t first, count; };
 struct FDrawList {
@@ -147,7 +147,8 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
                               << " unavailable, drawing base mesh\n";
                 draw.bTessellation = false;
             }
-            list.items.push_back({&instance, draw, &material, identity, CullVariant(instance, material), glm::dot(delta, delta)});
+            const float sortDepth = scene.camera.orthographic ? glm::dot(delta, -scene.camera.backward) : glm::dot(delta, delta);
+            list.items.push_back({&instance, draw, &material, identity, CullVariant(instance, material), sortDepth});
         }
     }
     auto key = [](const FDrawItem& item) {
@@ -158,7 +159,7 @@ FDrawList MakeDrawList(const FRenderScene& scene, EMeshDrawPass pass, bool inclu
     };
     std::stable_sort(list.items.begin(), list.items.end(), [&](const FDrawItem& a, const FDrawItem& b) {
         if (a.command.translucent != b.command.translucent) return !a.command.translucent;
-        if (a.command.translucent) return a.distance > b.distance;
+        if (a.command.translucent) return a.translucentSortDepth > b.translucentSortDepth;
         return key(a) < key(b);
     });
     for (std::size_t i = 0; i < list.items.size(); ++i) {
