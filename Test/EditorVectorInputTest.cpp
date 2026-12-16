@@ -20,10 +20,11 @@ int main() {
     std::ofstream("Config/EditorSnap.ini") << "[VectorLocks]\n" << key << "=1\n";
     ImGui::CreateContext(); auto& io=ImGui::GetIO(); io.IniFilename=nullptr; io.DisplaySize={500,300}; io.DeltaTime=1.f/60.f;
     unsigned char* pixels=nullptr; int w=0,h=0; io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
-    float value[3]={1,2,4}; int commits=0;
+    float value[3]={1,2,4}; int commits=0, imguiCommits=0;
     auto frame=[&] { ImGui::NewFrame(); ImGui::SetNextWindowPos({0,0}); ImGui::SetNextWindowSize({480,200}); ImGui::Begin("Vector test",nullptr,ImGuiWindowFlags_NoDecoration);
         EditorWidgets::DragFloatNLocked("VectorInput","Value",value,3,.05f);
         if (EditorWidgets::Vec3Deactivated()) ++commits;
+        if (ImGui::IsItemDeactivatedAfterEdit()) ++imguiCommits;
         ImGui::End(); ImGui::EndFrame(); };
     auto keyEvent=[&](ImGuiKey key, bool down) { io.AddKeyEvent(key,down); frame(); };
     auto editX=[&] { io.AddMousePosEvent(150,18); io.AddKeyEvent(ImGuiMod_Ctrl,true); io.AddMouseButtonEvent(0,true); frame(); io.AddMouseButtonEvent(0,false); frame();
@@ -34,14 +35,14 @@ int main() {
     if (!(value[0]==.5f && value[1]==1.f && value[2]==2.f)) return 1;
     value[0]=1; value[1]=2; value[2]=4; editX(); io.AddInputCharacter('0'); frame(); keyEvent(ImGuiKey_Escape,true); keyEvent(ImGuiKey_Escape,false);
     if (!(value[0]==1.f && value[1]==2.f && value[2]==4.f)) return 2;
-    commits=0; editX();
+    commits=imguiCommits=0; editX();
     for (char c : std::string("0.5")) { io.AddInputCharacter(c); frame(); }
     keyEvent(ImGuiKey_Tab,true); keyEvent(ImGuiKey_Tab,false); frame();
     io.AddKeyEvent(ImGuiMod_Ctrl,true); io.AddKeyEvent(ImGuiKey_A,true); frame();
     io.AddKeyEvent(ImGuiKey_A,false); io.AddKeyEvent(ImGuiMod_Ctrl,false); frame();
     io.AddInputCharacter('3'); frame(); keyEvent(ImGuiKey_Tab,true); keyEvent(ImGuiKey_Tab,false); frame();
-    if (!(value[0]==1.5f && value[1]==3.f && value[2]==6.f && commits==2)) {
-        std::fprintf(stderr,"Tab: %f %f %f, commits=%d\n",value[0],value[1],value[2],commits); return 3;
+    if (!(value[0]==1.5f && value[1]==3.f && value[2]==6.f && commits==2 && imguiCommits==2)) {
+        std::fprintf(stderr,"Tab: %f %f %f, commits=%d imgui=%d\n",value[0],value[1],value[2],commits,imguiCommits); return 3;
     }
     ImGui::DestroyContext(); fs::current_path(previous); fs::remove_all(root);
 }

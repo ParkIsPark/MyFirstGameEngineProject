@@ -1712,16 +1712,18 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
 {
     vec3Activated=false; vec3Deactivated=false; vec3Active=false; vec3GestureId=0;
     const std::string identity=std::string(scope)+"/"+label;
-    std::uint64_t hash=1469598103934665603ull; for (unsigned char c:identity) { hash^=c; hash*=1099511628211ull; }
-    char key[24]; std::snprintf(key,sizeof(key),"%016llx",static_cast<unsigned long long>(hash));
-    static std::unordered_map<std::string,bool> locks;
-    std::error_code pathError;
-    const auto workingDirectory=std::filesystem::current_path(pathError);
-    const auto path=(pathError ? std::filesystem::path() : workingDirectory / "Config/EditorSnap.ini").wstring();
-    const std::string cacheKey=(pathError ? std::string() : workingDirectory.u8string())+"/"+key;
-    auto found=locks.find(cacheKey);
-    if (found==locks.end()) { FIniFile ini; ini.LoadFromFile("Config/EditorSnap.ini"); found=locks.emplace(cacheKey,ini.GetBool("VectorLocks",key,false)).first; }
-    bool& locked=found->second; bool changed=false;
+    struct LockRow { std::string key; bool locked; };
+    static std::unordered_map<std::string,LockRow> locks;
+    static const auto path=[] { std::error_code ec; auto dir=std::filesystem::current_path(ec);
+        return ec ? std::filesystem::path{} : dir / "Config/EditorSnap.ini"; }();
+    auto found=locks.find(identity);
+    if (found==locks.end()) {
+        std::uint64_t hash=1469598103934665603ull; for (unsigned char c:identity) { hash^=c; hash*=1099511628211ull; }
+        char key[24]; std::snprintf(key,sizeof(key),"%016llx",static_cast<unsigned long long>(hash));
+        FIniFile ini; if (!path.empty()) ini.LoadFromFile("Config/EditorSnap.ini");
+        found=locks.emplace(identity,LockRow{key,ini.GetBool("VectorLocks",key,false)}).first;
+    }
+    bool& locked=found->second.locked; bool changed=false;
     ImGui::PushID(label); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(label); ImGui::SameLine(120.f);
     const float width=std::max(18.f,(ImGui::GetContentRegionAvail().x-(color ? 72.f : 44.f)-4.f*(count-1))/count);
     struct Gesture { float original[4]; };
@@ -1772,8 +1774,9 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
     ImGui::SameLine(0,4); if (locked) ImGui::PushStyleColor(ImGuiCol_Button,ImVec4(.24f,.55f,1,1));
     const bool toggled=ImGui::SmallButton(locked ? "L" : "U"); if (locked) ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Lock proportions");
-    if (toggled) { locked=!locked; std::error_code ec; std::filesystem::create_directories("Config",ec);
-        if (!ec && !pathError) { const std::wstring wideKey(key,key+std::strlen(key)); WritePrivateProfileStringW(L"VectorLocks",wideKey.c_str(),locked?L"1":L"0",path.c_str()); } }
+    if (toggled) { locked=!locked; std::error_code ec; if (!path.empty()) std::filesystem::create_directories(path.parent_path(),ec);
+        if (!ec && !path.empty()) { const auto& key=found->second.key; const std::wstring wideKey(key.begin(),key.end()); WritePrivateProfileStringW(L"VectorLocks",wideKey.c_str(),locked?L"1":L"0",path.c_str()); } }
+    if (vec3Deactivated) selected.StatusFlags |= ImGuiItemStatusFlags_HasDeactivated | ImGuiItemStatusFlags_Deactivated;
     ImGui::PopID(); ImGui::GetCurrentContext()->LastItemData=selected;
     return changed;
 }
