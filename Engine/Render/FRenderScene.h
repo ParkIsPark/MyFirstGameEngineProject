@@ -207,7 +207,10 @@ void AppendRenderSceneProxies(FRenderScene& result, FScene& scene, const std::un
 class UMeshComponent;
 FRenderMeshInstance MakeRenderMeshSnapshot(const UMeshComponent& component);
 float RenderMeshDisplacementReach(const FRenderMeshInstance& instance);
+float RenderMaterialDisplacementReach(const Material& material);
 void GetRenderMeshWorldBounds(const FRenderMeshInstance& instance, glm::vec3& minimum, glm::vec3& maximum);
+void GetRenderMeshWorldBounds(const glm::vec3& localMin, const glm::vec3& localMax,
+    const glm::mat4& transform, float reach, glm::vec3& minimum, glm::vec3& maximum);
 bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance& instance);
 bool IsRenderMeshWithinDistance(const FRenderCamera& camera, const FRenderMeshInstance& instance);
 bool IsRenderMeshInClipVolume(const FRenderMeshInstance& instance, const glm::mat4& worldToClip);

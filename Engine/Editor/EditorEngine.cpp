@@ -3626,19 +3626,33 @@ ACamera EditorEngine::PrepareViewportCamera(UWorld& world, int w, int h)
             if (viewportProjection_==1) { cam.u={1,0,0}; cam.v={0,0,-1}; cam.w={0,1,0}; }
             else if (viewportProjection_==2) { cam.u={1,0,0}; cam.v={0,1,0}; cam.w={0,0,1}; }
             else { cam.u={0,0,-1}; cam.v={0,1,0}; cam.w={1,0,0}; }
+            const int axis = viewportProjection_ == 1 ? 1 : viewportProjection_ == 2 ? 2 : 0;
+            std::unordered_map<const UMesh*, float> meshReach;
             float minDepth=0.f, maxDepth=0.f;
             for (const auto* actor : world.GetScene().Actors) if (actor && !FEditorOutliner::IsActorHidden(actor)) {
-                for (const auto& component : actor->Components()) if (const auto* mesh=dynamic_cast<const UMeshComponent*>(component.get()); mesh && mesh->IsVisible() && mesh->mesh) {
-                    auto snapshot=MakeRenderMeshSnapshot(*mesh); if (!snapshot.hasBounds) continue;
-                    snapshot.modelTransform=mesh->GetWorldMatrix();
-                    glm::vec3 lo,hi; GetRenderMeshWorldBounds(snapshot,lo,hi);
-                    for (int i=0;i<8;++i) {
-                        const glm::vec3 p(i&1?hi.x:lo.x,i&2?hi.y:lo.y,i&4?hi.z:lo.z);
-                        const float depth=glm::dot(p-orthoCenter_,cam.w);
-                        if (std::isfinite(depth)) { minDepth=std::min(minDepth,depth); maxDepth=std::max(maxDepth,depth); }
+                for (const auto& component : actor->Components()) {
+                    const auto* meshComponent = dynamic_cast<const UMeshComponent*>(component.get());
+                    if (!meshComponent || !meshComponent->IsVisible() || !meshComponent->mesh) continue;
+                    const UMesh& mesh = *meshComponent->mesh;
+                    glm::vec3 localMin, localMax;
+                    if (!mesh.LocalBounds(localMin, localMax)) continue;
+                    float reach;
+                    if (const auto* material = meshComponent->EffectiveOverride()) reach = RenderMaterialDisplacementReach(*material);
+                    else {
+                        auto [cached, inserted] = meshReach.try_emplace(&mesh, 0.f);
+                        if (inserted) {
+                            if (mesh.materials.empty()) cached->second = RenderMaterialDisplacementReach(mesh.material);
+                            else for (const auto& material : mesh.materials)
+                                cached->second = std::max(cached->second, RenderMaterialDisplacementReach(material));
+                        }
+                        reach = cached->second;
                     }
+                    glm::vec3 lo, hi;
+                    GetRenderMeshWorldBounds(localMin, localMax, meshComponent->GetWorldMatrix(), reach, lo, hi);
+                    if (std::isfinite(lo[axis])) minDepth = std::min(minDepth, lo[axis] - orthoCenter_[axis]);
+                    if (std::isfinite(hi[axis])) maxDepth = std::max(maxDepth, hi[axis] - orthoCenter_[axis]);
                 }
-                const float depth=glm::dot(actor->GetActorLocation()-orthoCenter_,cam.w);
+                const float depth = actor->GetActorLocation()[axis] - orthoCenter_[axis];
                 if (std::isfinite(depth)) { minDepth=std::min(minDepth,depth); maxDepth=std::max(maxDepth,depth); }
             }
             const float margin=std::max(10.f,orthoHeight_);

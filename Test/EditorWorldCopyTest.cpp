@@ -438,6 +438,36 @@ struct FEditorDeletionTestAccess {
             assert(view.eye.y>4000.f && editor.PickActorAt(view,50,50,101,101,false,&hit) && hit==nearMesh);
         }
         {
+            auto shared = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(1.f)));
+            shared->materials.resize(32);
+            for (auto& material : shared->materials) material.diffuseTexPath = std::string(96, 'x');
+            shared->materials.back().bTessellation = true;
+            shared->materials.back().displacementMagnitude = 15.f;
+            EditorEngine editor;
+            editor.editorWorld_ = new UWorld();
+            editor.viewportProjection_ = 1;
+            for (int i = 0; i < 256; ++i) {
+                auto* actor = new AActor();
+                actor->SetActorLocation({float(i), 2.f, 0.f});
+                actor->AddComponent<UMeshComponent>().mesh = shared.get();
+                editor.editorWorld_->Spawn(actor);
+            }
+            const auto fitted = [&] { return editor.PrepareViewportCamera(*editor.editorWorld_, 800, 600); };
+            const auto before = fitted();
+            const auto start = std::chrono::steady_clock::now();
+            for (int frame = 0; frame < 50; ++frame) {
+                const auto stable = fitted();
+                assert(stable.eye == before.eye && stable.farDistance == before.farDistance);
+            }
+            std::cout << "Orthographic clip fit, 256 shared instances and 32 material slots: "
+                      << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 50.0
+                      << " ms/frame (camera preparation only)\n";
+            shared->materials.back().displacementMagnitude = 25.f;
+            const auto changed = fitted();
+            assert(std::abs(changed.eye.y - before.eye.y - 10.f) < .001f &&
+                   std::abs(changed.farDistance - before.farDistance - 20.f) < .001f);
+        }
+        {
             namespace fs = std::filesystem;
             const fs::path previous=fs::current_path();
             const fs::path project=fs::temp_directory_path() / ("editor-new-material-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

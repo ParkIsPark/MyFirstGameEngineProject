@@ -77,15 +77,17 @@ namespace
 {
 // Displacement is applied after the model transform. Expand existing
 // frustum tests and sun depth fitting in world units, even under scaling.
+template<class T> float MaterialDisplacementReach(const T& material)
+{
+    return material.bTessellation ? std::abs(material.displacementMagnitude) *
+        std::max(1.f, std::max(std::abs(material.displacementCenter), std::abs(1.f - material.displacementCenter))) : 0.f;
+}
+
 float DisplacementReach(const FRenderMeshInstance& instance)
 {
-    const auto reach = [](const FResolvedRenderMaterial& m) {
-        return m.bTessellation ? std::abs(m.displacementMagnitude) *
-            std::max(1.f, std::max(std::abs(m.displacementCenter), std::abs(1.f - m.displacementCenter))) : 0.f;
-    };
-    if (instance.materialOverride) return reach(*instance.materialOverride);
+    if (instance.materialOverride) return MaterialDisplacementReach(*instance.materialOverride);
     float radius = 0;
-    for (const auto& material : instance.materialSlots) radius = std::max(radius, reach(material));
+    for (const auto& material : instance.materialSlots) radius = std::max(radius, MaterialDisplacementReach(material));
     return radius;
 }
 
@@ -100,6 +102,11 @@ void UpdateBounds(FRenderMeshInstance& instance)
 float RenderMeshDisplacementReach(const FRenderMeshInstance& instance)
 {
     return DisplacementReach(instance);
+}
+
+float RenderMaterialDisplacementReach(const Material& material)
+{
+    return MaterialDisplacementReach(material);
 }
 
 void FRenderScene::EnsurePointLight()
@@ -254,15 +261,21 @@ bool IsRenderMeshVisible(const FRenderCamera& camera, const FRenderMeshInstance&
 // Conservative world AABB contains the transformed local box and its displacement.
 void GetRenderMeshWorldBounds(const FRenderMeshInstance& instance, glm::vec3& lo, glm::vec3& hi)
 {
+    GetRenderMeshWorldBounds(instance.boundsMin, instance.boundsMax, instance.modelTransform,
+        DisplacementReach(instance), lo, hi);
+}
+
+void GetRenderMeshWorldBounds(const glm::vec3& localMin, const glm::vec3& localMax,
+    const glm::mat4& transform, float reach, glm::vec3& lo, glm::vec3& hi)
+{
     lo = glm::vec3(1.e30f); hi = glm::vec3(-1.e30f);
     for (int i = 0; i < 8; ++i) {
-        const glm::vec3 p(i & 1 ? instance.boundsMax.x : instance.boundsMin.x,
-                          i & 2 ? instance.boundsMax.y : instance.boundsMin.y,
-                          i & 4 ? instance.boundsMax.z : instance.boundsMin.z);
-        const glm::vec3 world(instance.modelTransform * glm::vec4(p, 1.f));
+        const glm::vec3 p(i & 1 ? localMax.x : localMin.x,
+                          i & 2 ? localMax.y : localMin.y,
+                          i & 4 ? localMax.z : localMin.z);
+        const glm::vec3 world(transform * glm::vec4(p, 1.f));
         lo = glm::min(lo, world); hi = glm::max(hi, world);
     }
-    const float reach = DisplacementReach(instance);
     lo -= glm::vec3(reach); hi += glm::vec3(reach);
 }
 
