@@ -10,6 +10,7 @@
 #include "../Framework/FDllWatcher.h"
 #include "../Framework/FGameModuleHost.h"
 #include "FEditorAssetWorkflow.h"
+#include "FFileDialog.h"
 #include "UMesh.h"
 #include "../Developer/FDeveloperWorldRenderRoute.h"
 #include "../Script/FLuaProperties.h"
@@ -244,6 +245,7 @@ private:
     void HandleFileDrop(int count, const char** paths);
 
     FUIApplication uiFrame_;
+    FFileDialog::Queue fileDialogs_;
     bool imguiReady_   = false;
     bool resetLayout_ = false;
     bool comparisonMode_ = false;

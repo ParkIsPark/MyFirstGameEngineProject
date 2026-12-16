@@ -353,12 +353,11 @@ void EditorEngine::DrawContentBrowser()
     if (!deferredWorld.empty()) RequestWorldAction(EWorldRequest::Open, deferredWorld);
     if (!deferredImport.empty()) ImportAsset(deferredImport);
 
-    // Native OS file picker (blocks until the user picks/cancels). Deferred to
-    // here so it is never invoked while an ImGui popup is mid-frame.
-    if (importClicked)
+    constexpr std::uint32_t browserImportDialog=1;
+    if (importClicked) fileDialogs_.Request(browserImportDialog,this,false);
     {
         try {
-            const fs::path source = FFileDialog::OpenAsset();
+            const fs::path source = fileDialogs_.Consume(browserImportDialog,this);
             if (!source.empty()) {
                 std::string ext = source.extension().string();
                 std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

@@ -852,6 +852,7 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
     if (MatchesDetail("Micro Occlusion")) track(ImGui::SliderFloat("Micro Occlusion", &edited.microOcclusion, 0.0f, 1.0f));
     if (MatchesDetail("Emissive")) track(EDITOR_LOCKED_VALUES("Emissive", &edited.emissive.x, 3, .01f, 0.f, 0.f, true));
 
+    const void* materialDialogOwner=componentTarget ? static_cast<const void*>(componentTarget) : static_cast<const void*>(&m);
     if (MatchesDetail("Texture Diffuse")) {
     const std::string tex = edited.diffuseTexPath.empty() ? "(none)" : edited.diffuseTexPath;
     ImGui::Text("Texture: %s", tex.c_str());
@@ -862,12 +863,13 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
         { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { edited.diffuseTexPath = CopyToContent(path); reloadTexture = true; content_.clear(); ScanContent(); ch = true; } }
         ImGui::EndDragDropTarget();
     }
-    if (ImGui::IsItemClicked())
-    {
-        const auto selectedPath = FFileDialog::OpenAsset();
+    const auto diffuseDialogId=ImGui::GetItemID();
+    if (ImGui::IsItemClicked()) fileDialogs_.Request(diffuseDialogId,materialDialogOwner,false);
+    try {
+        const auto selectedPath = fileDialogs_.Consume(diffuseDialogId,materialDialogOwner);
         std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
         if (!p.empty()) { edited.diffuseTexPath = CopyToContent(p); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
-    }
+    } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
     if (!edited.diffuseTexPath.empty() && ImGui::SmallButton("Clear Texture"))
     { edited.diffuseTexPath.clear(); reloadTexture = true; ch = true; }
 
@@ -888,11 +890,13 @@ bool EditorEngine::DrawMaterialFields(Material& m, UMeshComponent* componentTarg
             }
             ImGui::EndDragDropTarget();
         }
-        if (ImGui::IsItemClicked()) {
-            const auto selectedPath = FFileDialog::OpenAsset();
+        const auto dialogId=ImGui::GetItemID();
+        if (ImGui::IsItemClicked()) fileDialogs_.Request(dialogId,materialDialogOwner,false);
+        try {
+            const auto selectedPath = fileDialogs_.Consume(dialogId,materialDialogOwner);
             std::string picked; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),picked)) cbStatus_="Selected path is unsupported by the renderer code page.";
             if (!picked.empty()) { path = CopyToContent(picked); reloadTexture = true; content_.clear(); ScanContent(); ch = true; }
-        }
+        } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
         if (!path.empty() && ImGui::SmallButton("Clear")) { path.clear(); reloadTexture = true; ch = true; }
         ImGui::EndDisabled();
         ImGui::PopID();
@@ -1083,9 +1087,10 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
         }
         ImGui::EndDragDropTarget();
     }
-    if (ImGui::IsItemClicked())
-    {
-        const auto selectedPath = FFileDialog::OpenAsset();
+    const auto meshDialogId=ImGui::GetItemID();
+    if (ImGui::IsItemClicked()) fileDialogs_.Request(meshDialogId,&mc,false);
+    try {
+        const auto selectedPath = fileDialogs_.Consume(meshDialogId,&mc);
         std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
         if (!p.empty())
         {
@@ -1093,7 +1098,7 @@ void EditorEngine::DrawMeshDetails(UMeshComponent& mc)
             if (UMesh* nm = LoadMeshFile(p))
             { PushUndo(); mc.mesh = nm; mc.meshRef = p; mc.MarkRenderStateDirty(); content_.clear(); ScanContent(); }
         }
-    }
+    } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
     }
     ImGui::EndDisabled();
     }
@@ -1227,12 +1232,13 @@ void EditorEngine::DrawLightDetails(ALight& light)
             { std::string path; if (EditorLegacyPathFromUtf8((const char*)pl->Data, path)) { FlushRenderingCommands(); PushUndo(); el->skyTexPath = CopyToContent(path); content_.clear(); ScanContent(); } }
             ImGui::EndDragDropTarget();
         }
-        if (ImGui::IsItemClicked())
-        {
-            const auto selectedPath = FFileDialog::OpenAsset();
+        const auto skyDialogId=ImGui::GetItemID();
+        if (ImGui::IsItemClicked()) fileDialogs_.Request(skyDialogId,el,false);
+        try {
+            const auto selectedPath = fileDialogs_.Consume(skyDialogId,el);
         std::string p; if (!selectedPath.empty() && !EditorLegacyPathFromUtf8(selectedPath.generic_u8string(),p)) cbStatus_="Selected path is unsupported by the renderer code page.";
             if (!p.empty()) { FlushRenderingCommands(); PushUndo(); el->skyTexPath = CopyToContent(p); content_.clear(); ScanContent(); }
-        }
+        } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
         if (!el->skyTexPath.empty() && ImGui::SmallButton("Clear Sky Image")) { FlushRenderingCommands(); PushUndo(); el->skyTexPath.clear(); }
         ImGui::Separator();
 
@@ -1341,11 +1347,13 @@ void EditorEngine::DrawScriptDetails(AActor& actor, UScriptComponent& script)
     // the popup never retains an invalidated vector reference/iterator.
     if (!pickedScript.empty()) assign(pickedScript);
 
-    if (ImGui::Button("Import External .lua..."))
-    {
-        const auto selected = FFileDialog::OpenLuaScript();
+    const bool scriptDialogClicked=ImGui::Button("Import External .lua...");
+    const auto scriptDialogId=ImGui::GetItemID();
+    if (scriptDialogClicked) fileDialogs_.Request(scriptDialogId,&script,true);
+    try {
+        const auto selected = fileDialogs_.Consume(scriptDialogId,&script);
         if (!selected.empty()) assign(selected);
-    }
+    } catch (const std::exception& e) { cbStatus_=std::string("Could not apply selected file: ")+e.what(); }
     if (!script.ScriptPath().empty())
     {
         ImGui::SameLine();

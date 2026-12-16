@@ -2288,6 +2288,8 @@ void EditorEngine::Render()
         io.ConfigErrorRecoveryEnableAssert=false; ImGui::ErrorRecoveryTryToRecoverState(&recovery); io.ConfigErrorRecoveryEnableAssert=assertions;
     }
     uiFrame_.EndFrame();
+    fileDialogs_.DiscardResult();
+    fileDialogs_.Run([](bool lua) { return lua ? FFileDialog::OpenLuaScript() : FFileDialog::OpenAsset(); }, cbStatus_);
 }
 
 void EditorEngine::FilterWidgetInput(FInputSnapshot& input)

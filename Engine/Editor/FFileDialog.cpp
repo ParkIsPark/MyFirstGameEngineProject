@@ -1,4 +1,5 @@
 #include "FFileDialog.h"
+#include <stdexcept>
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -8,6 +9,24 @@
 
 namespace FFileDialog
 {
+    void Queue::Request(std::uint32_t id, const void* owner, bool lua)
+    {
+        if (!hasPending_) { pending_={id,owner,lua,{}}; hasPending_=true; }
+    }
+    void Queue::Run(const Picker& picker, std::string& status)
+    {
+        if (!hasPending_) return;
+        Entry entry=std::move(pending_); hasPending_=false;
+        try { entry.path=picker(entry.lua); if (!entry.path.empty()) { result_=std::move(entry); hasResult_=true; } }
+        catch (const std::exception& e) { status=std::string("Could not open file dialog: ")+e.what(); }
+        catch (...) { status="Could not open file dialog."; }
+    }
+    std::filesystem::path Queue::Consume(std::uint32_t id, const void* owner)
+    {
+        if (!hasResult_ || result_.id!=id || result_.owner!=owner) return {};
+        hasResult_=false; return std::move(result_.path);
+    }
+    void Queue::DiscardResult() { hasResult_=false; result_=Entry{}; }
     std::filesystem::path ParseSingleSelection(const wchar_t* buffer, std::size_t capacity)
     {
         if (!buffer || !capacity || !buffer[0]) return {};
@@ -31,6 +50,8 @@ namespace FFileDialog
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
 
             if (GetOpenFileNameW(&ofn)) return ParseSingleSelection(buf, std::size(buf));
+            const DWORD error=CommDlgExtendedError();
+            if (error) throw std::runtime_error("Native file dialog error " + std::to_string(error));
             return {};
         }
     }
