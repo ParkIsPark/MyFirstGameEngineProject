@@ -429,6 +429,24 @@ int main()
               "the reused library resolves its copied texture");
         UMesh::InvalidateResolved(path);
     }
+    {
+        const auto destination = content / "ReuseConflict";
+        const std::string library = "newmtl sample\r\nmap_Kd -s 1 1 1 nested/texture.png\r\n";
+        Write(root / "External/reuse-conflict.obj", "mtllib reuse-conflict.mtl\nv 0 0 0\n");
+        Write(root / "External/reuse-conflict.mtl", library);
+        Write(root / "External/nested/texture.png", "source texture");
+        Write(destination / "reuse-conflict.mtl", library);
+        // The full option-prefixed spelling only names a file in the destination.
+        const auto shadowingTexture = destination / "-s 1 1 1 nested/texture.png";
+        Write(shadowingTexture, "destination texture");
+        Check(!ImportEditorContentFile(content, root / "External/reuse-conflict.obj", "ReuseConflict",
+                                       copiedEntry, copyEntryError) &&
+              copyEntryError.find("resolves a different texture") != std::string::npos && copiedEntry.empty(),
+              "reject an unchanged material library when its map resolves to another file");
+        Check(Read(destination / "reuse-conflict.mtl") == library && Read(shadowingTexture) == "destination texture" &&
+              !fs::exists(destination / "nested") && !fs::exists(destination / "reuse-conflict.obj"),
+              "roll back the copied texture and preserve existing sidecars after a map resolution conflict");
+    }
     Write(root / "External/space.obj", "mtllib \"space model.mtl\" missing.mtl ../outside.mtl C:/outside.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl sample\nf 1 2 3\n");
     Write(root / "External/space model.mtl", "newmtl sample\nKd 0.2 0.3 0.4\nmap_Kd \"texture space.png\"\nmap_Bump missing.png\n");
     Write(root / "External/texture space.png", "spaced image");
