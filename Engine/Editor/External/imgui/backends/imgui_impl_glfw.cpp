@@ -1415,6 +1415,19 @@ static LRESULT CALLBACK ImGui_ImplGlfw_WndProc(HWND hWnd, UINT msg, WPARAM wPara
 
     switch (msg)
     {
+    case WM_KEYDOWN: case WM_KEYUP:
+    case WM_SYSKEYDOWN: case WM_SYSKEYUP:
+        // Engine integration: GLFW decodes the scan code, so VK_DELETE with a
+        // missing or non-extended scan code can arrive as KeypadDecimal. Use
+        // the Win32 virtual key while it still distinguishes Delete from VK_DECIMAL.
+        if (wParam == VK_DELETE)
+        {
+            const int delete_scancode = glfwGetKeyScancode(GLFW_KEY_DELETE);
+            if (delete_scancode >= 0)
+                lParam = (lParam & ~static_cast<LPARAM>(0x01ff0000)) | (static_cast<LPARAM>(delete_scancode) << 16);
+        }
+        break;
+
         // GLFW doesn't allow to distinguish Mouse vs TouchScreen vs Pen.
         // Add support for Win32 (based on imgui_impl_win32), because we rely on _TouchScreen info to trickle inputs differently.
     case WM_MOUSEMOVE: case WM_NCMOUSEMOVE:
