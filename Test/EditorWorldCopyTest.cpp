@@ -234,6 +234,26 @@ struct FEditorDeletionTestAccess {
         }
         {
             namespace fs=std::filesystem;
+            const auto root=fs::temp_directory_path() / ("world-bom-entrypoints-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(root/"Content");
+            const auto path=root/"Content"/"bom.world";
+            UWorld source; source.Spawn(new AActor()); source.GetScene().renderOverrides.rayTracing=true;
+            const std::string serialized=FWorldSerializer::Save(source);
+            { std::ofstream file(path,std::ios::binary); file << "\xEF\xBB\xBF" << serialized; assert(file.good()); }
+            std::unique_ptr<UWorld> expected(FWorldSerializer::Load(serialized));
+            std::unique_ptr<UWorld> fromPath(FWorldSerializer::LoadFromFile(path));
+            std::unique_ptr<UWorld> fromString(FWorldSerializer::LoadFromFile(path.string().c_str()));
+            std::unique_ptr<UWorld> contained(FWorldSerializer::LoadContainedFile(path,root));
+            assert(expected && fromPath && fromString && contained);
+            assert(expected->GetScene().Actors.size()==1);
+            assert(fromPath->GetScene().renderOverrides.rayTracing==true && fromString->GetScene().renderOverrides.rayTracing==true && contained->GetScene().renderOverrides.rayTracing==true);
+            assert(FWorldSerializer::Save(*fromPath)==FWorldSerializer::Save(*expected));
+            assert(FWorldSerializer::Save(*fromString)==FWorldSerializer::Save(*expected));
+            assert(FWorldSerializer::Save(*contained)==FWorldSerializer::Save(*expected));
+            fs::remove(path); fs::remove(root/"Content"); fs::remove(root);
+        }
+        {
+            namespace fs=std::filesystem;
             const auto previous=fs::current_path();
             const auto root=fs::temp_directory_path() / ("editor-native-drop-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(root/"Project/Content"); fs::create_directories(root/"External"); fs::current_path(root/"Project");
