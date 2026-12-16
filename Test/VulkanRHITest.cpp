@@ -45,6 +45,7 @@
 #include <type_traits>
 #include <iostream>
 #include <chrono>
+#include <crtdbg.h>
 
 
 
@@ -552,10 +553,12 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     pane->SetMesh(paneMesh); pane->SetActorScale({.42f,.42f,.03f}); world.Spawn(pane);
     auto pickPane = [&](glm::vec3 position, std::uintptr_t opaqueOwner) {
         pane->SetActorLocation(position);
+        world.SendAllEndOfFrameUpdates();
         const auto offset = position - camera.eye;
         const float depth = glm::dot(offset, -camera.w);
-        const float sx = camera.d * glm::dot(offset,camera.u) / depth;
-        const float sy = camera.d * glm::dot(offset,camera.v) / depth;
+        const float projectionScale = camera.orthographic ? 1.f : camera.d / depth;
+        const float sx = projectionScale * glm::dot(offset,camera.u);
+        const float sy = projectionScale * glm::dot(offset,camera.v);
         const int x = static_cast<int>((sx-camera.l)/(camera.r-camera.l)*width);
         const int top = height-1-static_cast<int>((sy-camera.b)/(camera.t-camera.b)*height);
         assert(x >= 0 && x < width && top >= 0 && top < height);
@@ -566,7 +569,11 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
             FEditorDeletionTestAccess::SetPending(editor,pick);
             frame(pick,true,shading); assert(pick->ready.load(std::memory_order_acquire) && pick->ok && pick->owner==opaqueOwner);
             FEditorDeletionTestAccess::Apply(editor);
-            assert(FEditorDeletionTestAccess::Selected(editor)==2);
+            if (FEditorDeletionTestAccess::Selected(editor) != 2) {
+                std::cerr << "Expected alpha pane at " << x << ',' << top << " ortho=" << camera.orthographic
+                          << " over opaque=" << bool(opaqueOwner) << " selected=" << FEditorDeletionTestAccess::Selected(editor) << '\n';
+                std::abort();
+            }
         }
         // Flat and Gouraud share the editor's CPU picking path.
         for (int shading : {0,1}) {
@@ -595,6 +602,31 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     assert(!FEditorDeletionTestAccess::Pick(editor,camera,0,height-1,width,height,true));
     assert(FEditorDeletionTestAccess::Selected(editor)==1);
     std::cout << "Alpha pane over sky and wall, distance and empty material drop PASS\n";
+
+    FScene paneScene;
+    paneMesh->SetVisible(false);
+    pane->SetActorScale(glm::vec3(1.f));
+    auto& secondary = pane->AddComponent<UMeshComponent>();
+    secondary.AttachTo(pane->GetRootComponent());
+    secondary.mesh = mesh.get();
+    secondary.SetRelativeScale({.42f, .42f, .03f});
+    secondary.hasMaterialOverride = true;
+    secondary.materialOverride = paneMesh->materialOverride;
+    secondary.MaxDrawDistance = .1f;
+    world.SetRenderScene(&paneScene);
+    camera.orthographic = true;
+    camera.SetFOV(60.f, float(width) / height);
+    const auto overWall = glm::dot(-camera.eye, camera.v) * camera.v + .5f * camera.u;
+    const auto inFront = camera.eye - camera.w * 2.f;
+    pickPane(inFront - camera.u * 1.8f, 0);
+    pickPane(inFront + overWall, reinterpret_cast<std::uintptr_t>(world.GetScene().Actors[0]));
+    world.SetRenderScene(nullptr);
+    pane->SetActorScale({.42f,.42f,.03f});
+    paneMesh->SetVisible(true);
+    secondary.SetVisible(false);
+    camera.orthographic = false;
+    camera.SetFOV(60.f, float(width) / height);
+
     // The identity buffer must follow a landscape's geometry revision.
     while(!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
     auto* terrainActor=new AActor; auto* terrain=new ULandscapeComponent; terrainActor->SetMesh(terrain);
@@ -649,7 +681,7 @@ static void CheckPicking(FRHIDevice& device, FVulkanDevice* vk, GLFWwindow* glWi
     SubmitRenderingCommand("PickingTestStats", [&] { after=device.ReadbackStats(); }); FlushRenderingCommands();
     assert(sawBackground && sawFirst && sawSecond && flipRejected);
     std::cout << "Picking vertical-flip negative control PASS\n";
-    assert(after.regionRequests-before.regionRequests==(threaded ? 71u : 68u) && after.fullTextureRequests==before.fullTextureRequests);
+    assert(after.regionRequests-before.regionRequests==(threaded ? 75u : 72u) && after.fullTextureRequests==before.fullTextureRequests);
     if (vk) {
         // Exercise actual rendering across repeated replacements of one disk path.
         while (!world.GetScene().Actors.empty()) world.Destroy(world.GetScene().Actors.back());
@@ -933,6 +965,8 @@ static bool CheckCompute(FVulkanDevice& device, std::string& error) {
     std::cout << "Compute storage, integer sampler, fragment readback and reupload: PASS\n"; return true;
 }
 int main() {
+    _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
     assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{5})==4);
     assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{6,8})==5);
     assert(FVulkanDevice::ContiguousCompletedPrefix(4,8,{})==8);

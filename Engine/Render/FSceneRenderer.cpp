@@ -349,10 +349,10 @@ private:
             f->commands=&commands; if(!RunBasePass(*f)) throw std::runtime_error("BasePass failed");
             auto pick=f->request.pick;
             if (!pick) return;
-            std::vector<std::uintptr_t> owners(1,0);
+            std::vector<std::pair<std::uintptr_t, std::uintptr_t>> identities(1);
             for (const auto& mesh : f->request.scene.meshes) {
-                if (owners.size() <= mesh.objectIdentity) owners.resize(static_cast<size_t>(mesh.objectIdentity)+1);
-                owners[mesh.objectIdentity]=mesh.owner;
+                if (identities.size() <= mesh.objectIdentity) identities.resize(static_cast<size_t>(mesh.objectIdentity)+1);
+                identities[mesh.objectIdentity] = {mesh.owner, mesh.componentIdentity};
             }
             const int width=f->request.internalWidth, height=f->request.internalHeight;
             const int x=(std::min)(width-1,(std::max)(0,static_cast<int>(pick->x*width)));
@@ -360,11 +360,15 @@ private:
             auto* identity=gbuffer_.TextureResource(EHardwareGBufferSemantic::Identity);
             if (!identity) { pick->ready.store(true,std::memory_order_release); return; }
             pick->submitted.store(true,std::memory_order_release);
-            CurrentDevice()->ReadbackTextureRegion(*identity,x,y,1,1,[pick,owners=std::move(owners)](FRHIReadbackResult&& result) {
+            CurrentDevice()->ReadbackTextureRegion(*identity,x,y,1,1,[pick,identities=std::move(identities)](FRHIReadbackResult&& result) {
                 std::uint32_t id=0;
                 if (result.ok && result.bytes.size()>=sizeof(id)) {
                     std::memcpy(&id,result.bytes.data(),sizeof(id));
-                    pick->ok=true; pick->owner=id<owners.size() ? owners[id] : 0;
+                    pick->ok = true;
+                    if (id < identities.size()) {
+                        pick->owner = identities[id].first;
+                        pick->component = identities[id].second;
+                    }
                 }
                 pick->ready.store(true,std::memory_order_release);
             });

@@ -84,6 +84,7 @@
 #include <filesystem>
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include "../Core/Reflection/FClassInfo.h"
 #include "stb_image.h"          // declaration only; impl lives in USkyHDRI.cpp
 
@@ -3316,6 +3317,59 @@ void EditorEngine::SetSelection(int index)
     selected_ = index;
 }
 
+namespace {
+struct FViewportPickRay {
+    URay ray;
+    FRenderCamera view;
+    float minT = 0.f;
+    float maxT = 0.f;
+
+    bool Init(const ACamera& camera, int x, int y, int width, int height)
+    {
+        if (x < 0 || y < 0 || x >= width || y >= height) return false;
+        const float sx = camera.l + (camera.r - camera.l) * (x + .5f) / width;
+        const float sy = camera.b + (camera.t - camera.b) * (y + .5f) / height;
+        ray.origin = camera.orthographic ? camera.eye + sx * camera.u + sy * camera.v : camera.eye;
+        ray.direction = camera.orthographic ? -camera.w : glm::normalize(-camera.d * camera.w + sx * camera.u + sy * camera.v);
+        const float depthRate = glm::dot(ray.direction, -camera.w);
+        if (depthRate <= 0.f) return false;
+        const float originDepth = glm::dot(ray.origin - camera.eye, -camera.w);
+        minT = std::max(0.f, (camera.d - originDepth) / depthRate);
+        maxT = ((camera.orthographic ? camera.farDistance : 1000.f) - originDepth) / depthRate;
+        view.eye = camera.eye; view.right = camera.u; view.up = camera.v; view.backward = camera.w;
+        view.left = camera.l; view.rightPlane = camera.r; view.bottom = camera.b; view.top = camera.t;
+        view.nearDistance = camera.d; view.farDistance = camera.farDistance; view.orthographic = camera.orthographic;
+        return minT <= maxT;
+    }
+
+    bool IsVisible(const UMeshComponent& component) const
+    {
+        if (!component.IsVisible() || !component.mesh) return false;
+        auto snapshot = MakeRenderMeshSnapshot(component);
+        snapshot.modelTransform = component.GetWorldMatrix();
+        return IsRenderMeshWithinDistance(view, snapshot) && IsRenderMeshVisible(view, snapshot);
+    }
+
+    bool Intersect(const UMeshComponent& component, float limit, float& t, const bool* alpha = nullptr) const
+    {
+        const auto transform = component.GetWorldMatrix();
+        const Material* overrideMaterial = component.EffectiveOverride();
+        float start = minT;
+        const float end = std::min(maxT, limit);
+        int triangle;
+        float u, v;
+        while (start <= end && component.mesh->intersectInRange(ray, transform, start, end, t, triangle, u, v)) {
+            if (!alpha) return true;
+            const Material& material = overrideMaterial ? *overrideMaterial : component.mesh->materialForTri(triangle);
+            if (ResolveRenderMaterial(material).IsAlphaBlended() == *alpha) return true;
+            if (overrideMaterial || component.mesh->materials.empty()) return false;
+            start = std::nextafter(t, std::numeric_limits<float>::infinity());
+        }
+        return false;
+    }
+};
+}
+
 void EditorEngine::ApplyViewportPick()
 {
     if (!viewportPick_ || !viewportPick_->ready.load(std::memory_order_acquire)) return;
@@ -3329,34 +3383,35 @@ void EditorEngine::ApplyViewportPick()
     for (int i = 0; i < static_cast<int>(actors.size()); ++i)
         if (pick->owner && reinterpret_cast<std::uintptr_t>(actors[i]) == pick->owner) { gpuIndex = i; break; }
 
-    // Identity contains opaque surfaces. Compare the nearest alpha hit against
-    // that opaque owner's CPU intersection, preserving the GPU owner on ties.
-    URay ray; ray.origin = pickCamera_.eye;
-    const float sx = pickCamera_.l + (pickCamera_.r-pickCamera_.l)*(pickX_+.5f)/pickWidth_;
-    const float sy = pickCamera_.b + (pickCamera_.t-pickCamera_.b)*(pickY_+.5f)/pickHeight_;
-    ray.direction = glm::normalize(-pickCamera_.d*pickCamera_.w + sx*pickCamera_.u + sy*pickCamera_.v);
-    float best = 1e30f;
-    if (gpuIndex >= 0 && actors[gpuIndex]->mesh) {
-        float t,u,v; int tri;
-        if (actors[gpuIndex]->mesh->intersect(ray,t,tri,u,v)) best = t;
-        else best = 0.f; // A displaced GPU surface need not match its CPU base mesh.
+    FViewportPickRay ray;
+    if (!ray.Init(pickCamera_, pickX_, pickY_, pickWidth_, pickHeight_)) { SetSelection(gpuIndex); return; }
+
+    float best = std::numeric_limits<float>::infinity();
+    if (gpuIndex >= 0) {
+        // Preserve the GPU owner when its displaced surface misses the CPU ray.
+        best = 0.f;
+        const bool opaque = false;
+        for (const auto& owned : actors[gpuIndex]->Components()) {
+            if (reinterpret_cast<std::uintptr_t>(owned.get()) != pick->component) continue;
+            auto* component = dynamic_cast<UMeshComponent*>(owned.get());
+            float t;
+            if (component && ray.IsVisible(*component) && ray.Intersect(*component, ray.maxT, t, &opaque)) best = t;
+            break;
+        }
     }
     int chosen = gpuIndex;
-    FRenderCamera view; view.eye = pickCamera_.eye;
+    const bool alpha = true;
     for (int i = 0; i < static_cast<int>(actors.size()); ++i) {
         auto* actor = actors[i];
-        if (!actor || FEditorOutliner::IsActorHidden(actor) || !actor->mesh || !actor->mesh->mesh) continue;
-        auto* component = actor->mesh;
-        if (component->MaxDrawDistance > 0.f) {
-            auto snapshot = MakeRenderMeshSnapshot(*component);
-            snapshot.modelTransform = component->GetWorldMatrix();
-            if (!IsRenderMeshWithinDistance(view, snapshot)) continue;
+        if (!actor || FEditorOutliner::IsActorHidden(actor)) continue;
+        for (const auto& owned : actor->Components()) {
+            auto* component = dynamic_cast<UMeshComponent*>(owned.get());
+            float t;
+            if (component && ray.IsVisible(*component) && ray.Intersect(*component, best, t, &alpha) && t < best) {
+                best = t;
+                chosen = i;
+            }
         }
-        float t,u,v; int tri;
-        if (!component->intersect(ray,t,tri,u,v) || t >= best) continue;
-        const Material* material = component->EffectiveOverride();
-        if (!material) material = &component->mesh->materialForTri(tri);
-        if (ResolveRenderMaterial(*material).IsAlphaBlended()) { best = t; chosen = i; }
     }
     SetSelection(chosen);
 }
@@ -3928,42 +3983,27 @@ bool EditorEngine::PickActor(int w, int h, bool preserveOnMiss, UMeshComponent**
 bool EditorEngine::PickActorAt(const ACamera& cam, int px, int py, int w, int h, bool preserveOnMiss, UMeshComponent** hitMesh)
 {
     if (hitMesh) *hitMesh=nullptr;
-    if (w<=0 || h<=0 || px<0 || py<0 || px>=w || py>=h) {
+    FViewportPickRay ray;
+    if (!ray.Init(cam, px, py, w, h)) {
         if (!preserveOnMiss) SetSelection(-1); else CancelPendingPick();
         return false;
     }
-    // SetFOV already includes aspect in l/r; generateRay applies it again.
-    URay ray;
-    const float sx=cam.l+(cam.r-cam.l)*(px+0.5f)/w;
-    const float sy=cam.b+(cam.t-cam.b)*(py+0.5f)/h;
-    ray.origin=cam.orthographic ? cam.eye+sx*cam.u+sy*cam.v : cam.eye;
-    ray.direction=cam.orthographic ? -cam.w : glm::normalize(-cam.d*cam.w+sx*cam.u+sy*cam.v);
-
-    const float depthRate = glm::dot(ray.direction, -cam.w);
-    if (depthRate <= 0.f) { if (!preserveOnMiss) SetSelection(-1); else CancelPendingPick(); return false; }
-    const float originDepth = glm::dot(ray.origin - cam.eye, -cam.w);
-    const float minT = std::max(0.f, (cam.d - originDepth) / depthRate);
-    const float maxT = ((cam.orthographic ? cam.farDistance : 1000.f) - originDepth) / depthRate;
     auto& actors = ActiveWorld().GetScene().Actors;
-    float best = 1e30f; int bestIdx = -1; UMeshComponent* bestMesh=nullptr;
-    FRenderCamera view; view.eye=cam.eye; view.right=cam.u; view.up=cam.v; view.backward=cam.w;
-    view.left=cam.l; view.rightPlane=cam.r; view.bottom=cam.b; view.top=cam.t; view.nearDistance=cam.d; view.farDistance=cam.farDistance; view.orthographic=cam.orthographic;
+    float best = std::numeric_limits<float>::infinity();
+    int bestIdx = -1;
+    UMeshComponent* bestMesh = nullptr;
     for (int i = 0; i < (int)actors.size(); ++i)
     {
-        if (!playing_ && FEditorOutliner::IsActorHidden(actors[i])) continue;
-        for (const auto& owned : actors[i]->Components()) {
-        auto* mc=dynamic_cast<UMeshComponent*>(owned.get());
-        if (!mc || !mc->IsVisible() || !mc->mesh) continue;
-        {
-            auto snapshot = MakeRenderMeshSnapshot(*mc);
-            snapshot.modelTransform = mc->GetWorldMatrix();
-            if (!IsRenderMeshWithinDistance(view, snapshot) || !IsRenderMeshVisible(view,snapshot)) continue;
-        }
-        float t, u, v; int tri;
-        if (mc->mesh->intersectInRange(ray, mc->GetWorldMatrix(), minT, maxT, t, tri, u, v) && t < best) {
-            const float depth=glm::dot((ray.origin+t*ray.direction)-cam.eye,-cam.w);
-            if (depth>=cam.d && depth<=(cam.orthographic ? cam.farDistance : 1000.f)) { best = t; bestIdx = i; bestMesh=mc; }
-        }
+        auto* actor = actors[i];
+        if (!actor || (!playing_ && FEditorOutliner::IsActorHidden(actor))) continue;
+        for (const auto& owned : actor->Components()) {
+            auto* component = dynamic_cast<UMeshComponent*>(owned.get());
+            float t;
+            if (component && ray.IsVisible(*component) && ray.Intersect(*component, best, t) && t < best) {
+                best = t;
+                bestIdx = i;
+                bestMesh = component;
+            }
         }
     }
     if (bestIdx >= 0 || !preserveOnMiss) SetSelection(bestIdx);

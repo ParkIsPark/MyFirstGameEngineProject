@@ -37,6 +37,7 @@ struct FViewportPickRequest {
     std::atomic<bool> submitted{false};
     bool ok = false;
     std::uintptr_t owner = 0;
+    std::uintptr_t component = 0;
 };
 
 struct FWidgetDrawList;
