@@ -288,9 +288,9 @@ void BVH::BuildSAHFromBounds(const glm::vec3* minima, const glm::vec3* maxima,
     SAHBuilder{*this, minima, maxima, centers.data(), maxLeafSize, sahDepthLimit}.Build(0,valid,1);
 }
 
-template<class VertexAt>
+template<class VertexAt, class AcceptsTriangle>
 static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex, float minT, float maxT,
-                     float& outT, int& outTri, float& outU, float& outV)
+                     float& outT, int& outTri, float& outU, float& outV, AcceptsTriangle acceptsTriangle)
 {
     const auto& nodes = tree.nodes;
     const auto& triIndices = tree.triIndices;
@@ -316,7 +316,7 @@ static bool Traverse(const BVH& tree, const URay& ray, VertexAt vertex, float mi
                 const int tri = static_cast<int>(triIndices[n.leftOrTriStart + i]);
                 float t, u, v;
                 if (BVH::RayTriangle(ray.origin, ray.direction, vertex(tri, 0), vertex(tri, 1), vertex(tri, 2), t, u, v)
-                    && t >= minT && t <= closest)
+                    && t >= minT && t <= closest && acceptsTriangle(tri))
                 { closest = t; hitTri = tri; hu = u; hv = v; }
             }
         }
@@ -339,16 +339,18 @@ bool BVH::Intersect(const URay& ray, const UMesh& mesh,
 }
 
 bool BVH::IntersectInRange(const URay& ray, const UMesh& mesh, float minT, float maxT,
-                           float& outT, int& outTri, float& outU, float& outV) const
+                           float& outT, int& outTri, float& outU, float& outV,
+                           const std::function<bool(int)>& acceptsTriangle) const
 {
-    return Traverse(*this, ray, [&](int t, int k){ return triV(mesh,t,k); }, minT,maxT,outT,outTri,outU,outV);
+    return Traverse(*this, ray, [&](int t, int k){ return triV(mesh,t,k); }, minT, maxT, outT, outTri, outU, outV,
+                    [&](int tri) { return !acceptsTriangle || acceptsTriangle(tri); });
 }
 
 bool BVH::Intersect(const URay& ray, const glm::vec3* positions, const uint32_t* indices,
                     float& outT, int& outTri, float& outU, float& outV) const
 {
     return Traverse(*this, ray, [&](int t, int k){ return positions[indices[3*t+k]]; }, 0.f, FLT_MAX,
-                    outT,outTri,outU,outV);
+                    outT, outTri, outU, outV, [](int) { return true; });
 }
 
 int BVH::Depth() const

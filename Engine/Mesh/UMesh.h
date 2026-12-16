@@ -2,6 +2,7 @@
 #include "../Core/EngineAPI.h"
 #include <vector>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <glm/glm.hpp>
@@ -103,7 +104,8 @@ public:
     bool intersect(const URay& ray, const glm::mat4& worldMat,
                    float& outT, int& outTri, float& outU, float& outV) const;
     bool intersectInRange(const URay& ray, const glm::mat4& worldMat, float minT, float maxT,
-                          float& outT, int& outTri, float& outU, float& outV) const;
+                          float& outT, int& outTri, float& outU, float& outV,
+                          const std::function<bool(int)>& acceptsTriangle = {}) const;
 
     // Interpolated attributes at a (triangle, barycentric) location.
     glm::vec3 getNormalAt(int triId, float u, float v) const;

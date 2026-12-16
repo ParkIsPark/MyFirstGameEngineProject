@@ -477,7 +477,8 @@ bool UMesh::intersect(const URay& ray, const glm::mat4& worldMat,
 }
 
 bool UMesh::intersectInRange(const URay& ray, const glm::mat4& worldMat, float minT, float maxT,
-                             float& outT, int& outTri, float& outU, float& outV) const
+                             float& outT, int& outTri, float& outU, float& outV,
+                             const std::function<bool(int)>& acceptsTriangle) const
 {
     const glm::mat4 inv = glm::inverse(worldMat);
     const glm::vec3 ro  = glm::vec3(inv * glm::vec4(ray.origin,    1.0f));
@@ -487,7 +488,7 @@ bool UMesh::intersectInRange(const URay& ray, const glm::mat4& worldMat, float m
     if (bvh && !bvh->empty())
     {
         const URay localRay(ro, rd);
-        return bvh->IntersectInRange(localRay, *this, minT, maxT, outT, outTri, outU, outV);
+        return bvh->IntersectInRange(localRay, *this, minT, maxT, outT, outTri, outU, outV, acceptsTriangle);
     }
 
     float closest = maxT;
@@ -501,7 +502,8 @@ bool UMesh::intersectInRange(const URay& ray, const glm::mat4& worldMat, float m
         const glm::vec3& v2 = vertices[indices[3 * tri + 2]].position;
 
         float t, u, v;
-        if (rayTriangle(ro, rd, v0, v1, v2, t, u, v) && t >= minT && t <= closest)
+        if (rayTriangle(ro, rd, v0, v1, v2, t, u, v) && t >= minT && t <= closest &&
+            (!acceptsTriangle || acceptsTriangle(tri)))
         {
             closest = t;
             outTri  = tri;

@@ -185,6 +185,51 @@ struct FEditorDeletionTestAccess {
             assert(glm::length(editor.orthoCenter_-visible->GetWorldLocation())<.001f);
         }
         {
+            auto blockerMesh = std::make_unique<UMesh>();
+            blockerMesh->vertices = {
+                {{-1,-1,0}, {0,0,1}, {0,0}}, {{1,-1,0}, {0,0,1}, {1,0}}, {{0,1,0}, {0,0,1}, {.5f,1}}
+            };
+            blockerMesh->indices = {0, 1, 2, 0, 1, 2};
+            blockerMesh->materials.resize(2);
+            blockerMesh->materials[1].blendMode = EMaterialBlendMode::Translucent;
+            blockerMesh->materials[1].opacity = .5f;
+            blockerMesh->triMaterial = {0, 1};
+            blockerMesh->FinalizeGeometry();
+            auto paneMesh = std::unique_ptr<UMesh>(UMesh::GenerateCube(glm::vec3(.5f)));
+            paneMesh->material.blendMode = EMaterialBlendMode::Translucent;
+            paneMesh->material.opacity = .5f;
+            EditorEngine editor;
+            editor.editorWorld_ = new UWorld();
+            auto* blocker = new AActor();
+            auto& blockerComponent = blocker->AddComponent<UMeshComponent>();
+            blockerComponent.mesh = blockerMesh.get();
+            blockerComponent.SetRelativeLocation({0,0,-4});
+            editor.editorWorld_->Spawn(blocker);
+            auto* pane = new AActor();
+            auto& paneComponent = pane->AddComponent<UMeshComponent>();
+            paneComponent.mesh = paneMesh.get();
+            paneComponent.SetRelativeLocation({0,0,-2});
+            editor.editorWorld_->Spawn(pane);
+            editor.pickCamera_.SetFOV(60.f, 1.f);
+            editor.pickX_ = editor.pickY_ = 50;
+            editor.pickWidth_ = editor.pickHeight_ = 101;
+            for (bool accelerated : {false, true}) {
+                if (accelerated) blockerMesh->BuildBVH();
+                float t, u, v;
+                int tri = -1;
+                assert(blockerComponent.intersect(URay({0,0,0}, {0,0,-1}), t, tri, u, v) && tri == 1);
+                auto pick = std::make_shared<FViewportPickRequest>();
+                pick->worldId = editor.editorWorld_->RenderHistoryId;
+                pick->owner = reinterpret_cast<std::uintptr_t>(blocker);
+                pick->component = reinterpret_cast<std::uintptr_t>(&blockerComponent);
+                pick->ok = true;
+                pick->ready.store(true, std::memory_order_release);
+                editor.viewportPick_ = pick;
+                editor.ApplyViewportPick();
+                assert(editor.selected_ == 1);
+            }
+        }
+        {
             int owner=0;
             FComponentFactory::Register("LoadThrowComponent",[]()->UActorComponent* { return new FLoadThrowComponent; },&owner);
             FActorFactory::Register("FactoryFails",[]()->AActor* { throw std::runtime_error("factory failed"); },&owner);

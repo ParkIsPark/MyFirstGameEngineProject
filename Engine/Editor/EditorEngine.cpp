@@ -3402,20 +3402,19 @@ struct FViewportPickRay {
 
     bool Intersect(const UMeshComponent& component, float limit, float& t, const bool* alpha = nullptr) const
     {
-        const auto transform = component.GetWorldMatrix();
-        const Material* overrideMaterial = component.EffectiveOverride();
-        float start = minT;
-        const float end = std::min(maxT, limit);
+        std::function<bool(int)> acceptsTriangle;
+        if (alpha) {
+            acceptsTriangle = [&](int triangle) {
+                const Material* overrideMaterial = component.EffectiveOverride();
+                const Material& material = overrideMaterial ? *overrideMaterial : component.mesh->materialForTri(triangle);
+                return ResolveRenderMaterial(material).IsAlphaBlended() == *alpha;
+            };
+        }
         int triangle;
         float u, v;
-        while (start <= end && component.mesh->intersectInRange(ray, transform, start, end, t, triangle, u, v)) {
-            if (!alpha) return true;
-            const Material& material = overrideMaterial ? *overrideMaterial : component.mesh->materialForTri(triangle);
-            if (ResolveRenderMaterial(material).IsAlphaBlended() == *alpha) return true;
-            if (overrideMaterial || component.mesh->materials.empty()) return false;
-            start = std::nextafter(t, std::numeric_limits<float>::infinity());
-        }
-        return false;
+        const float end = std::min(maxT, limit);
+        return minT <= end && component.mesh->intersectInRange(ray, component.GetWorldMatrix(), minT, end,
+                                                               t, triangle, u, v, acceptsTriangle);
     }
 };
 }

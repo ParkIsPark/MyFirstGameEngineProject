@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include <cstdint>
+#include <functional>
 #include <glm/glm.hpp>
 
 class UMesh;
@@ -49,7 +50,8 @@ public:
     bool Intersect(const URay& ray, const UMesh& mesh,
                    float& outT, int& outTri, float& outU, float& outV) const;
     bool IntersectInRange(const URay& ray, const UMesh& mesh, float minT, float maxT,
-                          float& outT, int& outTri, float& outU, float& outV) const;
+                          float& outT, int& outTri, float& outU, float& outV,
+                          const std::function<bool(int)>& acceptsTriangle = {}) const;
 
     int  Depth() const;
     bool empty() const { return nodes.empty(); }
