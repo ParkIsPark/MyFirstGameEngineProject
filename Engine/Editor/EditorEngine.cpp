@@ -933,11 +933,18 @@ void EditorEngine::DuplicateSelected()
         while (std::any_of(actors.begin(), actors.end(), [&](const AActor* actor) { return actor && actor->name == clone->name; }));
         USceneComponent* parent = source->RootComponent->attachParent;
         if (parent) parent->ReserveChildAttachment();
-        actors.reserve(actors.size() + 1); actorNames_.reserve(actorNames_.size() + 1);
-        if (!TryPushUndo()) return;
+        std::string name = clone->name;
+        std::string snapshot = FWorldSerializer::Save(*editorWorld_);
+        actors.reserve(actors.size() + 1);
+        actorNames_.reserve(actorNames_.size() + 1);
+        undoStack_.reserve(undoStack_.size() + 1);
+        undoRevisions_.reserve(undoRevisions_.size() + 1);
         if (parent) clone->RootComponent->AttachTo(parent);
         editorWorld_->Spawn(clone.get());
-        actorNames_.push_back(clone->name); clone.release();
+        try { PushUndoSnapshot(std::move(snapshot)); }
+        catch (...) { editorWorld_->Destroy(clone.release()); throw; }
+        actorNames_.push_back(std::move(name));
+        clone.release();
         SetSelection(static_cast<int>(actors.size()) - 1);
     } catch (const std::exception& e) { ReportSnapshotFailure("Duplicate", e.what()); }
       catch (...) { ReportSnapshotFailure("Duplicate", "unknown error"); }

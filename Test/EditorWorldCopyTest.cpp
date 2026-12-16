@@ -707,6 +707,31 @@ struct FEditorDeletionTestAccess {
             assert(existing->Components().size()==count && scene->Proxies.size()==initialProxies && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3);
             editor.PasteClipboard(); FlushRenderingCommands();
             assert(AProxyThrowActor::live==0 && editor.editorWorld_->GetScene().Actors.size()==1 && scene->Proxies.size()==initialProxies && editor.undoStack_.size()==1 && editor.redoStack_.size()==1 && editor.revision_==3);
+
+            FProxyThrowComponent::fail = false;
+            auto* source = new AProxyThrowActor();
+            source->name = "Duplicate source";
+            source->RootComponent->AttachTo(existing->RootComponent);
+            editor.editorWorld_->Spawn(source);
+            editor.RebuildActorNames();
+            editor.SetSelection(1);
+            editor.savedRevision_ = editor.revision_;
+            editor.nextRevision_ = 4;
+            FlushRenderingCommands();
+            const auto names = editor.actorNames_;
+            const auto children = existing->RootComponent->children;
+            const auto undo = editor.undoStack_;
+            const auto redo = editor.redoStack_;
+            const auto proxyCount = scene->Proxies.size();
+            FProxyThrowComponent::fail = true;
+            editor.DuplicateSelected();
+            FlushRenderingCommands();
+            assert(AProxyThrowActor::live == 1 && editor.editorWorld_->GetScene().Actors.size() == 2);
+            assert(existing->RootComponent->children == children && scene->Proxies.size() == proxyCount);
+            assert(editor.undoStack_ == undo && editor.undoRevisions_ == std::vector<uint64_t>{1});
+            assert(editor.redoStack_ == redo && editor.redoRevisions_ == std::vector<uint64_t>{2});
+            assert(editor.revision_ == 3 && editor.savedRevision_ == 3 && editor.nextRevision_ == 4);
+            assert(editor.actorNames_ == names && editor.selected_ == 1 && editor.cbStatus_.find("proxy failure") != std::string::npos);
             FProxyThrowComponent::fail=false; FComponentFactory::UnregisterModule(&owner); FActorFactory::UnregisterModule(&owner);
         }
         {
