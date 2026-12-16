@@ -906,6 +906,41 @@ struct FEditorDeletionTestAccess {
             assert(editor.cbStatus_.find("Play failed")!=std::string::npos && editor.showBuildLog_);
         }
         {
+            struct FNonStandardSaveFailure : UActorComponent {
+                std::string_view TypeName() const override { return "NonStandardSaveFailure"; }
+                void Serialize(FArchive&) override { throw 42; }
+            };
+            namespace fs = std::filesystem;
+            const auto dir = fs::temp_directory_path() / ("editor-save-exception-" +
+                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            assert(fs::create_directory(dir));
+            const auto current = dir / "Current.world";
+            std::ofstream(current, std::ios::binary) << "previous save";
+            EditorEngine editor;
+            editor.editorWorld_ = new UWorld();
+            editor.contentDir_ = dir.u8string();
+            editor.worldName_ = "Current";
+            editor.hasWorldPath_ = true;
+            editor.savedRevision_ = 2;
+            editor.revision_ = 3;
+            auto* original = editor.editorWorld_;
+            auto* actor = new AActor();
+            actor->AddComponent<FNonStandardSaveFailure>();
+            original->Spawn(actor);
+            const auto pending = dir / "Next.world";
+            editor.RequestWorldAction(EditorEngine::EWorldRequest::Open, pending);
+            assert(!editor.SaveWorld());
+            assert(!editor.WriteWorldTo("SaveAs") && !fs::exists(dir / "SaveAs.world"));
+            assert(editor.pendingWorldRequest_ == EditorEngine::EWorldRequest::Open && editor.pendingWorldPath_ == pending);
+            assert(editor.editorWorld_ == original && original->GetScene().Actors.front() == actor);
+            assert(editor.hasWorldPath_ && editor.worldName_ == "Current" && editor.savedRevision_ == 2 && editor.revision_ == 3);
+            assert(editor.cbStatus_.find("Could not save world") != std::string::npos);
+            std::ifstream saved(current, std::ios::binary);
+            assert(std::string(std::istreambuf_iterator<char>(saved), {}) == "previous save");
+            saved.close();
+            assert(fs::remove(current) && fs::remove(dir));
+        }
+        {
             struct ShutdownWidget : UWidget {
                 AActor* actor = nullptr; bool* observed = nullptr;
                 bool IsFocusable() const override { return true; }

@@ -489,8 +489,9 @@ bool EditorEngine::WriteWorldTo(const std::filesystem::path& stem)
         cbStatus_ = "Cannot save to an unsafe world path."; return false;
     }
     if (!FWorldSerializer::SaveToFile(*editorWorld_, path)) {
-        std::fprintf(stderr, "[Editor] Failed to save %s\n", path.string().c_str());
-        cbStatus_ = "Could not save the world.";
+        const auto displayPath = path.generic_u8string();
+        std::fprintf(stderr, "[Editor] Failed to save %s\n", displayPath.c_str());
+        cbStatus_ = "Could not save world: " + displayPath;
         return false;
     }
     worldName_ = stem.generic_u8string();

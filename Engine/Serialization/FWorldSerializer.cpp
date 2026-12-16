@@ -371,6 +371,9 @@ bool FWorldSerializer::SaveToFile(UWorld& world, const std::filesystem::path& de
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[World] Save failed: %s\n", e.what());
         return false;
+    } catch (...) {
+        std::fputs("[World] Save failed: serialization threw a non-standard exception.\n", stderr);
+        return false;
     }
 }
 
