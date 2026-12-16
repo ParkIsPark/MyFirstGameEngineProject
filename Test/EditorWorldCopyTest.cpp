@@ -215,6 +215,33 @@ struct FEditorDeletionTestAccess {
             std::ofstream("Content/Redo.material") << "material";
             editor.redoStack_.push_back("[Component]\nMaterial = Content/Redo.material\n"); editor.redoRevisions_.push_back(1);
             assert(editor.ApplyContentMove("Redo.material","RedoMoved.material") && editor.redoStack_.empty());
+
+            const fs::path korean = L"\ud55c\uae00.material";
+            std::string legacy;
+            if (EditorLegacyPathFromUtf8((fs::path("Content") / korean).generic_u8string(), legacy)) {
+                assert(fs::path(legacy) == fs::path("Content") / korean);
+                Material asset;
+                assert(UMaterial::Save(legacy, asset));
+                auto* actor = new AActor();
+                auto* mesh = new UMeshComponent();
+                actor->SetMesh(mesh);
+                mesh->materialRef = legacy;
+                editor.editorWorld_->Spawn(actor);
+                assert(FWorldSerializer::SaveToFile(*editor.editorWorld_, fs::path("Content/Another.world")));
+                editor.PushUndo();
+                mesh->materialRef.clear();
+                std::ofstream("Content/Unrelated.world", std::ios::binary)
+                    << "WorldFormat = 3\n[Actor]\nType = Actor\nName = " << legacy << '\n';
+                const auto references = editor.FindContentReferences(korean);
+                assert(std::find(references.begin(), references.end(), "World: Another.world") != references.end());
+                assert(std::find(references.begin(), references.end(), "World: Unrelated.world") == references.end());
+                assert(std::find(references.begin(), references.end(), "Open world (including unsaved changes)") == references.end());
+                assert(!editor.undoStack_.empty() && editor.ApplyContentMove(korean, "UnicodeMoved.material"));
+                assert(editor.undoStack_.empty() && editor.undoRevisions_.empty());
+                assert(fs::remove("Content/Another.world") && fs::remove("Content/Unrelated.world") && fs::remove("Content/UnicodeMoved.material"));
+            } else {
+                assert(GetACP() != 949);
+            }
             fs::current_path(previous); fs::remove(root/"Content/UndoMoved.mesh"); fs::remove(root/"Content/RedoMoved.material"); fs::remove(root/"Content"); fs::remove(root);
         }
         {
@@ -566,7 +593,7 @@ struct FEditorDeletionTestAccess {
             const fs::path dir = fs::temp_directory_path() / ("editor-remap-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(dir / "Scripts");
             std::ofstream(dir / "Scripts/UniqueRemapActor.lua") << "return {}";
-            std::ofstream(dir / "Other.world") << "Path = Content/Scripts/UniqueRemapActor.lua\n";
+            std::ofstream(dir / "Other.world") << "WorldFormat = 3\n[Actor]\nType = Actor\n[Component]\nType = Script\nScript = Content/Scripts/UniqueRemapActor.lua\n";
             const auto previous=fs::current_path(); fs::current_path(dir);
             EditorEngine editor; editor.editorWorld_ = new UWorld(); editor.contentDir_ = dir.string();
             auto* actor = new AActor(); actor->name = "Scripted";

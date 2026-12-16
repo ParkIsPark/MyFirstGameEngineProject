@@ -2062,23 +2062,51 @@ std::string EditorEngine::CopyToContent(const std::string& src)
     } catch (const std::exception& error) { cbStatus_=std::string("Could not import asset: ")+error.what(); return src; }
 }
 
+namespace {
+bool ArchiveReferencesContent(const std::filesystem::path& root, const std::filesystem::path& entry,
+    const std::string& archive)
+{
+    namespace fs = std::filesystem;
+    // These FArchive fields store native narrow paths. Even Script is written
+    // with path::generic_string(), unlike the UTF-8 project settings values.
+    constexpr std::string_view fields[] = {
+        "Mesh", "Material", "Script", "SkyHDRI", "SkyTex", "diffuseTex", "baseColorTex",
+        "normalTex", "ormTex", "emissiveTex", "displacementTex"
+    };
+    std::istringstream input(archive);
+    std::string line;
+    while (std::getline(input, line)) {
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        const auto first = line.find_first_not_of(" \t\r");
+        const auto last = equals ? line.find_last_not_of(" \t\r", equals - 1) : std::string::npos;
+        if (last == std::string::npos || first > last) continue;
+        const auto key = std::string_view(line).substr(first, last - first + 1);
+        if (std::find(std::begin(fields), std::end(fields), key) == std::end(fields)) continue;
+        const auto value = line.find_first_not_of(" \t\r", equals + 1);
+        if (value == std::string::npos) continue;
+        try {
+            auto path = fs::path(line.substr(value, line.find_last_not_of(" \t\r") - value + 1)).generic_u8string();
+            if (RemapEditorContentReference(root, entry, entry, path)) return true;
+        } catch (const std::system_error&) { continue; }
+    }
+    return false;
+}
+}
+
 std::vector<std::string> EditorEngine::FindContentReferences(const std::filesystem::path& path)
 {
     namespace fs = std::filesystem;
     std::vector<std::string> result;
-    auto normalize=[](std::string text) {
-        for (char& c : text) { if (c=='\\') c='/'; else c=static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
-        return text;
-    };
-    const std::string needle=normalize(path.generic_u8string());
-    if (needle.empty()) return result;
-    auto references=[&](const std::string& text) { return normalize(text).find(needle)!=std::string::npos; };
+    if (path.empty()) return result;
     try {
+        const auto root = fs::u8path(contentDir_);
+        auto references = [&](const std::string& text) { return ArchiveReferencesContent(root, path, text); };
         if (editorWorld_ && references(FWorldSerializer::Save(*editorWorld_))) result.push_back("Open world (including unsaved changes)");
         size_t textureReferences=0;
         auto countTexture=[&](const std::string& legacy) {
             if (legacy.empty()) return;
-            try { std::string value=fs::path(legacy).generic_u8string(); if (RemapEditorContentReference(contentDir_,path,path,value)) ++textureReferences; } catch (...) {}
+            try { std::string value=fs::path(legacy).generic_u8string(); if (RemapEditorContentReference(root,path,path,value)) ++textureReferences; } catch (...) {}
         };
         if (editorWorld_) for (AActor* actor : editorWorld_->GetScene().Actors) if (actor) {
             if (auto* light=dynamic_cast<ALight*>(actor)) if (auto* env=dynamic_cast<EnvironmentLightComponent*>(light->lightComp)) countTexture(env->skyTexPath);
@@ -2090,18 +2118,19 @@ std::vector<std::string> EditorEngine::FindContentReferences(const std::filesyst
         }
         if (textureReferences) result.push_back("Open world: " + std::to_string(textureReferences) + " texture/HDRI references need manual updates");
         std::string current=worldName_ + ".world";
-        if (hasWorldPath_ && RemapEditorContentReference(contentDir_,path,path,current)) result.push_back("Open world file");
+        if (hasWorldPath_ && RemapEditorContentReference(root,path,path,current)) result.push_back("Open world file");
         FIniFile ini;
         if (ini.LoadFromFile("Setting/DefaultEngine.ini")) {
             std::string startup=ini.GetString("Startup","DefaultWorld","");
-            if (!startup.empty()) { startup += ".world"; if (RemapEditorContentReference(contentDir_,path,path,startup)) result.push_back("Project Settings: startup world"); }
+            if (!startup.empty()) { startup += ".world"; if (RemapEditorContentReference(root,path,path,startup)) result.push_back("Project Settings: startup world"); }
         }
         for (auto entry : UScriptWorldSubsystem::LoadSettings())
-            if (RemapEditorContentReference(contentDir_,path,path,entry)) { result.push_back("Project Settings: script subsystems"); break; }
-        for (const auto& asset : DiscoverEditorContent(contentDir_)) {
+            if (RemapEditorContentReference(root,path,path,entry)) { result.push_back("Project Settings: script subsystems"); break; }
+        for (const auto& asset : DiscoverEditorContent(root)) {
             if (asset.category != "World" && asset.category != "Material") continue;
-            if (asset.category=="World" && hasWorldPath_ && normalize(asset.relativePath.generic_u8string()) == normalize(worldName_ + ".world")) continue;
-            std::ifstream input(ResolveEditorContentPath(contentDir_,asset),std::ios::binary);
+            auto openPath = worldName_ + ".world";
+            if (asset.category == "World" && hasWorldPath_ && RemapEditorContentReference(root, asset.relativePath, asset.relativePath, openPath)) continue;
+            std::ifstream input(ResolveEditorContentPath(root,asset),std::ios::binary);
             if (!input) { result.push_back("Unreadable asset: " + asset.relativePath.generic_u8string()); continue; }
             const std::string text((std::istreambuf_iterator<char>(input)),std::istreambuf_iterator<char>());
             if (references(text)) result.push_back((asset.category=="World" ? "World: " : "Material texture reference: ") + asset.relativePath.generic_u8string());
@@ -2144,16 +2173,17 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
     };
     try {
         if (playing_ || reloadDeferred_ || pendingPlayBuild_ || pendingPlayLaunch_) { cbStatus_ = "Wait for Play or reload to finish before moving Content."; return false; }
+        const auto root = fs::u8path(contentDir_);
         for (AActor* actor : editorWorld_->GetScene().Actors) if (actor) for (const auto& owned : actor->Components()) {
             if (auto* script=dynamic_cast<UScriptComponent*>(owned.get())) {
                 std::string path=script->ScriptPath().generic_u8string();
-                if (RemapEditorContentReference(contentDir_,from,to,path))
+                if (RemapEditorContentReference(root,from,to,path))
                     scripts.push_back({script,NormalizeScriptProjectPath(fs::u8path(path)),script->Properties()});
             }
             if (auto* mesh=dynamic_cast<UMeshComponent*>(owned.get())) {
                 std::string meshPath=fs::path(mesh->meshRef).generic_u8string(), materialPath=fs::path(mesh->materialRef).generic_u8string();
-                const bool meshChanged=RemapEditorContentReference(contentDir_,from,to,meshPath);
-                const bool materialChanged=RemapEditorContentReference(contentDir_,from,to,materialPath);
+                const bool meshChanged=RemapEditorContentReference(root,from,to,meshPath);
+                const bool materialChanged=RemapEditorContentReference(root,from,to,materialPath);
                 if (meshChanged || materialChanged) {
                     std::string meshLegacy=mesh->meshRef, materialLegacy=mesh->materialRef;
                     if ((meshChanged && !EditorLegacyPathFromUtf8(meshPath,meshLegacy)) || (materialChanged && !EditorLegacyPathFromUtf8(materialPath,materialLegacy)))
@@ -2162,28 +2192,20 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
                 }
             }
         }
-        std::string world=worldName_+".world"; const bool worldChanged=hasWorldPath_ && RemapEditorContentReference(contentDir_,from,to,world);
+        std::string world=worldName_+".world"; const bool worldChanged=hasWorldPath_ && RemapEditorContentReference(root,from,to,world);
         const auto historyRefers=[&](const std::vector<std::string>& history) {
-            for (const auto& snapshot : history) {
-                std::istringstream input(snapshot); std::string line;
-                while (std::getline(input,line)) {
-                    const auto equals=line.find('='); if (equals==std::string::npos) continue;
-                    const auto first=line.find_first_not_of(" \t\r",equals+1); if (first==std::string::npos) continue;
-                    const auto last=line.find_last_not_of(" \t\r");
-                    std::string value=line.substr(first,last-first+1);
-                    if (RemapEditorContentReference(contentDir_,from,to,value)) return true;
-                }
-            }
-            return false;
+            return std::any_of(history.begin(), history.end(), [&](const std::string& snapshot) {
+                return ArchiveReferencesContent(root, from, snapshot);
+            });
         };
         const bool historyChanged=historyRefers(undoStack_) || historyRefers(redoStack_);
         FIniFile ini; ini.LoadFromFile("Setting/DefaultEngine.ini");
         oldStartup=ini.GetString("Startup","DefaultWorld","");
         std::string newStartup=oldStartup.empty()?std::string():oldStartup+".world";
-        const bool startupChanged=!newStartup.empty() && RemapEditorContentReference(contentDir_,from,to,newStartup);
+        const bool startupChanged=!newStartup.empty() && RemapEditorContentReference(root,from,to,newStartup);
         if (startupChanged) { fs::path stem=fs::u8path(newStartup); stem.replace_extension(); newStartup=stem.generic_u8string(); }
         oldSubsystems=UScriptWorldSubsystem::LoadSettings(); auto newSubsystems=oldSubsystems; bool subsystemsChanged=false;
-        for (auto& path : newSubsystems) if (RemapEditorContentReference(contentDir_,from,to,path)) {
+        for (auto& path : newSubsystems) if (RemapEditorContentReference(root,from,to,path)) {
             std::string normalized, error; if (!UScriptWorldSubsystem::NormalizeEntry(path,normalized,error)) throw std::runtime_error(error);
             path=normalized; subsystemsChanged=true;
         }
@@ -2214,7 +2236,7 @@ bool EditorEngine::ApplyContentMove(const std::filesystem::path& from, const std
         bool recentChanged=false;
         for (auto& recent : recentWorlds_) {
             std::string path=recent+".world";
-            if (RemapEditorContentReference(contentDir_,from,to,path)) { fs::path stem=fs::u8path(path); stem.replace_extension(); recent=stem.generic_u8string(); recentChanged=true; }
+            if (RemapEditorContentReference(root,from,to,path)) { fs::path stem=fs::u8path(path); stem.replace_extension(); recent=stem.generic_u8string(); recentChanged=true; }
         }
         if (recentChanged) SaveRecentWorlds();
         if (startupChanged) { proj_.startupWorld=newStartup; movedStartupOld_=oldStartup; movedStartupNew_=newStartup; }
