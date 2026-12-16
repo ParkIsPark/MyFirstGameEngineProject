@@ -1726,12 +1726,13 @@ bool DragFloatNLocked(const char* scope, const char* label, float* values, int c
         if (part && locked) {
             auto gesture=gestures.find(itemId);
             const float next=values[axis];
-            if (gesture!=gestures.end()) {
-                for (int i=0;i<count;++i) values[i]=gesture->second.original[i];
-                ApplyProportionalValues(values,count,axis,gesture->second.original[axis],next);
-            } else ApplyProportionalValues(values,count,axis,before[axis],next);
+            const float* baseline = gesture != gestures.end() ? gesture->second.original : before;
+            std::copy(baseline, baseline + count, values);
+            const float infinity = std::numeric_limits<float>::infinity();
+            ApplyProportionalValues(values, count, axis, baseline[axis], next,
+                min < max || color ? min : -infinity, min < max ? max : infinity);
         }
-        if (part && (min<max || color)) for (int i=0;i<count;++i) {
+        if (part && !locked && (min<max || color)) for (int i=0;i<count;++i) {
             values[i]=std::max(min,values[i]); if (min<max) values[i]=std::min(max,values[i]);
         }
         if (!active) gestures.erase(itemId);
